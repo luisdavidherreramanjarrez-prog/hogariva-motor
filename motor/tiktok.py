@@ -94,8 +94,8 @@ def _google(funcion, nombre, vistos):
         return None
     qs = [{"q": funcion + " tiktok", "gl": "mx", "hl": "es", "num": 10, "tbs": "qdr:y"},
           {"q": nombre + " tiktok", "gl": "co", "hl": "es", "num": 10},
-          {"q": "site:tiktok.com " + funcion, "gl": "mx", "hl": "es", "num": 20},
-          {"q": "site:tiktok.com " + nombre, "gl": "es", "hl": "es", "num": 20}]
+          {"q": "site:tiktok.com " + funcion, "gl": "mx", "hl": "es", "num": 10},
+          {"q": "site:tiktok.com " + nombre, "gl": "es", "hl": "es", "num": 10}]
     bs = []
     for ruta, cuerpo in (("search", qs), ("videos", [{"q": funcion + " tiktok", "gl": "mx", "hl": "es"}])):
         try:
