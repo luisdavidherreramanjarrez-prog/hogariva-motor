@@ -1,0 +1,26 @@
+name: Vigilante Hogariva
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 6:07 a. m. hora Colombia
+    - cron: "7 11 * * *"
+
+jobs:
+  vigilante:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install requests
+      - name: Revisar todo
+        env:
+          CJ_API_KEY: ${{ secrets.CJ_API_KEY }}
+          GEMINI_KEY: ${{ secrets.GEMINI_KEY }}
+          SERPER_KEY: ${{ secrets.SERPER_KEY }}
+          GROQ_KEY: ${{ secrets.GROQ_KEY }}
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+        run: python motor/vigilante.py
