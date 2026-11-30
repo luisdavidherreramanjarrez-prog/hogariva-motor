@@ -1,0 +1,51 @@
+name: Radar Hogariva
+
+on:
+  workflow_dispatch:
+    inputs:
+      busqueda:
+        description: "¿Qué quieres buscar? (opcional, en español, separado por comas. Vacío = rotación del día)"
+        required: false
+        default: ""
+  schedule:
+    # 7:17 a. m. y 2:17 p. m. hora Colombia (12:17 y 19:17 UTC)
+    - cron: "17 12 * * *"
+    - cron: "17 19 * * *"
+
+concurrency:
+  group: radar
+  cancel-in-progress: false
+
+jobs:
+  radar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Instalar
+        run: |
+          pip install -r requirements.txt
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install open_clip_torch pillow
+      - name: Despertar el servidor de n8n
+        run: curl -s -o /dev/null -w "%{http_code}\n" --max-time 90 https://hogariva-n8n.onrender.com/healthz || true
+      - name: Correr el radar
+        env:
+          BUSQUEDA: ${{ github.event.inputs.busqueda }}
+          CJ_API_KEY: ${{ secrets.CJ_API_KEY }}
+          GEMINI_KEY: ${{ secrets.GEMINI_KEY }}
+          SERPER_KEY: ${{ secrets.SERPER_KEY }}
+          GROQ_KEY: ${{ secrets.GROQ_KEY }}
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+        run: python motor/radar.py
+      - name: Guardar resultado
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resultado-radar
+          path: resultado.json
+          retention-days: 14

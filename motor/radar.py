@@ -1,0 +1,339 @@
+"""Radar Hogariva (motor en GitHub Actions).
+Busca productos de CJ por función, confirma con videos de TikTok en español que venden,
+verifica que sea el mismo producto (fotos) y que los comentarios quieran comprar.
+Manda los mejores al tablero de n8n."""
+import datetime as dt
+import json
+import math
+import os
+import re
+import sys
+import time
+
+import requests
+
+sys.path.insert(0, os.path.dirname(__file__))
+import ia  # noqa: E402
+import tiktok  # noqa: E402
+
+CJ_KEY = os.environ.get("CJ_API_KEY", "")
+N8N = os.environ.get("N8N_URL", "https://hogariva-n8n.onrender.com").rstrip("/")
+PUERTA = os.environ.get("N8N_PUERTA", "motor-hogariva-7q3kx9")
+BUSQUEDA = os.environ.get("BUSQUEDA", "").strip()
+CJ = "https://developers.cjdropshipping.com/api2.0/v1"
+AHORA = time.time()
+LOG = []
+
+
+def log(*a):
+    s = " ".join(str(x) for x in a)
+    LOG.append(s)
+    print(s, flush=True)
+
+
+# ---------- Palabras de búsqueda (banco por función) ----------
+BANCO = json.load(open(os.path.join(os.path.dirname(__file__), "banco.json"), encoding="utf-8"))
+MAPA = {"ropa": "ropa", "lavanderia": "ropa", "planchar": "ropa", "cocina": "cocina", "limpieza": "limpieza", "limpiar": "limpieza",
+        "bano": "limpieza", "orden": "orden", "organizar": "orden", "organizador": "orden", "luz": "luz", "luces": "luz", "lampara": "luz",
+        "decoracion": "luz", "mascota": "mascotas", "mascotas": "mascotas", "perro": "mascotas", "gato": "mascotas", "belleza": "belleza",
+        "maquillaje": "belleza", "cabello": "belleza", "bienestar": "bienestar", "masaje": "bienestar", "espalda": "bienestar", "dormir": "bienestar"}
+
+
+def sin_tildes(s):
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn")
+
+
+def palabras():
+    if BUSQUEDA:
+        nichos = list(dict.fromkeys(MAPA[p] for p in re.split(r"[,\s]+", sin_tildes(BUSQUEDA.lower())) if p in MAPA))
+        if nichos:
+            return [k for n in nichos for k in BANCO[n][:10]][:12]
+        t = ia.texto("Traduce estas búsquedas de productos para el hogar al inglés, como palabras clave cortas que usaría un catálogo "
+                     "de proveedor chino (CJ Dropshipping). Si es una categoría amplia, da 6 productos concretos para mujer en casa. "
+                     "Responde SOLO la lista separada por comas. Búsquedas: " + BUSQUEDA, json_mode=False)
+        ks = [s.strip().lower() for s in re.split(r"[,\n]", t or BUSQUEDA) if s.strip() and len(s.strip()) < 60]
+        return ks[:12]
+    dia = int(AHORA // 86400)
+    core, piv = ["limpieza", "cocina", "orden", "luz"], ["mascotas", "ropa", "belleza", "bienestar"]
+    hoy = [core[dia % 4], core[(dia + 1) % 4], piv[dia % 4]]
+    base = []
+    for k, n in enumerate(hoy):
+        L = BANCO[n]
+        for i in range(5 if k < 2 else 4):
+            w = L[(dia * 3 + i * 7) % len(L)]
+            if w not in base:
+                base.append(w)
+    return base
+
+
+# ---------- CJ ----------
+def cj_token():
+    r = requests.post(CJ + "/authentication/getAccessToken", json={"apiKey": CJ_KEY}, timeout=30).json()
+    tok = (r.get("data") or {}).get("accessToken")
+    if not tok:
+        raise SystemExit("CJ no conectó: " + str(r.get("message")))
+    return tok
+
+
+def cj_get(tok, ruta, **params):
+    for _ in range(3):
+        try:
+            r = requests.get(CJ + ruta, params=params, headers={"CJ-Access-Token": tok}, timeout=30)
+            time.sleep(1.1)
+            if r.status_code == 200:
+                return r.json()
+        except Exception:
+            time.sleep(2)
+    return {}
+
+
+def cj_post(tok, ruta, body):
+    for _ in range(3):
+        try:
+            r = requests.post(CJ + ruta, json=body, headers={"CJ-Access-Token": tok}, timeout=30)
+            time.sleep(1.1)
+            if r.status_code == 200:
+                return r.json()
+        except Exception:
+            time.sleep(2)
+    return {}
+
+
+def dias_prom(s):
+    m = re.search(r"(\d+)\D*(\d+)?", str(s or ""))
+    return (int(m.group(1)) + int(m.group(2) or m.group(1))) / 2 if m else None
+
+
+def redondear(v, cur):
+    if cur == "USD":
+        return math.ceil(v) - 0.01
+    if cur == "CLP":
+        return math.ceil(v / 1000) * 1000 - 10
+    if cur == "MXN":
+        return math.ceil(v / 10) * 10 - 1
+    return math.ceil(v / 1000) * 1000 - 100
+
+
+PAISES = {"MX": ("México", "MXN"), "CL": ("Chile", "CLP"), "CO": ("Colombia", "COP"), "EC": ("Ecuador", "USD"), "VE": ("Venezuela", "USD")}
+
+
+def productos_cj(tok, kws):
+    vistos = {}
+    for kw in kws:
+        r = cj_get(tok, "/product/listV2", page=1, size=30, keyWord=kw, orderBy=1, sort="desc")
+        for c in ((r.get("data") or {}).get("content") or []):
+            for p in c.get("productList") or []:
+                precio = float(str(p.get("sellPrice") or "0").split("-")[0] or 0)
+                if 2 <= precio <= 25 and p.get("id") not in vistos:
+                    vistos[p["id"]] = {"pid": p["id"], "nombre": p.get("nameEn"), "img": p.get("bigImage"), "precio": precio,
+                                       "tiendas": int(p.get("listedNum") or 0), "kw": kw}
+    top = sorted(vistos.values(), key=lambda x: -x["tiendas"])[:40]
+    log(f"CJ: {len(vistos)} productos encontrados, reviso envíos de {len(top)}")
+    try:
+        fx = requests.get("https://open.er-api.com/v6/latest/USD", timeout=20).json().get("rates", {})
+    except Exception:
+        fx = {}
+    salida = []
+    for p in top:
+        d = (cj_get(tok, "/product/query", pid=p["pid"]).get("data") or {})
+        v = (d.get("variants") or [{}])[0]
+        if not v.get("vid"):
+            continue
+        inv = [i.get("countryCode") for i in v.get("inventories") or [] if i.get("countryCode")]
+        origen = "CN" if not inv or "CN" in inv else inv[0]
+        costo = float(v.get("variantSellPrice") or p["precio"])
+        p.update(costo=costo, paises={}, link=f"https://cjdropshipping.com/product/producto-p-{p['pid']}.html")
+        for cc, (nom, cur) in PAISES.items():
+            f = {}
+            for q in (1, 2):
+                ms = (cj_post(tok, "/logistic/freightCalculate", {"startCountryCode": origen, "endCountryCode": cc,
+                                                                  "products": [{"quantity": q, "vid": v["vid"]}]}).get("data") or [])
+                ms = sorted([{"fee": float(m.get("logisticPrice") or 0), "dias": dias_prom(m.get("logisticAging")), "txt": m.get("logisticAging")}
+                             for m in ms], key=lambda m: m["fee"])
+                ms = [m for m in ms if m["dias"] is None or m["dias"] <= 35]
+                if ms:
+                    f[q] = ms[0]
+                if q == 1 and (not ms or ms[0]["fee"] > 12):
+                    break
+            if 1 not in f or f[1]["fee"] > 12:
+                continue
+            tasa = 1 if cur == "USD" else fx.get(cur)
+            if not tasa:
+                continue
+            c1 = costo + f[1]["fee"]
+            c2 = 2 * costo + (f[2]["fee"] if 2 in f else 2 * f[1]["fee"])
+            gan = max(14, c1 * 0.8)
+            v1 = redondear((c1 + gan) / 0.96 * tasa, cur)
+            v2 = redondear(max((c1 + gan) / 0.96 * 1.5, (c2 + gan) / 0.96) * tasa, cur)
+            p["paises"][cc] = {"nom": nom, "cur": cur, "envio": f[1]["fee"], "dias": f[1]["txt"], "venta": v1, "venta2": v2,
+                               "gana1": round(v1 - c1 * tasa), "gana2": round(v2 - c2 * tasa)}
+        if p["paises"]:
+            salida.append(p)
+    salida.sort(key=lambda p: (-len(p["paises"]), -p["tiendas"]))
+    log(f"CJ: {len(salida)} productos con envío certificado")
+    return salida
+
+
+# ---------- Elegir con IA ----------
+SISTEMA = ("Eres la compradora de Hogariva, tienda de productos para el hogar para mujeres hispanas de más de 30 años (Latinoamérica). "
+           "Elige productos que resuelvan un problema visible del hogar, que se puedan demostrar en un video corto y que no sean frágiles ni de "
+           "baja calidad aparente. Productos del HOGAR (limpieza profunda, cocina inteligente, organización, iluminación y confort) y sus pivotes: "
+           "mascotas en casa, cuidado de la ropa, belleza y cuidado personal en casa, y bienestar y descanso. SOLO productos que compra y usa una "
+           "MUJER de 30 años o más en su casa. PROHIBIDO productos para hombres: herramientas, ferretería, auto, gadgets tecnológicos, deportes, "
+           "medición o construcción. Prioriza productos con antes y después visible en 3 segundos. Descarta suplementos, juguetes, repuestos de "
+           "carro, electrónica compleja y lo que parezca barato, frágil o desechable.")
+
+
+def elegir(prods):
+    lista = "\n".join(f"{i}. {p['nombre']} · USD {p['costo']} · {p['tiendas']} tiendas" for i, p in enumerate(prods))
+    o = ia.texto(SISTEMA + "\n\nProductos:\n" + lista + '\nResponde SOLO JSON: {"elegidos":[{"i":número,"nombre":"nombre corto en español '
+                 '(máx 6 palabras)","porque":"1 frase: qué problema resuelve y por qué vende","gancho":"idea de gancho para el video, 1 frase",'
+                 '"funcion_es":"cómo buscaría la gente este producto en TikTok por LO QUE HACE, en español, 3 a 6 palabras",'
+                 '"funcion_en":"lo mismo en inglés"}]} con máximo 25, del mejor al peor.')
+    E = o if isinstance(o, list) else (o or {}).get("elegidos") or next((v for v in (o or {}).values() if isinstance(v, list)), [])
+    out = []
+    for e in E:
+        try:
+            p = prods[int(e["i"])]
+        except Exception:
+            continue
+        out.append({**p, "es": e.get("nombre") or p["nombre"], "porque": e.get("porque", ""), "gancho": e.get("gancho", ""),
+                    "funcion_es": e.get("funcion_es") or e.get("nombre") or p["kw"]})
+    log(f"IA eligió {len(out)} productos")
+    return out
+
+
+# ---------- Comentarios ----------
+INT = re.compile(r"precio|cu[aá]nto|cuesta|vale|d[oó]nde|link|enlace|lo quiero|la quiero|quiero uno|quiero una|lo necesito|la necesito|comprar|"
+                 r"compro|venden|vendes|env[ií]o|env[ií]an|llega a|tienda|how much|where|need this|want this|disponible|domicilio", re.I)
+MALO = re.compile(r"no sirve|no funciona|estafa|mala calidad|se rompi|se da[nñ]|no lleg|basura|p[eé]sim|enga[nñ]o|fake|scam|broke", re.I)
+PROMPT_COM = ("Eres un analista experto en ecommerce y dropshipping. Analiza esta lista de comentarios de un video de TikTok y responde ÚNICAMENTE "
+              "en formato JSON válido con estas 4 claves: 1) 'intencion_compra_porcentaje' (número del 0 al 100 basado en preguntas de precio, "
+              "envíos, dónde comprar o etiquetas reales), 2) 'veredicto' ('APROBADO' si supera el 40% y tiene pocas quejas de calidad, o "
+              "'DESCARTADO' si son burlas o producto genérico barato), 3) 'top_objeciones' (resumen de las 2 dudas o miedos principales, en "
+              "español), 4) 'gancho_instagram' (frase corta de 3 segundos en español para destruir la objeción principal en Reels).")
+
+
+def mil(n):
+    return f"{int(n or 0):,}".replace(",", ".")
+
+
+def puntuar(p, v, lista, cs, gm):
+    intencion = round(float(gm["intencion_compra_porcentaje"])) if gm.get("intencion_compra_porcentaje") is not None else (
+        round(sum(1 for t in cs if INT.search(t)) * 100 / len(cs)) if cs else None)
+    quejas = round(sum(1 for t in cs if MALO.search(t)) * 100 / len(cs)) if cs else 0
+    dias = round((AHORA - v["t"]) / 86400) if v.get("t") else None
+    ps = list(p["paises"].values())
+    env = min(x["envio"] for x in ps) if ps else None
+    tasa = v["shares"] / v["views"] if v["views"] else 0
+    partes = [
+        {"n": "Vistas del mejor video", "p": min(25, round(v["views"] / 4e6 * 25)), "m": 25, "t": mil(v["views"]) + " vistas (25 pts = 4 millones)"},
+        {"n": "Lo comparten", "p": min(15, round(tasa / 0.01 * 15)), "m": 15, "t": f"{mil(v['shares'])} compartidos = {tasa * 100:.2f}% de las vistas (15 pts = 1%)"},
+        {"n": "Comentarios queriendo comprar", "p": 0 if intencion is None else min(20, round(intencion / 40 * 20)), "m": 20,
+         "t": "No se pudieron leer comentarios" if intencion is None else f"{intencion}% de {len(cs)} comentarios quieren comprar según la IA (20 pts = 40%)"},
+        {"n": "Videos que lo confirman", "p": min(15, len(lista) * 5), "m": 15, "t": f"{len(lista)} videos en español del mismo producto (15 pts = 3 o más)"},
+        {"n": "Tiendas que ya lo venden (CJ)", "p": min(10, round(p["tiendas"] / 1000 * 10)), "m": 10, "t": mil(p["tiendas"]) + " tiendas (10 pts = 1.000)"},
+        {"n": "Video reciente", "p": 0 if dias is None else 10 if dias <= 30 else 7 if dias <= 60 else 4 if dias <= 90 else 2, "m": 10,
+         "t": "Sin fecha" if dias is None else f"Publicado hace {dias} días"},
+        {"n": "Envío barato", "p": 0 if env is None else 5 if env <= 8 else 3 if env <= 12 else 1, "m": 5, "t": "Sin dato" if env is None else f"Envío desde {env} USD"},
+    ]
+    if gm.get("veredicto") == "DESCARTADO":
+        partes.append({"n": "Veredicto de los comentarios", "p": -15, "m": 0, "t": "La IA lo descartó: burlas, curiosos o quejas de calidad"})
+    if quejas:
+        partes.append({"n": "Quejas en comentarios", "p": -quejas * 2, "m": 0, "t": f"{quejas}% de comentarios con quejas"})
+    pz = max(1, min(100, sum(x["p"] for x in partes)))
+    motores = sorted({x.get("motor", "") for x in lista if x.get("motor")})
+    detalle = {"partes": partes, "mismo": f"Confirmado en {len(lista)} video(s) que es el mismo producto (revisó: {', '.join(motores)})",
+               "verificado": True, "limitada": any(x.get("fuente") == "google" for x in lista),
+               "presenta": ", ".join(sorted({x.get("presenta") for x in lista if x.get("presenta")})), "casa": any(x.get("casa") for x in lista),
+               "comentarios": len(cs), "intencion": intencion, "quejas": quejas, "tiendas": p["tiendas"], "costo": p["costo"],
+               "envios": " · ".join(f"{x['nom']}: {x['venta']} {x['cur']} ({x['dias']} días)" for x in ps), "porque": p.get("porque", ""),
+               "nombre_cj": p["nombre"], "veredicto": gm.get("veredicto", ""),
+               "objeciones": " · ".join(gm["top_objeciones"]) if isinstance(gm.get("top_objeciones"), list) else str(gm.get("top_objeciones") or "")}
+    co = next((x for x in ps if x["nom"] == "Colombia"), {})
+    fila = {"fecha": dt.datetime.now(dt.timezone(dt.timedelta(hours=-5))).strftime("%Y-%m-%d"), "producto": p["es"], "imagen": v.get("cover", ""),
+            "foto_producto": p.get("img") or "", "video": v["url"], "vistas": mil(v["views"]), "compartidos": mil(v["shares"]),
+            "intencion": "" if intencion is None else str(intencion), "proveedor_link": p["link"], "costo_usd": str(p["costo"]),
+            "envio_usd": "" if env is None else str(env), "precio_cop": str(int(co["venta"])) if co.get("venta") else "", "puntaje": str(pz),
+            "motivo_ia": p.get("porque", ""), "gancho": gm.get("gancho_instagram") or p.get("gancho", ""), "estado": "PENDIENTE",
+            "motivo_rechazo": "", "videos": json.dumps([{"url": x["url"], "vistas": x["views"], "comp": x["shares"],
+                                                         "dias": round((AHORA - x["t"]) / 86400) if x.get("t") else None, "autor": x.get("autor", ""),
+                                                         "presenta": x.get("presenta", "")} for x in lista], ensure_ascii=False),
+            "detalle": json.dumps(detalle, ensure_ascii=False)}
+    pasa = gm.get("veredicto") != "DESCARTADO" and intencion is not None and intencion >= 25 and quejas < 10
+    return pz, fila, pasa, intencion
+
+
+# ---------- Principal ----------
+def existentes():
+    try:
+        r = requests.get(f"{N8N}/webhook/{PUERTA}", timeout=120).json()
+        return set(r.get("pids") or []), set(r.get("videos") or [])
+    except Exception as e:
+        log("Aviso: no pude leer el tablero para evitar repetidos:", e)
+        return set(), set()
+
+
+def main():
+    t0 = time.time()
+    log("Radar Hogariva —", "búsqueda: " + BUSQUEDA if BUSQUEDA else "rotación del día")
+    ya_pids, ya_videos = existentes()
+    kws = palabras()
+    log("Palabras:", ", ".join(kws))
+    tok = cj_token()
+    prods = productos_cj(tok, kws)
+    if not prods:
+        return terminar([], t0, "CJ no devolvió productos con envío certificado")
+    elegidos = [p for p in elegir(prods) if str(p["pid"]) not in ya_pids][:12]
+    filas = []
+    for p in elegidos:
+        vs, camino = tiktok.buscar_videos(p["funcion_es"], p["es"], ya_videos)
+        vs = [v for v in vs if v["views"] >= 300000 and (not v["t"] or AHORA - v["t"] <= 365 * 86400)]
+        if camino == "apify" and not any(v["views"] >= 1e6 for v in vs):
+            log(f"✗ {p['es']}: ningún video de +1 millón"); continue
+        if not vs:
+            log(f"✗ {p['es']}: sin videos en español de +300 mil ({camino})"); continue
+        vs = sorted(vs, key=lambda v: -v["views"])[:4]
+        img_p = ia.bajar_imagen(p["img"]) if p.get("img") else None
+        if not img_p:
+            log(f"✗ {p['es']}: no pude bajar la foto del proveedor"); continue
+        buenos = []
+        for v in vs:
+            img_v = ia.bajar_imagen(v["cover"]) if v.get("cover") else None
+            if not img_v:
+                continue
+            r = ia.comparar_fotos(img_p, img_v)
+            if r.get("mismo") == "igual" and r.get("presenta") != "hombre" and not r.get("tienda"):
+                buenos.append({**v, "presenta": r.get("presenta"), "casa": r.get("casa"), "motor": r.get("motor")})
+        ok = any(v["views"] >= 3e5 for v in buenos) if camino == "google" else (len(buenos) >= 2 and any(v["views"] >= 1e6 for v in buenos))
+        if not ok:
+            log(f"✗ {p['es']}: los videos no muestran exactamente el mismo producto ({len(buenos)}/{len(vs)})"); continue
+        mejor = buenos[0]
+        cs = tiktok.tikwm_comentarios(mejor["url"])
+        gm = ia.texto(PROMPT_COM + "\n\nComentarios:\n" + "\n".join("- " + c for c in cs)) if cs else {}
+        pz, fila, pasa, inten = puntuar(p, mejor, buenos, cs, gm if isinstance(gm, dict) else {})
+        if not pasa:
+            log(f"✗ {p['es']}: los comentarios no muestran ganas de comprar (intención {inten})"); continue
+        log(f"✓ {p['es']}: {pz}/100")
+        filas.append((pz, fila))
+    filas = [f for _, f in sorted(filas, key=lambda x: -x[0])[:6]]
+    return terminar(filas, t0)
+
+
+def terminar(filas, t0, nota=""):
+    resumen = {"filas": filas, "log": LOG[-60:], "nota": nota, "minutos": round((time.time() - t0) / 60, 1),
+               "motores": {"texto": ia.REGISTRO["texto"], "fotos": ia.REGISTRO["fotos"], "tiktok": tiktok.REGISTRO}}
+    log(f"Listo: {len(filas)} candidatos en {resumen['minutos']} min. Motores: {json.dumps(resumen['motores'])}")
+    try:
+        r = requests.post(f"{N8N}/webhook/{PUERTA}", json=resumen, timeout=180)
+        log("Tablero:", r.status_code, r.text[:200])
+    except Exception as e:
+        log("No pude enviar al tablero:", e)
+        raise
+    with open("resultado.json", "w", encoding="utf-8") as f:
+        json.dump(resumen, f, ensure_ascii=False, indent=1)
+
+
+if __name__ == "__main__":
+    main()
