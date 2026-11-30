@@ -128,7 +128,7 @@ def productos_cj(tok, kws):
                 if 2 <= precio <= 25 and p.get("id") not in vistos:
                     vistos[p["id"]] = {"pid": p["id"], "nombre": p.get("nameEn"), "img": p.get("bigImage"), "precio": precio,
                                        "tiendas": int(p.get("listedNum") or 0), "kw": kw}
-    top = sorted(vistos.values(), key=lambda x: -x["tiendas"])[:40]
+    top = sorted(vistos.values(), key=lambda x: -x["tiendas"])[:28]
     log(f"CJ: {len(vistos)} productos encontrados, reviso envíos de {len(top)}")
     try:
         fx = requests.get("https://open.er-api.com/v6/latest/USD", timeout=20).json().get("rates", {})
@@ -146,7 +146,7 @@ def productos_cj(tok, kws):
         p.update(costo=costo, paises={}, link=f"https://cjdropshipping.com/product/producto-p-{p['pid']}.html")
         for cc, (nom, cur) in PAISES.items():
             f = {}
-            for q in (1, 2):
+            for q in (1,):  # el pack x2 se calcula con 2 envíos de 1 (más rápido y conservador)
                 ms = (cj_post(tok, "/logistic/freightCalculate", {"startCountryCode": origen, "endCountryCode": cc,
                                                                   "products": [{"quantity": q, "vid": v["vid"]}]}).get("data") or [])
                 ms = sorted([{"fee": float(m.get("logisticPrice") or 0), "dias": dias_prom(m.get("logisticAging")), "txt": m.get("logisticAging")}
