@@ -59,7 +59,7 @@ def _apify(busqueda):
         if not url or not es_espanol(d.get("title")):
             continue
         v = d.get("video") or {}
-        out.append({"url": url.split("?")[0], "views": int(d.get("views") or 0), "shares": int(d.get("shares") or 0),
+        out.append({"espanol": True, "covers": [v.get("cover")] if v.get("cover") else [], "url": url.split("?")[0], "views": int(d.get("views") or 0), "shares": int(d.get("shares") or 0),
                     "likes": int(d.get("likes") or 0), "coments": int(d.get("comments") or 0),
                     "t": int(d.get("uploadedAt") or 0), "cover": v.get("cover") or v.get("thumbnail") or "",
                     "autor": ch.get("username") or "", "fuente": "apify"})
@@ -92,29 +92,38 @@ def tikwm_comentarios(url):
 def _google(funcion, nombre, vistos):
     if not SERPER_KEY:
         return None
-    try:
-        r = requests.post("https://google.serper.dev/search", headers={"X-API-KEY": SERPER_KEY}, timeout=60,
-                          json=[{"q": funcion + " tiktok", "gl": "mx", "hl": "es", "num": 10, "tbs": "qdr:y"},
-                                {"q": nombre + " tiktok", "gl": "co", "hl": "es", "num": 10}])
-        bs = r.json() if r.status_code == 200 else []
-    except Exception:
-        return None
+    qs = [{"q": funcion + " tiktok", "gl": "mx", "hl": "es", "num": 10, "tbs": "qdr:y"},
+          {"q": nombre + " tiktok", "gl": "co", "hl": "es", "num": 10},
+          {"q": "site:tiktok.com " + funcion, "gl": "mx", "hl": "es", "num": 20},
+          {"q": "site:tiktok.com " + nombre, "gl": "es", "hl": "es", "num": 20}]
+    bs = []
+    for ruta, cuerpo in (("search", qs), ("videos", [{"q": funcion + " tiktok", "gl": "mx", "hl": "es"}])):
+        try:
+            r = requests.post("https://google.serper.dev/" + ruta, headers={"X-API-KEY": SERPER_KEY}, timeout=60, json=cuerpo)
+            if r.status_code == 200:
+                j = r.json()
+                bs += j if isinstance(j, list) else [j]
+        except Exception:
+            pass
     links = []
-    for b in bs if isinstance(bs, list) else [bs]:
+    for b in bs:
         for o in (b.get("organic") or []) + (b.get("videos") or []):
             l = str(o.get("link") or "").split("?")[0]
             if re.search(r"tiktok\.com/@[^/]+/video/\d+", l) and l not in links and l.split("/video/")[-1] not in vistos:
                 links.append(l)
     out = []
-    for url in links[:10]:
+    for url in links[:15]:
         d = tikwm_video(url)
         time.sleep(1.6)
-        if not d or not es_espanol(f"{d.get('title', '')} {d.get('content_desc', '')}", d.get("region")):
+        if not d:
             continue
-        out.append({"url": url, "views": int(d.get("play_count") or 0), "shares": int(d.get("share_count") or 0),
-                    "likes": int(d.get("digg_count") or 0), "coments": int(d.get("comment_count") or 0),
-                    "t": int(d.get("create_time") or 0), "cover": d.get("cover") or d.get("origin_cover") or "",
-                    "autor": (d.get("author") or {}).get("unique_id") or "", "fuente": "google"})
+        v = {"url": url, "views": int(d.get("play_count") or 0), "shares": int(d.get("share_count") or 0),
+             "likes": int(d.get("digg_count") or 0), "coments": int(d.get("comment_count") or 0),
+             "t": int(d.get("create_time") or 0), "cover": d.get("cover") or d.get("origin_cover") or "",
+             "covers": [c for c in (d.get("cover"), d.get("origin_cover"), d.get("ai_dynamic_cover")) if c],
+             "autor": (d.get("author") or {}).get("unique_id") or "", "fuente": "google",
+             "espanol": es_espanol(f"{d.get('title', '')} {d.get('content_desc', '')}", d.get("region"))}
+        out.append(v)
     return out
 
 

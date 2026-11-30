@@ -143,6 +143,13 @@ def productos_cj(tok, kws):
         inv = [i.get("countryCode") for i in v.get("inventories") or [] if i.get("countryCode")]
         origen = "CN" if not inv or "CN" in inv else inv[0]
         costo = float(v.get("variantSellPrice") or p["precio"])
+        imgs = d.get("productImageSet") or d.get("productImage") or []
+        if isinstance(imgs, str):
+            try:
+                imgs = json.loads(imgs)
+            except Exception:
+                imgs = [x.strip() for x in imgs.split(",") if x.strip().startswith("http")]
+        p["imgs"] = [x for x in [p.get("img")] + list(imgs) + [v.get("variantImage")] if x][:4]
         p.update(costo=costo, paises={}, link=f"https://cjdropshipping.com/product/producto-p-{p['pid']}.html")
         for cc, (nom, cur) in PAISES.items():
             f = {}
@@ -285,27 +292,40 @@ def main():
     prods = productos_cj(tok, kws)
     if not prods:
         return terminar([], t0, "CJ no devolvió productos con envío certificado")
-    elegidos = [p for p in elegir(prods) if str(p["pid"]) not in ya_pids][:12]
+    elegidos = [p for p in elegir(prods) if str(p["pid"]) not in ya_pids][:18]
     filas = []
     for p in elegidos:
-        vs, camino = tiktok.buscar_videos(p["funcion_es"], p["es"], ya_videos)
-        vs = [v for v in vs if v["views"] >= 300000 and (not v["t"] or AHORA - v["t"] <= 365 * 86400)]
+        todos, camino = tiktok.buscar_videos(p["funcion_es"], p["es"], ya_videos)
+        esp = [v for v in todos if v.get("espanol")]
+        vs = [v for v in esp if v["views"] >= 300000 and (not v["t"] or AHORA - v["t"] <= 365 * 86400)]
+        log(f"· {p['es']}: {len(todos)} videos encontrados ({camino}), {len(esp)} en español, {len(vs)} con +300 mil"
+            + (f" · el más visto en español: {mil(max(v['views'] for v in esp))}" if esp else ""))
         if camino == "apify" and not any(v["views"] >= 1e6 for v in vs):
             log(f"✗ {p['es']}: ningún video de +1 millón"); continue
         if not vs:
-            log(f"✗ {p['es']}: sin videos en español de +300 mil ({camino})"); continue
+            log(f"✗ {p['es']}: sin videos en español de +300 mil"); continue
         vs = sorted(vs, key=lambda v: -v["views"])[:4]
-        img_p = ia.bajar_imagen(p["img"]) if p.get("img") else None
-        if not img_p:
+        fotos_p = [b for b in (ia.bajar_imagen(u) for u in p.get("imgs") or [p.get("img")]) if b][:3]
+        if not fotos_p:
             log(f"✗ {p['es']}: no pude bajar la foto del proveedor"); continue
         buenos = []
         for v in vs:
-            img_v = ia.bajar_imagen(v["cover"]) if v.get("cover") else None
-            if not img_v:
+            fotos_v = [b for b in (ia.bajar_imagen(u) for u in (v.get("covers") or [v.get("cover")])[:2] if u) if b]
+            mejor_r = None
+            for fv in fotos_v:
+                for fp in fotos_p:
+                    r = ia.comparar_fotos(fp, fv)
+                    if mejor_r is None or (r.get("mismo") == "igual" and mejor_r.get("mismo") != "igual"):
+                        mejor_r = r
+                    if r.get("mismo") == "igual":
+                        break
+                if mejor_r and mejor_r.get("mismo") == "igual":
+                    break
+            if not mejor_r:
                 continue
-            r = ia.comparar_fotos(img_p, img_v)
-            if r.get("mismo") == "igual" and r.get("presenta") != "hombre" and not r.get("tienda"):
-                buenos.append({**v, "presenta": r.get("presenta"), "casa": r.get("casa"), "motor": r.get("motor")})
+            log(f"   video {mil(v['views'])} vistas → {mejor_r.get('mismo')}, presenta {mejor_r.get('presenta')}, tienda {mejor_r.get('tienda')} ({mejor_r.get('motor')})")
+            if mejor_r.get("mismo") == "igual" and mejor_r.get("presenta") != "hombre" and not mejor_r.get("tienda"):
+                buenos.append({**v, "presenta": mejor_r.get("presenta"), "casa": mejor_r.get("casa"), "motor": mejor_r.get("motor")})
         ok = any(v["views"] >= 3e5 for v in buenos) if camino == "google" else (len(buenos) >= 2 and any(v["views"] >= 1e6 for v in buenos))
         if not ok:
             log(f"✗ {p['es']}: los videos no muestran exactamente el mismo producto ({len(buenos)}/{len(vs)})"); continue
@@ -314,7 +334,7 @@ def main():
         gm = ia.texto(PROMPT_COM + "\n\nComentarios:\n" + "\n".join("- " + c for c in cs)) if cs else {}
         pz, fila, pasa, inten = puntuar(p, mejor, buenos, cs, gm if isinstance(gm, dict) else {})
         if not pasa:
-            log(f"✗ {p['es']}: los comentarios no muestran ganas de comprar (intención {inten})"); continue
+            log(f"✗ {p['es']}: los comentarios no muestran ganas de comprar (intención {inten}, {len(cs)} comentarios)"); continue
         log(f"✓ {p['es']}: {pz}/100")
         filas.append((pz, fila))
     filas = [f for _, f in sorted(filas, key=lambda x: -x[0])[:6]]
@@ -322,7 +342,7 @@ def main():
 
 
 def terminar(filas, t0, nota=""):
-    resumen = {"filas": filas, "log": LOG[-60:], "nota": nota, "minutos": round((time.time() - t0) / 60, 1),
+    resumen = {"filas": filas, "log": LOG[-150:], "nota": nota, "minutos": round((time.time() - t0) / 60, 1),
                "motores": {"texto": ia.REGISTRO["texto"], "fotos": ia.REGISTRO["fotos"], "tiktok": tiktok.REGISTRO}}
     log(f"Listo: {len(filas)} candidatos en {resumen['minutos']} min. Motores: {json.dumps(resumen['motores'])}")
     try:

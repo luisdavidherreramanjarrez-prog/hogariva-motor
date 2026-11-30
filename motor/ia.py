@@ -148,7 +148,7 @@ def bajar_imagen(url):
 PROMPT_FOTOS = (
     "Imagen 1: foto del producto del proveedor. Imagen 2: portada de un video de TikTok. "
     'Responde SOLO este JSON: {"mismo":"igual|probable|distinto","presenta":"mujer|manos|hombre|nadie|otro","tienda":true,"casa":true}. '
-    "mismo=igual SOLO si es exactamente el mismo producto (misma forma, mismo diseño, mismos detalles); si hay cualquier duda, probable. "
+    "mismo=igual si es el mismo modelo de producto (misma forma, mismo diseño, mismos detalles), aunque en el video se vea en uso, desde otro ángulo, con otra luz o más pequeño; probable si se parece pero no se distingue bien; distinto si es otro producto o la portada no lo muestra. "
     "tienda=true si parece anuncio de una tienda, marca o supermercado (logos, precios, estantes). casa=true si se ve un hogar real."
 )
 
