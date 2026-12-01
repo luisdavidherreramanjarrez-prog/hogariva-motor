@@ -295,9 +295,14 @@ def puntuar(p, v, lista, cs, gm):
 
 
 # ---------- Principal ----------
+PENDIENTES = set()  # videos que ya están en el tablero esperando decisión de Luis
+
+
 def existentes():
     try:
         r = requests.get(f"{N8N}/webhook/{PUERTA}", timeout=120).json()
+        global PENDIENTES
+        PENDIENTES = set(r.get("pendientes") or [])
         return set(r.get("pids") or []), set(r.get("videos") or [])
     except Exception as e:
         log("Aviso: no pude leer el tablero para evitar repetidos:", e)

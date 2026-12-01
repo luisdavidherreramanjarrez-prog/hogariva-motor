@@ -253,6 +253,11 @@ def main():
     fx = radar.tasas()
     resultados, filas = [], []
     for url in links[:40]:
+        vid = (re.search(r"/video/(\d+)", url) or [None, ""])[1]
+        if vid and vid in radar.PENDIENTES:
+            log(f"· {url} — ya está en el tablero esperando tu decisión (no lo repito)")
+            resultados.append({"link": url, "estado": "repetido", "motivo": "Ya está en el tablero esperando tu decisión"})
+            continue
         try:
             r, f = procesar(tok, fx, url, ya_videos)
         except Exception as e:
