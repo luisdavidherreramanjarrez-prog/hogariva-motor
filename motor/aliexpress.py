@@ -183,8 +183,28 @@ def envio(product_id, sku_id, pais, cantidad=1):
     return mejor, d
 
 
+def esperar_code(minutos=12):
+    """Espera a que Luis autorice (el code dura 3 min) y lo canjea al instante."""
+    from datetime import datetime, timezone
+    inicio = datetime.now(timezone.utc).isoformat()
+    print(f"Esperando autorización hasta {minutos} min… link:", link_autorizar())
+    fin = time.time() + minutos * 60
+    while time.time() < fin:
+        c = (_n8n_leer() or {}).get("code") or {}
+        if c.get("valor") and c["valor"] != "PRUEBA" and str(c.get("fecha")) > inicio:
+            d = _sistema("/auth/token/create", {"code": c["valor"]})
+            tok = _guardar_resp(d)
+            print("Token creado ✓" if tok else "No pude canjear → " + json.dumps(d)[:300])
+            return tok
+        time.sleep(8)
+    print("Nadie autorizó a tiempo.")
+    return None
+
+
 if __name__ == "__main__":  # prueba: python motor/aliexpress.py
     print("Llave:", "OK" if APP_KEY and APP_SECRET else "FALTA")
+    if os.environ.get("ESPERAR_CODE"):
+        _TOKEN = esperar_code()
     tok = token()
     print("Token:", "OK" if tok else "NO")
     if tok:
