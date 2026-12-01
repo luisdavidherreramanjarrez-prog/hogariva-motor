@@ -143,6 +143,8 @@ def procesar(tok, fx, url, ya_videos):
     rv = tiktok.ULTIMA_REVISION_IG
     log(f"  Instagram: cuenta del creador {'SÍ' if rv.get('cuenta') else 'no'} · texto {len(rv.get('texto') or [])} · "
         f"Lens con portada + {rv.get('capturas', 0)} capturas → {len(rv.get('lens') or {})} posts de IG parecidos")
+    for x in (rv.get("revisados") or [])[:8]:
+        log("     IA: " + x)
     if ig:
         res.update(estado="rechazado", motivo="Ya está (o muy probablemente está) en Instagram: " + " · ".join(ig[:3]))
         log("  ✗ ya está en Instagram: " + ig[0])
@@ -210,6 +212,9 @@ def procesar(tok, fx, url, ya_videos):
         p["instagram"] = {"videos_en_instagram": 0, "videos_libres": 1, "ejemplos": []}
         pz, fila, pasa, inten = radar.puntuar(p, v, [v], cs, gm if isinstance(gm, dict) else {})
         fila["motivo_ia"] = f"Video enviado por Luis · proveedor: {elegido['fuente']} · {por_que}"
+        dud = (tiktok.ULTIMA_REVISION_IG or {}).get("dudosos") or []
+        if dud:
+            fila["motivo_ia"] += " · ⚠️ REVISA EN INSTAGRAM antes de publicar (mismo texto, sin poder confirmar): " + " ".join(dud[:2])
         fila["estado"] = "APROBADO" if PUBLICAR else "PENDIENTE"
         res.update(estado="validado", motivo=f"{elegido['fuente']} · {pz}/100", proveedor=p["link"])
         log(f"  ✓ validado · {pz}/100")

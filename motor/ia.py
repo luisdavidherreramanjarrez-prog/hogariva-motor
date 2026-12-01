@@ -232,3 +232,33 @@ def elegir_igual_al_video(mp4, imagenes, rasgos=""):
                 return k, f"[{o.get('seguridad')}] " + o.get("por_que", "")
             return None, o.get("por_que", "")
     return None, "la IA no respondió"
+
+
+# ---------- ¿Es el MISMO video? (no solo el mismo producto) ----------
+PROMPT_MISMO_VIDEO = ("Las primeras imágenes son capturas de un video de TikTok. La ÚLTIMA imagen es una publicación de Instagram. "
+                      "¿La publicación de Instagram es el MISMO video (o una captura de ese mismo video)? Para decir que sí debe coincidir "
+                      "la ESCENA: mismo fondo, mismo lugar, misma persona o mismas manos, mismo encuadre/ángulo. Si solo es el mismo "
+                      "producto en otra foto, otro fondo, foto de catálogo o de otra marca, responde que NO. "
+                      'Responde SOLO JSON: {"mismo_video": true/false, "seguridad": "alta|media|baja", "por_que": "1 frase"}')
+
+
+def mismo_video(capturas, img_ig):
+    """True si la imagen de Instagram es del mismo video que las capturas; False si no; None si ninguna IA respondió."""
+    caps = [c for c in capturas if c][:4]
+    if not caps or not img_ig:
+        return None, "sin imágenes"
+    partes = [{"text": PROMPT_MISMO_VIDEO}] + [{"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(c).decode()}}
+                                               for c in caps + [img_ig]]
+    for m in GEMINI_VISION:
+        o = limpiar_json(_gemini(m, partes))
+        if isinstance(o, dict) and "mismo_video" in o:
+            _anotar("fotos", "ig:" + m)
+            si = bool(o.get("mismo_video")) and o.get("seguridad") in ("alta", "media")
+            return si, f"[{o.get('seguridad')}] {o.get('por_que', '')}"
+    try:  # plan final sin créditos: CLIP, muy exigente (casi idénticas)
+        from clip_local import comparar
+        mejor = max((comparar(c, img_ig) or {}).get("similitud", 0) for c in caps)
+        _anotar("fotos", "ig:clip")
+        return (mejor >= 0.93), f"[clip] similitud {mejor:.2f}"
+    except Exception:
+        return None, "ninguna IA respondió"

@@ -236,42 +236,57 @@ def video_en_instagram(v, mp4=None):
     autor = (v.get("autor") or "").lower().strip()
     titulo = re.sub(r"[#@]\S+", " ", v.get("titulo") or "")
     palabras = {w for w in re.findall(r"[a-záéíóúñ]{5,}", titulo.lower())}
-    pruebas = []
-    # 1) Cuenta del creador
+    pruebas, cands = [], {}  # cands: link de IG -> {"img": url de su miniatura, "por": [razones]}
+
+    def _cand(o, por):
+        l = str(o.get("link") or "").split("?")[0]
+        if not _es_post_ig(l):
+            return
+        c = cands.setdefault(l, {"img": "", "por": []})
+        c["img"] = c["img"] or o.get("imageUrl") or o.get("thumbnailUrl") or ""
+        c["por"].append(por)
+    # 1) Cuenta del creador (si tiene Instagram con el mismo nombre, lo más probable es que lo subió allá)
     if autor and not re.fullmatch(r"user\d+", autor):
         for o in _serper("search", {"q": f'site:instagram.com "{autor}"', "gl": "co", "hl": "es", "num": 10}).get("organic") or []:
             l = str(o.get("link") or "").lower().split("?")[0]
             if re.fullmatch(rf"https?://(www\.)?instagram\.com/{re.escape(autor)}/?", l):
                 rev["cuenta"] = l
                 pruebas.append(f"el creador @{autor} tiene Instagram con el mismo nombre: {l}")
-            elif _es_post_ig(l) and autor in (l + " " + str(o.get("title") or "") + " " + str(o.get("snippet") or "")).lower():
-                pruebas.append(l)
+            elif autor in (l + " " + str(o.get("title") or "") + " " + str(o.get("snippet") or "")).lower():
+                _cand(o, "autor")
     # 2) Texto del video
     frase = " ".join(re.findall(r"[\wáéíóúñÁÉÍÓÚÑ]+", titulo)[:8])
     if len(frase.split()) >= 4:
         for o in _serper("search", {"q": f'site:instagram.com "{frase}"', "gl": "co", "hl": "es", "num": 10}).get("organic") or []:
-            l = str(o.get("link") or "").split("?")[0]
-            if _es_post_ig(l):
-                rev["texto"].append(l)
-                pruebas.append(l)
+            _cand(o, "texto")
+            if _es_post_ig(str(o.get("link") or "")):
+                rev["texto"].append(str(o.get("link")).split("?")[0])
     # 3) Google Lens: portada + capturas del video
+    caps = fotogramas(mp4)
     urls = [c for c in (v.get("covers") or [v.get("cover")]) if c][:1]
     vid = re.sub(r"\D", "", v.get("url") or "")[-12:] or str(int(time.time()))
-    for k, b in enumerate(fotogramas(mp4)):
+    for k, b in enumerate(caps):
         u = _subir_fotograma(b, f"{vid}_{k}")
         if u:
             urls.append(u)
             rev["capturas"] += 1
-    vistos = {}
     for u in urls:
         for o in _serper("lens", {"url": u, "gl": "co", "hl": "es"}).get("organic") or []:
-            l = str(o.get("link") or "").split("?")[0]
-            if not _es_post_ig(l):
-                continue
-            vistos[l] = vistos.get(l, 0) + 1
-            txt = (str(o.get("title") or "") + " " + str(o.get("snippet") or "") + " " + l).lower()
-            if (autor and autor in txt) or len(palabras & set(re.findall(r"[a-záéíóúñ]{5,}", txt))) >= 3:
-                pruebas.append(l)
-    rev["lens"] = vistos
-    pruebas += [l for l, n in vistos.items() if n >= 2]
+            _cand(o, "lens")
+    rev["lens"] = {l: c["por"].count("lens") for l, c in cands.items() if "lens" in c["por"]}
+    # 4) La IA mira cada candidato: ¿es el MISMO video (misma escena) o solo el mismo producto?
+    import ia
+    if not caps:
+        b = ia.bajar_imagen(urls[0]) if urls else None
+        caps = [b] if b else []
+    orden = sorted(cands.items(), key=lambda kv: (-("texto" in kv[1]["por"]) - ("autor" in kv[1]["por"]), -len(kv[1]["por"])))
+    rev["revisados"], rev["dudosos"] = [], []
+    for l, c in orden[:8]:
+        img = ia.bajar_imagen(c["img"]) if c["img"] else None
+        si, por_que = ia.mismo_video(caps, img) if img else (None, "sin miniatura")
+        rev["revisados"].append(f"{l} → {'MISMO VIDEO' if si else 'otro' if si is False else 'sin confirmar'} ({por_que[:80]})")
+        if si:
+            pruebas.append(l)
+        elif si is None and ("texto" in c["por"] or "autor" in c["por"]):
+            rev["dudosos"].append(l)  # mismo texto/autor pero sin imagen para confirmar: lo revisa Luis
     return list(dict.fromkeys(pruebas))[:5]
