@@ -102,8 +102,7 @@ const presTabla = i => {
   // Precios recomendados (la misma fórmula que usa el sistema al publicar)
   const rec1 = r9((caro.pc + caro.ec + MIN[0]) / 0.96);
   const rec2 = r9(Math.max(rec1 * 1.35, (costoN(caro, 2) + MIN[1]) / 0.96));
-  let rec3 = r9(Math.max(rec1 * 1.8, (costoN(caro, 3) + MIN[2]) / 0.96));
-  if (rec3 / 3 >= rec2 / 2) { const t = r9(rec2 * 1.5 * 0.95); rec3 = t >= (costoN(caro, 3) + MIN[2]) / 0.96 ? t : rec3; }
+  const rec3 = r9(Math.max(rec1 * 2.4, (costoN(caro, 3) + MIN[2]) / 0.96)); // ancla: más caro por unidad que el Lleva 2
   const g = (x, n) => pr[n - 1] ? Math.round(pr[n - 1] * 0.96 - costoN(x, n)) : null;
   const gB = x => pr[1] ? Math.round(pr[1] * 0.92 * 0.96 - costoN(x, 2)) : null;
   const malos = [];
