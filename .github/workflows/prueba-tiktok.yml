@@ -1,0 +1,26 @@
+name: Prueba TikTok web
+
+on:
+  workflow_dispatch:
+    inputs:
+      consulta:
+        description: "Qué buscar en TikTok"
+        required: false
+        default: "rodillo quita pelusa"
+  push:
+    paths:
+      - "motor/tiktok_web.py"
+
+jobs:
+  prueba:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install playwright && python -m playwright install --with-deps chromium
+      - run: |
+          python motor/tiktok_web.py "${{ github.event.inputs.consulta || 'rodillo quita pelusa' }}"
+          python motor/tiktok_web.py "organizador de nevera"
