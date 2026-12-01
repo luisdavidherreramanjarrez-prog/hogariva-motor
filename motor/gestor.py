@@ -124,7 +124,12 @@ def bajar_video(d):
     return None
 
 
+ULTIMO = {}  # lo que se alcanzó a saber del video (para mostrar también los que no pasan)
+
+
 def procesar(tok, fx, url, ya_videos):
+    global ULTIMO
+    ULTIMO = {}
     res = {"link": url, "estado": "", "motivo": ""}
     if "instagram.com" in url:
         res.update(estado="rechazado", motivo="Es un link de Instagram: manda el link de TikTok del video")
@@ -138,6 +143,7 @@ def procesar(tok, fx, url, ya_videos):
          "cover": d.get("origin_cover") or d.get("cover") or "", "covers": [c for c in (d.get("origin_cover"), d.get("cover")) if c],
          "autor": (d.get("author") or {}).get("unique_id") or "", "titulo": str(d.get("title") or "")[:200], "fuente": "luis"}
     log(f"· {url} — {mil(v['views'])} vistas")
+    ULTIMO["v"] = v
     mp4 = bajar_video(d)
     ig = tiktok.video_en_instagram(v, mp4)
     rv = tiktok.ULTIMA_REVISION_IG
@@ -158,6 +164,7 @@ def procesar(tok, fx, url, ya_videos):
             return res, None
         info = identificar(img_v, v["titulo"])
         info["en"] = [info.get("en", "")]
+    ULTIMO["info"] = info
     log(f"  producto: {info.get('es')} · búsquedas: {', '.join(info.get('en') or [])} {'(vio el video completo)' if mp4 else '(solo portada)'}")
     # Juntar candidatos de todas las fuentes
     cands = []
@@ -199,6 +206,7 @@ def procesar(tok, fx, url, ya_videos):
         res.update(estado="sin proveedor", motivo="Ningún proveedor es exactamente el mismo producto del video. " + por_que)
         log("  ✗ sin proveedor igual al video")
         return res, None
+    ULTIMO["elegido"] = elegido
     log(f"  proveedor igual al video: {elegido['fuente']} — {elegido.get('nombre', '')[:60]} ({por_que})")
     if elegido.get("pid"):
         p = radar.cotizar(tok, {**elegido, "es": info.get("es"), "funcion_es": info.get("funcion_es"), "kw": (info.get("en") or [""])[0],
@@ -242,6 +250,18 @@ def procesar(tok, fx, url, ya_videos):
     return res, None
 
 
+def fila_no_paso(r):
+    """Tarjeta para el tablero de un video que NO pasó: qué es, por qué no pasó y las pruebas (links)."""
+    v, info, el = ULTIMO.get("v") or {}, ULTIMO.get("info") or {}, ULTIMO.get("elegido") or {}
+    rv = tiktok.ULTIMA_REVISION_IG or {}
+    det = {"instagram": {"capturas": rv.get("capturas", 0), "revisados": (rv.get("revisados") or [])[:10]}, "no_paso": True}
+    return {"producto": (info.get("es") or "Video sin identificar")[:120], "estado": "NO PASÓ", "video": r["link"],
+            "imagen": v.get("cover", ""), "vistas": mil(v.get("views", 0)) if v else "", "puntaje": "0",
+            "motivo_rechazo": (r.get("motivo") or r.get("estado") or "")[:900],
+            "proveedor_link": r.get("proveedor") or el.get("link") or "", "foto_producto": el.get("img", ""),
+            "fecha": time.strftime("%Y-%m-%d"), "detalle": json.dumps(det, ensure_ascii=False)}
+
+
 def main():
     t0 = time.time()
     links = links_de(LINKS)
@@ -265,6 +285,11 @@ def main():
         resultados.append(r)
         if f:
             filas.append(f)
+        elif r.get("estado") not in ("repetido",):
+            try:
+                filas.append(fila_no_paso(r))
+            except Exception as e:
+                log(f"  (no pude armar la tarjeta del que no pasó: {e})")
     resumen = {"filas": filas, "publicar": PUBLICAR, "gestor": resultados, "log": radar.LOG[-150:], "minutos": round((time.time() - t0) / 60, 1),
                "nota": f"GESTOR: {sum(1 for r in resultados if r['estado'] == 'validado')} validados de {len(links)} links",
                "motores": {"texto": ia.REGISTRO["texto"], "fotos": ia.REGISTRO["fotos"], "tiktok": tiktok.REGISTRO}}
