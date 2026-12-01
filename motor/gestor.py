@@ -198,8 +198,8 @@ def procesar(tok, fx, url, ya_videos):
         p = radar.cotizar(tok, {**elegido, "es": info.get("es"), "funcion_es": info.get("funcion_es"), "kw": (info.get("en") or [""])[0],
                                 "porque": "Video validado por Luis", "gancho": ""}, fx)
         if not p or not p["paises"]:
-            res.update(estado="rechazado", motivo=f"Está en CJ ({elegido['fuente']}) pero sin envío certificado a tus países (máx 12 USD y 35 días)")
-            log("  ✗ está en CJ pero sin envío certificado a tus países (máx 12 USD y 35 días)")
+            res.update(estado="rechazado", motivo=f"Está en CJ ({elegido['fuente']}) pero sin envío certificado a México (máx 12 USD y 35 días)")
+            log("  ✗ está en CJ pero sin envío certificado a México (máx 12 USD y 35 días)")
             return res, None
         cs = tiktok.tikwm_comentarios(url)
         gm = ia.texto(radar.PROMPT_COM + "\n\nComentarios:\n" + "\n".join("- " + c for c in cs)) if cs else {}

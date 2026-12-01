@@ -149,7 +149,7 @@ def cotizar(tok, p, fx):
         except Exception:
             imgs = [x.strip() for x in imgs.split(",") if x.strip().startswith("http")]
     p["imgs"] = [x for x in [p.get("img")] + list(imgs) + [v.get("variantImage")] if x][:4]
-    p.update(costo=costo, paises={}, link=f"https://cjdropshipping.com/product/producto-p-{p['pid']}.html")
+    p.update(costo=costo, paises={}, sin_envio=[], link=f"https://cjdropshipping.com/product/producto-p-{p['pid']}.html")
     for cc, (nom, cur) in PAISES.items():
         f = {}
         for q in (1,):  # el pack x2 se calcula con 2 envíos de 1 (más rápido y conservador)
@@ -163,7 +163,8 @@ def cotizar(tok, p, fx):
             if q == 1 and (not ms or ms[0]["fee"] > 12):
                 break
         if 1 not in f or f[1]["fee"] > 12:
-            return None
+            p["sin_envio"].append(cc)  # ese país no tiene envío certificado: se marca, no tumba el producto
+            continue
         tasa = 1 if cur == "USD" else fx.get(cur)
         if not tasa:
             continue
@@ -174,6 +175,10 @@ def cotizar(tok, p, fx):
         v2 = redondear(max((c1 + gan) / 0.96 * 1.5, (c2 + gan) / 0.96) * tasa, cur)
         p["paises"][cc] = {"nom": nom, "cur": cur, "envio": f[1]["fee"], "dias": f[1]["txt"], "venta": v1, "venta2": v2,
                            "gana1": round(v1 - c1 * tasa), "gana2": round(v2 - c2 * tasa)}
+    if "MX" not in p["paises"]:  # México es el país principal: sin envío allá, no sirve
+        return None
+    if p["sin_envio"]:
+        log(f"   sin envío certificado a: {', '.join(p['sin_envio'])} (el resto sí)")
     return p
 
 
