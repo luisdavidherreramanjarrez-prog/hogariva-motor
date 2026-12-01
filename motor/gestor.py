@@ -147,7 +147,8 @@ def procesar(tok, fx, url, ya_videos):
         log("     IA: " + x)
     if ig:
         res.update(estado="rechazado", motivo="Ya está (o muy probablemente está) en Instagram: " + " · ".join(ig[:3]))
-        log("  ✗ ya está en Instagram: " + ig[0])
+        for x in ig[:5]:
+            log("  ✗ ya está en Instagram: " + x)
         return res, None
     img_v = next((b for b in (ia.bajar_imagen(u) for u in v["covers"]) if b), None)
     info = ia.identificar_video(mp4, v["titulo"]) if mp4 else None
@@ -209,7 +210,9 @@ def procesar(tok, fx, url, ya_videos):
         cs = tiktok.tikwm_comentarios(url)
         gm = ia.texto(radar.PROMPT_COM + "\n\nComentarios:\n" + "\n".join("- " + c for c in cs)) if cs else {}
         v.update(presenta="", casa=None, motor="video")
-        p["instagram"] = {"videos_en_instagram": 0, "videos_libres": 1, "ejemplos": []}
+        rv_ig = tiktok.ULTIMA_REVISION_IG or {}
+        p["instagram"] = {"videos_en_instagram": 0, "videos_libres": 1, "ejemplos": [],
+                          "capturas": rv_ig.get("capturas", 0), "revisados": (rv_ig.get("revisados") or [])[:10]}
         pz, fila, pasa, inten = radar.puntuar(p, v, [v], cs, gm if isinstance(gm, dict) else {})
         fila["motivo_ia"] = f"Video enviado por Luis · proveedor: {elegido['fuente']} · {por_que}"
         rv2 = tiktok.ULTIMA_REVISION_IG or {}
