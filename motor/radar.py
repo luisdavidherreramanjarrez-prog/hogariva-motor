@@ -118,6 +118,61 @@ def redondear(v, cur):
 PAISES = {"MX": ("México", "MXN"), "CL": ("Chile", "CLP"), "CO": ("Colombia", "COP"), "EC": ("Ecuador", "USD"), "VE": ("Venezuela", "USD")}
 
 
+def tasas():
+    try:
+        return requests.get("https://open.er-api.com/v6/latest/USD", timeout=20).json().get("rates", {})
+    except Exception:
+        return {}
+
+
+def cotizar(tok, p, fx):
+    """Completa un producto de CJ: fotos, costo y envío/precio por país. Devuelve p (con p['paises']) o None."""
+    d = (cj_get(tok, "/product/query", pid=p["pid"]).get("data") or {})
+    v = (d.get("variants") or [{}])[0]
+    if not v.get("vid"):
+        return None
+    p.setdefault("nombre", d.get("productNameEn"))
+    p["img"] = p.get("img") or d.get("bigImage")
+    p.setdefault("tiendas", int(d.get("listedNum") or 0))
+    p.setdefault("precio", float(str(d.get("sellPrice") or "0").split("-")[0] or 0))
+    inv = [i.get("countryCode") for i in v.get("inventories") or [] if i.get("countryCode")]
+    origen = "CN" if not inv or "CN" in inv else inv[0]
+    costo = float(v.get("variantSellPrice") or p["precio"])
+    imgs = d.get("productImageSet") or d.get("productImage") or []
+    if isinstance(imgs, str):
+        try:
+            imgs = json.loads(imgs)
+        except Exception:
+            imgs = [x.strip() for x in imgs.split(",") if x.strip().startswith("http")]
+    p["imgs"] = [x for x in [p.get("img")] + list(imgs) + [v.get("variantImage")] if x][:4]
+    p.update(costo=costo, paises={}, link=f"https://cjdropshipping.com/product/producto-p-{p['pid']}.html")
+    for cc, (nom, cur) in PAISES.items():
+        f = {}
+        for q in (1,):  # el pack x2 se calcula con 2 envíos de 1 (más rápido y conservador)
+            ms = (cj_post(tok, "/logistic/freightCalculate", {"startCountryCode": origen, "endCountryCode": cc,
+                                                              "products": [{"quantity": q, "vid": v["vid"]}]}).get("data") or [])
+            ms = sorted([{"fee": float(m.get("logisticPrice") or 0), "dias": dias_prom(m.get("logisticAging")), "txt": m.get("logisticAging")}
+                         for m in ms], key=lambda m: m["fee"])
+            ms = [m for m in ms if m["dias"] is None or m["dias"] <= 35]
+            if ms:
+                f[q] = ms[0]
+            if q == 1 and (not ms or ms[0]["fee"] > 12):
+                break
+        if 1 not in f or f[1]["fee"] > 12:
+            return None
+        tasa = 1 if cur == "USD" else fx.get(cur)
+        if not tasa:
+            continue
+        c1 = costo + f[1]["fee"]
+        c2 = 2 * costo + (f[2]["fee"] if 2 in f else 2 * f[1]["fee"])
+        gan = max(14, c1 * 0.8)
+        v1 = redondear((c1 + gan) / 0.96 * tasa, cur)
+        v2 = redondear(max((c1 + gan) / 0.96 * 1.5, (c2 + gan) / 0.96) * tasa, cur)
+        p["paises"][cc] = {"nom": nom, "cur": cur, "envio": f[1]["fee"], "dias": f[1]["txt"], "venta": v1, "venta2": v2,
+                           "gana1": round(v1 - c1 * tasa), "gana2": round(v2 - c2 * tasa)}
+    return p
+
+
 def productos_cj(tok, kws):
     vistos = {}
     for kw in kws:
@@ -130,53 +185,8 @@ def productos_cj(tok, kws):
                                        "tiendas": int(p.get("listedNum") or 0), "kw": kw}
     top = sorted(vistos.values(), key=lambda x: -x["tiendas"])[:36]
     log(f"CJ: {len(vistos)} productos encontrados, reviso envíos de {len(top)}")
-    try:
-        fx = requests.get("https://open.er-api.com/v6/latest/USD", timeout=20).json().get("rates", {})
-    except Exception:
-        fx = {}
-    salida = []
-    for p in top:
-        d = (cj_get(tok, "/product/query", pid=p["pid"]).get("data") or {})
-        v = (d.get("variants") or [{}])[0]
-        if not v.get("vid"):
-            continue
-        inv = [i.get("countryCode") for i in v.get("inventories") or [] if i.get("countryCode")]
-        origen = "CN" if not inv or "CN" in inv else inv[0]
-        costo = float(v.get("variantSellPrice") or p["precio"])
-        imgs = d.get("productImageSet") or d.get("productImage") or []
-        if isinstance(imgs, str):
-            try:
-                imgs = json.loads(imgs)
-            except Exception:
-                imgs = [x.strip() for x in imgs.split(",") if x.strip().startswith("http")]
-        p["imgs"] = [x for x in [p.get("img")] + list(imgs) + [v.get("variantImage")] if x][:4]
-        p.update(costo=costo, paises={}, link=f"https://cjdropshipping.com/product/producto-p-{p['pid']}.html")
-        for cc, (nom, cur) in PAISES.items():
-            f = {}
-            for q in (1,):  # el pack x2 se calcula con 2 envíos de 1 (más rápido y conservador)
-                ms = (cj_post(tok, "/logistic/freightCalculate", {"startCountryCode": origen, "endCountryCode": cc,
-                                                                  "products": [{"quantity": q, "vid": v["vid"]}]}).get("data") or [])
-                ms = sorted([{"fee": float(m.get("logisticPrice") or 0), "dias": dias_prom(m.get("logisticAging")), "txt": m.get("logisticAging")}
-                             for m in ms], key=lambda m: m["fee"])
-                ms = [m for m in ms if m["dias"] is None or m["dias"] <= 35]
-                if ms:
-                    f[q] = ms[0]
-                if q == 1 and (not ms or ms[0]["fee"] > 12):
-                    break
-            if 1 not in f or f[1]["fee"] > 12:
-                continue
-            tasa = 1 if cur == "USD" else fx.get(cur)
-            if not tasa:
-                continue
-            c1 = costo + f[1]["fee"]
-            c2 = 2 * costo + (f[2]["fee"] if 2 in f else 2 * f[1]["fee"])
-            gan = max(14, c1 * 0.8)
-            v1 = redondear((c1 + gan) / 0.96 * tasa, cur)
-            v2 = redondear(max((c1 + gan) / 0.96 * 1.5, (c2 + gan) / 0.96) * tasa, cur)
-            p["paises"][cc] = {"nom": nom, "cur": cur, "envio": f[1]["fee"], "dias": f[1]["txt"], "venta": v1, "venta2": v2,
-                               "gana1": round(v1 - c1 * tasa), "gana2": round(v2 - c2 * tasa)}
-        if p["paises"]:
-            salida.append(p)
+    fx = tasas()
+    salida = [p for p in (cotizar(tok, p, fx) for p in top) if p and p["paises"]]
     salida.sort(key=lambda p: (-len(p["paises"]), -p["tiendas"]))
     log(f"CJ: {len(salida)} productos con envío certificado")
     return salida
