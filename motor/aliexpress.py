@@ -1,0 +1,203 @@
+"""AliExpress Open Platform (Drop Shipping) — llave, búsqueda, detalle y envío por país.
+
+Llaves: ALIEXPRESS_APP_KEY / ALIEXPRESS_APP_SECRET (secretos de GitHub).
+El token de la cuenta de Luis se guarda en n8n (tabla "AliExpress llaves").
+"""
+import hashlib, hmac, json, os, time, base64
+import requests
+
+APP_KEY = os.environ.get("ALIEXPRESS_APP_KEY", "").strip()
+APP_SECRET = os.environ.get("ALIEXPRESS_APP_SECRET", "").strip()
+N8N = "https://hogariva-n8n.onrender.com/webhook/ae-llave-ENGOD9_gjuc0oENtwHcN9qPcbDuHDhDd"
+REST = "https://api-sg.aliexpress.com/rest"
+SYNC = "https://api-sg.aliexpress.com/sync"
+CALLBACK = "https://hogariva-n8n.onrender.com/webhook/aliexpress-callback"
+
+_TOKEN = None
+
+
+def link_autorizar():
+    return ("https://api-sg.aliexpress.com/oauth/authorize?response_type=code&force_auth=true"
+            f"&redirect_uri={CALLBACK}&client_id={APP_KEY}")
+
+
+def _firmar(params, ruta=""):
+    base = ruta + "".join(k + str(v) for k, v in sorted(params.items()) if v is not None)
+    return hmac.new(APP_SECRET.encode(), base.encode(), hashlib.sha256).hexdigest().upper()
+
+
+def _sistema(ruta, extra):
+    p = {"app_key": APP_KEY, "sign_method": "sha256", "timestamp": str(int(time.time() * 1000)), **extra}
+    p["sign"] = _firmar(p, ruta)
+    r = requests.post(REST + ruta, params=p, timeout=40)
+    return r.json()
+
+
+def _n8n_leer():
+    for _ in range(3):
+        try:
+            return requests.get(N8N, timeout=90).json()
+        except Exception:
+            time.sleep(10)
+    return {}
+
+
+def _n8n_guardar(tipo, valor, refresh="", expira=""):
+    try:
+        requests.post(N8N, json={"tipo": tipo, "valor": valor, "refresh": refresh, "expira": str(expira)}, timeout=90)
+    except Exception as e:
+        print("   (no pude guardar el token en n8n:", e, ")")
+
+
+def _guardar_resp(d):
+    tok = d.get("access_token")
+    if not tok:
+        return None
+    exp = int(time.time() * 1000) + int(d.get("expires_in", 0)) * 1000 if d.get("expires_in") else d.get("expire_time", "")
+    _n8n_guardar("token", tok, d.get("refresh_token", ""), exp)
+    return tok
+
+
+def token():
+    """Devuelve el access_token vigente; lo crea o renueva si hace falta."""
+    global _TOKEN
+    if _TOKEN:
+        return _TOKEN
+    if not (APP_KEY and APP_SECRET):
+        print("AliExpress: faltan ALIEXPRESS_APP_KEY / ALIEXPRESS_APP_SECRET")
+        return None
+    j = _n8n_leer()
+    t, c = j.get("token"), j.get("code")
+    ahora = int(time.time() * 1000)
+    # code más nuevo que el token → canjear
+    if c and c.get("valor") and c["valor"] != "PRUEBA" and (not t or str(c.get("fecha")) > str(t.get("fecha"))):
+        d = _sistema("/auth/token/create", {"code": c["valor"]})
+        tok = _guardar_resp(d)
+        if tok:
+            print("AliExpress: token nuevo creado ✓")
+            _TOKEN = tok
+            return tok
+        print("AliExpress: no pude canjear el code →", json.dumps(d)[:300])
+    if t and t.get("valor"):
+        try:
+            exp = int(float(t.get("expira") or 0))
+        except Exception:
+            exp = 0
+        if exp and exp - ahora < 3 * 86400 * 1000 and t.get("refresh"):
+            d = _sistema("/auth/token/refresh", {"refresh_token": t["refresh"]})
+            tok = _guardar_resp(d)
+            if tok:
+                print("AliExpress: token renovado ✓")
+                _TOKEN = tok
+                return tok
+            print("AliExpress: no pude renovar →", json.dumps(d)[:300])
+        _TOKEN = t["valor"]
+        return _TOKEN
+    print("AliExpress: falta autorizar la cuenta. Abrir:", link_autorizar())
+    return None
+
+
+def llamar(metodo, params):
+    tok = token()
+    if not tok:
+        return {"error": "sin token"}
+    p = {"method": metodo, "app_key": APP_KEY, "session": tok, "sign_method": "sha256",
+         "timestamp": str(int(time.time() * 1000)), "simplify": "true", **{k: v for k, v in params.items() if v is not None}}
+    p["sign"] = _firmar(p)
+    try:
+        return requests.post(SYNC, data=p, timeout=60).json()
+    except Exception as e:
+        return {"error": str(e)}
+
+
+def _primero(d, *llaves):
+    """Busca la primera llave existente en un dict anidado."""
+    if isinstance(d, dict):
+        for k in llaves:
+            if k in d:
+                return d[k]
+        for v in d.values():
+            r = _primero(v, *llaves)
+            if r is not None:
+                return r
+    elif isinstance(d, list):
+        for v in d:
+            r = _primero(v, *llaves)
+            if r is not None:
+                return r
+    return None
+
+
+def buscar_texto(palabras, pais="MX", n=20):
+    d = llamar("aliexpress.ds.text.search", {"keyWord": palabras, "local": "es_ES", "countryCode": pais,
+                                             "currency": "USD", "pageSize": n, "pageIndex": 1})
+    lista = _primero(d, "products", "selection_search_product", "product") or []
+    if isinstance(lista, dict):
+        lista = _primero(lista, "selection_search_product", "product", "products") or []
+    return lista if isinstance(lista, list) else [], d
+
+
+def buscar_imagen(url_imagen, pais="MX", n=20):
+    try:
+        b = requests.get(url_imagen, timeout=30).content
+    except Exception as e:
+        return [], {"error": str(e)}
+    d = llamar("aliexpress.ds.image.search", {"image_file_bytes": base64.b64encode(b).decode(), "shpt_to": pais,
+                                              "target_currency": "USD", "target_language": "ES", "product_cnt": n})
+    lista = _primero(d, "products", "product") or []
+    if isinstance(lista, dict):
+        lista = _primero(lista, "product", "products") or []
+    return lista if isinstance(lista, list) else [], d
+
+
+def detalle(product_id, pais="MX"):
+    return llamar("aliexpress.ds.product.get", {"product_id": product_id, "ship_to_country": pais,
+                                                "target_currency": "USD", "target_language": "ES"})
+
+
+def envio(product_id, sku_id, pais, cantidad=1):
+    """Envío más barato con seguimiento hacia un país: (usd, dias, servicio) o None."""
+    dto = json.dumps({"countryCode": pais, "productId": int(product_id), "productNum": cantidad,
+                      "skuId": str(sku_id or ""), "sendGoodsCountryCode": "CN", "currency": "USD", "locale": "es_ES"})
+    d = llamar("aliexpress.ds.freight.query", {"queryDeliveryReq": dto})
+    ops = _primero(d, "delivery_options", "deliveryOptions", "aeop_freight_calculate_result_for_buyer_dtolist") or []
+    if isinstance(ops, dict):
+        ops = _primero(ops, "delivery_option_d_t_o", "aeop_freight_calculate_result_for_buyer_d_t_o") or []
+    if isinstance(ops, dict):
+        ops = [ops]
+    mejor = None
+    for o in ops if isinstance(ops, list) else []:
+        try:
+            costo = float(_primero(o, "shipping_fee_cent", "amount", "cent") or 0)
+            if "cent" in json.dumps(o) and costo > 200:  # viene en centavos
+                costo = costo / 100
+            dias = _primero(o, "max_delivery_days", "delivery_date_desc", "estimated_delivery_time")
+            dias = int(str(dias).split("-")[-1].split()[0]) if dias else 60
+            serv = _primero(o, "company", "service_name", "code") or ""
+            if _primero(o, "free_shipping") in (True, "true"):
+                costo = 0.0
+            if mejor is None or costo < mejor[0]:
+                mejor = (round(costo, 2), dias, serv)
+        except Exception:
+            continue
+    return mejor, d
+
+
+if __name__ == "__main__":  # prueba: python motor/aliexpress.py
+    print("Llave:", "OK" if APP_KEY and APP_SECRET else "FALTA")
+    tok = token()
+    print("Token:", "OK" if tok else "NO")
+    if tok:
+        lista, raw = buscar_texto("dish drying mat")
+        print("Texto → productos:", len(lista))
+        print("   crudo:", json.dumps(raw, ensure_ascii=False)[:700])
+        if lista:
+            p = lista[0]
+            pid = _primero(p, "itemId", "product_id", "productId")
+            print("   primero:", pid, _primero(p, "title", "product_title", "subject"), _primero(p, "targetSalePrice", "target_sale_price", "salePrice"))
+            det = detalle(pid)
+            print("Detalle crudo:", json.dumps(det, ensure_ascii=False)[:600])
+            sku = _primero(det, "sku_id")
+            for pais in ["MX", "CO", "CL", "EC", "PE", "US", "VE", "ES"]:
+                m, raw = envio(pid, sku, pais)
+                print(f"   envío {pais}:", m if m else json.dumps(raw, ensure_ascii=False)[:250])
