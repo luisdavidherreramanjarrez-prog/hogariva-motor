@@ -137,6 +137,11 @@ def texto(prompt, json_mode=True):
 
 
 def bajar_imagen(url):
+    if str(url).startswith("data:image"):
+        try:
+            return base64.b64decode(url.split(",", 1)[1])
+        except Exception:
+            return None
     try:
         r = requests.get(url, timeout=20, headers={"User-Agent": "Mozilla/5.0"})
         if r.status_code == 200 and len(r.content) > 500:

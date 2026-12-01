@@ -242,8 +242,11 @@ def video_en_instagram(v, mp4=None):
         l = str(o.get("link") or "").split("?")[0]
         if not _es_post_ig(l):
             return
-        c = cands.setdefault(l, {"img": "", "por": []})
-        c["img"] = c["img"] or o.get("imageUrl") or o.get("thumbnailUrl") or ""
+        c = cands.setdefault(l, {"img": "", "imgs": [], "por": []})
+        for k in ("thumbnailUrl", "imageUrl", "thumbnail", "image"):  # primero la miniatura de Google (no la bloquea Instagram)
+            if o.get(k) and o[k] not in c["imgs"]:
+                c["imgs"].append(o[k])
+        c["img"] = c["imgs"][0] if c["imgs"] else ""
         c["por"].append(por)
     # 1) Cuenta del creador (si tiene Instagram con el mismo nombre, lo más probable es que lo subió allá)
     if autor and not re.fullmatch(r"user\d+", autor):
@@ -282,7 +285,12 @@ def video_en_instagram(v, mp4=None):
     orden = sorted(cands.items(), key=lambda kv: (-("texto" in kv[1]["por"]) - ("autor" in kv[1]["por"]), -len(kv[1]["por"])))
     rev["revisados"], rev["dudosos"] = [], []
     for l, c in orden[:8]:
-        img = ia.bajar_imagen(c["img"]) if c["img"] else None
+        img = None
+        for u in c.get("imgs") or []:
+            img = ia.bajar_imagen(u)
+            if img and ia._a_jpeg(img):
+                break
+            img = None
         si, por_que = ia.mismo_video(caps, img) if img else (None, "sin miniatura")
         rev["revisados"].append(f"{l} → {'MISMO VIDEO' if si else 'otro' if si is False else 'sin confirmar'} ({por_que[:80]})")
         if si:
