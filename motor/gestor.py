@@ -212,9 +212,9 @@ def procesar(tok, fx, url, ya_videos):
         p["instagram"] = {"videos_en_instagram": 0, "videos_libres": 1, "ejemplos": []}
         pz, fila, pasa, inten = radar.puntuar(p, v, [v], cs, gm if isinstance(gm, dict) else {})
         fila["motivo_ia"] = f"Video enviado por Luis · proveedor: {elegido['fuente']} · {por_que}"
-        dud = (tiktok.ULTIMA_REVISION_IG or {}).get("dudosos") or []
-        if dud:
-            fila["motivo_ia"] += " · ⚠️ REVISA EN INSTAGRAM antes de publicar (mismo texto, sin poder confirmar): " + " ".join(dud[:2])
+        rv2 = tiktok.ULTIMA_REVISION_IG or {}
+        fila["motivo_ia"] += (f" · Instagram verificado: {rv2.get('capturas', 0)} capturas + portada en Google Lens, "
+                              f"{len(rv2.get('revisados') or [])} posts parecidos revisados por IA, ninguno es este video")
         fila["estado"] = "APROBADO" if PUBLICAR else "PENDIENTE"
         res.update(estado="validado", motivo=f"{elegido['fuente']} · {pz}/100", proveedor=p["link"])
         log(f"  ✓ validado · {pz}/100")

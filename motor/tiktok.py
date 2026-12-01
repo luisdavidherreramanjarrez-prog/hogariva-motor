@@ -299,6 +299,7 @@ def video_en_instagram(v, mp4=None):
             # Un reel con la MISMA descripción exacta (8 palabras seguidas) casi siempre es el mismo video resubido.
             # Ante la duda, se rechaza: perder un producto cuesta menos que una penalización de Instagram.
             pruebas.append(l + " (mismo texto exacto)")
-        elif si is None and ("texto" in c["por"] or "autor" in c["por"]):
-            rev["dudosos"].append(l)  # mismo texto/autor pero sin imagen para confirmar: lo revisa Luis
+        elif si is None and ("texto" in c["por"] or "autor" in c["por"] or c["por"].count("lens") >= 2):
+            # No se pudo confirmar con imagen, pero hay señales fuertes: el sistema decide solo y descarta (no se le pasa a Luis)
+            pruebas.append(l + " (no se pudo descartar)")
     return list(dict.fromkeys(pruebas))[:5]
