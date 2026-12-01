@@ -241,11 +241,28 @@ def elegir_igual_al_video(mp4, imagenes, rasgos=""):
 
 
 # ---------- ¿Es el MISMO video? (no solo el mismo producto) ----------
-PROMPT_MISMO_VIDEO = ("Las primeras imágenes son capturas de un video de TikTok. La ÚLTIMA imagen es una publicación de Instagram. "
-                      "¿La publicación de Instagram es el MISMO video (o una captura de ese mismo video)? Para decir que sí debe coincidir "
-                      "la ESCENA: mismo fondo, mismo lugar, misma persona o mismas manos, mismo encuadre/ángulo. Si solo es el mismo "
-                      "producto en otra foto, otro fondo, foto de catálogo o de otra marca, responde que NO. "
-                      'Responde SOLO JSON: {"mismo_video": true/false, "seguridad": "alta|media|baja", "por_que": "1 frase"}')
+PROMPT_MISMO_VIDEO = (
+    "Las primeras imágenes son capturas de UN video de TikTok. La ÚLTIMA imagen es una publicación de Instagram. "
+    "Paso 1: anota 5 detalles MUY concretos de las capturas que no tendría otro video del mismo producto (accesorios como piercings "
+    "o anillos, uñas, tatuajes, color y textura del fondo, muebles u objetos alrededor, texto escrito en pantalla, ropa, ángulo). "
+    "Paso 2: para cada detalle di si se ve IGUAL en la última imagen (true), si se ve DISTINTO (false) o si no se puede ver (null). "
+    "No inventes: si no lo ves claramente, pon null. Mismo producto en otra foto NO es el mismo video. "
+    'Responde SOLO JSON: {"detalles":[{"detalle":"...","en_instagram":true|false|null}], "por_que":"1 frase"}')
+
+# modelos que confirman (más grandes que el primero); deben estar de acuerdo para decir "mismo video"
+GEMINI_CONFIRMA = ["gemini-flash-latest", "gemini-2.5-flash", "gemini-3.1-flash-lite", "gemma-4-31b-it"]
+
+
+def _veredicto(o):
+    """De la lista de detalles saca: True (mismo video), False (otro) o None (no se sabe)."""
+    ds = [d for d in (o.get("detalles") or []) if isinstance(d, dict)]
+    si = sum(1 for d in ds if d.get("en_instagram") is True)
+    no = sum(1 for d in ds if d.get("en_instagram") is False)
+    if no >= 1:
+        return False, si, no
+    if si >= 3:
+        return True, si, no
+    return None, si, no
 
 
 def _a_jpeg(b, lado=640):
@@ -262,26 +279,39 @@ def _a_jpeg(b, lado=640):
 
 
 def mismo_video(capturas, img_ig):
-    """True si la imagen de Instagram es del mismo video que las capturas; False si no; None si ninguna IA respondió."""
+    """True solo si DOS modelos distintos ven >=3 detalles concretos iguales y ninguno distinto. False si alguno ve un detalle
+    distinto. None si no se pudo confirmar."""
     caps = [x for x in (_a_jpeg(c) for c in capturas if c) if x][:4]
     ig = _a_jpeg(img_ig) if img_ig else None
     if not caps or not ig:
         return None, "imagen ilegible"
     partes = [{"text": PROMPT_MISMO_VIDEO}] + [{"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(c).decode()}}
                                                for c in caps + [ig]]
-    for m in GEMINI_VISION:
-        o = limpiar_json(_gemini(m, partes))
-        if isinstance(o, list) and o and isinstance(o[0], dict):
-            o = o[0]
-        if isinstance(o, dict) and "mismo_video" in o:
-            _anotar("fotos", "ig:" + m)
-            v = o.get("mismo_video")
-            si = (v is True or str(v).lower() in ("true", "si", "sí")) and o.get("seguridad") in ("alta", "media")
-            return si, f"[{m.split('-')[0]} {o.get('seguridad')}] {o.get('por_que', '')}"
-    try:  # plan final sin créditos: CLIP, muy exigente (casi idénticas)
-        from clip_local import comparar
-        mejor = max(float(comparar(c, ig).get("similitud", 0)) for c in caps)
-        _anotar("fotos", "ig:clip")
-        return (mejor >= 0.93), f"[clip] similitud {mejor:.2f}"
-    except Exception as e:
-        return None, f"ninguna IA respondió ({str(e)[:60]}; agotados: {','.join(sorted(_agotados))[:80]})"
+
+    def preguntar(modelos, excepto=None):
+        for m in modelos:
+            if m == excepto:
+                continue
+            o = limpiar_json(_gemini(m, partes, timeout=90))
+            if isinstance(o, list) and o and isinstance(o[0], dict):
+                o = o[0]
+            if isinstance(o, dict) and isinstance(o.get("detalles"), list):
+                _anotar("fotos", "ig:" + m)
+                return m, o
+        return None, None
+
+    m1, o1 = preguntar(GEMINI_VISION)
+    if not o1:
+        return None, f"ninguna IA respondió (agotados: {','.join(sorted(_agotados))[:80]})"
+    v1, si1, no1 = _veredicto(o1)
+    det = "; ".join(f"{d.get('detalle', '')[:30]}={'sí' if d.get('en_instagram') is True else 'no' if d.get('en_instagram') is False else '?'}"
+                    for d in (o1.get("detalles") or [])[:5] if isinstance(d, dict))
+    if v1 is not True:
+        return v1, f"[{m1}] {si1} iguales, {no1} distintos · {det}"[:220]
+    m2, o2 = preguntar(GEMINI_CONFIRMA, excepto=m1)  # segunda opinión obligatoria para acusar
+    if not o2:
+        return None, f"[{m1}] parece el mismo ({det}) pero no hubo segunda IA para confirmar"[:220]
+    v2, si2, no2 = _veredicto(o2)
+    if v2 is True:
+        return True, f"[{m1}+{m2}] confirmado · {det}"[:220]
+    return (False if v2 is False else None), f"[{m1} dice sí, {m2} dice {'no' if v2 is False else 'no sé'}] · {det}"[:220]
