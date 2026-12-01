@@ -183,3 +183,52 @@ def comparar_fotos(img_prov, img_video):
     o = comparar(img_prov, img_video)
     _anotar("fotos", "clip")
     return o
+
+
+# ---------- Video completo (Gemini ve el video, no solo la portada) ----------
+GEMINI_VIDEO = ["gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemini-flash-latest"]
+
+
+def _video_parte(mp4):
+    return {"inline_data": {"mime_type": "video/mp4", "data": base64.b64encode(mp4).decode()}}
+
+
+def identificar_video(mp4, titulo=""):
+    """Gemini mira el video y dice qué producto se vende, con palabras para buscarlo."""
+    partes = [_video_parte(mp4), {"text": "Este video de TikTok vende un producto. Míralo completo. Responde SOLO JSON: "
+              '{"es":"nombre corto en español (máx 6 palabras)","en":["3 búsquedas distintas en inglés para encontrarlo en AliExpress o CJ, '
+              'de 2 a 5 palabras cada una"],"funcion_es":"qué hace, 3 a 6 palabras","rasgos":"forma, color, tamaño y detalles que lo distinguen"}. '
+              "Texto del video: " + titulo[:300]}]
+    for m in GEMINI_VIDEO:
+        o = limpiar_json(_gemini(m, partes, timeout=120))
+        if isinstance(o, dict) and o.get("en"):
+            if isinstance(o["en"], str):
+                o["en"] = [o["en"]]
+            _anotar("fotos", "video:" + m)
+            return o
+    return None
+
+
+def elegir_igual_al_video(mp4, imagenes, rasgos=""):
+    """Le muestra a Gemini el video y varias fotos de proveedores; devuelve el índice de la que es EXACTAMENTE
+    el mismo producto, o None. Una sola llamada para todas las fotos."""
+    if not imagenes:
+        return None, ""
+    partes = [_video_parte(mp4), {"text": "Arriba está el video. Abajo vienen fotos numeradas de productos de proveedores. "
+              "¿Cuál es EXACTAMENTE el mismo producto que se vende en el video (misma forma, diseño y detalles; el color puede variar)? "
+              "Si ninguna lo es con seguridad, responde -1. Rasgos del producto: " + rasgos[:300] +
+              ' Responde SOLO JSON: {"indice": número o -1, "seguridad": "alta|media|baja", "por_que": "1 frase"}'}]
+    for i, img in enumerate(imagenes):
+        partes += [{"text": f"Foto {i}:"}, {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(img).decode()}}]
+    for m in GEMINI_VIDEO:
+        o = limpiar_json(_gemini(m, partes, timeout=120))
+        if isinstance(o, dict) and "indice" in o:
+            _anotar("fotos", "video:" + m)
+            try:
+                k = int(o["indice"])
+            except Exception:
+                k = -1
+            if 0 <= k < len(imagenes) and o.get("seguridad") in ("alta", "media"):
+                return k, o.get("por_que", "")
+            return None, o.get("por_que", "")
+    return None, "la IA no respondió"

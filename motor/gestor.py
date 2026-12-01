@@ -100,6 +100,28 @@ def pedir_sourcing(tok, nombre, img, link, precio=None):
         return None, str(e)
 
 
+def bajar_video(d):
+    """Baja el mp4 del video (sin marca de agua) para que la IA lo vea completo. Máx 18 MB."""
+    for u in (d.get("play"), d.get("wmplay")):
+        if not u:
+            continue
+        if u.startswith("/"):
+            u = "https://www.tikwm.com" + u
+        try:
+            r = requests.get(u, timeout=60, headers={"User-Agent": "Mozilla/5.0"}, stream=True)
+            data = b""
+            for ch in r.iter_content(65536):
+                data += ch
+                if len(data) > 18 * 1024 * 1024:
+                    data = b""
+                    break
+            if len(data) > 50000:
+                return data
+        except Exception:
+            pass
+    return None
+
+
 def procesar(tok, fx, url, ya_videos):
     res = {"link": url, "estado": "", "motivo": ""}
     if "instagram.com" in url:
@@ -120,81 +142,75 @@ def procesar(tok, fx, url, ya_videos):
         log("  ✗ ya está en Instagram")
         return res, None
     img_v = next((b for b in (ia.bajar_imagen(u) for u in v["covers"]) if b), None)
-    if not img_v:
-        res.update(estado="error", motivo="No pude bajar la portada del video")
+    mp4 = bajar_video(d)
+    info = ia.identificar_video(mp4, v["titulo"]) if mp4 else None
+    if not info:
+        if not img_v:
+            res.update(estado="error", motivo="No pude bajar ni el video ni la portada")
+            return res, None
+        info = identificar(img_v, v["titulo"])
+        info["en"] = [info.get("en", "")]
+    log(f"  producto: {info.get('es')} · búsquedas: {', '.join(info.get('en') or [])} {'(vio el video completo)' if mp4 else '(solo portada)'}")
+    # Juntar candidatos de todas las fuentes
+    cands = []
+    ci = cj_por_imagen(tok, v["cover"]) if v.get("cover") else []
+    log(f"  CJ por imagen: {'sin permiso (cuenta nivel <3)' if ci is None else str(len(ci)) + ' resultados'}")
+    cands += [{**c, "fuente": "CJ por imagen"} for c in (ci or [])[:4]]
+    for q in (info.get("en") or [])[:3]:
+        cn = cj_por_nombre(tok, q)
+        cands += [{**c, "fuente": "CJ por nombre"} for c in cn[:4]]
+    otros = otros_por_imagen(v["cover"]) if v.get("cover") else []
+    cands += [{"link": o["link"], "img": o["img"], "nombre": o["titulo"], "fuente": "AliExpress/Temu por imagen"} for o in otros[:4] if o.get("img")]
+    vistos, uniq = set(), []
+    for c in cands:
+        k = c.get("pid") or c.get("link")
+        if k and k not in vistos:
+            vistos.add(k)
+            uniq.append(c)
+    log(f"  candidatos de proveedor: {len(uniq)} ({', '.join(sorted({c['fuente'] for c in uniq}))})")
+    # La IA compara el VIDEO completo contra las fotos, de a 6
+    elegido, por_que = None, ""
+    for i in range(0, min(len(uniq), 18), 6):
+        grupo = [c for c in uniq[i:i + 6]]
+        imgs, ok_c = [], []
+        for c in grupo:
+            b = ia.bajar_imagen(c["img"]) if c.get("img") else None
+            if b:
+                imgs.append(b)
+                ok_c.append(c)
+        if not imgs:
+            continue
+        if mp4:
+            k, por_que = ia.elegir_igual_al_video(mp4, imgs, info.get("rasgos", ""))
+        else:
+            k = next((j for j, b in enumerate(imgs) if img_v and mismo(b, img_v)[0]), None)
+        if k is not None:
+            elegido = ok_c[k]
+            break
+    if not elegido:
+        res.update(estado="sin proveedor", motivo="Ningún proveedor es exactamente el mismo producto del video. " + por_que)
+        log("  ✗ sin proveedor igual al video")
         return res, None
-    info = identificar(img_v, v["titulo"])
-    log(f"  producto: {info.get('es')} ({info.get('en')})")
-    # 1) CJ por imagen, 2) CJ por nombre — la IA confirma que sea el MISMO producto
-    candidatos = cj_por_imagen(tok, v["cover"])
-    via = "CJ por imagen"
-    log(f"  CJ por imagen: {'sin permiso (cuenta nivel <3)' if candidatos is None else str(len(candidatos)) + ' resultados'}")
-    if candidatos is None:
-        log("  (CJ no permite búsqueda por imagen en esta cuenta: uso nombre)")
-        candidatos = []
-    if not candidatos:
-        candidatos, via = cj_por_nombre(tok, info.get("en", "")), "CJ por nombre"
-        log(f"  CJ por nombre '{info.get('en')}': {len(candidatos)} resultados")
-    elegido = None
-    for c in candidatos[:6]:
-        img_c = ia.bajar_imagen(c["img"]) if c.get("img") else None
-        if img_c:
-            ok, r = mismo(img_c, img_v)
-            if ok:
-                elegido = c
-                break
-    if elegido:
-        p = radar.cotizar(tok, {**elegido, "es": info.get("es"), "funcion_es": info.get("funcion_es"), "kw": info.get("en"),
+    log(f"  proveedor igual al video: {elegido['fuente']} — {elegido.get('nombre', '')[:60]} ({por_que})")
+    if elegido.get("pid"):
+        p = radar.cotizar(tok, {**elegido, "es": info.get("es"), "funcion_es": info.get("funcion_es"), "kw": (info.get("en") or [""])[0],
                                 "porque": "Video validado por Luis", "gancho": ""}, fx)
         if not p or not p["paises"]:
-            res.update(estado="rechazado", motivo=f"Está en CJ ({via}) pero sin envío certificado a tus países (máx 12 USD y 35 días)")
+            res.update(estado="rechazado", motivo=f"Está en CJ ({elegido['fuente']}) pero sin envío certificado a tus países (máx 12 USD y 35 días)")
             return res, None
         cs = tiktok.tikwm_comentarios(url)
         gm = ia.texto(radar.PROMPT_COM + "\n\nComentarios:\n" + "\n".join("- " + c for c in cs)) if cs else {}
-        v.update(presenta="", casa=None, motor="luis")
+        v.update(presenta="", casa=None, motor="video")
         p["instagram"] = {"videos_en_instagram": 0, "videos_libres": 1, "ejemplos": []}
         pz, fila, pasa, inten = radar.puntuar(p, v, [v], cs, gm if isinstance(gm, dict) else {})
-        fila["motivo_ia"] = f"Video enviado por Luis · proveedor encontrado: {via}"
+        fila["motivo_ia"] = f"Video enviado por Luis · proveedor: {elegido['fuente']} · {por_que}"
         fila["estado"] = "APROBADO" if PUBLICAR else "PENDIENTE"
-        res.update(estado="validado", motivo=f"{via} · {pz}/100", proveedor=p["link"])
-        log(f"  ✓ proveedor en {via} · {pz}/100")
+        res.update(estado="validado", motivo=f"{elegido['fuente']} · {pz}/100", proveedor=p["link"])
+        log(f"  ✓ validado · {pz}/100")
         return res, fila
-    # 3) AliExpress/Temu/Alibaba por imagen (Google Lens) — la IA confirma que sea el MISMO producto
-    otros = otros_por_imagen(v["cover"])
-    log(f"  búsqueda por imagen en AliExpress/Temu/Alibaba: {len(otros)} resultados")
-    ali = None
-    claves = {w for w in re.findall(r"[a-z]{4,}", (info.get("en", "") + " " + info.get("es", "")).lower())}
-    for o in otros[:6]:
-        if claves and not claves & set(re.findall(r"[a-z]{4,}", (o.get("titulo", "") + " " + o["link"]).lower())):
-            continue  # el título no tiene nada que ver con el producto (ej. ropa)
-        img_o = ia.bajar_imagen(o["img"]) if o.get("img") else None
-        if img_o and mismo(img_o, img_v)[0]:
-            ali = o
-            break
-    if ali:
-        # con la foto limpia del proveedor, CJ por imagen suele encontrarlo mejor
-        for c in (cj_por_imagen(tok, ali["img"]) or [])[:6]:
-            img_c = ia.bajar_imagen(c["img"]) if c.get("img") else None
-            if img_c and mismo(img_c, img_v)[0]:
-                p = radar.cotizar(tok, {**c, "es": info.get("es"), "funcion_es": info.get("funcion_es"), "kw": info.get("en"),
-                                        "porque": "Video validado por Luis", "gancho": ""}, fx)
-                if p and p["paises"]:
-                    cs = tiktok.tikwm_comentarios(url)
-                    gm = ia.texto(radar.PROMPT_COM + "\n\nComentarios:\n" + "\n".join("- " + c for c in cs)) if cs else {}
-                    v.update(presenta="", casa=None, motor="luis")
-                    p["instagram"] = {"videos_en_instagram": 0, "videos_libres": 1, "ejemplos": []}
-                    pz, fila, pasa, inten = radar.puntuar(p, v, [v], cs, gm if isinstance(gm, dict) else {})
-                    fila["motivo_ia"] = "Video enviado por Luis · proveedor encontrado: CJ por imagen (vía foto de AliExpress)"
-                    fila["estado"] = "APROBADO" if PUBLICAR else "PENDIENTE"
-                    res.update(estado="validado", motivo=f"CJ por imagen · {pz}/100", proveedor=p["link"])
-                    log(f"  ✓ proveedor en CJ (vía foto de AliExpress) · {pz}/100")
-                    return res, fila
-        # NO se pide sourcing automático todavía: la IA se equivocó en las pruebas. Queda como propuesta para que Luis lo confirme.
-        res.update(estado="proponer sourcing", motivo=f"No está en CJ. Posible proveedor: {ali['link']} — revísalo y, si es el mismo, pide el sourcing en CJ.",
-                   proveedor=ali["link"])
-        log(f"  … no está en CJ; posible proveedor para revisar: {ali['link']}")
-        return res, None
-    res.update(estado="sin proveedor", motivo="No lo encontré en CJ ni en AliExpress/otros por imagen")
+    res.update(estado="proponer sourcing", motivo=f"No está en CJ. Proveedor igual al video: {elegido['link']} ({por_que}). "
+                                                    "Revísalo y, si está bien, pide el sourcing en CJ.", proveedor=elegido["link"])
+    log(f"  … no está en CJ; proveedor igual al video: {elegido['link']}")
     return res, None
 
 
