@@ -180,8 +180,6 @@ def video_en_instagram(v):
     consultas = []
     if len(palabras) > 15:
         consultas.append(('site:instagram.com "' + palabras + '"', "co-es"))
-    if v.get("autor"):
-        consultas.append(("site:instagram.com " + v["autor"], "mx-es"))
     for l in _ddg(consultas):
         if re.search(r"instagram\.com/(p|reel|reels)/", l):
             pistas.append(l.split("?")[0])

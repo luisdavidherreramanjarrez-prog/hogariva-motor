@@ -82,7 +82,7 @@ def otros_por_imagen(url_img):
         out = []
         for o in (r.json() or {}).get("organic") or []:
             l = str(o.get("link") or "")
-            if re.search(r"aliexpress\.|temu\.com|alibaba\.com|1688\.com|amazon\.|mercadolibre\.|shein\.", l):
+            if re.search(r"aliexpress\.|temu\.com|alibaba\.com|1688\.com", l):
                 out.append({"link": l.split("?")[0] if "aliexpress" in l else l, "titulo": o.get("title", ""),
                             "img": o.get("imageUrl") or o.get("thumbnailUrl") or "", "precio": o.get("price", "")})
         return out[:8]
@@ -128,11 +128,13 @@ def procesar(tok, fx, url, ya_videos):
     # 1) CJ por imagen, 2) CJ por nombre — la IA confirma que sea el MISMO producto
     candidatos = cj_por_imagen(tok, v["cover"])
     via = "CJ por imagen"
+    log(f"  CJ por imagen: {'sin permiso (cuenta nivel <3)' if candidatos is None else str(len(candidatos)) + ' resultados'}")
     if candidatos is None:
         log("  (CJ no permite búsqueda por imagen en esta cuenta: uso nombre)")
         candidatos = []
     if not candidatos:
         candidatos, via = cj_por_nombre(tok, info.get("en", "")), "CJ por nombre"
+        log(f"  CJ por nombre '{info.get('en')}': {len(candidatos)} resultados")
     elegido = None
     for c in candidatos[:6]:
         img_c = ia.bajar_imagen(c["img"]) if c.get("img") else None
@@ -157,13 +159,36 @@ def procesar(tok, fx, url, ya_videos):
         res.update(estado="validado", motivo=f"{via} · {pz}/100", proveedor=p["link"])
         log(f"  ✓ proveedor en {via} · {pz}/100")
         return res, fila
-    # 3) AliExpress y otros -> pedir sourcing a CJ
+    # 3) AliExpress/Temu/Alibaba por imagen (Google Lens) — la IA confirma que sea el MISMO producto
     otros = otros_por_imagen(v["cover"])
-    ali = next((o for o in otros if "aliexpress" in o["link"]), None) or (otros[0] if otros else None)
+    log(f"  búsqueda por imagen en AliExpress/Temu/Alibaba: {len(otros)} resultados")
+    ali = None
+    for o in otros[:6]:
+        img_o = ia.bajar_imagen(o["img"]) if o.get("img") else None
+        if img_o and mismo(img_o, img_v)[0]:
+            ali = o
+            break
     if ali:
-        sid, msg = pedir_sourcing(tok, info.get("en") or info.get("es"), v["cover"], ali["link"])
-        res.update(estado="esperando CJ", motivo=f"No está en CJ. Lo encontré en {ali['link']} y le pedí el sourcing a CJ "
-                                                  f"({'solicitud ' + str(sid) if sid else 'error: ' + str(msg)}). CJ responde en ~24 h.",
+        # con la foto limpia del proveedor, CJ por imagen suele encontrarlo mejor
+        for c in (cj_por_imagen(tok, ali["img"]) or [])[:6]:
+            img_c = ia.bajar_imagen(c["img"]) if c.get("img") else None
+            if img_c and mismo(img_c, img_v)[0]:
+                p = radar.cotizar(tok, {**c, "es": info.get("es"), "funcion_es": info.get("funcion_es"), "kw": info.get("en"),
+                                        "porque": "Video validado por Luis", "gancho": ""}, fx)
+                if p and p["paises"]:
+                    cs = tiktok.tikwm_comentarios(url)
+                    gm = ia.texto(radar.PROMPT_COM + "\n\nComentarios:\n" + "\n".join("- " + c for c in cs)) if cs else {}
+                    v.update(presenta="", casa=None, motor="luis")
+                    p["instagram"] = {"videos_en_instagram": 0, "videos_libres": 1, "ejemplos": []}
+                    pz, fila, pasa, inten = radar.puntuar(p, v, [v], cs, gm if isinstance(gm, dict) else {})
+                    fila["motivo_ia"] = "Video enviado por Luis · proveedor encontrado: CJ por imagen (vía foto de AliExpress)"
+                    fila["estado"] = "APROBADO" if PUBLICAR else "PENDIENTE"
+                    res.update(estado="validado", motivo=f"CJ por imagen · {pz}/100", proveedor=p["link"])
+                    log(f"  ✓ proveedor en CJ (vía foto de AliExpress) · {pz}/100")
+                    return res, fila
+        sid, msg = pedir_sourcing(tok, info.get("en") or info.get("es"), ali["img"] or v["cover"], ali["link"])
+        res.update(estado="esperando CJ", motivo=f"No está en CJ. Lo encontré en {ali['link']} (la IA confirmó que es el mismo) y le pedí el "
+                                                  f"sourcing a CJ ({'solicitud ' + str(sid) if sid else 'error: ' + str(msg)}). CJ responde en ~24 h.",
                    proveedor=ali["link"], sourcing=sid)
         log(f"  … no está en CJ; sourcing pedido ({sid}) con {ali['link']}")
         return res, None
