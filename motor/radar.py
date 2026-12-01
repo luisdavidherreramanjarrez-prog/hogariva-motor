@@ -297,7 +297,9 @@ def evaluar(p, ya_videos):
             log(f"✗ {p['es']}: ningún video de +1 millón"); return None
         if not vs:
             log(f"✗ {p['es']}: sin videos en español de +300 mil"); return None
-        vs = sorted(vs, key=lambda v: -v["views"])[:4]
+        # Primero los videos NUEVOS (menos de 6 meses: menos probable que ya estén en Instagram), luego los viejos
+        nuevo = lambda v: bool(v["t"]) and AHORA - v["t"] <= 180 * 86400
+        vs = sorted(vs, key=lambda v: (not nuevo(v), -v["views"]))[:5]
         fotos_p = [b for b in (ia.bajar_imagen(u) for u in p.get("imgs") or [p.get("img")]) if b][:3]
         if not fotos_p:
             log(f"✗ {p['es']}: no pude bajar la foto del proveedor"); return None

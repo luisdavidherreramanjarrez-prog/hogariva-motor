@@ -89,7 +89,7 @@ def tikwm_comentarios(url):
         time.sleep(1.6)
 
 
-def _ddg(consultas):
+def _ddg(consultas, recientes=False):
     """Buscador gratis (DuckDuckGo, sin créditos). Devuelve links de TikTok."""
     links = []
     try:
@@ -97,7 +97,7 @@ def _ddg(consultas):
         d = DDGS()
         for q, reg in consultas:
             try:
-                for o in d.text(q, region=reg, max_results=20) or []:
+                for o in d.text(q, region=reg, max_results=20, timelimit="y" if recientes else None) or []:
                     links.append(str(o.get("href") or ""))
             except Exception:
                 pass
@@ -114,14 +114,15 @@ def _ddg(consultas):
 
 
 def _google(funcion, nombre, vistos):
-    gratis = _ddg([("site:tiktok.com " + funcion, "mx-es"), (nombre + " tiktok", "co-es"), (funcion + " tiktok", "es-es")])
+    gratis = _ddg([("site:tiktok.com " + funcion, "mx-es"), (nombre + " tiktok", "co-es")], recientes=True) + \
+        _ddg([("site:tiktok.com " + funcion, "mx-es"), (funcion + " tiktok", "es-es")])
     gratis = [l.split("?")[0] for l in gratis if re.search(r"tiktok\.com/@[^/]+/video/\d+", l)]
     REGISTRO["ddg_links"] = REGISTRO.get("ddg_links", 0) + len(set(gratis))
     if not SERPER_KEY and not gratis:
         return None
     qs = [{"q": funcion + " tiktok", "gl": "mx", "hl": "es", "num": 10, "tbs": "qdr:y"},
           {"q": nombre + " tiktok", "gl": "co", "hl": "es", "num": 10},
-          {"q": "site:tiktok.com " + funcion, "gl": "mx", "hl": "es", "num": 10},
+          {"q": "site:tiktok.com " + funcion, "gl": "mx", "hl": "es", "num": 10, "tbs": "qdr:m6"},
           {"q": "site:tiktok.com " + nombre, "gl": "es", "hl": "es", "num": 10}]
     bs = []
     usar_serper = SERPER_KEY and len(set(gratis)) < 6  # Serper solo si el buscador gratis trajo poco
