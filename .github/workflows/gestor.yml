@@ -9,7 +9,7 @@ on:
       publicar:
         description: "¿Publicar en Shopify si se valida? (si/no)"
         required: false
-        default: "si"
+        default: "no"
 
 jobs:
   gestor:
