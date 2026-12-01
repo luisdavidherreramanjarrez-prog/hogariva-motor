@@ -128,7 +128,7 @@ def productos_cj(tok, kws):
                 if 2 <= precio <= 25 and p.get("id") not in vistos:
                     vistos[p["id"]] = {"pid": p["id"], "nombre": p.get("nameEn"), "img": p.get("bigImage"), "precio": precio,
                                        "tiendas": int(p.get("listedNum") or 0), "kw": kw}
-    top = sorted(vistos.values(), key=lambda x: -x["tiendas"])[:28]
+    top = sorted(vistos.values(), key=lambda x: -x["tiendas"])[:36]
     log(f"CJ: {len(vistos)} productos encontrados, reviso envíos de {len(top)}")
     try:
         fx = requests.get("https://open.er-api.com/v6/latest/USD", timeout=20).json().get("rates", {})
@@ -197,7 +197,7 @@ def elegir(prods):
     o = ia.texto(SISTEMA + "\n\nProductos:\n" + lista + '\nResponde SOLO JSON: {"elegidos":[{"i":número,"nombre":"nombre corto en español '
                  '(máx 6 palabras)","porque":"1 frase: qué problema resuelve y por qué vende","gancho":"idea de gancho para el video, 1 frase",'
                  '"funcion_es":"cómo buscaría la gente este producto en TikTok por LO QUE HACE, en español, 3 a 6 palabras",'
-                 '"funcion_en":"lo mismo en inglés"}]} con máximo 25, del mejor al peor.')
+                 '"funcion_en":"lo mismo en inglés"}]} con entre 10 y 25 productos (todos los que cumplan las reglas), del mejor al peor.')
     E = o if isinstance(o, list) else (o or {}).get("elegidos") or next((v for v in (o or {}).values() if isinstance(v, list)), [])
     out = []
     for e in E:
