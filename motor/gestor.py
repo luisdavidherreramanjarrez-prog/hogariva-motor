@@ -163,7 +163,10 @@ def procesar(tok, fx, url, ya_videos):
     otros = otros_por_imagen(v["cover"])
     log(f"  búsqueda por imagen en AliExpress/Temu/Alibaba: {len(otros)} resultados")
     ali = None
+    claves = {w for w in re.findall(r"[a-z]{4,}", (info.get("en", "") + " " + info.get("es", "")).lower())}
     for o in otros[:6]:
+        if claves and not claves & set(re.findall(r"[a-z]{4,}", (o.get("titulo", "") + " " + o["link"]).lower())):
+            continue  # el título no tiene nada que ver con el producto (ej. ropa)
         img_o = ia.bajar_imagen(o["img"]) if o.get("img") else None
         if img_o and mismo(img_o, img_v)[0]:
             ali = o
@@ -186,11 +189,10 @@ def procesar(tok, fx, url, ya_videos):
                     res.update(estado="validado", motivo=f"CJ por imagen · {pz}/100", proveedor=p["link"])
                     log(f"  ✓ proveedor en CJ (vía foto de AliExpress) · {pz}/100")
                     return res, fila
-        sid, msg = pedir_sourcing(tok, info.get("en") or info.get("es"), ali["img"] or v["cover"], ali["link"])
-        res.update(estado="esperando CJ", motivo=f"No está en CJ. Lo encontré en {ali['link']} (la IA confirmó que es el mismo) y le pedí el "
-                                                  f"sourcing a CJ ({'solicitud ' + str(sid) if sid else 'error: ' + str(msg)}). CJ responde en ~24 h.",
-                   proveedor=ali["link"], sourcing=sid)
-        log(f"  … no está en CJ; sourcing pedido ({sid}) con {ali['link']}")
+        # NO se pide sourcing automático todavía: la IA se equivocó en las pruebas. Queda como propuesta para que Luis lo confirme.
+        res.update(estado="proponer sourcing", motivo=f"No está en CJ. Posible proveedor: {ali['link']} — revísalo y, si es el mismo, pide el sourcing en CJ.",
+                   proveedor=ali["link"])
+        log(f"  … no está en CJ; posible proveedor para revisar: {ali['link']}")
         return res, None
     res.update(estado="sin proveedor", motivo="No lo encontré en CJ ni en AliExpress/otros por imagen")
     return res, None
