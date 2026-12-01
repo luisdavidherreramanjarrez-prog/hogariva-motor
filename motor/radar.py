@@ -391,8 +391,11 @@ def presupuesto(p):
     out = []
     for cc, x in p["paises"].items():
         cpa = x["gana1"]  # punto de equilibrio: si conseguir un cliente cuesta más que esto en anuncios, se pierde plata
+        ct = x["venta"] - x["gana1"]  # costo total en moneda local = (producto + envío) x tasa
+        tasa = ct / (p["costo"] + x["envio"]) if (p.get("costo") or 0) + x["envio"] else 0
         out.append({"pais": x["nom"], "moneda": x["cur"], "precio": x["venta"], "precio_x2": x["venta2"],
-                    "costo_total": round(x["venta"] - x["gana1"]), "envio_usd": x["envio"], "dias": x["dias"],
+                    "costo_total": round(ct), "envio_usd": x["envio"], "dias": x["dias"],
+                    "costo_usd": p.get("costo"), "costo_producto": round((p.get("costo") or 0) * tasa), "envio": round(x["envio"] * tasa),
                     "ganancia": x["gana1"], "ganancia_x2": x["gana2"], "margen": round(x["gana1"] * 100 / x["venta"]) if x["venta"] else 0,
                     "cpa_max": round(cpa), "roas_minimo": round(x["venta"] / cpa, 2) if cpa else None, "prueba_3_ventas": round(cpa * 3)})
     return out
