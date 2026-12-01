@@ -229,6 +229,6 @@ def elegir_igual_al_video(mp4, imagenes, rasgos=""):
             except Exception:
                 k = -1
             if 0 <= k < len(imagenes) and o.get("seguridad") in ("alta", "media"):
-                return k, o.get("por_que", "")
+                return k, f"[{o.get('seguridad')}] " + o.get("por_que", "")
             return None, o.get("por_que", "")
     return None, "la IA no respondió"

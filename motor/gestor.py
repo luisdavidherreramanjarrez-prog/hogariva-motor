@@ -17,6 +17,8 @@ from radar import log, mil  # noqa: E402
 
 LINKS = os.environ.get("LINKS", "")
 PUBLICAR = os.environ.get("PUBLICAR", "si").lower().startswith("s")
+SOURCING_MAX = int(os.environ.get("SOURCING_MAX", "3"))  # pedidos de sourcing a CJ por corrida
+SOURCING_HECHOS = 0
 
 
 def links_de(texto):
@@ -209,9 +211,23 @@ def procesar(tok, fx, url, ya_videos):
         res.update(estado="validado", motivo=f"{elegido['fuente']} · {pz}/100", proveedor=p["link"])
         log(f"  ✓ validado · {pz}/100")
         return res, fila
-    res.update(estado="proponer sourcing", motivo=f"No está en CJ. Proveedor igual al video: {elegido['link']} ({por_que}). "
-                                                    "Revísalo y, si está bien, pide el sourcing en CJ.", proveedor=elegido["link"])
-    log(f"  … no está en CJ; proveedor igual al video: {elegido['link']}")
+    global SOURCING_HECHOS
+    ali = "aliexpress." in elegido["link"]
+    alta = por_que.startswith("[alta]")
+    if ali and alta and SOURCING_HECHOS < SOURCING_MAX:
+        sid, msg = pedir_sourcing(tok, info.get("es") or elegido.get("nombre", ""), elegido["img"], elegido["link"])
+        if sid:
+            SOURCING_HECHOS += 1
+            res.update(estado="sourcing pedido", proveedor=elegido["link"],
+                       motivo=f"No estaba en CJ. Le pedí a CJ que lo consiga desde AliExpress (ID {sid}). "
+                              f"Cuando CJ responda (1-3 días) lo cotizo y publico. IA: {por_que}")
+            log(f"  ⏳ sourcing pedido a CJ ({sid}) · {elegido['link']}")
+            return res, None
+        log(f"  (CJ no aceptó el sourcing: {msg})")
+    razon = ("no es de AliExpress" if not ali else "la IA no está 100% segura" if not alta else "ya se pidieron los del día")
+    res.update(estado="proponer sourcing", proveedor=elegido["link"],
+               motivo=f"No está en CJ. Proveedor parecido: {elegido['link']} ({por_que}). No pedí sourcing porque {razon}: revísalo tú.")
+    log(f"  … no está en CJ; proveedor: {elegido['link']} ({razon})")
     return res, None
 
 

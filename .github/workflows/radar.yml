@@ -7,9 +7,7 @@ on:
         description: "¿Qué quieres buscar? (opcional, en español, separado por comas. Vacío = rotación del día)"
         required: false
         default: ""
-  schedule:
-    # 3:17 a. m. hora Colombia (8:17 UTC): busca hasta tener 4 ganadores listos en la mañana
-    - cron: "17 8 * * *"
+  # sin horario: el radar solo corre cuando Luis lo pide (gastaba ~55 min por corrida)
 
 concurrency:
   group: radar
