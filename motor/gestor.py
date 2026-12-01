@@ -248,6 +248,18 @@ def procesar(tok, fx, url, ya_videos):
             fila["detalle"] = json.dumps(dd, ensure_ascii=False)
         except Exception:
             pass
+        # Precio de la tienda (COP) que deja la ganancia mínima en TODOS los países: lo calcula el sistema, no Luis
+        try:
+            max_usd = p["costo"] + max(x["envio"] for x in p["paises"].values())
+            precio_todos = int(-(-((max_usd * fx["COP"] + 50000) / 0.96) // 1000) * 1000 - 100)
+            fila["precio_cop"] = str(precio_todos)
+            paso(True, f"Precio en la tienda: ${precio_todos:,.0f} COP".replace(",", ".") + " (alcanza para ganar en todos los países).")
+            dd = json.loads(fila.get("detalle") or "{}")
+            dd["pasos"] = ULTIMO["pasos"]
+            dd["precio_todos_cop"] = precio_todos
+            fila["detalle"] = json.dumps(dd, ensure_ascii=False)
+        except Exception:
+            pass
         res.update(estado="validado", motivo=f"{elegido['fuente']} · {pz}/100", proveedor=p["link"])
         log(f"  ✓ validado · {pz}/100")
         return res, fila
