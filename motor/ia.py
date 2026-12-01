@@ -4,6 +4,7 @@ Texto:  varios modelos de Gemini (cada uno con su propio cupo diario) -> Groq ->
 Fotos:  varios modelos de Gemini/Gemma con visión -> Groq visión -> CLIP local (nunca se acaba)
 """
 import base64
+import io
 import json
 import os
 import re
@@ -242,23 +243,40 @@ PROMPT_MISMO_VIDEO = ("Las primeras imágenes son capturas de un video de TikTok
                       'Responde SOLO JSON: {"mismo_video": true/false, "seguridad": "alta|media|baja", "por_que": "1 frase"}')
 
 
+def _a_jpeg(b, lado=640):
+    """Convierte cualquier imagen (webp, png, heic...) a JPG real y pequeño; None si no es imagen."""
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(b)).convert("RGB")
+        im.thumbnail((lado, lado))
+        o = io.BytesIO()
+        im.save(o, "JPEG", quality=82)
+        return o.getvalue()
+    except Exception:
+        return None
+
+
 def mismo_video(capturas, img_ig):
     """True si la imagen de Instagram es del mismo video que las capturas; False si no; None si ninguna IA respondió."""
-    caps = [c for c in capturas if c][:4]
-    if not caps or not img_ig:
-        return None, "sin imágenes"
+    caps = [x for x in (_a_jpeg(c) for c in capturas if c) if x][:4]
+    ig = _a_jpeg(img_ig) if img_ig else None
+    if not caps or not ig:
+        return None, "imagen ilegible"
     partes = [{"text": PROMPT_MISMO_VIDEO}] + [{"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(c).decode()}}
-                                               for c in caps + [img_ig]]
+                                               for c in caps + [ig]]
     for m in GEMINI_VISION:
         o = limpiar_json(_gemini(m, partes))
+        if isinstance(o, list) and o and isinstance(o[0], dict):
+            o = o[0]
         if isinstance(o, dict) and "mismo_video" in o:
             _anotar("fotos", "ig:" + m)
-            si = bool(o.get("mismo_video")) and o.get("seguridad") in ("alta", "media")
-            return si, f"[{o.get('seguridad')}] {o.get('por_que', '')}"
+            v = o.get("mismo_video")
+            si = (v is True or str(v).lower() in ("true", "si", "sí")) and o.get("seguridad") in ("alta", "media")
+            return si, f"[{m.split('-')[0]} {o.get('seguridad')}] {o.get('por_que', '')}"
     try:  # plan final sin créditos: CLIP, muy exigente (casi idénticas)
         from clip_local import comparar
-        mejor = max((comparar(c, img_ig) or {}).get("similitud", 0) for c in caps)
+        mejor = max(float(comparar(c, ig).get("similitud", 0)) for c in caps)
         _anotar("fotos", "ig:clip")
         return (mejor >= 0.93), f"[clip] similitud {mejor:.2f}"
-    except Exception:
-        return None, "ninguna IA respondió"
+    except Exception as e:
+        return None, f"ninguna IA respondió ({str(e)[:60]}; agotados: {','.join(sorted(_agotados))[:80]})"
