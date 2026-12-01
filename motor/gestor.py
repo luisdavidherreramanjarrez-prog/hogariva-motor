@@ -243,9 +243,10 @@ def procesar(tok, fx, url, ya_videos):
             log(f"  ⏳ sourcing pedido a CJ ({sid}) · {elegido['link']}")
             return res, None
         log(f"  (CJ no aceptó el sourcing: {msg})")
-    razon = ("no es de AliExpress" if not ali else "la IA no está 100% segura" if not alta else "ya se pidieron los del día")
-    res.update(estado="proponer sourcing", proveedor=elegido["link"],
-               motivo=f"No está en CJ. Proveedor parecido: {elegido['link']} ({por_que}). No pedí sourcing porque {razon}: revísalo tú.")
+    razon = ("solo está en Temu y CJ no lo consigue desde Temu" if not ali else "la IA no estaba 100% segura de que sea el mismo"
+             if not alta else "ya se pidieron los 3 del día (se pedirá mañana si lo mandas otra vez)")
+    res.update(estado="no pasó", proveedor=elegido["link"],
+               motivo=f"No está en CJ y no se puede pedir: {razon}. Proveedor encontrado: {elegido['link']}")
     log(f"  … no está en CJ; proveedor: {elegido['link']} ({razon})")
     return res, None
 
