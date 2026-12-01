@@ -89,15 +89,45 @@ def tikwm_comentarios(url):
         time.sleep(1.6)
 
 
+def _ddg(consultas):
+    """Buscador gratis (DuckDuckGo, sin créditos). Devuelve links de TikTok."""
+    links = []
+    try:
+        from ddgs import DDGS
+        d = DDGS()
+        for q, reg in consultas:
+            try:
+                for o in d.text(q, region=reg, max_results=20) or []:
+                    links.append(str(o.get("href") or ""))
+            except Exception:
+                pass
+            time.sleep(1.5)
+            try:
+                for o in d.videos(q, region=reg, max_results=20) or []:
+                    links.append(str(o.get("content") or o.get("url") or ""))
+            except Exception:
+                pass
+            time.sleep(1.5)
+    except Exception:
+        pass
+    return links
+
+
 def _google(funcion, nombre, vistos):
-    if not SERPER_KEY:
+    gratis = _ddg([("site:tiktok.com " + funcion, "mx-es"), (nombre + " tiktok", "co-es"), (funcion + " tiktok", "es-es")])
+    gratis = [l.split("?")[0] for l in gratis if re.search(r"tiktok\.com/@[^/]+/video/\d+", l)]
+    REGISTRO["ddg_links"] = REGISTRO.get("ddg_links", 0) + len(set(gratis))
+    if not SERPER_KEY and not gratis:
         return None
     qs = [{"q": funcion + " tiktok", "gl": "mx", "hl": "es", "num": 10, "tbs": "qdr:y"},
           {"q": nombre + " tiktok", "gl": "co", "hl": "es", "num": 10},
           {"q": "site:tiktok.com " + funcion, "gl": "mx", "hl": "es", "num": 10},
           {"q": "site:tiktok.com " + nombre, "gl": "es", "hl": "es", "num": 10}]
     bs = []
-    for ruta, cuerpo in (("search", qs), ("videos", [{"q": funcion + " tiktok", "gl": "mx", "hl": "es"}])):
+    usar_serper = SERPER_KEY and len(set(gratis)) < 6  # Serper solo si el buscador gratis trajo poco
+    if usar_serper:
+        REGISTRO["serper"] = REGISTRO.get("serper", 0) + 1
+    for ruta, cuerpo in ((("search", qs), ("videos", [{"q": funcion + " tiktok", "gl": "mx", "hl": "es"}])) if usar_serper else ()):
         try:
             r = requests.post("https://google.serper.dev/" + ruta, headers={"X-API-KEY": SERPER_KEY}, timeout=60, json=cuerpo)
             if r.status_code == 200:
@@ -105,7 +135,7 @@ def _google(funcion, nombre, vistos):
                 bs += j if isinstance(j, list) else [j]
         except Exception:
             pass
-    links = []
+    links = list(dict.fromkeys(l for l in gratis if l.split("/video/")[-1] not in vistos))
     for b in bs:
         for o in (b.get("organic") or []) + (b.get("videos") or []):
             l = str(o.get("link") or "").split("?")[0]
@@ -139,3 +169,14 @@ def buscar_videos(funcion, nombre, vistos):
         return vs, "google"
     _anotar("ninguno")
     return [], "ninguno"
+
+
+def instagram_vendedores(nombre, funcion):
+    """Cuenta cuentas de Instagram en español que ya venden el producto (buscador gratis)."""
+    links = _ddg([("site:instagram.com " + nombre + " precio", "co-es"), ("site:instagram.com " + funcion + " envío", "mx-es")])
+    cuentas = set()
+    for l in links:
+        m = re.search(r"instagram\.com/(?:p|reel)/[^/]+", l) or re.search(r"instagram\.com/([A-Za-z0-9_.]+)/?$", l)
+        if m:
+            cuentas.add(m.group(0))
+    return len(cuentas), sorted(cuentas)[:5]

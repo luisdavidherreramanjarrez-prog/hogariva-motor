@@ -44,24 +44,24 @@ def sin_tildes(s):
     return "".join(c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn")
 
 
-def palabras():
+def palabras(ronda=0):
     if BUSQUEDA:
         nichos = list(dict.fromkeys(MAPA[p] for p in re.split(r"[,\s]+", sin_tildes(BUSQUEDA.lower())) if p in MAPA))
         if nichos:
-            return [k for n in nichos for k in BANCO[n][:10]][:12]
+            return [k for n in nichos for k in BANCO[n][ronda * 6:ronda * 6 + 8]][:12]
         t = ia.texto("Traduce estas búsquedas de productos para el hogar al inglés, como palabras clave cortas que usaría un catálogo "
                      "de proveedor chino (CJ Dropshipping). Si es una categoría amplia, da 6 productos concretos para mujer en casa. "
                      "Responde SOLO la lista separada por comas. Búsquedas: " + BUSQUEDA, json_mode=False)
         ks = [s.strip().lower() for s in re.split(r"[,\n]", t or BUSQUEDA) if s.strip() and len(s.strip()) < 60]
-        return ks[:12]
+        return ks[:12] if ronda == 0 else []
     dia = int(AHORA // 86400)
     core, piv = ["limpieza", "cocina", "orden", "luz"], ["mascotas", "ropa", "belleza", "bienestar"]
-    hoy = [core[dia % 4], core[(dia + 1) % 4], piv[dia % 4]]
+    hoy = [core[(dia + ronda * 2) % 4], core[(dia + ronda * 2 + 1) % 4], piv[(dia + ronda) % 4]]
     base = []
     for k, n in enumerate(hoy):
         L = BANCO[n]
         for i in range(5 if k < 2 else 4):
-            w = L[(dia * 3 + i * 7) % len(L)]
+            w = L[(dia * 3 + i * 7 + ronda * 5) % len(L)]
             if w not in base:
                 base.append(w)
     return base
@@ -249,6 +249,9 @@ def puntuar(p, v, lista, cs, gm):
         partes.append({"n": "Veredicto de los comentarios", "p": -15, "m": 0, "t": "La IA lo descartó: burlas, curiosos o quejas de calidad"})
     if quejas:
         partes.append({"n": "Quejas en comentarios", "p": -quejas * 2, "m": 0, "t": f"{quejas}% de comentarios con quejas"})
+    if (p.get("instagram") or {}).get("publicaciones"):
+        n = p["instagram"]["publicaciones"]
+        partes.append({"n": "Competencia en Instagram", "p": -n * 2, "m": 0, "t": f"{n} publicaciones de venta encontradas en Instagram (5 o más = descartado)"})
     pz = max(1, min(100, sum(x["p"] for x in partes)))
     motores = sorted({x.get("motor", "") for x in lista if x.get("motor")})
     detalle = {"partes": partes, "mismo": f"Confirmado en {len(lista)} video(s) que es el mismo producto (revisó: {', '.join(motores)})",
@@ -258,6 +261,9 @@ def puntuar(p, v, lista, cs, gm):
                "envios": " · ".join(f"{x['nom']}: {x['venta']} {x['cur']} ({x['dias']} días)" for x in ps), "porque": p.get("porque", ""),
                "nombre_cj": p["nombre"], "veredicto": gm.get("veredicto", ""),
                "objeciones": " · ".join(gm["top_objeciones"]) if isinstance(gm.get("top_objeciones"), list) else str(gm.get("top_objeciones") or "")}
+    detalle["presupuesto"] = presupuesto(p)
+    detalle["instagram"] = p.get("instagram") or {}
+
     co = next((x for x in ps if x["nom"] == "Colombia"), {})
     fila = {"fecha": dt.datetime.now(dt.timezone(dt.timedelta(hours=-5))).strftime("%Y-%m-%d"), "producto": p["es"], "imagen": v.get("cover", ""),
             "foto_producto": p.get("img") or "", "video": v["url"], "vistas": mil(v["views"]), "compartidos": mil(v["shares"]),
@@ -282,32 +288,22 @@ def existentes():
         return set(), set()
 
 
-def main():
-    t0 = time.time()
-    log("Radar Hogariva —", "búsqueda: " + BUSQUEDA if BUSQUEDA else "rotación del día")
-    ya_pids, ya_videos = existentes()
-    kws = palabras()
-    log("Palabras:", ", ".join(kws))
-    tok = cj_token()
-    prods = productos_cj(tok, kws)
-    if not prods:
-        return terminar([], t0, "CJ no devolvió productos con envío certificado")
-    elegidos = [p for p in elegir(prods) if str(p["pid"]) not in ya_pids][:18]
-    filas = []
-    for p in elegidos:
+def evaluar(p, ya_videos):
+    """Revisa un producto: videos, fotos y comentarios. Devuelve (puntaje, fila) o None."""
+    if True:
         todos, camino = tiktok.buscar_videos(p["funcion_es"], p["es"], ya_videos)
         esp = [v for v in todos if v.get("espanol")]
         vs = [v for v in esp if v["views"] >= 300000 and (not v["t"] or AHORA - v["t"] <= 365 * 86400)]
         log(f"· {p['es']}: {len(todos)} videos encontrados ({camino}), {len(esp)} en español, {len(vs)} con +300 mil"
             + (f" · el más visto en español: {mil(max(v['views'] for v in esp))}" if esp else ""))
         if camino == "apify" and not any(v["views"] >= 1e6 for v in vs):
-            log(f"✗ {p['es']}: ningún video de +1 millón"); continue
+            log(f"✗ {p['es']}: ningún video de +1 millón"); return None
         if not vs:
-            log(f"✗ {p['es']}: sin videos en español de +300 mil"); continue
+            log(f"✗ {p['es']}: sin videos en español de +300 mil"); return None
         vs = sorted(vs, key=lambda v: -v["views"])[:4]
         fotos_p = [b for b in (ia.bajar_imagen(u) for u in p.get("imgs") or [p.get("img")]) if b][:3]
         if not fotos_p:
-            log(f"✗ {p['es']}: no pude bajar la foto del proveedor"); continue
+            log(f"✗ {p['es']}: no pude bajar la foto del proveedor"); return None
         buenos = []
         for v in vs:
             fotos_v = [b for b in (ia.bajar_imagen(u) for u in (v.get("covers") or [v.get("cover")])[:2] if u) if b]
@@ -328,16 +324,64 @@ def main():
                 buenos.append({**v, "presenta": mejor_r.get("presenta"), "casa": mejor_r.get("casa"), "motor": mejor_r.get("motor")})
         ok = any(v["views"] >= 3e5 for v in buenos) if camino == "google" else (len(buenos) >= 2 and any(v["views"] >= 1e6 for v in buenos))
         if not ok:
-            log(f"✗ {p['es']}: los videos no muestran exactamente el mismo producto ({len(buenos)}/{len(vs)})"); continue
+            log(f"✗ {p['es']}: los videos no muestran exactamente el mismo producto ({len(buenos)}/{len(vs)})"); return None
+        n_ig, ej_ig = tiktok.instagram_vendedores(p["es"], p["funcion_es"])
+        if n_ig >= 5:
+            log(f"✗ {p['es']}: ya lo venden mucho en Instagram ({n_ig} publicaciones de venta)"); return None
+        p["instagram"] = {"publicaciones": n_ig, "ejemplos": ej_ig}
         mejor = buenos[0]
         cs = tiktok.tikwm_comentarios(mejor["url"])
         gm = ia.texto(PROMPT_COM + "\n\nComentarios:\n" + "\n".join("- " + c for c in cs)) if cs else {}
         pz, fila, pasa, inten = puntuar(p, mejor, buenos, cs, gm if isinstance(gm, dict) else {})
         if not pasa:
-            log(f"✗ {p['es']}: los comentarios no muestran ganas de comprar (intención {inten}, {len(cs)} comentarios)"); continue
+            log(f"✗ {p['es']}: los comentarios no muestran ganas de comprar (intención {inten}, {len(cs)} comentarios)"); return None
         log(f"✓ {p['es']}: {pz}/100")
-        filas.append((pz, fila))
-    filas = [f for _, f in sorted(filas, key=lambda x: -x[0])[:6]]
+        return pz, fila
+
+
+META = int(os.environ.get("META") or 4)
+TOPE_MIN = float(os.environ.get("TOPE_MIN") or 50)
+
+
+def presupuesto(p):
+    """Para cada país: precio, costo, ganancia y cuánto se puede pagar en anuncios por venta sin perder."""
+    out = []
+    for cc, x in p["paises"].items():
+        cpa = x["gana1"]  # punto de equilibrio: si conseguir un cliente cuesta más que esto en anuncios, se pierde plata
+        out.append({"pais": x["nom"], "moneda": x["cur"], "precio": x["venta"], "precio_x2": x["venta2"],
+                    "costo_total": round(x["venta"] - x["gana1"]), "envio_usd": x["envio"], "dias": x["dias"],
+                    "ganancia": x["gana1"], "ganancia_x2": x["gana2"], "margen": round(x["gana1"] * 100 / x["venta"]) if x["venta"] else 0,
+                    "cpa_max": round(cpa), "roas_minimo": round(x["venta"] / cpa, 2) if cpa else None, "prueba_3_ventas": round(cpa * 3)})
+    return out
+
+
+def main():
+    t0 = time.time()
+    log("Radar Hogariva —", "búsqueda: " + BUSQUEDA if BUSQUEDA else "rotación del día", f"· meta {META} ganadores")
+    ya_pids, ya_videos = existentes()
+    tok = cj_token()
+    filas = []
+    for ronda in range(6):
+        if len(filas) >= META or (time.time() - t0) / 60 > TOPE_MIN:
+            break
+        kws = palabras(ronda)
+        if not kws:
+            break
+        log(f"=== Ronda {ronda + 1} · palabras: " + ", ".join(kws))
+        prods = [p for p in productos_cj(tok, kws) if str(p["pid"]) not in ya_pids]
+        if not prods:
+            log("CJ no devolvió productos nuevos con envío certificado")
+            continue
+        for p in elegir(prods)[:18]:
+            if len(filas) >= META or (time.time() - t0) / 60 > TOPE_MIN:
+                break
+            ya_pids.add(str(p["pid"]))
+            r = evaluar(p, ya_videos)
+            if r:
+                filas.append(r)
+                for x in json.loads(r[1]["videos"]):
+                    ya_videos.add(x["url"].split("/video/")[-1])
+    filas = [f for _, f in sorted(filas, key=lambda x: -x[0])[:META]]
     return terminar(filas, t0)
 
 

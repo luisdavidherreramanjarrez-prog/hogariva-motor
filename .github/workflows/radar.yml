@@ -8,9 +8,8 @@ on:
         required: false
         default: ""
   schedule:
-    # 7:17 a. m. y 2:17 p. m. hora Colombia (12:17 y 19:17 UTC)
-    - cron: "17 12 * * *"
-    - cron: "17 19 * * *"
+    # 3:17 a. m. hora Colombia (8:17 UTC): busca hasta tener 4 ganadores listos en la mañana
+    - cron: "17 8 * * *"
 
 concurrency:
   group: radar
@@ -19,7 +18,7 @@ concurrency:
 jobs:
   radar:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -36,6 +35,8 @@ jobs:
       - name: Correr el radar
         env:
           BUSQUEDA: ${{ github.event.inputs.busqueda }}
+          META: "4"
+          TOPE_MIN: "55"
           CJ_API_KEY: ${{ secrets.CJ_API_KEY }}
           GEMINI_KEY: ${{ secrets.GEMINI_KEY }}
           SERPER_KEY: ${{ secrets.SERPER_KEY }}
