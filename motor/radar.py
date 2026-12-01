@@ -285,6 +285,9 @@ def existentes():
         return set(), set()
 
 
+REVISADOS = []  # productos revisados en esta corrida (para no repetirlos en las próximas)
+
+
 def evaluar(p, ya_videos):
     """Revisa un producto: videos, fotos y comentarios. Devuelve (puntaje, fila) o None."""
     if True:
@@ -386,6 +389,7 @@ def main():
                 break
             ya_pids.add(str(p["pid"]))
             r = evaluar(p, ya_videos)
+            REVISADOS.append({"pid": str(p["pid"]), "producto": p.get("es", ""), "resultado": "validado" if r else "rechazado"})
             if r:
                 filas.append(r)
                 for x in json.loads(r[1]["videos"]):
@@ -395,7 +399,7 @@ def main():
 
 
 def terminar(filas, t0, nota=""):
-    resumen = {"filas": filas, "log": LOG[-150:], "nota": nota, "minutos": round((time.time() - t0) / 60, 1),
+    resumen = {"revisados": REVISADOS, "filas": filas, "log": LOG[-150:], "nota": nota, "minutos": round((time.time() - t0) / 60, 1),
                "motores": {"texto": ia.REGISTRO["texto"], "fotos": ia.REGISTRO["fotos"], "tiktok": tiktok.REGISTRO}}
     log(f"Listo: {len(filas)} candidatos en {resumen['minutos']} min. Motores: {json.dumps(resumen['motores'])}")
     try:
