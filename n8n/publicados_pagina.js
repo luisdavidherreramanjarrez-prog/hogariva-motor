@@ -55,12 +55,16 @@ const ganTotal = items.reduce((a, i) => a + (i.costo ? i.s.cop * 0.96 - i.s.u * 
 const kpi = (t, v, sub) => `<div class="k"><div class="kt">${t}</div><div class="kv">${v}</div>${sub ? `<div class="ks">${sub}</div>` : ''}</div>`;
 const editor = i => {
   if (!i.v1.id) return '';
+  const fp = filasPais(i).map(x => ({ n: x.pais, pc: Math.round(x.pc || 0), ec: Math.round(x.ec || 0), m: x.m, t: x.ctCOP ? (num(x.ct) / x.ctCOP) : 1 }));
+  const selP = fp.length ? `<label class="selp">País<select name="pais" onchange="calc(this.form)">${fp.map((x, k) => `<option value="${k}">${esc(x.n)}</option>`).join('')}</select></label>` : '';
   return `<form class="ed" method="POST" action="https://panel.hogariva.shop/webhook/hogariva-precio" onsubmit="return confirmar(this)">
     <input type="hidden" name="producto" value="${esc(i.p.id)}"><input type="hidden" name="handle" value="${esc(i.p.handle)}">
     <input type="hidden" name="costo" value="${i.costo}">
     <input type="hidden" name="v1" value="${esc(i.v1.id)}"><input type="hidden" name="v2" value="${esc(i.v2?.id || '')}"><input type="hidden" name="v3" value="${esc(i.v3?.id || '')}">
-    <div class="edt">✏️ Cambiar precio de venta (Colombia)</div>
-    <div class="edr">
+    <script type="application/json" data-paises>${JSON.stringify(fp).replace(/</g, '\\u003c')}</script>
+    <div class="edt">✏️ Cambiar precio de venta</div>
+    <div class="sub" style="font-size:12px;margin:-2px 0 8px">El precio de la tienda es uno solo, en pesos colombianos. Elige un país para ver cuánto paga la clienta en su moneda y cuánto ganas allá.</div>
+    <div class="edr">${selP}
       <label>Lleva 1<input name="p1" inputmode="numeric" value="${Math.round(num(i.v1.price))}" oninput="calc(this.form)"></label>
       <label>Lleva 2<input name="p2" inputmode="numeric" value="${Math.round(num(i.v2?.price))}" oninput="calc(this.form)"></label>
       <label>Lleva 3<input name="p3" inputmode="numeric" value="${Math.round(num(i.v3?.price))}" oninput="calc(this.form)"></label>
@@ -135,7 +139,7 @@ const datos = {
 };
 const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hogariva · Productos publicados</title>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
-<style>
+<style>.selp select{display:block;margin-top:4px;padding:9px 10px;border:1px solid #DDE2DC;border-radius:10px;font:inherit;background:#fff;min-width:170px}
 body{margin:0;line-height:1.5;background:#EEF0EC;color:#1F2A24;font-family:Figtree,system-ui,sans-serif}
 .w{max-width:1000px;margin:0 auto;padding:0 18px 40px}.nav{max-width:1000px;margin:0 auto;padding:16px 18px;display:flex;align-items:center;gap:18px;flex-wrap:wrap}.logo{font:700 22px 'Bricolage Grotesque',sans-serif;text-decoration:none;color:#1F2A24;letter-spacing:-.02em}.nav nav{display:flex;gap:4px;flex-wrap:wrap}.nav nav a{text-decoration:none;padding:7px 12px;border-radius:999px;font-weight:500;font-size:14.5px;color:#5E6A63}.nav nav a.on{background:#1F2A24;color:#fff}.nav nav a:hover:not(.on){background:#fff}.c,.box,.k{border:1px solid #DDE2DC}.nav a.logo{color:#1F2A24!important}.c .k{border:0}
 h1{font-family:'Bricolage Grotesque',sans-serif;letter-spacing:-.02em;font-size:26px;margin:4px 0}h2{font-family:'Bricolage Grotesque',sans-serif;letter-spacing:-.02em;font-size:19px;margin:22px 0 10px}
@@ -175,8 +179,16 @@ const D=${JSON.stringify(datos)};
 const g='#7C8780';
 new Chart(document.getElementById('c1'),{data:{labels:D.dias,datasets:[{type:'bar',label:'Pedidos',data:D.ventas,backgroundColor:'#4F7A63',borderRadius:5,yAxisID:'y'},{type:'line',label:'Ingresos (COP)',data:D.cop,borderColor:'#1F2A24',pointRadius:0,tension:.3,yAxisID:'y1'}]},options:{maintainAspectRatio:false,plugins:{legend:{labels:{color:g,boxWidth:10}}},scales:{x:{ticks:{color:g,maxTicksLimit:8},grid:{display:false}},y:{ticks:{color:g,precision:0},beginAtZero:true},y1:{position:'right',grid:{display:false},ticks:{color:g},beginAtZero:true}}}});
 new Chart(document.getElementById('c2'),{type:'bar',data:{labels:D.prods,datasets:[{label:'Ganancia por unidad',data:D.gan,backgroundColor:D.gan.map(v=>v<50000?'#E0A458':'#4F7A63')}]},options:{indexAxis:'y',maintainAspectRatio:false,plugins:{legend:{display:false}},scales:{x:{ticks:{color:g},beginAtZero:true},y:{ticks:{color:'#1F2A24',font:{size:11}}}}}});
-function calc(f){const c=+f.costo.value||0;const el=f.querySelector('[data-c]');if(!c){return}const p=[+f.p1.value||0,+f.p2.value||0,+f.p3.value||0];const g=p.map((v,k)=>Math.round(v*0.96-c*(k+1)));const t=g.map((v,k)=>'Lleva '+(k+1)+': ganas $'+v.toLocaleString('es-CO')).join(' · ');el.innerHTML=(g[0]<50000?'⚠️ ':'✅ ')+t+(g[0]<50000?' — Lleva 1 queda por debajo de $50.000':'')}
-function confirmar(f){const c=+f.costo.value||0;const p1=+f.p1.value||0;if(c&&p1*0.96<=c){alert('Con ese precio pierdes plata: te cuesta $'+c.toLocaleString('es-CO'));return false}return confirm('¿Cambiar los precios en la tienda?')}
+function paisesDe(f){try{return JSON.parse(f.querySelector('[data-paises]').textContent)}catch(e){return[]}}
+function ganN(x,n,p){return Math.round(p*0.96-(n*x.pc+x.ec*(1+0.5*(n-1))))}
+function calc(f){const el=f.querySelector('[data-c]');const P=paisesDe(f);const p=[+f.p1.value||0,+f.p2.value||0,+f.p3.value||0];
+if(!P.length){const c=+f.costo.value||0;if(!c)return;const g=p.map((v,k)=>Math.round(v*0.96-c*(k+1)));el.innerHTML=(g[0]<50000?'⚠️ ':'✅ ')+g.map((v,k)=>'Lleva '+(k+1)+': ganas $'+v.toLocaleString('es-CO')).join(' · ');return}
+const x=P[+(f.pais?f.pais.value:0)]||P[0];const loc=v=>{const n=v*x.t;return (x.m==='USD'||x.m==='EUR'?n.toFixed(2):Math.round(n).toLocaleString('es-CO'))+' '+x.m};
+const filas=p.map((v,k)=>{if(!v)return'';const g=ganN(x,k+1,v);return '<div>'+(g<50000?'⚠️':'✅')+' <b>Lleva '+(k+1)+'</b>: la clienta paga <b>'+loc(v)+'</b> · ganas <b style="color:'+(g<50000?'#B4583B':'#2F7A43')+'">$'+g.toLocaleString('es-CO')+'</b></div>'}).join('');
+const malos=[];P.forEach(y=>p.forEach((v,k)=>{if(v&&ganN(y,k+1,v)<50000)malos.push(y.n+' (Lleva '+(k+1)+')')}));
+el.innerHTML='<div style="margin-bottom:4px"><b>'+x.n+'</b>:</div>'+filas+(malos.length?'<div style="margin-top:6px;color:#B4583B">⚠️ Con estos precios ganas menos de $50.000 en: '+malos.join(', ')+'</div>':'<div style="margin-top:6px;color:#2F7A43">✅ Ganas $50.000 o más en todos los países.</div>')}
+document.addEventListener('DOMContentLoaded',()=>document.querySelectorAll('form.ed').forEach(calc));
+function confirmar(f){const P=paisesDe(f);const p=[+f.p1.value||0,+f.p2.value||0,+f.p3.value||0];const pierde=[];P.forEach(y=>p.forEach((v,k)=>{if(v&&ganN(y,k+1,v)<=0)pierde.push(y.n+' (Lleva '+(k+1)+')')}));if(pierde.length){alert('Con esos precios pierdes plata en: '+pierde.join(', '));return false}const c=+f.costo.value||0;const p1=+f.p1.value||0;if(!P.length&&c&&p1*0.96<=c){alert('Con ese precio pierdes plata: te cuesta $'+c.toLocaleString('es-CO'));return false}return confirm('¿Cambiar los precios en la tienda?')}
 document.querySelectorAll('form.ed').forEach(calc);
 </script></body></html>`;
 return [{ json: { html } }];
