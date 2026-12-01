@@ -290,9 +290,9 @@ def evaluar(p, ya_videos):
     if True:
         todos, camino = tiktok.buscar_videos(p["funcion_es"], p["es"], ya_videos)
         esp = [v for v in todos if v.get("espanol")]
-        vs = [v for v in esp if v["views"] >= 300000 and (not v["t"] or AHORA - v["t"] <= 730 * 86400)]
+        vs = [v for v in esp if v["views"] >= 300000]
         log(f"· {p['es']}: {len(todos)} videos encontrados ({camino}), {len(esp)} en español, {len(vs)} con +300 mil"
-            + (f" · el más visto en español: {mil(max(v['views'] for v in esp))}" if esp else "") + (f" · {sum(1 for v in esp if v['views'] >= 300000 and v['t'] and AHORA - v['t'] > 730 * 86400)} descartados por tener más de 2 años" if esp else ""))
+            + (f" · el más visto en español: {mil(max(v['views'] for v in esp))}" if esp else ""))
         if camino == "apify" and not any(v["views"] >= 1e6 for v in vs):
             log(f"✗ {p['es']}: ningún video de +1 millón"); return None
         if not vs:
