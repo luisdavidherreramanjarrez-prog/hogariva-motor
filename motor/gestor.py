@@ -138,13 +138,16 @@ def procesar(tok, fx, url, ya_videos):
          "cover": d.get("origin_cover") or d.get("cover") or "", "covers": [c for c in (d.get("origin_cover"), d.get("cover")) if c],
          "autor": (d.get("author") or {}).get("unique_id") or "", "titulo": str(d.get("title") or "")[:200], "fuente": "luis"}
     log(f"· {url} — {mil(v['views'])} vistas")
-    ig = tiktok.video_en_instagram(v)
+    mp4 = bajar_video(d)
+    ig = tiktok.video_en_instagram(v, mp4)
+    rv = tiktok.ULTIMA_REVISION_IG
+    log(f"  Instagram: cuenta del creador {'SÍ' if rv.get('cuenta') else 'no'} · texto {len(rv.get('texto') or [])} · "
+        f"Lens con portada + {rv.get('capturas', 0)} capturas → {len(rv.get('lens') or {})} posts de IG parecidos")
     if ig:
-        res.update(estado="rechazado", motivo="Ese video ya está en Instagram: " + ig[0])
-        log("  ✗ ya está en Instagram")
+        res.update(estado="rechazado", motivo="Ya está (o muy probablemente está) en Instagram: " + " · ".join(ig[:3]))
+        log("  ✗ ya está en Instagram: " + ig[0])
         return res, None
     img_v = next((b for b in (ia.bajar_imagen(u) for u in v["covers"]) if b), None)
-    mp4 = bajar_video(d)
     info = ia.identificar_video(mp4, v["titulo"]) if mp4 else None
     if not info:
         if not img_v:

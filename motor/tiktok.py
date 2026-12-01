@@ -172,26 +172,106 @@ def buscar_videos(funcion, nombre, vistos):
     return [], "ninguno"
 
 
-def video_en_instagram(v):
-    """¿Este mismo video ya está en Instagram? Busca la portada por imagen (Google Lens) y solo cuenta un resultado de Instagram
-    si además comparte el autor o varias palabras del texto del video (para no confundir videos parecidos)."""
-    if not (SERPER_KEY and v.get("cover")):
+FRAME_UP = "https://panel.hogariva.shop/webhook/hg-frame-ENGOD9gjuc-up"
+FRAME_GET = "https://panel.hogariva.shop/webhook/hg-frame-ENGOD9gjuc/hg-frame-ENGOD9gjuc/"
+ULTIMA_REVISION_IG = {}
+
+
+def fotogramas(mp4, n=4):
+    """Saca n capturas del video (al 15%, 35%, 55% y 80%) en JPG pequeño."""
+    import subprocess, tempfile, json as _j
+    if not mp4:
         return []
-    palabras = {w for w in re.findall(r"[a-záéíóúñ]{5,}", (v.get("titulo") or "").lower())}
-    autor = (v.get("autor") or "").lower()
-    pistas = []
+    with tempfile.TemporaryDirectory() as d:
+        f = os.path.join(d, "v.mp4")
+        open(f, "wb").write(mp4)
+        try:
+            dur = float(_j.loads(subprocess.run(["ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", f],
+                                                capture_output=True, text=True, timeout=60).stdout)["format"]["duration"])
+        except Exception:
+            dur = 20.0
+        out = []
+        for k, pct in enumerate([0.15, 0.35, 0.55, 0.80][:n]):
+            o = os.path.join(d, f"{k}.jpg")
+            subprocess.run(["ffmpeg", "-v", "quiet", "-y", "-ss", str(round(dur * pct, 2)), "-i", f, "-frames:v", "1",
+                            "-vf", "scale=480:-2", "-q:v", "6", o], timeout=60)
+            if os.path.exists(o) and os.path.getsize(o) > 3000:
+                out.append(open(o, "rb").read())
+        return out
+
+
+def _subir_fotograma(b, nombre):
+    import base64
     try:
-        r = requests.post("https://google.serper.dev/lens", headers={"X-API-KEY": SERPER_KEY}, timeout=60,
-                          json={"url": v["cover"], "gl": "co", "hl": "es"})
-        REGISTRO["lens"] = REGISTRO.get("lens", 0) + 1
-        for o in (r.json() or {}).get("organic") or []:
-            l = str(o.get("link") or "")
-            if not re.search(r"instagram\.com/(p|reel|reels)/", l):
-                continue
-            txt = (str(o.get("title") or "") + " " + str(o.get("snippet") or "") + " " + l).lower()
-            comunes = len(palabras & set(re.findall(r"[a-záéíóúñ]{5,}", txt)))
-            if (autor and autor in txt) or comunes >= 3:
-                pistas.append(l.split("?")[0])
+        r = requests.post(FRAME_UP, json={"id": nombre, "b64": base64.b64encode(b).decode()}, timeout=90).json()
+        return FRAME_GET + nombre + ".jpg" if r.get("ok") else None
     except Exception:
-        pass
-    return list(dict.fromkeys(pistas))[:3]
+        return None
+
+
+def _serper(ruta, body):
+    try:
+        r = requests.post("https://google.serper.dev/" + ruta, headers={"X-API-KEY": SERPER_KEY}, json=body, timeout=60)
+        REGISTRO[ruta] = REGISTRO.get(ruta, 0) + 1
+        return r.json() or {}
+    except Exception:
+        return {}
+
+
+def _es_post_ig(l):
+    return bool(re.search(r"instagram\.com/(?:[^/]+/)?(p|reel|reels)/", l))
+
+
+def video_en_instagram(v, mp4=None):
+    """Verificación fuerte: ¿este video ya está en Instagram? Devuelve la lista de pruebas (vacía = no se encontró).
+    1) Cuenta: ¿el creador tiene Instagram con el mismo nombre? (si sí, lo más probable es que lo subió allá)
+    2) Texto: busca la descripción del video en Instagram.
+    3) Imagen: Google Lens con la portada + 4 capturas del video; un post de Instagram cuenta si sale en 2+ capturas
+       o si coincide con el autor o con el texto."""
+    global ULTIMA_REVISION_IG
+    rev = {"cuenta": None, "texto": [], "lens": {}, "capturas": 0}
+    ULTIMA_REVISION_IG = rev
+    if not SERPER_KEY:
+        return []
+    autor = (v.get("autor") or "").lower().strip()
+    titulo = re.sub(r"[#@]\S+", " ", v.get("titulo") or "")
+    palabras = {w for w in re.findall(r"[a-záéíóúñ]{5,}", titulo.lower())}
+    pruebas = []
+    # 1) Cuenta del creador
+    if autor and not re.fullmatch(r"user\d+", autor):
+        for o in _serper("search", {"q": f'site:instagram.com "{autor}"', "gl": "co", "hl": "es", "num": 10}).get("organic") or []:
+            l = str(o.get("link") or "").lower().split("?")[0]
+            if re.fullmatch(rf"https?://(www\.)?instagram\.com/{re.escape(autor)}/?", l):
+                rev["cuenta"] = l
+                pruebas.append(f"el creador @{autor} tiene Instagram con el mismo nombre: {l}")
+            elif _es_post_ig(l) and autor in (l + " " + str(o.get("title") or "") + " " + str(o.get("snippet") or "")).lower():
+                pruebas.append(l)
+    # 2) Texto del video
+    frase = " ".join(re.findall(r"[\wáéíóúñÁÉÍÓÚÑ]+", titulo)[:8])
+    if len(frase.split()) >= 4:
+        for o in _serper("search", {"q": f'site:instagram.com "{frase}"', "gl": "co", "hl": "es", "num": 10}).get("organic") or []:
+            l = str(o.get("link") or "").split("?")[0]
+            if _es_post_ig(l):
+                rev["texto"].append(l)
+                pruebas.append(l)
+    # 3) Google Lens: portada + capturas del video
+    urls = [c for c in (v.get("covers") or [v.get("cover")]) if c][:1]
+    vid = re.sub(r"\D", "", v.get("url") or "")[-12:] or str(int(time.time()))
+    for k, b in enumerate(fotogramas(mp4)):
+        u = _subir_fotograma(b, f"{vid}_{k}")
+        if u:
+            urls.append(u)
+            rev["capturas"] += 1
+    vistos = {}
+    for u in urls:
+        for o in _serper("lens", {"url": u, "gl": "co", "hl": "es"}).get("organic") or []:
+            l = str(o.get("link") or "").split("?")[0]
+            if not _es_post_ig(l):
+                continue
+            vistos[l] = vistos.get(l, 0) + 1
+            txt = (str(o.get("title") or "") + " " + str(o.get("snippet") or "") + " " + l).lower()
+            if (autor and autor in txt) or len(palabras & set(re.findall(r"[a-záéíóúñ]{5,}", txt))) >= 3:
+                pruebas.append(l)
+    rev["lens"] = vistos
+    pruebas += [l for l, n in vistos.items() if n >= 2]
+    return list(dict.fromkeys(pruebas))[:5]
