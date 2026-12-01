@@ -106,8 +106,10 @@ def dias_prom(s):
 
 
 def redondear(v, cur):
-    if cur == "USD":
+    if cur in ("USD", "EUR"):
         return math.ceil(v) - 0.01
+    if cur == "PEN":
+        return math.ceil(v) - 0.10
     if cur == "CLP":
         return math.ceil(v / 1000) * 1000 - 10
     if cur == "MXN":
@@ -115,7 +117,9 @@ def redondear(v, cur):
     return math.ceil(v / 1000) * 1000 - 100
 
 
-PAISES = {"MX": ("México", "MXN"), "CL": ("Chile", "CLP"), "CO": ("Colombia", "COP"), "EC": ("Ecuador", "USD"), "VE": ("Venezuela", "USD")}
+# Orden según la audiencia de Luis: México principal, luego Colombia, Chile, Ecuador, Perú, EE. UU., Venezuela y España
+PAISES = {"MX": ("México", "MXN"), "CO": ("Colombia", "COP"), "CL": ("Chile", "CLP"), "EC": ("Ecuador", "USD"), "PE": ("Perú", "PEN"),
+          "US": ("Estados Unidos", "USD"), "VE": ("Venezuela", "USD"), "ES": ("España", "EUR")}
 
 
 def tasas():
