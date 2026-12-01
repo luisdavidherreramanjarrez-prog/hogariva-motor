@@ -1,0 +1,24 @@
+name: Países de envío (CJ)
+
+on:
+  workflow_dispatch:
+    inputs:
+      productos:
+        description: 'JSON: [{"handle":"...","pid":"...","vid":"..."}]'
+        required: true
+
+jobs:
+  paises:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install requests
+      - name: Revisar países
+        env:
+          PRODUCTOS: ${{ github.event.inputs.productos }}
+          CJ_API_KEY: ${{ secrets.CJ_API_KEY }}
+        run: python motor/paises.py
