@@ -81,28 +81,42 @@ const filasPais = i => {
              usd: cu + eu };
   });
   const copUsd = (num(i.row.costo_producto_cop) && cu) ? num(i.row.costo_producto_cop) / cu : 4100;
-  out.forEach(x => { x.ctCOP = x.usd != null ? x.usd * copUsd : x.ct; });
+  out.forEach(x => { x.ctCOP = x.usd != null ? x.usd * copUsd : x.ct; x.pc = x.usd != null ? cu * copUsd : num(x.cp); x.ec = Math.max(0, x.ctCOP - x.pc); });
   if (!out.some(x => x.pais === 'Colombia') && i.costo) {  // Colombia: de la hoja de publicados (precio real de la tienda)
     const pr = num(i.v1.price), ct = num(i.costo);
     out.unshift({ pais: 'Colombia (tu tienda)', m: 'COP', cp: num(i.row.costo_producto_cop), en: num(i.row.envio_cop), eu: null, ct, precio: pr,
                   p2: num(i.v2?.price), gan: Math.round(pr * 0.96 - ct), mg: pr ? Math.round((pr * 0.96 - ct) * 100 / pr) : 0, dias: String(i.row.entrega || '').replace(/ días.*/, ''),
-                  usd: null, ctCOP: ct });
+                  usd: null, ctCOP: ct, pc: num(i.row.costo_producto_cop), ec: num(i.row.envio_cop) });
   }
   return out;
 };
 const presTabla = i => {
   const f = filasPais(i);
   if (!f.length) return '<div class="sub" style="margin-top:10px">Sin costos por país todavía (este producto se publicó con el sistema anterior).</div>';
-  const pr = num(i.v1.price);
-  const maxCt = Math.max(...f.map(x => x.ctCOP || 0));
-  const caro = f.find(x => x.ctCOP === maxCt) || {};
-  const minimo = Math.ceil(((maxCt + 50000) / 0.96) / 1000) * 1000 - 100;
-  const ok = pr >= minimo;
-  const aviso = f.length > 1 ? `<div class="${ok ? 'okb' : 'al'}" style="margin-top:10px">${ok ? '✅' : '⚠️'} Para ganar al menos $50.000 en <b>todos</b> los países, el precio en la tienda debe ser mínimo <b>${cop(minimo)}</b> (el envío más caro es a ${esc(caro.pais)}). ${ok ? 'Tu precio actual de ' + cop(pr) + ' alcanza.' : 'Tu precio actual de ' + cop(pr) + ' no alcanza: súbelo abajo.'}</div>` : '';
-  return `<div class="pr"><div class="edt" style="margin-top:12px">🌎 Costos y precio por país</div>${aviso}<div style="overflow-x:auto"><table>
-  <tr><th>País</th><th>Producto</th><th>Envío</th><th>Costo total</th><th>Costo en COP</th><th>Con tu precio ganas</th><th>Llega en</th></tr>
-  ${f.map(x => { const g = Math.round(pr * 0.96 - x.ctCOP); return `<tr><td><b>${esc(x.pais)}</b></td><td>${fmt(x.cp, x.m)}</td><td>${fmt(x.en, x.m)}${x.eu != null ? `<br><small>${Number(x.eu).toFixed(2)} USD</small>` : ''}</td><td><b>${fmt(x.ct, x.m)}</b></td><td>${cop(x.ctCOP)}</td><td class="${g < 50000 ? 'lo' : 'hi'}"><b>${cop(g)}</b></td><td>${esc(x.dias)} días</td></tr>`; }).join('')}
-  </table></div><div class="sub" style="font-size:12px;margin-top:4px">Costo total = producto + envío a ese país. "Con tu precio ganas" = lo que te queda en cada país con el precio actual de la tienda (la clienta ve su moneda y paga la conversión), después del 4% de pasarela y sin anuncios.</div></div>`;
+  // Costo de cada paquete: n productos + envío (el envío de 2 o 3 unidades se calcula 1,5× y 2× el de 1, para ir seguros).
+  const costoN = (x, n) => n * x.pc + x.ec * (1 + 0.5 * (n - 1));
+  const pr = [num(i.v1.price), num(i.v2?.price), num(i.v3?.price)];
+  const MIN = [50000, 75000, 95000];
+  const r9 = v => Math.ceil(v / 1000) * 1000 - 100;
+  const caro = f.reduce((a, x) => (x.ec > (a.ec || -1) ? x : a), {});
+  // Precios recomendados (la misma fórmula que usa el sistema al publicar)
+  const rec1 = r9((caro.pc + caro.ec + MIN[0]) / 0.96);
+  const rec2 = r9(Math.max(rec1 * 1.35, (costoN(caro, 2) + MIN[1]) / 0.96));
+  let rec3 = r9(Math.max(rec1 * 1.8, (costoN(caro, 3) + MIN[2]) / 0.96));
+  if (rec3 / 3 >= rec2 / 2) { const t = r9(rec2 * 1.5 * 0.95); rec3 = t >= (costoN(caro, 3) + MIN[2]) / 0.96 ? t : rec3; }
+  const g = (x, n) => pr[n - 1] ? Math.round(pr[n - 1] * 0.96 - costoN(x, n)) : null;
+  const gB = x => pr[1] ? Math.round(pr[1] * 0.92 * 0.96 - costoN(x, 2)) : null;
+  const malos = [];
+  f.forEach(x => { [1, 2, 3].forEach(n => { const v = g(x, n); if (v != null && v < 50000) malos.push(x.pais + ' (Lleva ' + n + ')'); }); const b = gB(x); if (b != null && b < 30000) malos.push(x.pais + ' (Lleva 2 con bienvenida)'); });
+  const ok = !malos.length;
+  const aviso = `<div class="${ok ? 'okb' : 'al'}" style="margin-top:10px">${ok ? '✅ Con tus precios ganas en <b>todos</b> los países y en los 3 paquetes.' : '⚠️ Ganas poco o pierdes en: <b>' + esc(malos.join(', ')) + '</b>.'}
+    <br>Precios recomendados (el envío más caro es a ${esc(caro.pais)}): <b>Lleva 1 ${cop(rec1)}</b> · <b>Lleva 2 ${cop(rec2)}</b> · <b>Lleva 3 ${cop(rec3)}</b>.
+    <button type="button" class="btn" style="margin-left:6px;padding:4px 10px;font-size:13px" onclick="var fm=this.closest('.pr').parentNode.querySelector('form');if(fm){fm.p1.value=${rec1};fm.p2.value=${rec2};if(fm.p3)fm.p3.value=${rec3};calc(fm);fm.scrollIntoView({block:'center'})}">Usar estos precios</button></div>`;
+  const cel = v => v == null ? '<td>—</td>' : `<td class="${v < 50000 ? 'lo' : 'hi'}"><b>${cop(v)}</b></td>`;
+  return `<div class="pr"><div class="edt" style="margin-top:12px">🌎 Costos y ganancia por país y por paquete</div>${aviso}<div style="overflow-x:auto"><table>
+  <tr><th>País</th><th>Producto</th><th>Envío</th><th>Ganas Lleva 1<br><small>${cop(pr[0])}</small></th><th>Ganas Lleva 2<br><small>${pr[1] ? cop(pr[1]) : '—'}</small></th><th>Lleva 2 con bienvenida −8%</th><th>Ganas Lleva 3<br><small>${pr[2] ? cop(pr[2]) : '—'}</small></th><th>Llega en</th></tr>
+  ${f.map(x => `<tr><td><b>${esc(x.pais)}</b></td><td>${fmt(x.cp, x.m)}<br><small>${cop(x.pc)}</small></td><td>${fmt(x.en, x.m)}<br><small>${cop(x.ec)}</small></td>${cel(g(x, 1))}${cel(g(x, 2))}${gB(x) == null ? '<td>—</td>' : `<td class="${gB(x) < 30000 ? 'lo' : 'hi'}"><b>${cop(gB(x))}</b></td>`}${cel(g(x, 3))}<td>${esc(x.dias)} días</td></tr>`).join('')}
+  </table></div><div class="sub" style="font-size:12px;margin-top:4px">Ganancia = precio de la tienda − (productos + envío a ese país) − 4% de pasarela, sin anuncios. El envío de 2 y 3 unidades se calcula 1,5× y 2× el de una, para ir seguros. Verde = ganas $50.000 o más.</div></div>`;
 };
 const card = i => {
   const st = i.p.status === 'ACTIVE' ? '<span class="b ok">En venta</span>' : '<span class="b no">Borrador</span>';
