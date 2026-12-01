@@ -249,9 +249,6 @@ def puntuar(p, v, lista, cs, gm):
         partes.append({"n": "Veredicto de los comentarios", "p": -15, "m": 0, "t": "La IA lo descartó: burlas, curiosos o quejas de calidad"})
     if quejas:
         partes.append({"n": "Quejas en comentarios", "p": -quejas * 2, "m": 0, "t": f"{quejas}% de comentarios con quejas"})
-    if (p.get("instagram") or {}).get("publicaciones"):
-        n = p["instagram"]["publicaciones"]
-        partes.append({"n": "Competencia en Instagram", "p": -n * 2, "m": 0, "t": f"{n} publicaciones de venta encontradas en Instagram (5 o más = descartado)"})
     pz = max(1, min(100, sum(x["p"] for x in partes)))
     motores = sorted({x.get("motor", "") for x in lista if x.get("motor")})
     detalle = {"partes": partes, "mismo": f"Confirmado en {len(lista)} video(s) que es el mismo producto (revisó: {', '.join(motores)})",
@@ -325,10 +322,20 @@ def evaluar(p, ya_videos):
         ok = any(v["views"] >= 3e5 for v in buenos) if camino == "google" else (len(buenos) >= 2 and any(v["views"] >= 1e6 for v in buenos))
         if not ok:
             log(f"✗ {p['es']}: los videos no muestran exactamente el mismo producto ({len(buenos)}/{len(vs)})"); return None
-        n_ig, ej_ig = tiktok.instagram_vendedores(p["es"], p["funcion_es"])
-        if n_ig >= 5:
-            log(f"✗ {p['es']}: ya lo venden mucho en Instagram ({n_ig} publicaciones de venta)"); return None
-        p["instagram"] = {"publicaciones": n_ig, "ejemplos": ej_ig}
+        # Regla de Luis: un video que ya está en Instagram no sirve. Si TODOS los videos están en Instagram, se rechaza el producto.
+        libres, en_ig = [], []
+        for v in buenos:
+            ig = tiktok.video_en_instagram(v)
+            if ig:
+                en_ig.append({**v, "en_instagram": ig})
+                log(f"   video {mil(v['views'])} vistas → YA está en Instagram ({ig[0]})")
+            else:
+                libres.append(v)
+        p["instagram"] = {"videos_en_instagram": len(en_ig), "videos_libres": len(libres), "ejemplos": [x["en_instagram"][0] for x in en_ig]}
+        ok2 = any(v["views"] >= 3e5 for v in libres) if camino == "google" else any(v["views"] >= 1e6 for v in libres)
+        if not ok2:
+            log(f"✗ {p['es']}: todos sus videos buenos ya están en Instagram ({len(en_ig)}/{len(buenos)})"); return None
+        buenos = libres
         mejor = buenos[0]
         cs = tiktok.tikwm_comentarios(mejor["url"])
         gm = ia.texto(PROMPT_COM + "\n\nComentarios:\n" + "\n".join("- " + c for c in cs)) if cs else {}

@@ -62,7 +62,7 @@ def _apify(busqueda):
         out.append({"espanol": True, "covers": [v.get("cover")] if v.get("cover") else [], "url": url.split("?")[0], "views": int(d.get("views") or 0), "shares": int(d.get("shares") or 0),
                     "likes": int(d.get("likes") or 0), "coments": int(d.get("comments") or 0),
                     "t": int(d.get("uploadedAt") or 0), "cover": v.get("cover") or v.get("thumbnail") or "",
-                    "autor": ch.get("username") or "", "fuente": "apify"})
+                    "autor": ch.get("username") or "", "fuente": "apify", "titulo": str(d.get("title") or "")[:200]})
     return out
 
 
@@ -151,7 +151,7 @@ def _google(funcion, nombre, vistos):
              "likes": int(d.get("digg_count") or 0), "coments": int(d.get("comment_count") or 0),
              "t": int(d.get("create_time") or 0), "cover": d.get("cover") or d.get("origin_cover") or "",
              "covers": [c for c in (d.get("cover"), d.get("origin_cover"), d.get("ai_dynamic_cover")) if c],
-             "autor": (d.get("author") or {}).get("unique_id") or "", "fuente": "google",
+             "autor": (d.get("author") or {}).get("unique_id") or "", "fuente": "google", "titulo": str(d.get("title") or "")[:200],
              "espanol": es_espanol(f"{d.get('title', '')} {d.get('content_desc', '')}", d.get("region"))}
         out.append(v)
     return out
@@ -171,12 +171,28 @@ def buscar_videos(funcion, nombre, vistos):
     return [], "ninguno"
 
 
-def instagram_vendedores(nombre, funcion):
-    """Cuenta cuentas de Instagram en español que ya venden el producto (buscador gratis)."""
-    links = _ddg([("site:instagram.com " + nombre + " precio", "co-es"), ("site:instagram.com " + funcion + " envío", "mx-es")])
-    cuentas = set()
-    for l in links:
-        m = re.search(r"instagram\.com/(?:p|reel)/[^/]+", l) or re.search(r"instagram\.com/([A-Za-z0-9_.]+)/?$", l)
-        if m:
-            cuentas.add(m.group(0))
-    return len(cuentas), sorted(cuentas)[:5]
+def video_en_instagram(v):
+    """¿Este mismo video ya está subido en Instagram? 1) búsqueda gratis por el texto del video y el autor;
+    2) si hay Serper, búsqueda por imagen (Lens) de la portada, solo resultados de Instagram."""
+    pistas = []
+    palabras = " ".join(re.sub(r"#\S+|@\S+", "", v.get("titulo", "")).split()[:8])
+    consultas = []
+    if len(palabras) > 15:
+        consultas.append(('site:instagram.com "' + palabras + '"', "co-es"))
+    if v.get("autor"):
+        consultas.append(("site:instagram.com " + v["autor"], "mx-es"))
+    for l in _ddg(consultas):
+        if re.search(r"instagram\.com/(p|reel|reels)/", l):
+            pistas.append(l.split("?")[0])
+    if not pistas and SERPER_KEY and v.get("cover"):
+        try:
+            r = requests.post("https://google.serper.dev/lens", headers={"X-API-KEY": SERPER_KEY}, timeout=60,
+                              json={"url": v["cover"], "gl": "co", "hl": "es"})
+            REGISTRO["lens"] = REGISTRO.get("lens", 0) + 1
+            for o in (r.json() or {}).get("organic") or []:
+                l = str(o.get("link") or "")
+                if re.search(r"instagram\.com/(p|reel|reels)/", l):
+                    pistas.append(l.split("?")[0])
+        except Exception:
+            pass
+    return list(dict.fromkeys(pistas))[:3]
