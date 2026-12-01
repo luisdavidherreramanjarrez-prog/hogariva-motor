@@ -143,6 +143,8 @@ def procesar(tok, fx, url, ya_videos):
     rv = tiktok.ULTIMA_REVISION_IG
     log(f"  Instagram: cuenta del creador {'SÍ' if rv.get('cuenta') else 'no'} · texto {len(rv.get('texto') or [])} · "
         f"Lens con portada + {rv.get('capturas', 0)} capturas → {len(rv.get('lens') or {})} posts de IG parecidos")
+    if rv.get("debug_llaves"):
+        log("     (debug resultado sin miniatura: " + rv["debug_llaves"][:300] + ")")
     for x in (rv.get("revisados") or [])[:8]:
         log("     IA: " + x)
     if ig:

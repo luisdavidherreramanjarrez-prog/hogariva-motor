@@ -247,6 +247,8 @@ def video_en_instagram(v, mp4=None):
             if o.get(k) and o[k] not in c["imgs"]:
                 c["imgs"].append(o[k])
         c["img"] = c["imgs"][0] if c["imgs"] else ""
+        if not c["imgs"] and not rev.get("debug_llaves"):
+            rev["debug_llaves"] = f"{por}: " + ", ".join(f"{k}={str(v)[:40]}" for k, v in o.items())
         c["por"].append(por)
     # 1) Cuenta del creador (si tiene Instagram con el mismo nombre, lo más probable es que lo subió allá)
     if autor and not re.fullmatch(r"user\d+", autor):
