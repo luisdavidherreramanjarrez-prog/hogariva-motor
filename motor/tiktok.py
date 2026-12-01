@@ -247,8 +247,6 @@ def video_en_instagram(v, mp4=None):
             if o.get(k) and o[k] not in c["imgs"]:
                 c["imgs"].append(o[k])
         c["img"] = c["imgs"][0] if c["imgs"] else ""
-        if not c["imgs"] and not rev.get("debug_llaves"):
-            rev["debug_llaves"] = f"{por}: " + ", ".join(f"{k}={str(v)[:40]}" for k, v in o.items())
         c["por"].append(por)
     # 1) Cuenta del creador (si tiene Instagram con el mismo nombre, lo más probable es que lo subió allá)
     if autor and not re.fullmatch(r"user\d+", autor):
@@ -297,6 +295,10 @@ def video_en_instagram(v, mp4=None):
         rev["revisados"].append(f"{l} → {'MISMO VIDEO' if si else 'otro' if si is False else 'sin confirmar'} ({por_que[:80]})")
         if si:
             pruebas.append(l)
+        elif si is None and "texto" in c["por"] and re.search(r"/(reel|reels)/", l):
+            # Un reel con la MISMA descripción exacta (8 palabras seguidas) casi siempre es el mismo video resubido.
+            # Ante la duda, se rechaza: perder un producto cuesta menos que una penalización de Instagram.
+            pruebas.append(l + " (mismo texto exacto)")
         elif si is None and ("texto" in c["por"] or "autor" in c["por"]):
             rev["dudosos"].append(l)  # mismo texto/autor pero sin imagen para confirmar: lo revisa Luis
     return list(dict.fromkeys(pruebas))[:5]
