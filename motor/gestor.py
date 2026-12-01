@@ -129,13 +129,18 @@ ULTIMO = {}  # lo que se alcanzó a saber del video (para mostrar también los q
 
 def procesar(tok, fx, url, ya_videos):
     global ULTIMO
-    ULTIMO = {}
+    ULTIMO = {"pasos": []}
+
+    def paso(ok, texto):
+        ULTIMO["pasos"].append({"ok": ok, "t": texto})
     res = {"link": url, "estado": "", "motivo": ""}
     if "instagram.com" in url:
+        paso(False, "Ese link es de Instagram. Manda el link del video de TikTok.")
         res.update(estado="rechazado", motivo="Es un link de Instagram: manda el link de TikTok del video")
         return res, None
     d = tiktok.tikwm_video(url)
     if not d:
+        paso(False, "No pude abrir el video: el link está roto o el video es privado.")
         res.update(estado="error", motivo="No pude leer el video (link roto o privado)")
         return res, None
     v = {"url": url, "views": int(d.get("play_count") or 0), "shares": int(d.get("share_count") or 0),
@@ -152,10 +157,12 @@ def procesar(tok, fx, url, ya_videos):
     for x in (rv.get("revisados") or [])[:8]:
         log("     IA: " + x)
     if ig:
+        paso(False, "Este video YA ESTÁ en Instagram. Míralo aquí: " + ig[0].split(" (")[0])
         res.update(estado="rechazado", motivo="Ya está (o muy probablemente está) en Instagram: " + " · ".join(ig[:3]))
         for x in ig[:5]:
             log("  ✗ ya está en Instagram: " + x)
         return res, None
+    paso(True, f"No está en Instagram. Revisé {len(rv.get('revisados') or [])} publicaciones parecidas y ninguna es tu video.")
     img_v = next((b for b in (ia.bajar_imagen(u) for u in v["covers"]) if b), None)
     info = ia.identificar_video(mp4, v["titulo"]) if mp4 else None
     if not info:
@@ -165,6 +172,7 @@ def procesar(tok, fx, url, ya_videos):
         info = identificar(img_v, v["titulo"])
         info["en"] = [info.get("en", "")]
     ULTIMO["info"] = info
+    paso(True, f"Producto del video: {info.get('es', '')}.")
     log(f"  producto: {info.get('es')} · búsquedas: {', '.join(info.get('en') or [])} {'(vio el video completo)' if mp4 else '(solo portada)'}")
     # Juntar candidatos de todas las fuentes
     cands = []
@@ -203,15 +211,19 @@ def procesar(tok, fx, url, ya_videos):
             elegido = ok_c[k]
             break
     if not elegido:
+        paso(False, "No encontré ningún proveedor que venda exactamente ese mismo producto.")
         res.update(estado="sin proveedor", motivo="Ningún proveedor es exactamente el mismo producto del video. " + por_que)
         log("  ✗ sin proveedor igual al video")
         return res, None
     ULTIMO["elegido"] = elegido
     log(f"  proveedor igual al video: {elegido['fuente']} — {elegido.get('nombre', '')[:60]} ({por_que})")
     if elegido.get("pid"):
+        paso(True, "Lo encontré igual en CJ (el proveedor que despacha solo).")
+        radar.ULTIMO_MX[0] = ""
         p = radar.cotizar(tok, {**elegido, "es": info.get("es"), "funcion_es": info.get("funcion_es"), "kw": (info.get("en") or [""])[0],
                                 "porque": "Video validado por Luis", "gancho": ""}, fx)
         if not p or not p["paises"]:
+            paso(False, "No sirve para México: " + (radar.ULTIMO_MX[0] or "CJ no envía ese producto a México") + ".")
             res.update(estado="rechazado", motivo=f"Está en CJ ({elegido['fuente']}) pero sin envío certificado a México (máx 12 USD y 35 días)")
             log("  ✗ está en CJ pero sin envío certificado a México (máx 12 USD y 35 días)")
             return res, None
@@ -227,6 +239,15 @@ def procesar(tok, fx, url, ya_videos):
         fila["motivo_ia"] += (f" · Instagram verificado: {rv2.get('capturas', 0)} capturas + portada en Google Lens, "
                               f"{len(rv2.get('revisados') or [])} posts parecidos revisados por IA, ninguno es este video")
         fila["estado"] = "APROBADO" if PUBLICAR else "PENDIENTE"
+        mx = p["paises"].get("MX") or {}
+        paso(True, f"Envío a México: {mx.get('envio', '?')} USD, llega en {mx.get('dias', '?')} días."
+             + (f" No llega a: {', '.join(radar.PAISES[c][0] for c in p.get('sin_envio') or [])}." if p.get("sin_envio") else ""))
+        try:
+            dd = json.loads(fila.get("detalle") or "{}")
+            dd["pasos"] = ULTIMO["pasos"]
+            fila["detalle"] = json.dumps(dd, ensure_ascii=False)
+        except Exception:
+            pass
         res.update(estado="validado", motivo=f"{elegido['fuente']} · {pz}/100", proveedor=p["link"])
         log(f"  ✓ validado · {pz}/100")
         return res, fila
@@ -237,6 +258,7 @@ def procesar(tok, fx, url, ya_videos):
         sid, msg = pedir_sourcing(tok, info.get("es") or elegido.get("nombre", ""), elegido["img"], elegido["link"])
         if sid:
             SOURCING_HECHOS += 1
+            paso(None, "No estaba en CJ, pero lo encontré igual en AliExpress. Le pedí a CJ que lo consiga (tarda 1 a 3 días); cuando responda, aparece aquí para aprobar.")
             res.update(estado="sourcing pedido", proveedor=elegido["link"],
                        motivo=f"No estaba en CJ. Le pedí a CJ que lo consiga desde AliExpress (ID {sid}). "
                               f"Cuando CJ responda (1-3 días) lo cotizo y publico. IA: {por_que}")
@@ -245,6 +267,9 @@ def procesar(tok, fx, url, ya_videos):
         log(f"  (CJ no aceptó el sourcing: {msg})")
     razon = ("solo está en Temu y CJ no lo consigue desde Temu" if not ali else "la IA no estaba 100% segura de que sea el mismo"
              if not alta else "ya se pidieron los 3 del día (se pedirá mañana si lo mandas otra vez)")
+    paso(False, ("Solo lo encontré en Temu, y CJ no puede conseguirlo desde Temu." if not ali else
+                 "Lo encontré en AliExpress, pero la IA no está 100% segura de que sea el mismo." if not alta else
+                 "Lo encontré en AliExpress, pero hoy ya se pidieron los 3 encargos a CJ. Mándalo mañana."))
     res.update(estado="no pasó", proveedor=elegido["link"],
                motivo=f"No está en CJ y no se puede pedir: {razon}. Proveedor encontrado: {elegido['link']}")
     log(f"  … no está en CJ; proveedor: {elegido['link']} ({razon})")
@@ -255,8 +280,10 @@ def fila_no_paso(r):
     """Tarjeta para el tablero de un video que NO pasó: qué es, por qué no pasó y las pruebas (links)."""
     v, info, el = ULTIMO.get("v") or {}, ULTIMO.get("info") or {}, ULTIMO.get("elegido") or {}
     rv = tiktok.ULTIMA_REVISION_IG or {}
-    det = {"instagram": {"capturas": rv.get("capturas", 0), "revisados": (rv.get("revisados") or [])[:10]}, "no_paso": True}
-    return {"producto": (info.get("es") or "Video sin identificar")[:120], "estado": "NO PASÓ", "video": r["link"],
+    det = {"instagram": {"capturas": rv.get("capturas", 0), "revisados": (rv.get("revisados") or [])[:10]}, "no_paso": True,
+           "pasos": ULTIMO.get("pasos") or [], "estado_gestor": r.get("estado")}
+    return {"producto": (info.get("es") or "Video sin identificar")[:120],
+            "estado": "ENCARGADO" if r.get("estado") == "sourcing pedido" else "NO PASÓ", "video": r["link"],
             "imagen": v.get("cover", ""), "vistas": mil(v.get("views", 0)) if v else "", "puntaje": "0",
             "motivo_rechazo": (r.get("motivo") or r.get("estado") or "")[:900],
             "proveedor_link": r.get("proveedor") or el.get("link") or "", "foto_producto": el.get("img", ""),
