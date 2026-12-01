@@ -187,7 +187,7 @@ def productos_cj(tok, kws):
                 if 2 <= precio <= 25 and p.get("id") not in vistos:
                     vistos[p["id"]] = {"pid": p["id"], "nombre": p.get("nameEn"), "img": p.get("bigImage"), "precio": precio,
                                        "tiendas": int(p.get("listedNum") or 0), "kw": kw}
-    top = sorted(vistos.values(), key=lambda x: -x["tiendas"])[:36]
+    top = sorted(vistos.values(), key=lambda x: -x["tiendas"])[:24]
     log(f"CJ: {len(vistos)} productos encontrados, reviso envíos de {len(top)}")
     fx = tasas()
     salida = [p for p in (cotizar(tok, p, fx) for p in top) if p and p["paises"]]
