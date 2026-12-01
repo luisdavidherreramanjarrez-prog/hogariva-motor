@@ -77,22 +77,32 @@ const filasPais = i => {
     const tasa = (cu + eu) ? ct / (cu + eu) : 0;
     const cp = x.costo_producto != null ? Number(x.costo_producto) : cu * tasa;
     const en = x.envio != null ? Number(x.envio) : eu * tasa;
-    return { pais: x.pais, m: x.moneda, cp, en, eu, ct, precio: x.precio, p2: x.precio_x2, gan: x.ganancia, mg: x.margen, dias: x.dias };
+    return { pais: x.pais, m: x.moneda, cp, en, eu, ct, precio: x.precio, p2: x.precio_x2, gan: x.ganancia, mg: x.margen, dias: x.dias,
+             usd: cu + eu };
   });
+  const copUsd = (num(i.row.costo_producto_cop) && cu) ? num(i.row.costo_producto_cop) / cu : 4100;
+  out.forEach(x => { x.ctCOP = x.usd != null ? x.usd * copUsd : x.ct; });
   if (!out.some(x => x.pais === 'Colombia') && i.costo) {  // Colombia: de la hoja de publicados (precio real de la tienda)
     const pr = num(i.v1.price), ct = num(i.costo);
     out.unshift({ pais: 'Colombia (tu tienda)', m: 'COP', cp: num(i.row.costo_producto_cop), en: num(i.row.envio_cop), eu: null, ct, precio: pr,
-                  p2: num(i.v2?.price), gan: Math.round(pr * 0.96 - ct), mg: pr ? Math.round((pr * 0.96 - ct) * 100 / pr) : 0, dias: String(i.row.entrega || '').replace(/ días.*/, '') });
+                  p2: num(i.v2?.price), gan: Math.round(pr * 0.96 - ct), mg: pr ? Math.round((pr * 0.96 - ct) * 100 / pr) : 0, dias: String(i.row.entrega || '').replace(/ días.*/, ''),
+                  usd: null, ctCOP: ct });
   }
   return out;
 };
 const presTabla = i => {
   const f = filasPais(i);
   if (!f.length) return '<div class="sub" style="margin-top:10px">Sin costos por país todavía (este producto se publicó con el sistema anterior).</div>';
-  return `<div class="pr"><div class="edt" style="margin-top:12px">🌎 Costos y precio por país</div><div style="overflow-x:auto"><table>
-  <tr><th>País</th><th>Producto</th><th>Envío</th><th>Costo total</th><th>Precio sugerido</th><th>Pack x2</th><th>Ganas</th><th>Llega en</th></tr>
-  ${f.map(x => `<tr><td><b>${esc(x.pais)}</b></td><td>${fmt(x.cp, x.m)}</td><td>${fmt(x.en, x.m)}${x.eu != null ? `<br><small>${Number(x.eu).toFixed(2)} USD</small>` : ''}</td><td><b>${fmt(x.ct, x.m)}</b></td><td>${fmt(x.precio, x.m)}</td><td>${fmt(x.p2, x.m)}</td><td class="${Number(x.mg) < 30 ? 'lo' : 'hi'}"><b>${fmt(x.gan, x.m)}</b><br><small>${esc(x.mg)}%</small></td><td>${esc(x.dias)} días</td></tr>`).join('')}
-  </table></div><div class="sub" style="font-size:12px;margin-top:4px">Costo total = producto + envío a ese país. Precio sugerido = deja tu ganancia mínima después del 4% de pasarela, sin anuncios.</div></div>`;
+  const pr = num(i.v1.price);
+  const maxCt = Math.max(...f.map(x => x.ctCOP || 0));
+  const caro = f.find(x => x.ctCOP === maxCt) || {};
+  const minimo = Math.ceil(((maxCt + 50000) / 0.96) / 1000) * 1000 - 100;
+  const ok = pr >= minimo;
+  const aviso = f.length > 1 ? `<div class="${ok ? 'okb' : 'al'}" style="margin-top:10px">${ok ? '✅' : '⚠️'} Para ganar al menos $50.000 en <b>todos</b> los países, el precio en la tienda debe ser mínimo <b>${cop(minimo)}</b> (el envío más caro es a ${esc(caro.pais)}). ${ok ? 'Tu precio actual de ' + cop(pr) + ' alcanza.' : 'Tu precio actual de ' + cop(pr) + ' no alcanza: súbelo abajo.'}</div>` : '';
+  return `<div class="pr"><div class="edt" style="margin-top:12px">🌎 Costos y precio por país</div>${aviso}<div style="overflow-x:auto"><table>
+  <tr><th>País</th><th>Producto</th><th>Envío</th><th>Costo total</th><th>Costo en COP</th><th>Con tu precio ganas</th><th>Llega en</th></tr>
+  ${f.map(x => { const g = Math.round(pr * 0.96 - x.ctCOP); return `<tr><td><b>${esc(x.pais)}</b></td><td>${fmt(x.cp, x.m)}</td><td>${fmt(x.en, x.m)}${x.eu != null ? `<br><small>${Number(x.eu).toFixed(2)} USD</small>` : ''}</td><td><b>${fmt(x.ct, x.m)}</b></td><td>${cop(x.ctCOP)}</td><td class="${g < 50000 ? 'lo' : 'hi'}"><b>${cop(g)}</b></td><td>${esc(x.dias)} días</td></tr>`; }).join('')}
+  </table></div><div class="sub" style="font-size:12px;margin-top:4px">Costo total = producto + envío a ese país. "Con tu precio ganas" = lo que te queda en cada país con el precio actual de la tienda (la clienta ve su moneda y paga la conversión), después del 4% de pasarela y sin anuncios.</div></div>`;
 };
 const card = i => {
   const st = i.p.status === 'ACTIVE' ? '<span class="b ok">En venta</span>' : '<span class="b no">Borrador</span>';
@@ -132,7 +142,7 @@ h1{font-family:'Bricolage Grotesque',sans-serif;letter-spacing:-.02em;font-size:
 .edr button{background:#B4583B;color:#fff;border:0;border-radius:8px;padding:10px 14px;font-weight:700;font-family:inherit;cursor:pointer}
 .edc{font-size:13px;margin-top:6px;color:#1F2A24}
 .pr{margin-top:10px}.pr summary{cursor:pointer;color:#4F7A63;font-weight:700;font-size:14px}.pr table{width:100%;border-collapse:collapse;font-size:13px;margin-top:6px}
-.pr th{background:#DCE8E0;text-align:left;padding:7px;white-space:nowrap}.pr td{padding:7px;border-bottom:1px solid #E6EAE5;white-space:nowrap}.pr small{color:#7C8780}.hi{color:#1E6B3A}.lo{color:#9A2F22}
+.pr th{background:#DCE8E0;text-align:left;padding:7px;white-space:nowrap}.pr td{padding:7px;border-bottom:1px solid #E6EAE5;white-space:nowrap}.pr small{color:#7C8780}.hi{color:#1E6B3A}.okb{background:#E2F1E6;color:#1E6B3A;border-radius:10px;padding:8px 10px;font-size:13.5px}.lo{color:#9A2F22}
 .msg{background:#E2F1E6;color:#1E6B3A;border-radius:12px;padding:10px 12px;margin:10px 0;font-weight:700}.msg.err{background:#FBE9E6;color:#9A2F22}
 </style></head><body><header class="nav"><a class="logo" href="https://panel.hogariva.shop/webhook/hogariva-panel">Hogariva</a><nav><a href="https://panel.hogariva.shop/webhook/hogariva-panel">Inicio</a><a href="https://panel.hogariva.shop/webhook/hogariva-tablero">Revisar</a><a class="on" href="https://panel.hogariva.shop/webhook/hogariva-productos-kwqpv0xh">Publicados</a><a href="https://panel.hogariva.shop/form/hogariva-links">Mandar videos</a></nav></header><div class="w">
 
