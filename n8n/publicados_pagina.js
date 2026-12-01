@@ -111,32 +111,32 @@ const datos = {
   prods: items.map(i => i.p.title.slice(0, 22)), gan: items.map(i => Math.round(i.gan1 || 0)), und: items.map(i => i.s.u),
 };
 const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hogariva · Productos publicados</title>
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@600&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-body{margin:0;background:#F7F1E8;color:#2E2724;font-family:'DM Sans',system-ui,sans-serif}
-.w{max-width:1000px;margin:0 auto;padding:18px}
-h1{font-family:Fraunces,serif;font-size:26px;margin:4px 0}h2{font-family:Fraunces,serif;font-size:19px;margin:22px 0 10px}
-.sub{color:#7A6A5F;font-size:14px}.nav a{color:#B4583B;font-weight:700;text-decoration:none;margin-right:14px;font-size:14px}
+body{margin:0;line-height:1.5;background:#EEF0EC;color:#1F2A24;font-family:Figtree,system-ui,sans-serif}
+.w{max-width:1000px;margin:0 auto;padding:0 18px 40px}.nav{max-width:1000px;margin:0 auto;padding:16px 18px;display:flex;align-items:center;gap:18px;flex-wrap:wrap}.logo{font:700 22px 'Bricolage Grotesque',sans-serif;text-decoration:none;color:#1F2A24;letter-spacing:-.02em}.nav nav{display:flex;gap:4px;flex-wrap:wrap}.nav nav a{text-decoration:none;padding:7px 12px;border-radius:999px;font-weight:500;font-size:14.5px;color:#5E6A63}.nav nav a.on{background:#1F2A24;color:#fff}.nav nav a:hover:not(.on){background:#fff}.c,.box,.k{border:1px solid #DDE2DC}.nav a.logo{color:#1F2A24!important}.c .k{border:0}
+h1{font-family:'Bricolage Grotesque',sans-serif;letter-spacing:-.02em;font-size:26px;margin:4px 0}h2{font-family:'Bricolage Grotesque',sans-serif;letter-spacing:-.02em;font-size:19px;margin:22px 0 10px}
+.sub{color:#5E6A63;font-size:14px}.nav a{color:#B4583B;font-weight:700;text-decoration:none;margin-right:14px;font-size:14px}
 .g4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}@media(max-width:700px){.g4{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.k{background:#fff;border-radius:12px;padding:12px}.kt{font-size:12.5px;color:#7A6A5F}.kv{font-size:22px;font-weight:700;margin-top:2px}.ks{font-size:11.5px;color:#9A8A7F;margin-top:2px}
+.k{background:#fff;border-radius:12px;padding:12px}.kt{font-size:12.5px;color:#5E6A63}.kv{font-size:22px;font-weight:700;margin-top:2px}.ks{font-size:11.5px;color:#7C8780;margin-top:2px}
 .ch{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:12px}@media(max-width:700px){.ch{grid-template-columns:1fr}}
 .box{background:#fff;border-radius:14px;padding:14px}.bt{font-weight:700;margin-bottom:8px}
-.c{background:#fff;border-radius:16px;padding:16px;margin-bottom:14px}.c .k{background:#F7F1E8}
-.top{display:flex;gap:14px;margin-bottom:12px}.top img,.ph{width:84px;height:84px;object-fit:cover;border-radius:12px;background:#E8D5C0}
-.n{font-weight:700;font-size:17px}.m{font-size:13px;color:#7A6A5F;margin:3px 0}.lk a{color:#B4583B;font-size:13.5px}
-.b{display:inline-block;padding:2px 8px;border-radius:20px;font-size:12px;font-weight:700}.ok{background:#E2F1E6;color:#1E6B3A}.no{background:#EEE7DF;color:#7A6A5F}
+.c{background:#fff;border-radius:16px;padding:16px;margin-bottom:14px}.c .k{background:#EEF0EC}
+.top{display:flex;gap:14px;margin-bottom:12px}.top img,.ph{width:84px;height:84px;object-fit:cover;border-radius:12px;background:#DCE8E0}
+.n{font-weight:700;font-size:17px}.m{font-size:13px;color:#5E6A63;margin:3px 0}.lk a{color:#4F7A63;font-size:13.5px}
+.b{display:inline-block;padding:2px 8px;border-radius:20px;font-size:12px;font-weight:700}.ok{background:#E2F1E6;color:#1E6B3A}.no{background:#EEE7DF;color:#5E6A63}
 .al{background:#FBE9E6;color:#9A2F22;border-radius:10px;padding:8px 10px;margin-top:10px;font-size:13.5px}
-.ed{margin-top:12px;border:1px dashed #D9C6B3;border-radius:12px;padding:10px}.edt{font-weight:700;font-size:14px;margin-bottom:6px}
-.edr{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end}.edr label{font-size:12px;color:#7A6A5F;display:flex;flex-direction:column;gap:3px}
-.edr input{width:110px;padding:8px;border:1px solid #D9C6B3;border-radius:8px;font-size:15px;font-family:inherit}
+.ed{margin-top:12px;border:1px dashed #C9D3CB;border-radius:12px;padding:10px}.edt{font-weight:700;font-size:14px;margin-bottom:6px}
+.edr{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end}.edr label{font-size:12px;color:#5E6A63;display:flex;flex-direction:column;gap:3px}
+.edr input{width:110px;padding:8px;border:1px solid #C9D3CB;border-radius:8px;font-size:15px;font-family:inherit}
 .edr button{background:#B4583B;color:#fff;border:0;border-radius:8px;padding:10px 14px;font-weight:700;font-family:inherit;cursor:pointer}
-.edc{font-size:13px;margin-top:6px;color:#2E2724}
-.pr{margin-top:10px}.pr summary{cursor:pointer;color:#B4583B;font-weight:700;font-size:14px}.pr table{width:100%;border-collapse:collapse;font-size:13px;margin-top:6px}
-.pr th{background:#E8D5C0;text-align:left;padding:7px;white-space:nowrap}.pr td{padding:7px;border-bottom:1px solid #F0E6DB;white-space:nowrap}.pr small{color:#9A8A7F}.hi{color:#1E6B3A}.lo{color:#9A2F22}
+.edc{font-size:13px;margin-top:6px;color:#1F2A24}
+.pr{margin-top:10px}.pr summary{cursor:pointer;color:#4F7A63;font-weight:700;font-size:14px}.pr table{width:100%;border-collapse:collapse;font-size:13px;margin-top:6px}
+.pr th{background:#DCE8E0;text-align:left;padding:7px;white-space:nowrap}.pr td{padding:7px;border-bottom:1px solid #E6EAE5;white-space:nowrap}.pr small{color:#7C8780}.hi{color:#1E6B3A}.lo{color:#9A2F22}
 .msg{background:#E2F1E6;color:#1E6B3A;border-radius:12px;padding:10px 12px;margin:10px 0;font-weight:700}.msg.err{background:#FBE9E6;color:#9A2F22}
-</style></head><body><div class="w">
-<div class="nav"><a href="https://panel.hogariva.shop/webhook/hogariva-panel">← Panel</a><a href="https://panel.hogariva.shop/webhook/hogariva-tablero">Revisar candidatos</a></div>
-<h1>📦 Productos publicados</h1><div class="sub">Precios en pesos colombianos · ganancia sin anuncios y con 4% de pasarela descontado · se actualiza al abrir</div>
+</style></head><body><header class="nav"><a class="logo" href="https://panel.hogariva.shop/webhook/hogariva-panel">Hogariva</a><nav><a href="https://panel.hogariva.shop/webhook/hogariva-panel">Inicio</a><a href="https://panel.hogariva.shop/webhook/hogariva-tablero">Revisar</a><a class="on" href="https://panel.hogariva.shop/webhook/hogariva-productos-kwqpv0xh">Publicados</a><a href="https://panel.hogariva.shop/form/hogariva-links">Mandar videos</a></nav></header><div class="w">
+
+<h1>Productos publicados</h1><div class="sub">Precios en pesos colombianos · ganancia sin anuncios y con 4% de pasarela descontado · se actualiza al abrir</div>
 ${msg ? `<div class="msg ${msg.startsWith('❌') ? 'err' : ''}">${esc(msg)}</div>` : ''}
 <h2>Resumen de los últimos 30 días</h2>
 <div class="g4">${kpi('En venta', activos.length, items.length - activos.length ? (items.length - activos.length) + ' en borrador' : '')}${kpi('Pedidos', pedidos.length, '')}${kpi('Ingresos', cop(ingresos), '')}${kpi('Ganancia estimada', cop(ganTotal), 'sin anuncios')}</div>
@@ -149,9 +149,9 @@ ${items.map(card).join('') || '<div class="c">Todavía no hay productos en la ti
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script>
 const D=${JSON.stringify(datos)};
-const g='#9A8A7F';
-new Chart(document.getElementById('c1'),{data:{labels:D.dias,datasets:[{type:'bar',label:'Pedidos',data:D.ventas,backgroundColor:'#B4583B',yAxisID:'y'},{type:'line',label:'Ingresos (COP)',data:D.cop,borderColor:'#2E2724',pointRadius:0,tension:.3,yAxisID:'y1'}]},options:{maintainAspectRatio:false,plugins:{legend:{labels:{color:g,boxWidth:10}}},scales:{x:{ticks:{color:g,maxTicksLimit:8},grid:{display:false}},y:{ticks:{color:g,precision:0},beginAtZero:true},y1:{position:'right',grid:{display:false},ticks:{color:g},beginAtZero:true}}}});
-new Chart(document.getElementById('c2'),{type:'bar',data:{labels:D.prods,datasets:[{label:'Ganancia por unidad',data:D.gan,backgroundColor:D.gan.map(v=>v<50000?'#E0A458':'#1E8A4C')}]},options:{indexAxis:'y',maintainAspectRatio:false,plugins:{legend:{display:false}},scales:{x:{ticks:{color:g},beginAtZero:true},y:{ticks:{color:'#2E2724',font:{size:11}}}}}});
+const g='#7C8780';
+new Chart(document.getElementById('c1'),{data:{labels:D.dias,datasets:[{type:'bar',label:'Pedidos',data:D.ventas,backgroundColor:'#4F7A63',borderRadius:5,yAxisID:'y'},{type:'line',label:'Ingresos (COP)',data:D.cop,borderColor:'#1F2A24',pointRadius:0,tension:.3,yAxisID:'y1'}]},options:{maintainAspectRatio:false,plugins:{legend:{labels:{color:g,boxWidth:10}}},scales:{x:{ticks:{color:g,maxTicksLimit:8},grid:{display:false}},y:{ticks:{color:g,precision:0},beginAtZero:true},y1:{position:'right',grid:{display:false},ticks:{color:g},beginAtZero:true}}}});
+new Chart(document.getElementById('c2'),{type:'bar',data:{labels:D.prods,datasets:[{label:'Ganancia por unidad',data:D.gan,backgroundColor:D.gan.map(v=>v<50000?'#E0A458':'#4F7A63')}]},options:{indexAxis:'y',maintainAspectRatio:false,plugins:{legend:{display:false}},scales:{x:{ticks:{color:g},beginAtZero:true},y:{ticks:{color:'#1F2A24',font:{size:11}}}}}});
 function calc(f){const c=+f.costo.value||0;const el=f.querySelector('[data-c]');if(!c){return}const p=[+f.p1.value||0,+f.p2.value||0,+f.p3.value||0];const g=p.map((v,k)=>Math.round(v*0.96-c*(k+1)));const t=g.map((v,k)=>'Lleva '+(k+1)+': ganas $'+v.toLocaleString('es-CO')).join(' · ');el.innerHTML=(g[0]<50000?'⚠️ ':'✅ ')+t+(g[0]<50000?' — Lleva 1 queda por debajo de $50.000':'')}
 function confirmar(f){const c=+f.costo.value||0;const p1=+f.p1.value||0;if(c&&p1*0.96<=c){alert('Con ese precio pierdes plata: te cuesta $'+c.toLocaleString('es-CO'));return false}return confirm('¿Cambiar los precios en la tienda?')}
 document.querySelectorAll('form.ed').forEach(calc);
