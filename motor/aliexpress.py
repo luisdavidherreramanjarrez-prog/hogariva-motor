@@ -183,7 +183,7 @@ def envio(product_id, sku_id, pais, cantidad=1):
     return mejor, d
 
 
-def esperar_code(minutos=12):
+def esperar_code(minutos=45):
     """Espera a que Luis autorice (el code dura 3 min) y lo canjea al instante."""
     from datetime import datetime, timezone
     inicio = datetime.now(timezone.utc).isoformat()
