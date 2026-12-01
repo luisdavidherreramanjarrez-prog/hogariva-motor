@@ -1,0 +1,135 @@
+// Nodo "Armar página" del flujo "Hogariva · Hoja de productos publicados (página)"
+const tok = $('Token Shopify').first().json.access_token;
+const API = 'https://c4pttu-n2.myshopify.com/admin/api/2026-10/graphql.json';
+const gql = async (query, variables) => {
+  try {
+    const r = await this.helpers.httpRequest({ method: 'POST', url: API, headers: { 'X-Shopify-Access-Token': tok, 'Content-Type': 'application/json' }, body: { query, variables }, json: true, timeout: 40000 });
+    return r.data || {};
+  } catch (e) { return {}; }
+};
+const P = (await gql('{ products(first:60, sortKey:CREATED_AT, reverse:true){ nodes{ id title handle status createdAt featuredMedia{ preview{ image{ url } } } variants(first:5){ nodes{ id title price compareAtPrice } } } } }')).products?.nodes || [];
+const desde = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
+const O = (await gql(`{ orders(first:200, query:"created_at:>=${desde}"){ nodes{ name createdAt test cancelledAt totalPriceSet{shopMoney{amount}} lineItems(first:10){nodes{ quantity originalTotalSet{shopMoney{amount}} product{ id } variant{ title } }} } } }`)).orders?.nodes || [];
+const pedidos = O.filter(o => !o.test && !o.cancelledAt);
+
+const pubRows = $('Leer publicados').all().map(i => i.json).filter(r => r && r.producto);
+const cands = $('Leer candidatos').all().map(i => i.json);
+const q = $('Abrir hoja').first().json.query || {};
+const msg = String(q.msg || '');
+
+const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+const cop = v => '$' + Math.round(Number(v || 0)).toLocaleString('es-CO');
+const num = v => Number(String(v ?? '').replace(/[^\d.-]/g, '')) || 0;
+const handleDe = l => (String(l || '').match(/\/products\/([^/?#]+)/) || [])[1] || '';
+
+// ventas por producto y por día
+const porProd = {}, porDia = {};
+for (let k = 29; k >= 0; k--) porDia[new Date(Date.now() - k * 864e5).toISOString().slice(0, 10)] = { n: 0, cop: 0 };
+for (const o of pedidos) {
+  const d = String(o.createdAt).slice(0, 10);
+  if (porDia[d]) { porDia[d].n++; porDia[d].cop += num(o.totalPriceSet?.shopMoney?.amount); }
+  for (const li of o.lineItems?.nodes || []) {
+    const id = li.product?.id; if (!id) continue;
+    const x = porProd[id] = porProd[id] || { u: 0, cop: 0, ped: 0 };
+    const mult = /3/.test(li.variant?.title || '') ? 3 : /2/.test(li.variant?.title || '') ? 2 : 1;
+    x.u += (li.quantity || 1) * mult; x.cop += num(li.originalTotalSet?.shopMoney?.amount); x.ped++;
+  }
+}
+
+// unir: producto de Shopify + fila de la hoja (costos) + candidato (presupuesto por país)
+const items = P.map(p => {
+  const row = pubRows.find(r => handleDe(r.link_tienda) === p.handle) || {};
+  const cand = cands.find(c => c.video && row.video && String(c.video).split('?')[0] === String(row.video).split('?')[0]);
+  let pres = []; try { pres = (JSON.parse(cand?.detalle || '{}').presupuesto) || []; } catch (e) {}
+  const vs = p.variants.nodes;
+  const v1 = vs.find(v => /1/.test(v.title)) || vs[0] || {}, v2 = vs.find(v => /2/.test(v.title)), v3 = vs.find(v => /3/.test(v.title));
+  const costo = num(row.costo_total_cop);
+  const s = porProd[p.id] || { u: 0, cop: 0, ped: 0 };
+  const gan1 = costo ? num(v1.price) * 0.96 - costo : null;
+  return { p, row, pres, v1, v2, v3, costo, s, gan1, img: p.featuredMedia?.preview?.image?.url || '' };
+});
+const activos = items.filter(i => i.p.status === 'ACTIVE');
+const ingresos = pedidos.reduce((a, o) => a + num(o.totalPriceSet?.shopMoney?.amount), 0);
+const ganTotal = items.reduce((a, i) => a + (i.costo ? i.s.cop * 0.96 - i.s.u * i.costo : 0), 0);
+
+const kpi = (t, v, sub) => `<div class="k"><div class="kt">${t}</div><div class="kv">${v}</div>${sub ? `<div class="ks">${sub}</div>` : ''}</div>`;
+const editor = i => {
+  if (!i.v1.id) return '';
+  return `<form class="ed" method="POST" action="https://panel.hogariva.shop/webhook/hogariva-precio" onsubmit="return confirmar(this)">
+    <input type="hidden" name="producto" value="${esc(i.p.id)}"><input type="hidden" name="handle" value="${esc(i.p.handle)}">
+    <input type="hidden" name="costo" value="${i.costo}">
+    <input type="hidden" name="v1" value="${esc(i.v1.id)}"><input type="hidden" name="v2" value="${esc(i.v2?.id || '')}"><input type="hidden" name="v3" value="${esc(i.v3?.id || '')}">
+    <div class="edt">✏️ Cambiar precio de venta (Colombia)</div>
+    <div class="edr">
+      <label>Lleva 1<input name="p1" inputmode="numeric" value="${Math.round(num(i.v1.price))}" oninput="calc(this.form)"></label>
+      <label>Lleva 2<input name="p2" inputmode="numeric" value="${Math.round(num(i.v2?.price))}" oninput="calc(this.form)"></label>
+      <label>Lleva 3<input name="p3" inputmode="numeric" value="${Math.round(num(i.v3?.price))}" oninput="calc(this.form)"></label>
+      <button>Guardar en la tienda</button>
+    </div>
+    <div class="edc" data-c>${i.costo ? '' : 'Sin costo registrado: no puedo calcular la ganancia.'}</div>
+  </form>`;
+};
+const presTabla = i => !i.pres.length ? '' : `<details class="pr"><summary>💰 Presupuesto por país (${i.pres.length} países)</summary><table><tr><th>País</th><th>Precio</th><th>Pack x2</th><th>Ganancia</th><th>Margen</th><th>Llega en</th></tr>${i.pres.map(x => `<tr><td>${esc(x.pais)}</td><td>${Number(x.precio).toLocaleString('es-CO')} ${esc(x.moneda)}</td><td>${Number(x.precio_x2).toLocaleString('es-CO')}</td><td><b>${Number(x.ganancia).toLocaleString('es-CO')}</b></td><td>${esc(x.margen)}%</td><td>${esc(x.dias)} días</td></tr>`).join('')}</table></details>`;
+const card = i => {
+  const st = i.p.status === 'ACTIVE' ? '<span class="b ok">En venta</span>' : '<span class="b no">Borrador</span>';
+  const g = i.gan1 == null ? '—' : cop(i.gan1);
+  const alerta = i.gan1 != null && i.gan1 < 50000 ? `<div class="al">⚠️ Ganancia por unidad ${cop(i.gan1)}: está por debajo de tu mínimo de $50.000.</div>` : '';
+  return `<div class="c">
+    <div class="top">${i.img ? `<img src="${esc(i.img)}">` : '<div class="ph"></div>'}
+      <div class="tt"><div class="n">${esc(i.p.title)}</div><div class="m">${st} · publicado ${esc(String(i.p.createdAt).slice(0, 10))}</div>
+      <div class="lk"><a target="_blank" href="https://hogariva.shop/products/${esc(i.p.handle)}">Ver en la tienda</a>${i.row.video ? ` · <a target="_blank" href="${esc(i.row.video)}">Video</a>` : ''}${i.row.link_proveedor ? ` · <a target="_blank" href="${esc(i.row.link_proveedor)}">Proveedor</a>` : ''}</div></div></div>
+    <div class="g4">${kpi('Precio Lleva 1', cop(i.v1.price))}${kpi('Te cuesta', i.costo ? cop(i.costo) : '—', 'producto + envío')}${kpi('Ganas por unidad', g, 'sin anuncios, −4% pasarela')}${kpi('Vendidas (30 días)', i.s.u, i.s.ped ? i.s.ped + ' pedidos · ' + cop(i.s.cop) : 'aún sin ventas')}</div>
+    ${alerta}${editor(i)}${presTabla(i)}</div>`;
+};
+const dias = Object.keys(porDia);
+const datos = {
+  dias: dias.map(d => d.slice(8) + '/' + d.slice(5, 7)), ventas: dias.map(d => porDia[d].n), cop: dias.map(d => Math.round(porDia[d].cop)),
+  prods: items.map(i => i.p.title.slice(0, 22)), gan: items.map(i => Math.round(i.gan1 || 0)), und: items.map(i => i.s.u),
+};
+const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hogariva · Productos publicados</title>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@600&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#F7F1E8;color:#2E2724;font-family:'DM Sans',system-ui,sans-serif}
+.w{max-width:1000px;margin:0 auto;padding:18px}
+h1{font-family:Fraunces,serif;font-size:26px;margin:4px 0}h2{font-family:Fraunces,serif;font-size:19px;margin:22px 0 10px}
+.sub{color:#7A6A5F;font-size:14px}.nav a{color:#B4583B;font-weight:700;text-decoration:none;margin-right:14px;font-size:14px}
+.g4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}@media(max-width:700px){.g4{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.k{background:#fff;border-radius:12px;padding:12px}.kt{font-size:12.5px;color:#7A6A5F}.kv{font-size:22px;font-weight:700;margin-top:2px}.ks{font-size:11.5px;color:#9A8A7F;margin-top:2px}
+.ch{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:12px}@media(max-width:700px){.ch{grid-template-columns:1fr}}
+.box{background:#fff;border-radius:14px;padding:14px}.bt{font-weight:700;margin-bottom:8px}
+.c{background:#fff;border-radius:16px;padding:16px;margin-bottom:14px}.c .k{background:#F7F1E8}
+.top{display:flex;gap:14px;margin-bottom:12px}.top img,.ph{width:84px;height:84px;object-fit:cover;border-radius:12px;background:#E8D5C0}
+.n{font-weight:700;font-size:17px}.m{font-size:13px;color:#7A6A5F;margin:3px 0}.lk a{color:#B4583B;font-size:13.5px}
+.b{display:inline-block;padding:2px 8px;border-radius:20px;font-size:12px;font-weight:700}.ok{background:#E2F1E6;color:#1E6B3A}.no{background:#EEE7DF;color:#7A6A5F}
+.al{background:#FBE9E6;color:#9A2F22;border-radius:10px;padding:8px 10px;margin-top:10px;font-size:13.5px}
+.ed{margin-top:12px;border:1px dashed #D9C6B3;border-radius:12px;padding:10px}.edt{font-weight:700;font-size:14px;margin-bottom:6px}
+.edr{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end}.edr label{font-size:12px;color:#7A6A5F;display:flex;flex-direction:column;gap:3px}
+.edr input{width:110px;padding:8px;border:1px solid #D9C6B3;border-radius:8px;font-size:15px;font-family:inherit}
+.edr button{background:#B4583B;color:#fff;border:0;border-radius:8px;padding:10px 14px;font-weight:700;font-family:inherit;cursor:pointer}
+.edc{font-size:13px;margin-top:6px;color:#2E2724}
+.pr{margin-top:10px}.pr summary{cursor:pointer;color:#B4583B;font-weight:700;font-size:14px}.pr table{width:100%;border-collapse:collapse;font-size:13px;margin-top:6px}
+.pr th{background:#E8D5C0;text-align:left;padding:6px}.pr td{padding:6px;border-bottom:1px solid #F0E6DB}
+.msg{background:#E2F1E6;color:#1E6B3A;border-radius:12px;padding:10px 12px;margin:10px 0;font-weight:700}.msg.err{background:#FBE9E6;color:#9A2F22}
+</style></head><body><div class="w">
+<div class="nav"><a href="https://panel.hogariva.shop/webhook/hogariva-panel">← Panel</a><a href="https://panel.hogariva.shop/webhook/hogariva-tablero">Revisar candidatos</a></div>
+<h1>📦 Productos publicados</h1><div class="sub">Precios en pesos colombianos · ganancia sin anuncios y con 4% de pasarela descontado · se actualiza al abrir</div>
+${msg ? `<div class="msg ${msg.startsWith('❌') ? 'err' : ''}">${esc(msg)}</div>` : ''}
+<h2>Resumen de los últimos 30 días</h2>
+<div class="g4">${kpi('En venta', activos.length, items.length - activos.length ? (items.length - activos.length) + ' en borrador' : '')}${kpi('Pedidos', pedidos.length, '')}${kpi('Ingresos', cop(ingresos), '')}${kpi('Ganancia estimada', cop(ganTotal), 'sin anuncios')}</div>
+<div class="ch" style="margin-top:12px"><div class="box"><div class="bt">Pedidos e ingresos por día</div><div style="height:210px"><canvas id="c1"></canvas></div></div>
+<div class="box"><div class="bt">Ganancia por unidad de cada producto</div><div style="height:210px"><canvas id="c2"></canvas></div></div></div>
+<h2>Tus productos (${items.length})</h2>
+${items.map(card).join('') || '<div class="c">Todavía no hay productos en la tienda.</div>'}
+<div class="sub" style="margin:14px 0">Visitas por producto: falta un permiso de Shopify (reportes). Cuando se active, aquí salen visitas, carritos y conversión.</div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>
+const D=${JSON.stringify(datos)};
+const g='#9A8A7F';
+new Chart(document.getElementById('c1'),{data:{labels:D.dias,datasets:[{type:'bar',label:'Pedidos',data:D.ventas,backgroundColor:'#B4583B',yAxisID:'y'},{type:'line',label:'Ingresos (COP)',data:D.cop,borderColor:'#2E2724',pointRadius:0,tension:.3,yAxisID:'y1'}]},options:{maintainAspectRatio:false,plugins:{legend:{labels:{color:g,boxWidth:10}}},scales:{x:{ticks:{color:g,maxTicksLimit:8},grid:{display:false}},y:{ticks:{color:g,precision:0},beginAtZero:true},y1:{position:'right',grid:{display:false},ticks:{color:g},beginAtZero:true}}}});
+new Chart(document.getElementById('c2'),{type:'bar',data:{labels:D.prods,datasets:[{label:'Ganancia por unidad',data:D.gan,backgroundColor:D.gan.map(v=>v<50000?'#E0A458':'#1E8A4C')}]},options:{indexAxis:'y',maintainAspectRatio:false,plugins:{legend:{display:false}},scales:{x:{ticks:{color:g},beginAtZero:true},y:{ticks:{color:'#2E2724',font:{size:11}}}}}});
+function calc(f){const c=+f.costo.value||0;const el=f.querySelector('[data-c]');if(!c){return}const p=[+f.p1.value||0,+f.p2.value||0,+f.p3.value||0];const g=p.map((v,k)=>Math.round(v*0.96-c*(k+1)));const t=g.map((v,k)=>'Lleva '+(k+1)+': ganas $'+v.toLocaleString('es-CO')).join(' · ');el.innerHTML=(g[0]<50000?'⚠️ ':'✅ ')+t+(g[0]<50000?' — Lleva 1 queda por debajo de $50.000':'')}
+function confirmar(f){const c=+f.costo.value||0;const p1=+f.p1.value||0;if(c&&p1*0.96<=c){alert('Con ese precio pierdes plata: te cuesta $'+c.toLocaleString('es-CO'));return false}return confirm('¿Cambiar los precios en la tienda?')}
+document.querySelectorAll('form.ed').forEach(calc);
+</script></body></html>`;
+return [{ json: { html } }];
