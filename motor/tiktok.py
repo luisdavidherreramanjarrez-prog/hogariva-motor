@@ -173,25 +173,25 @@ def buscar_videos(funcion, nombre, vistos):
 
 
 def video_en_instagram(v):
-    """¿Este mismo video ya está subido en Instagram? 1) búsqueda gratis por el texto del video y el autor;
-    2) si hay Serper, búsqueda por imagen (Lens) de la portada, solo resultados de Instagram."""
+    """¿Este mismo video ya está en Instagram? Busca la portada por imagen (Google Lens) y solo cuenta un resultado de Instagram
+    si además comparte el autor o varias palabras del texto del video (para no confundir videos parecidos)."""
+    if not (SERPER_KEY and v.get("cover")):
+        return []
+    palabras = {w for w in re.findall(r"[a-záéíóúñ]{5,}", (v.get("titulo") or "").lower())}
+    autor = (v.get("autor") or "").lower()
     pistas = []
-    palabras = " ".join(re.sub(r"#\S+|@\S+", "", v.get("titulo", "")).split()[:8])
-    consultas = []
-    if len(palabras) > 15:
-        consultas.append(('site:instagram.com "' + palabras + '"', "co-es"))
-    for l in _ddg(consultas):
-        if re.search(r"instagram\.com/(p|reel|reels)/", l):
-            pistas.append(l.split("?")[0])
-    if not pistas and SERPER_KEY and v.get("cover"):
-        try:
-            r = requests.post("https://google.serper.dev/lens", headers={"X-API-KEY": SERPER_KEY}, timeout=60,
-                              json={"url": v["cover"], "gl": "co", "hl": "es"})
-            REGISTRO["lens"] = REGISTRO.get("lens", 0) + 1
-            for o in (r.json() or {}).get("organic") or []:
-                l = str(o.get("link") or "")
-                if re.search(r"instagram\.com/(p|reel|reels)/", l):
-                    pistas.append(l.split("?")[0])
-        except Exception:
-            pass
+    try:
+        r = requests.post("https://google.serper.dev/lens", headers={"X-API-KEY": SERPER_KEY}, timeout=60,
+                          json={"url": v["cover"], "gl": "co", "hl": "es"})
+        REGISTRO["lens"] = REGISTRO.get("lens", 0) + 1
+        for o in (r.json() or {}).get("organic") or []:
+            l = str(o.get("link") or "")
+            if not re.search(r"instagram\.com/(p|reel|reels)/", l):
+                continue
+            txt = (str(o.get("title") or "") + " " + str(o.get("snippet") or "") + " " + l).lower()
+            comunes = len(palabras & set(re.findall(r"[a-záéíóúñ]{5,}", txt)))
+            if (autor and autor in txt) or comunes >= 3:
+                pistas.append(l.split("?")[0])
+    except Exception:
+        pass
     return list(dict.fromkeys(pistas))[:3]
