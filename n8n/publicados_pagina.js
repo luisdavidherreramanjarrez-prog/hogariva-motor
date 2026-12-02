@@ -39,8 +39,11 @@ for (const o of pedidos) {
 // unir: producto de Shopify + fila de la hoja (costos) + candidato (presupuesto por país)
 const items = P.map(p => {
   const row = pubRows.find(r => handleDe(r.link_tienda) === p.handle) || {};
-  const cand = cands.find(c => c.video && row.video && String(c.video).split('?')[0] === String(row.video).split('?')[0]);
-  let pres = []; try { pres = (JSON.parse(cand?.detalle || '{}').presupuesto) || []; } catch (e) {}
+  // Un mismo video puede tener varios intentos (rechazados y el que pasó): se usa el que SÍ trae los datos por país
+  const presDe = c => { try { return (JSON.parse(c?.detalle || '{}').presupuesto) || []; } catch (e) { return []; } };
+  const delVideo = cands.filter(c => c.video && row.video && String(c.video).split('?')[0] === String(row.video).split('?')[0]);
+  const cand = delVideo.filter(c => presDe(c).length).pop() || delVideo.pop();
+  const pres = presDe(cand);
   const vs = p.variants.nodes;
   const v1 = vs.find(v => /1/.test(v.title)) || vs[0] || {}, v2 = vs.find(v => /2/.test(v.title)), v3 = vs.find(v => /3/.test(v.title));
   const costo = num(row.costo_total_cop);
