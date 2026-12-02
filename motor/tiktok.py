@@ -226,8 +226,8 @@ def _es_post_ig(l):
 # ---------- Huella digital de imágenes (matemática, sin IA, gratis) ----------
 # Compara la miniatura de Instagram contra MUCHOS cuadros del video de TikTok (1 por segundo).
 # Si es el mismo video, alguna captura coincide casi exacta (distancia baja). Si es otro video, ninguna coincide.
-HUELLA_MISMO = 0.14   # <= esto: MISMO video (confirmado por cálculo)
-HUELLA_OTRO = 0.30    # >= esto: OTRO video (confirmado por cálculo)
+HUELLA_MISMO = 0.18   # <= esto: MISMO video (confirmado por cálculo)
+HUELLA_OTRO = 0.36    # >= esto: OTRO video (videos distintos dieron 0.39-0.46 en pruebas reales)
 
 
 def _huella(im, lado=16):
@@ -253,8 +253,8 @@ def _recortes(im):
     return out
 
 
-def cuadros_densos(mp4, por_seg=1, maximo=90):
-    """1 cuadro por segundo del video (máx 90), pequeños, para comparar huellas."""
+def cuadros_densos(mp4, por_seg=3, maximo=240):
+    """3 cuadros por segundo del video (máx 240), pequeños, para comparar huellas."""
     import subprocess, tempfile, glob
     if not mp4:
         return []
