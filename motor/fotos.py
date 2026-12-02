@@ -133,17 +133,36 @@ def escenas_del_video(video, cuantas):
             break
     buenas = []
     for n, b, h in distintas:
-        j = ia._a_jpeg(b, 512)
-        o = nota_una(j) if j else None
-        if not o:
-            print("  escena sin verificar (la IA no respondió): no se usa")
-            continue
-        ok = not o.get("texto") and not o.get("diagrama") and float(o.get("calidad") or 0) >= 3
-        print(f"  escena nitidez {round(n)} -> {'sirve' if ok else 'no sirve'} {o}")
-        if ok:
-            buenas.append((puntaje(o), b))
+        if len(buenas) >= cuantas:
+            break
+        # Los videos de TikTok casi siempre traen subtítulos: se prueba la escena completa y, si tiene texto,
+        # recortes cuadrados (arriba, centro, abajo) para quedarse con la parte limpia. Cada recorte se verifica.
+        im = Image.open(io.BytesIO(b)).convert("RGB")
+        w, h2 = im.size
+        lado = min(w, h2)
+        pruebas = [("completa", b)] + [(nom, _jpg(im.crop((0, y, w, y + lado)))) for nom, y in
+                                        (("centro", (h2 - lado) // 2), ("arriba", int(h2 * 0.12)), ("abajo", h2 - lado - int(h2 * 0.12)))
+                                        if 0 <= y <= h2 - lado]
+        for nom, bb in pruebas:
+            j = ia._a_jpeg(bb, 512)
+            o = nota_una(j) if j else None
+            if not o:
+                print("  escena sin verificar (la IA no respondió): no se usa")
+                break
+            ok = not o.get("texto") and not o.get("diagrama") and float(o.get("calidad") or 0) >= 3
+            print(f"  escena nitidez {round(n)} [{nom}] -> {'sirve' if ok else 'no sirve'} {o}")
+            if ok:
+                buenas.append((puntaje(o), bb))
+                break
     buenas.sort(key=lambda x: -x[0])
     return [b for _, b in buenas[:cuantas]]
+
+
+def _jpg(im):
+    import io
+    o = io.BytesIO()
+    im.save(o, "JPEG", quality=90)
+    return o.getvalue()
 
 
 def avisar(cuerpo):
@@ -161,6 +180,11 @@ def main():
         pid = p.get("productId")
         imgs = [u for u in p.get("imgs") or [] if u]
         print(pid, "->", len(imgs), "fotos del proveedor")
+        extra = [u for u in p.get("extra") or [] if u and u not in imgs][:META - len(imgs)]
+        if extra and len(imgs) < META:  # otras fotos del proveedor (ej. las de la descripción de CJ)
+            print("  agrego", len(extra), "fotos extra del proveedor")
+            avisar({"productId": pid, "agregar": extra})
+            imgs += extra
         if len(imgs) < META and p.get("video"):
             falta = META - len(imgs)
             escenas = escenas_del_video(p["video"], falta)
