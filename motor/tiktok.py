@@ -295,15 +295,8 @@ def video_en_instagram(v, mp4=None):
         rev["revisados"].append(f"{l} → {'MISMO VIDEO' if si else 'otro' if si is False else 'sin confirmar'} ({por_que[:80]})")
         if si:
             pruebas.append(l)
-        elif si is None and "texto" in c["por"] and re.search(r"/(reel|reels)/", l):
-            # Un reel con la MISMA descripción exacta (8 palabras seguidas) casi siempre es el mismo video resubido.
-            # Ante la duda, se rechaza: perder un producto cuesta menos que una penalización de Instagram.
-            pruebas.append(l + " (mismo texto exacto)")
-        elif si is None and ("texto" in c["por"] or "autor" in c["por"]):
-            # No se pudo confirmar con imagen, pero el texto o el creador coinciden: señal fuerte, se descarta
-            pruebas.append(l + " (no se pudo descartar)")
-        elif si is None and "lens" in c["por"]:
-            # Solo Google Lens (imagen parecida) y ninguna IA confirmó: suele ser el MISMO PRODUCTO en otro video.
-            # No se rechaza (error de Luis 2-dic: mismo producto, video muy distinto); se avisa para que él lo mire.
+        elif si is None:
+            # Ninguna IA pudo confirmar que sea el MISMO video. Misma descripción o imagen parecida casi siempre es
+            # el MISMO PRODUCTO en otro video (error de Luis 2-dic, dos veces). No se rechaza: se avisa para que él lo mire.
             rev["dudosos"].append(l)
     return list(dict.fromkeys(pruebas))[:5]
