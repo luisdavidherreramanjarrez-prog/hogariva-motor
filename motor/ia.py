@@ -244,10 +244,13 @@ def elegir_igual_al_video(mp4, imagenes, rasgos=""):
 # ---------- ¿Es EXACTAMENTE el mismo producto? (verificación por detalles, 2 modelos) ----------
 PROMPT_MISMO_PRODUCTO = (
     "Las primeras imágenes son capturas de un video que vende UN producto. La ÚLTIMA imagen es la foto de un proveedor. "
-    "Paso 1: anota 6 detalles FÍSICOS muy concretos del producto del video que otro producto parecido no tendría "
-    "(forma y tamaño de cada pieza comparado con la mano, tamaño del lente o boca, cantidad de luces o botones, material y color, "
-    "forma de la correa o base, textos o logos del producto). Paso 2: para cada detalle di si en la foto del proveedor es IGUAL (true), "
-    "DISTINTO (false) o no se ve (null). Mismo tipo de producto NO es el mismo producto: una linterna grande no es igual a una pequeña. "
+    "Muchos proveedores venden el MISMO producto de fábrica con OTRA MARCA (marca blanca): por eso IGNORA por completo la marca, "
+    "el logo, los textos impresos, el diseño y los colores de la etiqueta o calcomanía, y la caja o empaque. "
+    "Compara solo el PRODUCTO FÍSICO. Paso 1: anota 6 detalles físicos concretos del producto del video que otro producto "
+    "parecido no tendría (forma del cuerpo o envase, tamaño comparado con la mano, forma de la boquilla, tapa, gatillo o botones, "
+    "cantidad de piezas, luces o accesorios, mecanismo, material y color del cuerpo SIN contar la etiqueta). "
+    "Paso 2: para cada detalle di si en la foto del proveedor es IGUAL (true), DISTINTO (false) o no se ve (null). "
+    "Mismo tipo de producto NO es el mismo producto: una linterna grande no es igual a una pequeña; otra forma de envase no es igual. "
     'Responde SOLO JSON: {"detalles":[{"detalle":"...","igual":true|false|null}],"por_que":"1 frase"}')
 
 
