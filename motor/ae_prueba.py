@@ -26,18 +26,17 @@ def sin_sesion(metodo, params):
 def main():
     print("Llave cargada:", bool(ae.APP_KEY), "| secreto cargado:", bool(ae.APP_SECRET))
     pruebas = [
-        ("aliexpress.affiliate.product.query", {"keywords": "organizador de baño", "target_currency": "USD",
-                                                "target_language": "ES", "ship_to_country": "MX", "page_size": "3"}),
-        ("aliexpress.affiliate.productdetail.get", {"product_ids": "1005006145925463", "target_currency": "USD",
-                                                    "target_language": "ES", "country": "MX"}),
-        ("aliexpress.affiliate.hotproduct.query", {"keywords": "cocina", "target_currency": "USD", "target_language": "ES",
-                                                   "ship_to_country": "CO", "page_size": "3"}),
-        ("aliexpress.ds.text.search", {"keyWord": "organizador", "local": "es_ES", "countryCode": "MX", "currency": "USD"}),
+        ("aliexpress.ds.text.search", {"keyWord": "organizer", "local": "en_US", "countryCode": "US", "currency": "USD", "pageSize": "5", "pageIndex": "1"}),
+        ("aliexpress.ds.text.search", {"keyWord": "organizador baño", "local": "es_ES", "countryCode": "MX", "currency": "USD", "pageSize": "5", "pageIndex": "1"}),
+        ("aliexpress.ds.text.search", {"keyWord": "lamp", "local": "en_US", "countryCode": "CO", "currency": "USD", "pageSize": "5", "pageIndex": "1", "sortBy": "orders,desc"}),
+        ("aliexpress.ds.product.get", {"product_id": "1005006145925463", "ship_to_country": "MX", "target_currency": "USD", "target_language": "ES"}),
+        ("aliexpress.ds.freight.query", {"queryDeliveryReq": json.dumps({"quantity": 1, "shipToCountry": "MX", "productId": "1005006145925463", "language": "es_ES", "locale": "es_ES", "currency": "USD"})}),
+        ("aliexpress.ds.image.searchV2", {"param0": json.dumps({"image_url": "https://ae01.alicdn.com/kf/S0d1b2.jpg", "target_currency": "USD", "target_language": "ES", "shpt_to": "MX"})}),
     ]
     for metodo, params in pruebas:
         r = sin_sesion(metodo, params)
         print("\n==", metodo)
-        print(json.dumps(r, ensure_ascii=False)[:1500])
+        print(json.dumps(r, ensure_ascii=False)[:900])
 
 
 if __name__ == "__main__":
