@@ -178,6 +178,12 @@ def procesar(tok, fx, url, ya_videos):
     ULTIMO["info"] = info
     paso(True, f"Producto del video: {info.get('es', '')}.")
     log(f"  producto: {info.get('es')} · búsquedas: {', '.join(info.get('en') or [])} {'(vio el video completo)' if mp4 else '(solo portada)'}")
+    aigc = {k: d.get(k) for k in d if "aigc" in k.lower() or "ai_gc" in k.lower() or k.lower().startswith("is_ai")}
+    if any(bool(x) and x not in (0, "0", False) for x in aigc.values()) or info.get("es_ia") is True:
+        paso(False, "El video está hecho con IA (no es el producto real grabado con cámara). No se usa: sería publicidad engañosa.")
+        res.update(estado="rechazado", motivo="Video generado por IA " + (str(aigc) if aigc else "(lo detectó la IA al ver el video)"))
+        log("  ✗ video generado por IA " + str(aigc))
+        return res, None
     # Juntar candidatos de todas las fuentes
     cands = []
     ci = cj_por_imagen(tok, v["cover"]) if v.get("cover") else []
@@ -212,8 +218,14 @@ def procesar(tok, fx, url, ya_videos):
         else:
             k = next((j for j, b in enumerate(imgs) if img_v and mismo(b, img_v)[0]), None)
         if k is not None:
-            elegido = ok_c[k]
-            break
+            # Confirmación estricta: 6 detalles físicos, 2 modelos. Si no se confirma, se sigue buscando (nunca "posible").
+            caps = tiktok.fotogramas(mp4) if mp4 else ([img_v] if img_v else [])
+            ok, prueba = ia.mismo_producto(caps, imgs[k])
+            log(f"  verificación por detalles de '{ok_c[k].get('nombre', '')[:50]}': {'IGUAL' if ok else 'DISTINTO' if ok is False else 'sin confirmar'} · {prueba}")
+            if ok:
+                elegido, por_que = ok_c[k], prueba
+                break
+            por_que = "La IA propuso un proveedor, pero la verificación por detalles no lo confirmó: " + prueba
     if not elegido:
         paso(False, "No encontré ningún proveedor que venda exactamente ese mismo producto.")
         res.update(estado="sin proveedor", motivo="Ningún proveedor es exactamente el mismo producto del video. " + por_que)

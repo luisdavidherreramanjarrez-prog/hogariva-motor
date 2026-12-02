@@ -203,7 +203,8 @@ def identificar_video(mp4, titulo=""):
     """Gemini mira el video y dice qué producto se vende, con palabras para buscarlo."""
     partes = [_video_parte(mp4), {"text": "Este video de TikTok vende un producto. Míralo completo. Responde SOLO JSON: "
               '{"es":"nombre corto en español (máx 6 palabras)","en":["3 búsquedas distintas en inglés para encontrarlo en AliExpress o CJ, '
-              'de 2 a 5 palabras cada una"],"funcion_es":"qué hace, 3 a 6 palabras","rasgos":"forma, color, tamaño y detalles que lo distinguen"}. '
+              'de 2 a 5 palabras cada una"],"funcion_es":"qué hace, 3 a 6 palabras","rasgos":"forma, color, tamaño y detalles que lo distinguen",'
+              '"es_ia":true si el video o el producto se ven generados por IA o animación 3D (no grabados con cámara real), si no false}. '
               "Texto del video: " + titulo[:300]}]
     for m in GEMINI_VIDEO:
         o = limpiar_json(_gemini(m, partes, timeout=120))
@@ -238,6 +239,65 @@ def elegir_igual_al_video(mp4, imagenes, rasgos=""):
                 return k, f"[{o.get('seguridad')}] " + o.get("por_que", "")
             return None, o.get("por_que", "")
     return None, "la IA no respondió"
+
+
+# ---------- ¿Es EXACTAMENTE el mismo producto? (verificación por detalles, 2 modelos) ----------
+PROMPT_MISMO_PRODUCTO = (
+    "Las primeras imágenes son capturas de un video que vende UN producto. La ÚLTIMA imagen es la foto de un proveedor. "
+    "Paso 1: anota 6 detalles FÍSICOS muy concretos del producto del video que otro producto parecido no tendría "
+    "(forma y tamaño de cada pieza comparado con la mano, tamaño del lente o boca, cantidad de luces o botones, material y color, "
+    "forma de la correa o base, textos o logos del producto). Paso 2: para cada detalle di si en la foto del proveedor es IGUAL (true), "
+    "DISTINTO (false) o no se ve (null). Mismo tipo de producto NO es el mismo producto: una linterna grande no es igual a una pequeña. "
+    'Responde SOLO JSON: {"detalles":[{"detalle":"...","igual":true|false|null}],"por_que":"1 frase"}')
+
+
+def _veredicto_prod(o):
+    ds = [d for d in (o.get("detalles") or []) if isinstance(d, dict)]
+    si = sum(1 for d in ds if d.get("igual") is True)
+    no = sum(1 for d in ds if d.get("igual") is False)
+    if no >= 1:
+        return False, si, no
+    if si >= 4:
+        return True, si, no
+    return None, si, no
+
+
+def mismo_producto(capturas, img_prov):
+    """True solo si DOS modelos distintos ven >=4 detalles físicos iguales y ninguno distinto. False si alguno ve uno distinto."""
+    caps = [x for x in (_a_jpeg(c) for c in capturas if c) if x][:4]
+    pv = _a_jpeg(img_prov) if img_prov else None
+    if not caps or not pv:
+        return None, "imagen ilegible"
+    partes = [{"text": PROMPT_MISMO_PRODUCTO}] + [{"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(c).decode()}}
+                                                   for c in caps + [pv]]
+
+    def preguntar(modelos, excepto=None):
+        for m in modelos:
+            if m == excepto:
+                continue
+            o = limpiar_json(_gemini(m, partes, timeout=90))
+            if isinstance(o, list) and o and isinstance(o[0], dict):
+                o = o[0]
+            if isinstance(o, dict) and isinstance(o.get("detalles"), list):
+                _anotar("fotos", "prod:" + m)
+                return m, o
+        return None, None
+
+    m1, o1 = preguntar(GEMINI_CONFIRMA)  # modelo grande primero
+    if not o1:
+        return None, "ninguna IA respondió"
+    v1, si1, no1 = _veredicto_prod(o1)
+    det = "; ".join(f"{d.get('detalle', '')[:28]}={'sí' if d.get('igual') is True else 'no' if d.get('igual') is False else '?'}"
+                    for d in (o1.get("detalles") or [])[:6] if isinstance(d, dict))
+    if v1 is not True:
+        return v1, f"[{m1}] {si1} iguales, {no1} distintos · {det}"[:240]
+    m2, o2 = preguntar(GEMINI_CONFIRMA + GEMINI_VISION, excepto=m1)
+    if not o2:
+        return None, f"[{m1}] parece el mismo pero no hubo segunda IA para confirmar · {det}"[:240]
+    v2, si2, no2 = _veredicto_prod(o2)
+    if v2 is True:
+        return True, f"[{m1}+{m2}] confirmado por detalles · {det}"[:240]
+    return (False if v2 is False else None), f"[{m1} dice sí, {m2} dice {'no' if v2 is False else 'no sé'}] · {det}"[:240]
 
 
 # ---------- ¿Es el MISMO video? (no solo el mismo producto) ----------
