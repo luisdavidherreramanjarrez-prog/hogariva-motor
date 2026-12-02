@@ -163,6 +163,9 @@ def procesar(tok, fx, url, ya_videos):
             log("  ✗ ya está en Instagram: " + x)
         return res, None
     paso(True, f"No está en Instagram. Revisé {len(rv.get('revisados') or [])} publicaciones parecidas y ninguna es tu video.")
+    if rv.get("dudosos"):
+        paso(True, "Ojo: hay un video parecido (mismo producto) que la IA no pudo comparar bien. Míralo y confirma que es distinto: "
+             + rv["dudosos"][0])
     img_v = next((b for b in (ia.bajar_imagen(u) for u in v["covers"]) if b), None)
     info = ia.identificar_video(mp4, v["titulo"]) if mp4 else None
     if not info:
