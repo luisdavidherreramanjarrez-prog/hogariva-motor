@@ -1,0 +1,21 @@
+name: Fotos de CJ (todas)
+on:
+  workflow_dispatch:
+    inputs:
+      pids:
+        description: "pids de CJ separados por coma"
+        required: true
+jobs:
+  fotos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install requests
+      - env:
+          PIDS: ${{ github.event.inputs.pids }}
+          CJ_API_KEY: ${{ secrets.CJ_API_KEY }}
+        run: python motor/cj_fotos.py
