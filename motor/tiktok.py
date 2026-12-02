@@ -307,6 +307,24 @@ def bajar_mp4(url):
     return None
 
 
+def es_video_ia(url):
+    """¿TikTok marca este video como 'contenido generado por IA'? Lee la etiqueta oficial de la página del video.
+    Devuelve True / False / None (no se pudo leer)."""
+    try:
+        h = requests.get(url.split("?")[0], timeout=30, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                         "(KHTML, like Gecko) Chrome/126 Safari/537.36", "Accept-Language": "es-CO,es;q=0.9"}).text
+    except Exception:
+        return None
+    if "itemStruct" not in h and "webapp.video-detail" not in h:
+        return None
+    m = re.search(r'"aigcLabelType"\s*:\s*(\d+)', h) or re.search(r'"aigc_label_type"\s*:\s*(\d+)', h)
+    if m and m.group(1) != "0":
+        return True
+    if re.search(r'"(AIGCDescription|aigcDescription)"\s*:\s*"[^"]+"', h) or re.search(r'"isAigc"\s*:\s*true', h, re.I):
+        return True
+    return False
+
+
 def video_en_instagram(v, mp4=None):
     """Verificación fuerte: ¿este video ya está en Instagram? Devuelve la lista de pruebas (vacía = no se encontró).
     1) Cuenta: ¿el creador tiene Instagram con el mismo nombre? (si sí, lo más probable es que lo subió allá)

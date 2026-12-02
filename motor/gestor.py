@@ -179,7 +179,9 @@ def procesar(tok, fx, url, ya_videos):
     paso(True, f"Producto del video: {info.get('es', '')}.")
     log(f"  producto: {info.get('es')} · búsquedas: {', '.join(info.get('en') or [])} {'(vio el video completo)' if mp4 else '(solo portada)'}")
     aigc = {k: d.get(k) for k in d if "aigc" in k.lower() or "ai_gc" in k.lower() or k.lower().startswith("is_ai")}
-    if any(bool(x) and x not in (0, "0", False) for x in aigc.values()) or info.get("es_ia") is True:
+    etiqueta = tiktok.es_video_ia(url)
+    log(f"  ¿video hecho con IA? etiqueta de TikTok: {etiqueta} · datos: {aigc or '-'} · la IA al verlo: {info.get('es_ia')}")
+    if etiqueta is True or any(bool(x) and x not in (0, "0", False) for x in aigc.values()) or info.get("es_ia") is True:
         paso(False, "El video está hecho con IA (no es el producto real grabado con cámara). No se usa: sería publicidad engañosa.")
         res.update(estado="rechazado", motivo="Video generado por IA " + (str(aigc) if aigc else "(lo detectó la IA al ver el video)"))
         log("  ✗ video generado por IA " + str(aigc))
