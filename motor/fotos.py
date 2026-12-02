@@ -1,6 +1,8 @@
 """Ordena las fotos de un producto: primero la más limpia (sin texto, sin diagramas, producto en uso en una casa).
 
-Entrada: FOTOS = JSON [{"productId": "gid://shopify/Product/..", "imgs": ["url1", "url2", ...]}]
+Entrada: FOTOS = JSON [{"productId": "gid://shopify/Product/..", "imgs": ["url1", "url2", ...], "video": "link de TikTok (opcional)"}]
+Regla: mínimo 4 fotos. Si el proveedor trae menos, se completan con las mejores escenas del video
+(nítidas, distintas entre sí y SIN texto encima). Si aun así no llega a 4, el producto pasa a borrador.
 (las urls en el mismo orden en que están las fotos del producto en Shopify).
 Salida: le manda a n8n el orden nuevo y n8n reordena las fotos en Shopify.
 """
@@ -13,6 +15,9 @@ import requests
 
 sys.path.insert(0, os.path.dirname(__file__))
 import ia  # noqa: E402
+import tiktok  # noqa: E402
+
+MINIMO, META = 4, 6
 
 N8N = "https://panel.hogariva.shop/webhook/hogariva-fotos-orden-x7k2qp"
 
@@ -94,20 +99,86 @@ def una_por_una(imgs):
     return orden + [i for i in range(len(imgs)) if i not in notas]
 
 
+def nitidez(im):
+    from PIL import ImageFilter, ImageStat
+    return ImageStat.Stat(im.convert("L").resize((360, 640)).filter(ImageFilter.FIND_EDGES)).var[0]
+
+
+def escenas_del_video(video, cuantas):
+    """Las mejores escenas del video para usar como foto: nítidas, distintas y sin texto (verificado por IA)."""
+    import io, subprocess, tempfile, glob
+    from PIL import Image
+    mp4 = tiktok.bajar_mp4(video) if video else None
+    if not mp4 or cuantas <= 0:
+        return []
+    with tempfile.TemporaryDirectory() as d:
+        f = os.path.join(d, "v.mp4")
+        open(f, "wb").write(mp4)
+        subprocess.run(["ffmpeg", "-v", "quiet", "-y", "-i", f, "-vf", "fps=1,scale='min(1080,iw)':-2", "-frames:v", "60", "-q:v", "3",
+                        os.path.join(d, "e%03d.jpg")], timeout=180)
+        cuadros = [open(x, "rb").read() for x in sorted(glob.glob(os.path.join(d, "e*.jpg")))]
+    cands = []
+    for b in cuadros[1:-1] or cuadros:  # el primero y el último suelen ser portada/cierre con texto
+        try:
+            im = Image.open(io.BytesIO(b)).convert("RGB")
+            cands.append((nitidez(im), b, tiktok._huella(im)))
+        except Exception:
+            pass
+    cands.sort(key=lambda x: -x[0])
+    distintas = []
+    for n, b, h in cands:
+        if all(bin(h ^ h2).count("1") / 256.0 >= 0.22 for _, _, h2 in distintas):
+            distintas.append((n, b, h))
+        if len(distintas) >= 10:
+            break
+    buenas = []
+    for n, b, h in distintas:
+        j = ia._a_jpeg(b, 512)
+        o = nota_una(j) if j else None
+        if not o:
+            print("  escena sin verificar (la IA no respondió): no se usa")
+            continue
+        ok = not o.get("texto") and not o.get("diagrama") and float(o.get("calidad") or 0) >= 3
+        print(f"  escena nitidez {round(n)} -> {'sirve' if ok else 'no sirve'} {o}")
+        if ok:
+            buenas.append((puntaje(o), b))
+    buenas.sort(key=lambda x: -x[0])
+    return [b for _, b in buenas[:cuantas]]
+
+
+def avisar(cuerpo):
+    try:
+        r = requests.post(N8N, json=cuerpo, timeout=180)
+        print("  n8n:", r.status_code, r.text[:300])
+        return r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+    except Exception as e:
+        print("  no pude avisar a n8n:", e)
+        return {}
+
+
 def main():
     for p in json.loads(os.environ.get("FOTOS") or "[]"):
+        pid = p.get("productId")
         imgs = [u for u in p.get("imgs") or [] if u]
-        print(p.get("productId"), "->", len(imgs), "fotos")
+        print(pid, "->", len(imgs), "fotos del proveedor")
+        if len(imgs) < META and p.get("video"):
+            falta = META - len(imgs)
+            escenas = escenas_del_video(p["video"], falta)
+            urls = [u for u in (tiktok._subir_fotograma(b, f"foto_{pid.split('/')[-1]}_{k}") for k, b in enumerate(escenas)) if u]
+            if urls:
+                print("  agrego", len(urls), "escenas del video")
+                avisar({"productId": pid, "agregar": urls})
+                imgs += urls
+        if len(imgs) < MINIMO:
+            print(f"  ✗ solo {len(imgs)} fotos (mínimo {MINIMO}): el producto pasa a borrador")
+            avisar({"productId": pid, "borrador": True, "motivo": f"solo {len(imgs)} fotos"})
+            continue
         orden = ordenar(imgs)
         if not orden or orden == list(range(len(imgs))):
-            print("  sin cambios")
+            print("  orden: sin cambios")
             continue
         print("  orden nuevo:", orden)
-        try:
-            r = requests.post(N8N, json={"productId": p["productId"], "orden": orden}, timeout=60)
-            print("  n8n:", r.status_code, r.text[:200])
-        except Exception as e:
-            print("  no pude avisar a n8n:", e)
+        avisar({"productId": pid, "orden": orden})
 
 
 if __name__ == "__main__":
