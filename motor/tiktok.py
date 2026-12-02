@@ -308,21 +308,20 @@ def bajar_mp4(url):
 
 
 def es_video_ia(url):
-    """¿TikTok marca este video como 'contenido generado por IA'? Lee la etiqueta oficial de la página del video.
-    Devuelve True / False / None (no se pudo leer)."""
+    """¿El video tiene la etiqueta de TikTok "contenido generado por IA"? Lee los datos oficiales del video
+    (moderationAigcLabelType / IsAigc / ShowAIGC / AIGCDescription). True / False / None (no se pudo leer)."""
+    import json as _j
     try:
         h = requests.get(url.split("?")[0], timeout=30, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                          "(KHTML, like Gecko) Chrome/126 Safari/537.36", "Accept-Language": "es-CO,es;q=0.9"}).text
+        m = re.search(r'<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>(.*?)</script>', h, re.S)
+        it = (((_j.loads(m.group(1)).get("__DEFAULT_SCOPE__") or {}).get("webapp.video-detail") or {}).get("itemInfo") or {}).get("itemStruct") or {}
     except Exception:
         return None
-    if "itemStruct" not in h and "webapp.video-detail" not in h:
+    if not it:
         return None
-    m = re.search(r'"aigcLabelType"\s*:\s*(\d+)', h) or re.search(r'"aigc_label_type"\s*:\s*(\d+)', h)
-    if m and m.group(1) != "0":
-        return True
-    if re.search(r'"(AIGCDescription|aigcDescription)"\s*:\s*"[^"]+"', h) or re.search(r'"isAigc"\s*:\s*true', h, re.I):
-        return True
-    return False
+    return bool(it.get("IsAigc") or it.get("ShowAIGC") or str(it.get("moderationAigcLabelType") or "0") not in ("0", "")
+                or str(it.get("AIGCDescription") or "").strip())
 
 
 def video_en_instagram(v, mp4=None):

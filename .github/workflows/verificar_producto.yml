@@ -21,4 +21,4 @@ jobs:
           PRODUCTOS: ${{ github.event.inputs.productos }}
           GEMINI_KEY: ${{ secrets.GEMINI_KEY }}
           SERPER_KEY: ${{ secrets.SERPER_KEY }}
-        run: python motor/verificar_producto.py && python motor/debug_ia.py
+        run: python motor/verificar_producto.py
