@@ -16,6 +16,7 @@ const pubRows = $('Leer publicados').all().map(i => i.json).filter(r => r && r.p
 const cands = $('Leer candidatos').all().map(i => i.json);
 const q = $('Abrir hoja').first().json.query || {};
 const msg = String(q.msg || '');
+let vig = null; try { vig = await this.helpers.httpRequest({ method: 'GET', url: 'https://panel.hogariva.shop/webhook/hg-frame-ENGOD9gjuc/hg-frame-ENGOD9gjuc/vigilante_out.jpg', json: true, timeout: 15000 }); if (typeof vig === 'string') vig = JSON.parse(vig); } catch (e) { vig = null; }
 
 const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 const cop = v => '$' + Math.round(Number(v || 0)).toLocaleString('es-CO');
@@ -89,7 +90,7 @@ const filasPais = i => {
   });
   const copUsd = (num(i.row.costo_producto_cop) && cu) ? num(i.row.costo_producto_cop) / cu : 4100;
   out.forEach(x => { x.ctCOP = x.usd != null ? x.usd * copUsd : x.ct; x.pc = x.usd != null ? cu * copUsd : num(x.cp); x.ec = Math.max(0, x.ctCOP - x.pc); });
-  if (!out.some(x => x.pais === 'Colombia') && i.costo) {  // Colombia: de la hoja de publicados (precio real de la tienda)
+  if (!out.length && i.costo) {  // solo si no hay datos por país (producto manual)  // Colombia: de la hoja de publicados (precio real de la tienda)
     const pr = num(i.v1.price), ct = num(i.costo);
     out.unshift({ pais: 'Colombia (tu tienda)', m: 'COP', cp: num(i.row.costo_producto_cop), en: num(i.row.envio_cop), eu: null, ct, precio: pr,
                   p2: num(i.v2?.price), gan: Math.round(pr * 0.96 - ct), mg: pr ? Math.round((pr * 0.96 - ct) * 100 / pr) : 0, dias: String(i.row.entrega || '').replace(/ días.*/, ''),
@@ -97,6 +98,9 @@ const filasPais = i => {
   }
   return out;
 };
+// El costo de arriba (Te cuesta / Ganas) = el del país MÁS CARO donde de verdad se vende (no Colombia si no se vende allá)
+for (const i of items) { const f = filasPais(i); if (i.pres.length && f.length) { i.costo = Math.max(...f.map(x => x.ctCOP || 0)); i.gan1 = i.costo ? num(i.v1.price) * 0.96 - i.costo : null; } }
+const ganTotal2 = items.reduce((a, i) => a + (i.costo ? i.s.cop * 0.96 - i.s.u * i.costo : 0), 0);
 const presTabla = i => {
   const f = filasPais(i);
   if (!f.length) return '<div class="sub" style="margin-top:10px">Sin costos por país todavía (este producto se publicó con el sistema anterior).</div>';
@@ -109,7 +113,7 @@ const presTabla = i => {
   // Precios recomendados (la misma fórmula que usa el sistema al publicar)
   const rec1 = r9((caro.pc + caro.ec + MIN[0]) / 0.96);
   const rec2 = r9((costoN(caro, 2) + 50000) / 0.96 / 0.92); // Lleva 2 para vender: lo mínimo que deja $50.000 aun con la bienvenida
-  const rec3 = r9(Math.max(rec1 * 2.4, (costoN(caro, 3) + MIN[2]) / 0.96)); // ancla: más caro por unidad que el Lleva 2
+  const rec3 = rec1 * 3; // regla de Luis: Lleva 3 = precio de comprar 3, sin oferta
   const g = (x, n) => pr[n - 1] ? Math.round(pr[n - 1] * 0.96 - costoN(x, n)) : null;
   const gB = x => pr[1] ? Math.round(pr[1] * 0.92 * 0.96 - costoN(x, 2)) : null;
   const malos = [];
@@ -170,10 +174,10 @@ h1{font-family:'Bricolage Grotesque',sans-serif;letter-spacing:-.02em;font-size:
 <h1>Productos publicados</h1><div class="sub">Precios en pesos colombianos · ganancia sin anuncios y con 4% de pasarela descontado · se actualiza al abrir</div>
 ${msg ? `<div class="msg ${msg.startsWith('❌') ? 'err' : ''}">${esc(msg)}</div>` : ''}
 <h2>Resumen de los últimos 30 días</h2>
-<div class="g4">${kpi('En venta', activos.length, items.length - activos.length ? (items.length - activos.length) + ' en borrador' : '')}${kpi('Pedidos', pedidos.length, '')}${kpi('Ingresos', cop(ingresos), '')}${kpi('Ganancia estimada', cop(ganTotal), 'sin anuncios')}</div>
+<div class="g4">${kpi('En venta', activos.length, items.length - activos.length ? (items.length - activos.length) + ' en borrador' : '')}${kpi('Pedidos', pedidos.length, '')}${kpi('Ingresos', cop(ingresos), '')}${kpi('Ganancia estimada', cop(ganTotal2), 'sin anuncios')}</div>
 <div class="ch" style="margin-top:12px"><div class="box"><div class="bt">Pedidos e ingresos por día</div><div style="height:210px"><canvas id="c1"></canvas></div></div>
 <div class="box"><div class="bt">Ganancia por unidad de cada producto</div><div style="height:210px"><canvas id="c2"></canvas></div></div></div>
-<h2>Tus productos (${items.length})</h2>
+${vig ? `<div style="border:1px solid ${(vig.alertas||[]).length ? '#C4512E' : '#2E7D46'};background:${(vig.alertas||[]).length ? '#FFF5EF' : '#EEF8EF'};border-radius:12px;padding:12px 14px;margin:10px 0 16px"><b>${(vig.alertas||[]).length ? '⚠️ El vigilante encontró ' + vig.alertas.length + ' problema(s)' : '✅ Vigilante: todo en orden'}</b> <small style="color:#6b5f59">· revisó ${vig.revisados} productos · ${new Date(vig.fecha).toLocaleString('es-CO', { timeZone: 'America/Bogota' })} · se revisa solo cada 6 horas</small>${(vig.arreglos||[]).length ? `<div style="margin-top:6px">Arreglado solo: ${vig.arreglos.map(esc).join(' · ')}</div>` : ''}${(vig.alertas||[]).map(x => `<div style="margin-top:6px">• <b>${esc(x.producto)}</b>: ${esc(x.problema)}. <small>${esc(x.como)}</small></div>`).join('')}</div>` : ''}<h2>Tus productos (${items.length})</h2>
 ${items.map(card).join('') || '<div class="c">Todavía no hay productos en la tienda.</div>'}
 <div class="sub" style="margin:14px 0">Visitas por producto: falta un permiso de Shopify (reportes). Cuando se active, aquí salen visitas, carritos y conversión.</div>
 </div>

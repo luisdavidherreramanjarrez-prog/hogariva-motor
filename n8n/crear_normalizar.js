@@ -1,0 +1,4 @@
+const j = $input.first().json;
+const link = String(j['Link del proveedor (Mercado Libre, AliExpress o CJ)'] || j['Link del proveedor (Mercado Libre o AliExpress)'] || j['Link del proveedor (Mercado Libre)'] || '').trim().split('#')[0];
+const site = /mercadolibre\.com\.mx/.test(link) ? 'MLM' : /mercadolibre\.cl/.test(link) ? 'MLC' : /mercadolibre\.com\.co/.test(link) ? 'MCO' : /mercadolibre\.com\.ve/.test(link) ? 'MLV' : /mercadolibre\.com\.ec/.test(link) ? 'MEC' : /cjdropshipping\./i.test(link) ? 'CJ' : /aliexpress\./i.test(link) ? 'AE' : 'MLM';
+return [{ json: { link, site, precioManual: Number(j['Precio de venta en COP (opcional)']) || 0, precio2Manual: Number(j['Precio Lleva 2']) || 0, precio3Manual: Number(j['Precio Lleva 3']) || 0, paises: j['Países de envío'] == null ? 'CO' : String(j['Países de envío']), video: String(j['Link del video (opcional)'] || '').trim() } }];
