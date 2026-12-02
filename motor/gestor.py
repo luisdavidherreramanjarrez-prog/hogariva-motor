@@ -182,10 +182,13 @@ def procesar(tok, fx, url, ya_videos):
     etiqueta = tiktok.es_video_ia(url)
     log(f"  ¿video hecho con IA? etiqueta de TikTok: {etiqueta} · datos: {aigc or '-'} · la IA al verlo: {info.get('es_ia')}")
     if etiqueta is True or any(bool(x) and x not in (0, "0", False) for x in aigc.values()) or info.get("es_ia") is True:
-        paso(False, "El video está hecho con IA (no es el producto real grabado con cámara). No se usa: sería publicidad engañosa.")
-        res.update(estado="rechazado", motivo="Video generado por IA " + (str(aigc) if aigc else "(lo detectó la IA al ver el video)"))
-        log("  ✗ video generado por IA " + str(aigc))
-        return res, None
+        # Regla de Luis (2-dic): usar IA NO es el problema (la mayoría de videos la usan). Lo engañoso es mostrar un producto
+        # distinto al que llega o prometer lo que no hace. Se sigue, con la verificación estricta de mismo producto (obligatoria)
+        # y se avisa al editor: tapar promesas medibles del video y no repetirlas en la narración.
+        res["video_ia"] = True
+        paso(True, "El video usa IA: lo permitimos, pero el producto se verifica detalle por detalle y en la edición se tapan "
+                   "las promesas exageradas (alcance, horas, medidas) que no estén en la ficha del proveedor.")
+        log("  · video con IA: se permite; verificación estricta del producto y promesas a tapar en edición")
     # Juntar candidatos de todas las fuentes
     cands = []
     ci = cj_por_imagen(tok, v["cover"]) if v.get("cover") else []

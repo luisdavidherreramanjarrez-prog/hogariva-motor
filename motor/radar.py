@@ -353,9 +353,7 @@ def evaluar(p, ya_videos):
             if not mejor_r:
                 continue
             log(f"   video {mil(v['views'])} vistas → {mejor_r.get('mismo')}, presenta {mejor_r.get('presenta')}, tienda {mejor_r.get('tienda')} ({mejor_r.get('motor')})")
-            if mejor_r.get("mismo") == "igual" and tiktok.es_video_ia(v.get("url") or "") is True:
-                log("   ✗ video con etiqueta de TikTok 'generado por IA': no se usa (sería publicidad engañosa)")
-            elif mejor_r.get("mismo") == "igual" and mejor_r.get("presenta") != "hombre" and not mejor_r.get("tienda"):
+            if mejor_r.get("mismo") == "igual" and mejor_r.get("presenta") != "hombre" and not mejor_r.get("tienda"):
                 buenos.append({**v, "presenta": mejor_r.get("presenta"), "casa": mejor_r.get("casa"), "motor": mejor_r.get("motor")})
         ok = any(v["views"] >= 3e5 for v in buenos) if camino == "google" else (len(buenos) >= 2 and any(v["views"] >= 1e6 for v in buenos))
         if not ok:
