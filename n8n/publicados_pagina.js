@@ -105,7 +105,7 @@ const presTabla = i => {
   const caro = f.reduce((a, x) => (x.ec > (a.ec || -1) ? x : a), {});
   // Precios recomendados (la misma fórmula que usa el sistema al publicar)
   const rec1 = r9((caro.pc + caro.ec + MIN[0]) / 0.96);
-  const rec2 = r9(Math.max(rec1 * 1.35, (costoN(caro, 2) + MIN[1]) / 0.96));
+  const rec2 = r9((costoN(caro, 2) + 50000) / 0.96 / 0.92); // Lleva 2 para vender: lo mínimo que deja $50.000 aun con la bienvenida
   const rec3 = r9(Math.max(rec1 * 2.4, (costoN(caro, 3) + MIN[2]) / 0.96)); // ancla: más caro por unidad que el Lleva 2
   const g = (x, n) => pr[n - 1] ? Math.round(pr[n - 1] * 0.96 - costoN(x, n)) : null;
   const gB = x => pr[1] ? Math.round(pr[1] * 0.92 * 0.96 - costoN(x, 2)) : null;
