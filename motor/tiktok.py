@@ -1,3 +1,4 @@
+import io
 """Búsqueda de videos de TikTok en cadena: Apify -> Google (Serper) + TikWM.
 Cada camino devuelve la misma forma de video, así el resto del radar no cambia."""
 import os
@@ -222,6 +223,90 @@ def _es_post_ig(l):
     return bool(re.search(r"instagram\.com/(?:[^/]+/)?(p|reel|reels)/", l))
 
 
+# ---------- Huella digital de imágenes (matemática, sin IA, gratis) ----------
+# Compara la miniatura de Instagram contra MUCHOS cuadros del video de TikTok (1 por segundo).
+# Si es el mismo video, alguna captura coincide casi exacta (distancia baja). Si es otro video, ninguna coincide.
+HUELLA_MISMO = 0.14   # <= esto: MISMO video (confirmado por cálculo)
+HUELLA_OTRO = 0.30    # >= esto: OTRO video (confirmado por cálculo)
+
+
+def _huella(im, lado=16):
+    """dHash de 16x16 = 256 bits. Resiste cambios de tamaño, compresión y brillo; no resiste otra escena."""
+    from PIL import ImageOps
+    g = ImageOps.grayscale(im).resize((lado + 1, lado))
+    px = list(g.getdata())
+    bits = 0
+    for y in range(lado):
+        for x in range(lado):
+            bits = (bits << 1) | (1 if px[y * (lado + 1) + x] > px[y * (lado + 1) + x + 1] else 0)
+    return bits
+
+
+def _recortes(im):
+    """La miniatura de Instagram puede venir completa (9:16), cuadrada (1:1) o 4:5: se prueba cada recorte del cuadro."""
+    w, h = im.size
+    out = [im]
+    for r in (1.0, 0.8):  # ancho/alto
+        ch = min(h, int(w / r))
+        top = (h - ch) // 2
+        out.append(im.crop((0, top, w, top + ch)))
+    return out
+
+
+def cuadros_densos(mp4, por_seg=1, maximo=90):
+    """1 cuadro por segundo del video (máx 90), pequeños, para comparar huellas."""
+    import subprocess, tempfile, glob
+    if not mp4:
+        return []
+    with tempfile.TemporaryDirectory() as d:
+        f = os.path.join(d, "v.mp4")
+        open(f, "wb").write(mp4)
+        subprocess.run(["ffmpeg", "-v", "quiet", "-y", "-i", f, "-vf", f"fps={por_seg},scale=240:-2", "-frames:v", str(maximo),
+                        "-q:v", "5", os.path.join(d, "c%03d.jpg")], timeout=180)
+        return [open(x, "rb").read() for x in sorted(glob.glob(os.path.join(d, "c*.jpg")))]
+
+
+def huellas_video(imagenes):
+    from PIL import Image
+    hs = []
+    for b in imagenes:
+        try:
+            im = Image.open(io.BytesIO(b)).convert("RGB")
+            hs.extend(_huella(x) for x in _recortes(im))
+        except Exception:
+            pass
+    return hs
+
+
+def distancia_huella(img_ig, hs_video):
+    """0.0 = idéntica, 0.5 = sin relación. None si no se pudo leer la imagen."""
+    from PIL import Image
+    if not img_ig or not hs_video:
+        return None
+    try:
+        h = _huella(Image.open(io.BytesIO(img_ig)).convert("RGB"))
+    except Exception:
+        return None
+    return min(bin(h ^ x).count("1") for x in hs_video) / 256.0
+
+
+def bajar_mp4(url):
+    """Baja el mp4 de un TikTok (sin marca de agua) por tikwm. Máx 18 MB. None si no se puede."""
+    d = tikwm_video(url) or {}
+    for u in (d.get("play"), d.get("wmplay")):
+        if not u:
+            continue
+        if u.startswith("/"):
+            u = "https://www.tikwm.com" + u
+        try:
+            r = requests.get(u, timeout=60, headers={"User-Agent": "Mozilla/5.0"})
+            if 50000 < len(r.content) < 18 * 1024 * 1024:
+                return r.content
+        except Exception:
+            pass
+    return None
+
+
 def video_en_instagram(v, mp4=None):
     """Verificación fuerte: ¿este video ya está en Instagram? Devuelve la lista de pruebas (vacía = no se encontró).
     1) Cuenta: ¿el creador tiene Instagram con el mismo nombre? (si sí, lo más probable es que lo subió allá)
@@ -277,8 +362,21 @@ def video_en_instagram(v, mp4=None):
         for o in _serper("lens", {"url": u, "gl": "co", "hl": "es"}).get("organic") or []:
             _cand(o, "lens")
     rev["lens"] = {l: c["por"].count("lens") for l, c in cands.items() if "lens" in c["por"]}
-    # 4) La IA mira cada candidato: ¿es el MISMO video (misma escena) o solo el mismo producto?
+    # 4) Huella digital (cálculo, sin IA): miniatura de IG contra 1 cuadro por segundo del video.
+    #    Solo si el cálculo queda en la zona gris, la IA mira; si tampoco confirma, se avisa (nunca se rechaza por "posible").
     import ia
+    if not mp4 and v.get("url"):
+        mp4 = bajar_mp4(v["url"])  # la búsqueda automática también se verifica con el video completo
+    dens = cuadros_densos(mp4)
+    if not caps and mp4:
+        caps = fotogramas(mp4)
+    portadas = [b for b in (ia.bajar_imagen(u) for u in (v.get("covers") or [v.get("cover")]) if u) if b]
+    hs = huellas_video(dens + portadas)
+    rev["cuadros"] = len(dens)
+    # Control: la portada del propio video debe dar distancia baja (prueba de que el cálculo funciona)
+    if portadas and dens:
+        dc = distancia_huella(portadas[0], huellas_video(dens))
+        rev["control"] = None if dc is None else round(dc, 3)
     if not caps:
         b = ia.bajar_imagen(urls[0]) if urls else None
         caps = [b] if b else []
@@ -291,8 +389,16 @@ def video_en_instagram(v, mp4=None):
             if img and ia._a_jpeg(img):
                 break
             img = None
-        si, por_que = ia.mismo_video(caps, img) if img else (None, "sin miniatura")
-        rev["revisados"].append(f"{l} → {'MISMO VIDEO' if si else 'otro' if si is False else 'sin confirmar'} ({por_que[:80]})")
+        dist = distancia_huella(img, hs) if img else None
+        if dist is not None and dist <= HUELLA_MISMO:
+            si, por_que = True, f"huella {round((1 - dist) * 100)}% igual a un cuadro del video (cálculo)"
+        elif dist is not None and dist >= HUELLA_OTRO:
+            si, por_que = False, f"huella solo {round((1 - dist) * 100)}% parecida: ninguna escena coincide (cálculo)"
+        else:
+            si, por_que = ia.mismo_video(caps, img) if img else (None, "sin miniatura")
+            if dist is not None:
+                por_que = f"huella {round((1 - dist) * 100)}% (zona gris) · IA: " + por_que
+        rev["revisados"].append(f"{l} → {'MISMO VIDEO' if si else 'otro' if si is False else 'sin confirmar'} ({por_que[:110]})")
         if si:
             pruebas.append(l)
         elif si is None:

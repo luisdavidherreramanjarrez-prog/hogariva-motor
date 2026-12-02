@@ -152,6 +152,7 @@ def procesar(tok, fx, url, ya_videos):
     mp4 = bajar_video(d)
     ig = tiktok.video_en_instagram(v, mp4)
     rv = tiktok.ULTIMA_REVISION_IG
+    log(f"  Huella digital: {rv.get('cuadros', 0)} cuadros del video · control con su propia portada: {rv.get('control')}")
     log(f"  Instagram: cuenta del creador {'SÍ' if rv.get('cuenta') else 'no'} · texto {len(rv.get('texto') or [])} · "
         f"Lens con portada + {rv.get('capturas', 0)} capturas → {len(rv.get('lens') or {})} posts de IG parecidos")
     for x in (rv.get("revisados") or [])[:8]:
@@ -164,8 +165,8 @@ def procesar(tok, fx, url, ya_videos):
         return res, None
     paso(True, f"No está en Instagram. Revisé {len(rv.get('revisados') or [])} publicaciones parecidas y ninguna es tu video.")
     if rv.get("dudosos"):
-        paso(True, "Ojo: hay un video parecido (mismo producto) que la IA no pudo comparar bien. Míralo y confirma que es distinto: "
-             + rv["dudosos"][0])
+        paso(True, "No verificado del todo: hay un video del mismo producto que ni el cálculo ni la IA pudieron confirmar. "
+             "Míralo tú antes de aprobar: " + rv["dudosos"][0])
     img_v = next((b for b in (ia.bajar_imagen(u) for u in v["covers"]) if b), None)
     info = ia.identificar_video(mp4, v["titulo"]) if mp4 else None
     if not info:
