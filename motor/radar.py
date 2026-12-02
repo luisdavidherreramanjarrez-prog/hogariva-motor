@@ -354,7 +354,22 @@ def evaluar(p, ya_videos):
                 continue
             log(f"   video {mil(v['views'])} vistas → {mejor_r.get('mismo')}, presenta {mejor_r.get('presenta')}, tienda {mejor_r.get('tienda')} ({mejor_r.get('motor')})")
             if mejor_r.get("mismo") == "igual" and mejor_r.get("presenta") != "hombre" and not mejor_r.get("tienda"):
-                buenos.append({**v, "presenta": mejor_r.get("presenta"), "casa": mejor_r.get("casa"), "motor": mejor_r.get("motor")})
+                # Verificación estricta (regla de Luis, 2-dic): 6 detalles físicos con 2 modelos, mirando el VIDEO, no solo la portada.
+                mp4 = tiktok.bajar_mp4(v.get("url") or "")
+                caps = tiktok.fotogramas(mp4) if mp4 else fotos_v
+                ok_p, prueba = (None, "sin capturas")
+                for fp in fotos_p:
+                    ok_p, prueba = ia.mismo_producto(caps, fp)
+                    if ok_p:
+                        break
+                log(f"     verificación por detalles: {'IGUAL' if ok_p else 'DISTINTO' if ok_p is False else 'sin confirmar'} · {prueba[:160]}")
+                if not ok_p:
+                    continue
+                es_ia = tiktok.es_video_ia(v.get("url") or "") is True
+                if es_ia:
+                    log("     · video con IA: permitido; en edición se tapan las promesas medibles sin respaldo")
+                buenos.append({**v, "presenta": mejor_r.get("presenta"), "casa": mejor_r.get("casa"), "motor": mejor_r.get("motor"),
+                               "video_ia": es_ia, "verificacion": prueba})
         ok = any(v["views"] >= 3e5 for v in buenos) if camino == "google" else (len(buenos) >= 2 and any(v["views"] >= 1e6 for v in buenos))
         if not ok:
             log(f"✗ {p['es']}: los videos no muestran exactamente el mismo producto ({len(buenos)}/{len(vs)})"); return None
