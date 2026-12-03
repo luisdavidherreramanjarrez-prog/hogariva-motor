@@ -187,10 +187,12 @@ def procesar(tok, fx, url, ya_videos):
         for x in ig[:5]:
             log("  ✗ ya está en Instagram: " + x)
         return res, None
-    paso(True, f"No está en Instagram. Revisé {len(rv.get('revisados') or [])} publicaciones parecidas y ninguna es tu video.")
+    vistos = len(rv.get("revisados") or []) - len(rv.get("sin_ver") or [])
+    paso(True, f"No está en Instagram. Comparé {vistos} publicaciones parecidas y ninguna es tu video."
+         + (f" ({len(rv['sin_ver'])} más no se pudieron abrir.)" if rv.get("sin_ver") else ""))
     if rv.get("dudosos"):
-        paso(True, "No verificado del todo: hay un video del mismo producto que ni el cálculo ni la IA pudieron confirmar. "
-             "Míralo tú antes de aprobar: " + rv["dudosos"][0])
+        paso(True, "Ojo: una publicación de Instagram se parece y la IA no pudo decidir si es tu mismo video. "
+             "Míralo antes de aprobar: " + rv["dudosos"][0])
     img_v = next((b for b in (ia.bajar_imagen(u) for u in v["covers"]) if b), None)
     # CEREBRO 1: entender el producto (ficha según su tipo), viendo el video completo
     info = cerebro.ficha(mp4, v["titulo"]) if mp4 else None
