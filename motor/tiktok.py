@@ -452,7 +452,7 @@ def video_en_instagram(v, mp4=None):
         b = ia.bajar_imagen(urls[0]) if urls else None
         caps = [b] if b else []
     orden = sorted(cands.items(), key=lambda kv: (-("texto" in kv[1]["por"]) - ("autor" in kv[1]["por"]), -len(kv[1]["por"])))
-    rev["revisados"], rev["dudosos"] = [], []
+    rev["revisados"], rev["dudosos"], rev["sin_ver"] = [], [], []
     for l, c in orden[:8]:
         img = None
         for u in c.get("imgs") or []:
@@ -472,6 +472,9 @@ def video_en_instagram(v, mp4=None):
         rev["revisados"].append(f"{l} → {'MISMO VIDEO' if si else 'otro' if si is False else 'sin confirmar'} ({por_que[:110]})")
         if si:
             pruebas.append(l)
+        elif img is None:
+            # Sin miniatura no se pudo mirar NADA: no es "dudoso" (eso hacía mostrar posts que no tenían nada que ver)
+            rev["sin_ver"].append(l)
         elif si is None:
             # Ninguna IA pudo confirmar que sea el MISMO video. Misma descripción o imagen parecida casi siempre es
             # el MISMO PRODUCTO en otro video (error de Luis 2-dic, dos veces). No se rechaza: se avisa para que él lo mire.
