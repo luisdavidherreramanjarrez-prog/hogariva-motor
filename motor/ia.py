@@ -63,7 +63,7 @@ def _gemini(modelo, partes, json_mode=True, timeout=60):
     body = {"contents": [{"parts": partes}]}
     if cfg:
         body["generationConfig"] = cfg
-    for intento in range(2):
+    for intento in range(3):
         try:
             r = requests.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent",
@@ -79,10 +79,18 @@ def _gemini(modelo, partes, json_mode=True, timeout=60):
                 print(f"  (IA sin cupo hoy: {modelo})", flush=True)
             _agotados.add(modelo)
             return None
-        if r.status_code in (500, 502, 503, 504):
-            time.sleep(4 + intento * 4)
+        if r.status_code in (500, 502, 503, 504):  # Google saturado: suele pasar en segundos
+            if intento == 2:
+                print(f"  (IA {modelo} caída: error {r.status_code})", flush=True)
+            else:
+                time.sleep(5 + intento * 10)
             continue
+        if r.status_code == 404:  # modelo retirado por Google: no insistir en esta corrida
+            print(f"  (IA {modelo} ya no existe en Google: se salta)", flush=True)
+            _agotados.add(modelo)
+            return None
         if r.status_code != 200:
+            print(f"  (IA {modelo} respondió error {r.status_code}: {r.text[:120]!r})", flush=True)
             return None
         try:
             ps = r.json()["candidates"][0]["content"]["parts"]
@@ -298,10 +306,11 @@ def mismo_producto(capturas, img_prov):
                 return m, o
         return None, None
 
-    m1, o1 = preguntar(GEMINI_CONFIRMA)  # modelo grande primero
+    m1, o1 = preguntar(GEMINI_CONFIRMA + GEMINI_VISION)  # modelo grande primero; si están caídos, los de visión
     ULTIMO_PROD["distintos"] = []
     ULTIMO_PROD["falto_segunda"] = False
     if not o1:
+        ULTIMO_PROD["falto_segunda"] = True  # no se pudo verificar: no es lo mismo que "distinto"
         return None, "ninguna IA respondió"
     v1, si1, no1 = _veredicto_prod(o1)
     ULTIMO_PROD["distintos"] = [str(d.get("detalle") or "") for d in (o1.get("detalles") or [])
@@ -330,7 +339,7 @@ PROMPT_MISMO_VIDEO = (
     'Responde SOLO JSON: {"detalles":[{"detalle":"...","en_instagram":true|false|null}], "por_que":"1 frase"}')
 
 # modelos que confirman (más grandes que el primero); deben estar de acuerdo para decir "mismo video"
-GEMINI_CONFIRMA = ["gemini-flash-latest", "gemini-2.5-flash", "gemini-3.1-flash-lite", "gemma-4-31b-it"]
+GEMINI_CONFIRMA = ["gemini-flash-latest", "gemini-3.1-flash-lite", "gemma-4-31b-it"]  # gemini-2.5-flash: Google lo retiró (404)
 
 
 def _veredicto(o):

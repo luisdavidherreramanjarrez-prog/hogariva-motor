@@ -230,7 +230,7 @@ def procesar(tok, fx, url, ya_videos):
             uniq.append(c)
     log(f"  candidatos de proveedor: {len(uniq)} ({', '.join(sorted({c['fuente'] for c in uniq}))})")
     # La IA compara el VIDEO completo contra las fotos, de a 6
-    elegido, por_que, posible = None, "", None
+    elegido, por_que, posible, sin_ia = None, "", None, 0
     for i in range(0, min(len(uniq), 18), 6):
         grupo = [c for c in uniq[i:i + 6]]
         imgs, ok_c = [], []
@@ -243,6 +243,9 @@ def procesar(tok, fx, url, ya_videos):
             continue
         if mp4:
             k, por_que = ia.elegir_igual_al_video(mp4, imgs, info.get("rasgos", ""))
+            log(f"  fotos {i + 1}-{i + len(imgs)}: {'la IA eligió la ' + str(i + k + 1) if k is not None else 'ninguna igual'} · {por_que[:160]}")
+            if k is None and por_que == "la IA no respondió":
+                sin_ia += 1
         else:
             k = next((j for j, b in enumerate(imgs) if img_v and mismo(b, img_v)[0]), None)
         if k is not None:
@@ -278,6 +281,13 @@ def procesar(tok, fx, url, ya_videos):
         res.update(estado="error", proveedor=link,
                    motivo="Sin confirmar por falta de cupo de IA (no es que no haya proveedor). Posible: " + link)
         log(f"  ? posible proveedor sin confirmar (IA sin cupo): {link}")
+        return res, None
+    if not elegido and sin_ia and not posible:
+        # No se pudo revisar: no es lo mismo que "no hay proveedor". Se deja reenviable.
+        paso(False, f"No pude comparar el video con los {len(uniq)} proveedores que encontré: las IA no respondieron "
+                    "(sin cupo o caídas). No significa que no exista. Mándalo otra vez más tarde.")
+        res.update(estado="error", motivo=f"No se pudo revisar: las IA no respondieron ({len(uniq)} proveedores sin comparar).")
+        log("  ? no se pudo comparar con los proveedores: las IA no respondieron")
         return res, None
     if not elegido:
         paso(False, "No encontré ningún proveedor que venda exactamente ese mismo producto.")
