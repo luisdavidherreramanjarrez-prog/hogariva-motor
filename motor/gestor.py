@@ -19,6 +19,7 @@ LINKS = os.environ.get("LINKS", "")
 PUBLICAR = os.environ.get("PUBLICAR", "si").lower().startswith("s")
 SOURCING_MAX = int(os.environ.get("SOURCING_MAX", "3"))  # pedidos de sourcing a CJ por corrida
 SOURCING_HECHOS = 0
+REANALIZAR = os.environ.get("REANALIZAR", "no").lower().startswith("s")  # "si" = revisar otra vez videos ya revisados
 
 
 def links_de(texto):
@@ -72,6 +73,23 @@ def cj_por_nombre(tok, en):
             out.append({"pid": p["id"], "nombre": p.get("nameEn"), "img": p.get("bigImage"), "tiendas": int(p.get("listedNum") or 0),
                         "precio": float(str(p.get("sellPrice") or "0").split("-")[0] or 0)})
     return out[:8]
+
+
+def fotos_variantes_cj(tok, pid, ya=""):
+    """Fotos de las otras variantes (colores) y de la galería de un producto de CJ, sin repetir la que ya se comparó."""
+    d = (radar.cj_get(tok, "/product/query", pid=pid).get("data") or {})
+    urls = [v.get("variantImage") for v in d.get("variants") or []]
+    imgs = d.get("productImageSet") or d.get("productImage") or []
+    if isinstance(imgs, str):
+        try:
+            imgs = json.loads(imgs)
+        except Exception:
+            imgs = [x.strip() for x in imgs.split(",") if x.strip().startswith("http")]
+    out = []
+    for u in urls + list(imgs):
+        if u and u != ya and u not in out:
+            out.append(u)
+    return out[:5]
 
 
 def otros_por_imagen(url_img):
@@ -227,6 +245,19 @@ def procesar(tok, fx, url, ya_videos):
             caps = tiktok.fotogramas(mp4) if mp4 else ([img_v] if img_v else [])
             ok, prueba = ia.mismo_producto(caps, imgs[k])
             log(f"  verificación por detalles de '{ok_c[k].get('nombre', '')[:50]}': {'IGUAL' if ok else 'DISTINTO' if ok is False else 'sin confirmar'} · {prueba}")
+            if ok is False and ok_c[k].get("pid") and ia.solo_difiere_en_color():
+                # Mismo producto en OTRO color: CJ suele vender varios colores. Se repite la MISMA verificación estricta
+                # (6 detalles, 2 modelos) contra las fotos de las otras variantes; no se afloja ninguna regla.
+                for u in fotos_variantes_cj(tok, ok_c[k]["pid"], ok_c[k].get("img")):
+                    b = ia.bajar_imagen(u)
+                    if not b:
+                        continue
+                    ok, prueba = ia.mismo_producto(caps, b)
+                    log(f"    otra variante de color: {'IGUAL' if ok else 'DISTINTO' if ok is False else 'sin confirmar'} · {prueba}")
+                    if ok:
+                        ok_c[k] = {**ok_c[k], "img": u}
+                        prueba = "(variante de otro color) " + prueba
+                        break
             if ok:
                 elegido, por_que = ok_c[k], prueba
                 break
@@ -338,6 +369,11 @@ def main():
         if vid and vid in radar.PENDIENTES:
             log(f"· {url} — ya está en el tablero esperando tu decisión (no lo repito)")
             resultados.append({"link": url, "estado": "repetido", "motivo": "Ya está en el tablero esperando tu decisión"})
+            continue
+        if vid and vid in ya_videos and not REANALIZAR:
+            # Ya se revisó antes: el resultado sigue en el tablero. Repetirlo gasta minutos y crea tarjetas duplicadas.
+            log(f"· {url} — ya lo revisé antes; el resultado está en el tablero (no lo repito)")
+            resultados.append({"link": url, "estado": "repetido", "motivo": "Ya lo revisé antes: mira su tarjeta en el tablero"})
             continue
         try:
             r, f = procesar(tok, fx, url, ya_videos)

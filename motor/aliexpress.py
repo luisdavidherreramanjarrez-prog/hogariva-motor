@@ -204,7 +204,8 @@ def esperar_code(minutos=45):
 if __name__ == "__main__":  # prueba: python motor/aliexpress.py
     print("Llave:", "OK" if APP_KEY and APP_SECRET else "FALTA")
     if os.environ.get("ESPERAR_CODE"):
-        _TOKEN = esperar_code()
+        # 10 min por defecto: el code dura 3 min y GitHub cobra cada minuto de espera (antes esperaba hasta 45)
+        _TOKEN = esperar_code(float(os.environ.get("ESPERAR_MIN") or 10))
     tok = token()
     print("Token:", "OK" if tok else "NO")
     if tok:

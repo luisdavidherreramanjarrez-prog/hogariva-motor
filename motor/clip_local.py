@@ -8,8 +8,18 @@ _modelo = None
 def _cargar():
     global _modelo
     if _modelo is None:
-        import open_clip
-        import torch
+        try:
+            import open_clip
+            import torch
+        except ImportError:
+            # Se instala solo cuando hace falta (antes se instalaba en cada corrida y gastaba ~1 min de GitHub)
+            import subprocess
+            import sys
+            subprocess.run([sys.executable, "-m", "pip", "install", "-q", "torch", "--index-url",
+                            "https://download.pytorch.org/whl/cpu"], check=True)
+            subprocess.run([sys.executable, "-m", "pip", "install", "-q", "open_clip_torch", "pillow"], check=True)
+            import open_clip
+            import torch
 
         m, _, prep = open_clip.create_model_and_transforms("ViT-B-32", pretrained="laion2b_s34b_b79k")
         tok = open_clip.get_tokenizer("ViT-B-32")

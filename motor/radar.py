@@ -169,6 +169,9 @@ def cotizar(tok, p, fx):
             if cc == "MX":  # para explicarle a Luis en palabras simples
                 p["mx_info"] = (f"el envío más barato a México cuesta {f[1]['fee']:.2f} USD (el tope es 12 USD)" if 1 in f
                                 else "CJ no tiene un envío a México que llegue en 35 días o menos")
+                # México es obligatorio: sin envío allá el producto no sirve, no vale la pena cotizar los otros 7 países
+                ULTIMO_MX[0] = p["mx_info"]
+                return None
             p["sin_envio"].append(cc)  # ese país no tiene envío certificado: se marca, no tumba el producto
             continue
         tasa = 1 if cur == "USD" else fx.get(cur)
@@ -200,12 +203,10 @@ def productos_cj(tok, kws):
                     vistos[p["id"]] = {"pid": p["id"], "nombre": p.get("nameEn"), "img": p.get("bigImage"), "precio": precio,
                                        "tiendas": int(p.get("listedNum") or 0), "kw": kw}
     top = sorted(vistos.values(), key=lambda x: -x["tiendas"])[:24]
-    log(f"CJ: {len(vistos)} productos encontrados, reviso envíos de {len(top)}")
-    fx = tasas()
-    salida = [p for p in (cotizar(tok, p, fx) for p in top) if p and p["paises"]]
-    salida.sort(key=lambda p: (-len(p["paises"]), -p["tiendas"]))
-    log(f"CJ: {len(salida)} productos con envío certificado")
-    return salida
+    for p in top:
+        p["costo"] = p["precio"]  # provisional para que la IA elija; cotizar() pone el costo real de la variante
+    log(f"CJ: {len(vistos)} productos encontrados; la IA elige entre {len(top)} y solo esos se cotizan")
+    return top
 
 
 # ---------- Elegir con IA ----------
@@ -421,6 +422,7 @@ def main():
     log("Radar Hogariva —", "búsqueda: " + BUSQUEDA if BUSQUEDA else "rotación del día", f"· meta {META} ganadores")
     ya_pids, ya_videos = existentes()
     tok = cj_token()
+    fx = tasas()
     filas = []
     for ronda in range(6):
         if len(filas) >= META or (time.time() - t0) / 60 > TOPE_MIN:
@@ -431,12 +433,17 @@ def main():
         log(f"=== Ronda {ronda + 1} · palabras: " + ", ".join(kws))
         prods = [p for p in productos_cj(tok, kws) if str(p["pid"]) not in ya_pids]
         if not prods:
-            log("CJ no devolvió productos nuevos con envío certificado")
+            log("CJ no devolvió productos nuevos")
             continue
         for p in elegir(prods)[:18]:
             if len(filas) >= META or (time.time() - t0) / 60 > TOPE_MIN:
                 break
             ya_pids.add(str(p["pid"]))
+            ULTIMO_MX[0] = ""
+            if not cotizar(tok, p, fx):
+                log(f"✗ {p['es']}: no sirve para México ({ULTIMO_MX[0] or 'CJ no tiene datos de la variante o del envío'})")
+                REVISADOS.append({"pid": str(p["pid"]), "producto": p.get("es", ""), "resultado": "rechazado"})
+                continue
             r = evaluar(p, ya_videos)
             REVISADOS.append({"pid": str(p["pid"]), "producto": p.get("es", ""), "resultado": "validado" if r else "rechazado"})
             if r:
