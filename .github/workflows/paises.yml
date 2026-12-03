@@ -19,6 +19,7 @@ jobs:
       - run: pip install requests
       - name: Revisar países
         env:
+          HG_CLAVE: ${{ secrets.HG_CLAVE }}
           PRODUCTOS: ${{ github.event.inputs.productos }}
           CJ_API_KEY: ${{ secrets.CJ_API_KEY }}
         run: python motor/paises.py

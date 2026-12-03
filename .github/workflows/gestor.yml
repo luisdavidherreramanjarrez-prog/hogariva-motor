@@ -35,6 +35,7 @@ jobs:
         run: curl -s -o /dev/null --max-time 90 https://hogariva-n8n.onrender.com/healthz || true
       - name: Revisar los links
         env:
+          HG_CLAVE: ${{ secrets.HG_CLAVE }}
           LINKS: ${{ github.event.inputs.links }}
           PUBLICAR: ${{ github.event.inputs.publicar }}
           REANALIZAR: ${{ github.event.inputs.reanalizar }}

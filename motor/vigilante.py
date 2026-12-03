@@ -6,8 +6,9 @@ import time
 
 import requests
 
-N8N = os.environ.get("N8N_URL", "https://hogariva-n8n.onrender.com").rstrip("/")
-PUERTA = os.environ.get("N8N_PUERTA", "motor-hogariva-7q3kx9")
+import rutas  # noqa: E402
+N8N = rutas.BASE
+PUERTA = rutas.puerta()
 GEMINI_KEY = os.environ.get("GEMINI_KEY", "")
 GROQ_KEY = os.environ.get("GROQ_KEY", "")
 SERPER_KEY = os.environ.get("SERPER_KEY", "")

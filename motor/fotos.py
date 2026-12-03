@@ -19,7 +19,8 @@ import tiktok  # noqa: E402
 
 MINIMO, META = 4, 6
 
-N8N = "https://panel.hogariva.shop/webhook/hogariva-fotos-orden-x7k2qp"
+import rutas  # noqa: E402
+N8N = rutas.fotos_orden()
 
 PROMPT = (
     "Eres la directora de arte de una tienda de productos para el hogar para mujeres de 30+. "

@@ -17,8 +17,9 @@ import ia  # noqa: E402
 import tiktok  # noqa: E402
 
 CJ_KEY = os.environ.get("CJ_API_KEY", "")
-N8N = os.environ.get("N8N_URL", "https://hogariva-n8n.onrender.com").rstrip("/")
-PUERTA = os.environ.get("N8N_PUERTA", "motor-hogariva-7q3kx9")
+import rutas  # noqa: E402
+N8N = rutas.BASE
+PUERTA = rutas.puerta()
 BUSQUEDA = os.environ.get("BUSQUEDA", "").strip()
 CJ = "https://developers.cjdropshipping.com/api2.0/v1"
 AHORA = time.time()
