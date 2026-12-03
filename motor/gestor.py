@@ -280,9 +280,24 @@ def procesar(tok, fx, url, ya_videos):
     log(f"  proveedor igual al video: {elegido['fuente']} — {elegido.get('nombre', '')[:60]} ({por_que})")
     if elegido.get("pid"):
         paso(True, "Lo encontré igual en CJ (el proveedor que despacha solo).")
-        radar.ULTIMO_MX[0] = ""
-        p = radar.cotizar(tok, {**elegido, "es": info.get("es"), "funcion_es": info.get("funcion_es"), "kw": (info.get("en") or [""])[0],
-                                "porque": "Video validado por Luis", "gancho": ""}, fx)
+        probados = {elegido["pid"]}
+        while True:
+            radar.ULTIMO_MX[0] = ""
+            p = radar.cotizar(tok, {**elegido, "es": info.get("es"), "funcion_es": info.get("funcion_es"), "kw": (info.get("en") or [""])[0],
+                                    "porque": "Video validado por Luis", "gancho": ""}, fx)
+            if p and p["paises"]:
+                break
+            # El mismo producto suele estar en VARIOS anuncios de CJ: si este no envía a México, se juzga el siguiente
+            otros = [c for c in finalistas[:6] if c.get("pid") and c["pid"] not in probados]
+            if not otros or len(probados) >= 3:
+                break
+            log(f"  … ese anuncio de CJ no sirve para México ({radar.ULTIMO_MX[0]}): reviso otro anuncio del mismo producto")
+            e2, d2, _ = cerebro.decidir(caps, info, otros, tok, radar.cj_get, log=log)
+            probados.update(c["pid"] for c in otros)
+            if not e2 or not e2.get("pid"):
+                break
+            elegido, dec = e2, d2
+            ULTIMO["elegido"] = elegido
         if p is not None:
             ap = cerebro.alerta_piezas(info, elegido)
             if ap:

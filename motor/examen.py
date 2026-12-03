@@ -30,11 +30,11 @@ def main():
         bien = r.get("estado") in c["esperado"]
         ok += bien
         filas.append({"producto": c["producto"], "esperado": " o ".join(c["esperado"]), "salio": r.get("estado"),
-                      "bien": bien, "motivo": str(r.get("motivo", ""))[:200], "minutos": round((time.time() - t0) / 60, 1)})
+                      "bien": bien, "motivo": str(r.get("motivo", ""))[:200], "proveedor": r.get("proveedor", ""), "minutos": round((time.time() - t0) / 60, 1)})
     print("\n\n================ RESULTADO DEL EXAMEN ================")
     for f in filas:
         print(f"{'✅' if f['bien'] else '❌'} {f['producto'][:40]:40} esperado: {f['esperado']:22} salió: {str(f['salio']):15} "
-              f"({f['minutos']} min) {'' if f['bien'] else '· ' + f['motivo']}")
+              f"({f['minutos']} min) {'' if f['bien'] else '· ' + f['motivo']} {f['proveedor']}")
     print(f"\nNota: {ok}/{len(filas)}")
     json.dump({"nota": f"{ok}/{len(filas)}", "casos": filas}, open("resultado.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
