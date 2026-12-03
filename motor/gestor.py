@@ -331,6 +331,10 @@ def procesar(tok, fx, url, ya_videos):
     global SOURCING_HECHOS
     ali = "aliexpress." in elegido["link"]
     alta = True  # el juez del cerebro solo da "igual" si DOS IA distintas lo confirman
+    if ali and alta and SOURCING_MAX == 0:  # modo examen: se encontró, pero no se le pide nada a CJ
+        res.update(estado="encontrado en AliExpress", proveedor=elegido["link"], motivo="Igual al video en AliExpress (sin pedir a CJ)")
+        log(f"  ✓ igual en AliExpress (no se pide sourcing en modo examen) · {elegido['link']}")
+        return res, None
     if ali and alta and SOURCING_HECHOS < SOURCING_MAX:
         sid, msg = pedir_sourcing(tok, info.get("es") or elegido.get("nombre", ""), elegido["img"], elegido["link"])
         if sid:

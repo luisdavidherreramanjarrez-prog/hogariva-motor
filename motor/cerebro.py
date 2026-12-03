@@ -38,7 +38,8 @@ PROMPT_FICHA = (
     '"categoria":"una de: ' + CATEGORIAS + '",'
     '"en":["3 búsquedas DISTINTAS en inglés para encontrarlo en CJ o AliExpress, de 2 a 5 palabras, como las escribiría el vendedor chino"],'
     '"funcion_es":"qué hace, 3 a 6 palabras",'
-    '"identifica":["4 a 6 rasgos FÍSICOS concretos que distinguen ESTE producto de otros parecidos de la misma categoría"],'
+    '"identifica":["4 a 6 rasgos FÍSICOS de forma, material, construcción o mecanismo que distinguen ESTE producto de otros parecidos. '
+    'NUNCA pongas aquí color, marca, logo, letras o texto impreso, estampado, empaque ni cantidad de piezas: eso cambia entre vendedores"],'
     '"puede_variar":["lo que puede cambiar sin que sea otro producto: color, talla, estampado, marca, empaque…"],'
     '"venta":{"tipo":"unidad|pack|juego","piezas":número de piezas que se ven vendiendo juntas (1 si es una sola)},'
     '"es_ia":true si el video o el producto se ven generados por IA o animación 3D (no grabados con cámara real), si no false,'
@@ -51,7 +52,8 @@ PROMPT_JUEZ = (
     "Reglas:\n"
     "- Compara SOLO los rasgos de 'identifica'. Lo que está en 'puede_variar' NO cuenta como diferencia (ej. otro color o talla de la misma prenda).\n"
     "- Ignora marca, logo, etiqueta, texto impreso y empaque: muchos proveedores venden el mismo producto de fábrica con otra marca.\n"
-    "- Mismo TIPO de producto NO es el mismo producto: otra forma, otro mecanismo, otro tamaño o otra cantidad de piezas es DISTINTO.\n"
+    "- Mismo TIPO de producto NO es el mismo producto: otra forma, otro mecanismo u otro tamaño es DISTINTO.\n"
+    "- La CANTIDAD de piezas (suelto o pack) NO cambia el producto: eso se resuelve en el precio. Juzga la pieza, no el pack.\n"
     "- Si las fotos no dejan ver los rasgos importantes, el veredicto es 'incierto' (no inventes).\n"
     "- 'igual' solo si ningún rasgo de 'identifica' se ve distinto y al menos 3 se ven iguales.\n"
     'Responde SOLO JSON: {{"rasgos":[{{"rasgo":"...","coincide":true|false|null}}],"veredicto":"igual|distinto|incierto",'
@@ -152,14 +154,15 @@ def filtrar(capturas, f, candidatos, maximo=3):
 
 
 # ---------------------------------------------------------------- 3. JUEZ
-_COLOR = re.compile(r"colou?r|tono|blanc|negr|transparen|opac|rosad|azul|verde|naranj|amarill|gris|morad|rojo|roja|estampad|talla|tamaño de talla", re.I)
+_COLOR = re.compile(r"colou?r|tono|blanc|negr|opac|rosad|azul|verde|naranj|amarill|gris|morad|rojo|roja|estampad|talla|"
+                    r"letra|logo|marca|texto|impres|etiqueta|empaque|caja|pack|piezas|cantidad", re.I)
 
 
 def _veredicto_codigo(o, f):
     """El código revisa a la IA: si un rasgo de 'identifica' sale distinto, no puede ser 'igual' (salvo que sea algo que puede variar)."""
     ds = [d for d in (o.get("rasgos") or []) if isinstance(d, dict)]
-    variar = " ".join(f.get("puede_variar") or [])
-    no = [d for d in ds if d.get("coincide") is False and not (_COLOR.search(str(d.get("rasgo"))) and _COLOR.search(variar or "color"))]
+    # Diferencias de color, talla, marca/letras impresas, empaque o cantidad de piezas no hacen otro producto
+    no = [d for d in ds if d.get("coincide") is False and not _COLOR.search(str(d.get("rasgo")))]
     si = [d for d in ds if d.get("coincide") is True]
     v = str(o.get("veredicto") or "").lower()
     try:
@@ -209,6 +212,10 @@ def juzgar(capturas, f, fotos):
         return r
     # Segunda opinión obligatoria, con OTRO modelo
     m2, o2 = _preguntar(MODELOS_JUEZ, partes, excepto=m1)
+    if not o2:  # Google suele estar saturado unos segundos: se espera y se intenta una vez más antes de rendirse
+        import time
+        time.sleep(25)
+        m2, o2 = _preguntar(MODELOS_JUEZ, partes, excepto=m1)
     if not o2:
         r.update(veredicto="incierto", razon="la 1.ª IA dice que es el mismo, pero no hubo 2.ª IA para confirmar", sin_ia=True)
         return r

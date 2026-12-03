@@ -1,10 +1,36 @@
 [
-  {"video": "https://www.tiktok.com/@griffinding94/video/7714317591984016661", "producto": "Bóxers de malla transpirable",
-   "esperado": ["validado"], "por_que": "CJ tiene el mismo bóxer (pretina HELLO); el 3-dic se validó a 53/100"},
-  {"video": "https://www.tiktok.com/@user246896335417/video/7647446452037291295", "producto": "Cepillo de baño de silicona para mascotas",
-   "esperado": ["validado"], "por_que": "El radar lo encontró en CJ (pid 1562348087937609728); el video muestra otro color del mismo producto"},
-  {"video": "https://www.tiktok.com/@fionaatacado/video/7712505443536440628", "producto": "Recipiente transparente para alimentos",
-   "esperado": ["rechazado"], "por_que": "Ya está en Instagram (reel DeC8MIhoQgP, huella 93%)"},
-  {"video": "https://www.tiktok.com/@gwh92u14m1/video/7693986382770900232", "producto": "Shorts anti-rozaduras",
-   "esperado": ["sin proveedor", "error"], "por_que": "Ningún proveedor encontrado es el mismo; nunca debe salir validado con otro producto"}
+ {
+  "video": "https://www.tiktok.com/@griffinding94/video/7714317591984016661",
+  "producto": "Bóxers de malla transpirable",
+  "esperado": [
+   "validado"
+  ],
+  "por_que": "CJ tiene el mismo bóxer (pretina HELLO); el 3-dic se validó a 53/100"
+ },
+ {
+  "video": "https://www.tiktok.com/@user246896335417/video/7647446452037291295",
+  "producto": "Cepillo de baño de silicona para mascotas",
+  "esperado": [
+   "validado",
+   "encontrado en AliExpress"
+  ],
+  "por_que": "El radar lo encontró en CJ (pid 1562348087937609728); el video muestra otro color del mismo producto (también vale si lo encuentra igual en AliExpress)"
+ },
+ {
+  "video": "https://www.tiktok.com/@fionaatacado/video/7712505443536440628",
+  "producto": "Recipiente transparente para alimentos",
+  "esperado": [
+   "rechazado"
+  ],
+  "por_que": "Ya está en Instagram (reel DeC8MIhoQgP, huella 93%)"
+ },
+ {
+  "video": "https://www.tiktok.com/@gwh92u14m1/video/7693986382770900232",
+  "producto": "Shorts anti-rozaduras",
+  "esperado": [
+   "sin proveedor",
+   "error"
+  ],
+  "por_que": "Ningún proveedor confirmado; nunca debe salir validado con un producto distinto (pendiente que Luis confirme si la faja de CJ es la misma)"
+ }
 ]
