@@ -135,9 +135,24 @@ ULTIMO_MX = [""]
 def cotizar(tok, p, fx):
     """Completa un producto de CJ: fotos, costo y envío/precio por país. Devuelve p (con p['paises']) o None."""
     d = (cj_get(tok, "/product/query", pid=p["pid"]).get("data") or {})
-    v = (d.get("variants") or [{}])[0]
-    if not v.get("vid"):
+    vs = [x for x in d.get("variants") or [] if x.get("vid")]
+    if not vs:
         return None
+
+    def _pv(x):
+        try:
+            return float(x.get("variantSellPrice") or 0)
+        except (TypeError, ValueError):
+            return 0.0
+    # Costo CONSERVADOR: la variante más cara (talla grande, pack completo…). Antes se tomaba la primera, que a veces
+    # es la más barata (ej. 1 pieza de un pack) y la ganancia salía inflada. Así la ganancia real nunca es menor.
+    v = max(vs, key=_pv)
+    precios = sorted({round(_pv(x), 2) for x in vs if _pv(x) > 0})
+    if len(precios) > 1:
+        p["rango_costo"] = f"{precios[0]}-{precios[-1]} USD ({len(vs)} variantes; se usa la más cara)"
+        if precios[-1] >= 3 * precios[0]:
+            p["alerta_costo"] = (f"Las variantes cuestan entre {precios[0]} y {precios[-1]} USD: revisa en CJ cuál es la que "
+                                 "sale en el video antes de publicar")
     p.setdefault("nombre", d.get("productNameEn"))
     p["img"] = p.get("img") or d.get("bigImage")
     p.setdefault("tiendas", int(d.get("listedNum") or 0))
@@ -276,12 +291,15 @@ def puntuar(p, v, lista, cs, gm):
         partes.append({"n": "Veredicto de los comentarios", "p": -15, "m": 0, "t": "La IA lo descartó: burlas, curiosos o quejas de calidad"})
     if quejas:
         partes.append({"n": "Quejas en comentarios", "p": -quejas * 2, "m": 0, "t": f"{quejas}% de comentarios con quejas"})
+    if p.get("alerta_costo"):  # 0 puntos: es un aviso visible en la calificación, no cambia el puntaje
+        partes.append({"n": "⚠️ Revisa el costo", "p": 0, "m": 0, "t": p["alerta_costo"]})
     pz = max(1, min(100, sum(x["p"] for x in partes)))
     motores = sorted({x.get("motor", "") for x in lista if x.get("motor")})
     detalle = {"partes": partes, "mismo": f"Confirmado en {len(lista)} video(s) que es el mismo producto (revisó: {', '.join(motores)})",
                "verificado": True, "limitada": any(x.get("fuente") == "google" for x in lista),
                "presenta": ", ".join(sorted({x.get("presenta") for x in lista if x.get("presenta")})), "casa": any(x.get("casa") for x in lista),
                "comentarios": len(cs), "intencion": intencion, "quejas": quejas, "tiendas": p["tiendas"], "costo": p["costo"],
+               "rango_costo": p.get("rango_costo", ""), "alerta_costo": p.get("alerta_costo", ""),
                "envios": " · ".join(f"{x['nom']}: {x['venta']} {x['cur']} ({x['dias']} días)" for x in ps), "porque": p.get("porque", ""),
                "nombre_cj": p["nombre"], "veredicto": gm.get("veredicto", ""),
                "objeciones": " · ".join(gm["top_objeciones"]) if isinstance(gm.get("top_objeciones"), list) else str(gm.get("top_objeciones") or "")}
