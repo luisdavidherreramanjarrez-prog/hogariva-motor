@@ -122,6 +122,8 @@ def pedir_sourcing(tok, nombre, img, link, precio=None):
 
 def bajar_video(d):
     """Baja el mp4 del video (sin marca de agua) para que la IA lo vea completo. Máx 18 MB."""
+    if d.get("_mp4"):  # ya vino bajado del plan B (página de TikTok)
+        return d["_mp4"]
     for u in (d.get("play"), d.get("wmplay")):
         if not u:
             continue

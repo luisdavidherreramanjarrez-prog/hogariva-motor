@@ -1,4 +1,5 @@
 import io
+import json
 """Búsqueda de videos de TikTok en cadena: Apify -> Google (Serper) + TikWM.
 Cada camino devuelve la misma forma de video, así el resto del radar no cambia."""
 import os
@@ -71,12 +72,15 @@ TIKWM_ERROR = [""]  # último motivo por el que tikwm no devolvió el video (par
 
 
 def tikwm_video(url):
-    """Lee el video con tikwm (servicio gratis). Falla a veces por límite de pedidos: se reintenta con más espera."""
+    """Lee el video con tikwm (servicio gratis). Si tikwm falla o bloquea, lo lee de la página pública de TikTok."""
     TIKWM_ERROR[0] = ""
-    for espera in (3, 6, 12, 0):
+    for espera in (3, 6, 0):
         try:
             r = requests.get("https://www.tikwm.com/api/", params={"url": url}, timeout=45)
-            j = r.json() or {}
+            try:
+                j = r.json() or {}
+            except ValueError:  # tikwm devolvió una página (bloqueo) en vez de datos
+                j = {"msg": "tikwm no devolvió datos (posible bloqueo)"}
             d = j.get("data") or {}
             if d:
                 return d
@@ -84,7 +88,50 @@ def tikwm_video(url):
         except Exception as e:
             TIKWM_ERROR[0] = str(e)[:120]
         time.sleep(espera)
+    d = tiktok_pagina(url)
+    if d:
+        print(f"  (tikwm falló: {TIKWM_ERROR[0]} → leído directo de la página de TikTok)", flush=True)
+        TIKWM_ERROR[0] = ""
+        return d
     return {}
+
+
+_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+
+def tiktok_pagina(url):
+    """Plan B: datos públicos de la página del video en tiktok.com, con los mismos nombres que usa tikwm.
+    Si TikTok no muestra el video (privado, borrado o bloqueo) devuelve {}."""
+    try:
+        s = requests.Session()
+        s.headers.update({"User-Agent": _UA, "Accept-Language": "es-MX,es;q=0.9"})
+        r = s.get(url, timeout=45)
+        m = re.search(r'<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>(.*?)</script>', r.text, re.S)
+        if not m:
+            return {}
+        vd = (json.loads(m.group(1)).get("__DEFAULT_SCOPE__") or {}).get("webapp.video-detail") or {}
+        it = (vd.get("itemInfo") or {}).get("itemStruct") or {}
+        if not it.get("id"):
+            TIKWM_ERROR[0] += f" · TikTok: statusCode {vd.get('statusCode')}"
+            return {}
+        st, vi, au = it.get("stats") or {}, it.get("video") or {}, it.get("author") or {}
+        d = {"id": it["id"], "title": it.get("desc") or "", "play_count": int(st.get("playCount") or 0),
+             "share_count": int(st.get("shareCount") or 0), "digg_count": int(st.get("diggCount") or 0),
+             "comment_count": int(st.get("commentCount") or 0), "create_time": int(it.get("createTime") or 0),
+             "origin_cover": vi.get("originCover") or vi.get("cover") or "", "cover": vi.get("cover") or "",
+             "author": {"unique_id": au.get("uniqueId") or ""}, "region": it.get("locationCreated") or "", "fuente_lectura": "tiktok.com"}
+        play = vi.get("playAddr") or vi.get("downloadAddr")
+        if play:  # el mp4 solo baja con las cookies de esta misma visita
+            try:
+                v = s.get(play, timeout=60, headers={"Referer": "https://www.tiktok.com/"})
+                if v.status_code == 200 and 50000 < len(v.content) <= 18 * 1024 * 1024:
+                    d["_mp4"] = v.content
+            except Exception:
+                pass
+        return d
+    except Exception as e:
+        TIKWM_ERROR[0] += f" · TikTok: {str(e)[:80]}"
+        return {}
 
 
 def tikwm_comentarios(url):
