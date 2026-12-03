@@ -14,12 +14,26 @@ on:
         description: "¿Revisar otra vez videos que ya se revisaron? (si/no)"
         required: false
         default: "no"
+      intento:
+        description: "Uso interno: número de reintento automático cuando Google no responde"
+        required: false
+        default: "0"
+      espera:
+        description: "Uso interno: minutos de espera antes de empezar"
+        required: false
+        default: "0"
 
 jobs:
   gestor:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: write
     steps:
+      - name: Esperar a que Google se recupere
+        if: ${{ github.event.inputs.espera != '' && github.event.inputs.espera != '0' }}
+        run: sleep $(( ${{ github.event.inputs.espera }} * 60 ))
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -39,12 +53,28 @@ jobs:
           LINKS: ${{ github.event.inputs.links }}
           PUBLICAR: ${{ github.event.inputs.publicar }}
           REANALIZAR: ${{ github.event.inputs.reanalizar }}
+          INTENTO: ${{ github.event.inputs.intento }}
           CJ_API_KEY: ${{ secrets.CJ_API_KEY }}
           GEMINI_KEY: ${{ secrets.GEMINI_KEY }}
           SERPER_KEY: ${{ secrets.SERPER_KEY }}
           GROQ_KEY: ${{ secrets.GROQ_KEY }}
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
         run: python motor/gestor.py
+      - name: Reintentar solo lo que Google no dejó revisar
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INTENTO: ${{ github.event.inputs.intento }}
+          PUBLICAR: ${{ github.event.inputs.publicar }}
+        run: |
+          LINKS_REINTENTO=$(python -c "import json;r=json.load(open('resultado.json'));print(' '.join(x['link'] for x in r.get('gestor',[]) if x.get('reintentar')))" 2>/dev/null || true)
+          if [ -n "$LINKS_REINTENTO" ]; then
+            SIG=$(( ${INTENTO:-0} + 1 ))
+            echo "Google no respondió en: $LINKS_REINTENTO -> reintento $SIG en 30 minutos"
+            gh workflow run gestor.yml --ref "${{ github.ref_name }}" -f links="$LINKS_REINTENTO" -f publicar="${PUBLICAR:-no}" -f reanalizar=si -f intento="$SIG" -f espera=30
+          else
+            echo "Nada que reintentar."
+          fi
       - name: Guardar resultado
         if: always()
         uses: actions/upload-artifact@v4

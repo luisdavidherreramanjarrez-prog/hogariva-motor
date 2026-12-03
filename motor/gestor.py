@@ -20,6 +20,14 @@ PUBLICAR = os.environ.get("PUBLICAR", "si").lower().startswith("s")
 SOURCING_MAX = int(os.environ.get("SOURCING_MAX", "3"))  # pedidos de sourcing a CJ por corrida
 SOURCING_HECHOS = 0
 REANALIZAR = os.environ.get("REANALIZAR", "no").lower().startswith("s")  # "si" = revisar otra vez videos ya revisados
+INTENTO = int(os.environ.get("INTENTO", "0") or 0)  # reintentos automáticos cuando Google no responde
+MAX_INTENTOS = 3
+
+
+def es_falla_de_ia(r):
+    """True si el video no se pudo revisar porque Google/las IA no respondieron (no porque no haya proveedor)."""
+    m = (r.get("motivo") or "").lower()
+    return r.get("estado") == "error" and bool(re.search(r"\bias?\b|cupo|no respondi|503|saturad", m))
 
 
 def links_de(texto):
@@ -410,6 +418,10 @@ def main():
         resultados.append(r)
         if f:
             filas.append(f)
+        elif es_falla_de_ia(r) and INTENTO < MAX_INTENTOS:
+            # Google no respondió: no es un rechazo. No se pone tarjeta; el gestor lo vuelve a intentar solo en 30 min.
+            r["reintentar"] = True
+            log(f"  ↻ Google no respondió: lo reintento solo en 30 minutos (intento {INTENTO + 1} de {MAX_INTENTOS})")
         elif r.get("estado") not in ("repetido",):
             try:
                 filas.append(fila_no_paso(r))
