@@ -228,7 +228,7 @@ def procesar(tok, fx, url, ya_videos):
             uniq.append(c)
     log(f"  candidatos de proveedor: {len(uniq)} ({', '.join(sorted({c['fuente'] for c in uniq}))})")
     # La IA compara el VIDEO completo contra las fotos, de a 6
-    elegido, por_que = None, ""
+    elegido, por_que, posible = None, "", None
     for i in range(0, min(len(uniq), 18), 6):
         grupo = [c for c in uniq[i:i + 6]]
         imgs, ok_c = [], []
@@ -264,7 +264,19 @@ def procesar(tok, fx, url, ya_videos):
             if ok:
                 elegido, por_que = ok_c[k], prueba
                 break
+            if ok is None and ia.ULTIMO_PROD.get("falto_segunda") and not posible:
+                posible = ok_c[k]  # la 1.ª IA dijo "igual" pero no quedó IA con cupo para confirmar
             por_que = "La IA propuso un proveedor, pero la verificación por detalles no lo confirmó: " + prueba
+    if not elegido and posible:
+        # No es "no hay proveedor": hay uno que parece igual, pero las IA se quedaron sin cupo para la 2.ª confirmación.
+        ULTIMO["elegido"] = posible
+        link = posible.get("link") or (f"https://cjdropshipping.com/product/producto-p-{posible['pid']}.html" if posible.get("pid") else "")
+        paso(False, "Encontré un proveedor que parece el mismo producto, pero las IA de confirmación se quedaron sin cupo hoy. "
+                    "Míralo tú o manda el video otra vez mañana: " + link)
+        res.update(estado="error", proveedor=link,
+                   motivo="Sin confirmar por falta de cupo de IA (no es que no haya proveedor). Posible: " + link)
+        log(f"  ? posible proveedor sin confirmar (IA sin cupo): {link}")
+        return res, None
     if not elegido:
         paso(False, "No encontré ningún proveedor que venda exactamente ese mismo producto.")
         res.update(estado="sin proveedor", motivo="Ningún proveedor es exactamente el mismo producto del video. " + por_que)

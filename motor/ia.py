@@ -75,6 +75,8 @@ def _gemini(modelo, partes, json_mode=True, timeout=60):
             time.sleep(3)
             continue
         if r.status_code == 429:
+            if modelo not in _agotados:
+                print(f"  (IA sin cupo hoy: {modelo})", flush=True)
             _agotados.add(modelo)
             return None
         if r.status_code in (500, 502, 503, 504):
@@ -298,6 +300,7 @@ def mismo_producto(capturas, img_prov):
 
     m1, o1 = preguntar(GEMINI_CONFIRMA)  # modelo grande primero
     ULTIMO_PROD["distintos"] = []
+    ULTIMO_PROD["falto_segunda"] = False
     if not o1:
         return None, "ninguna IA respondió"
     v1, si1, no1 = _veredicto_prod(o1)
@@ -309,6 +312,7 @@ def mismo_producto(capturas, img_prov):
         return v1, f"[{m1}] {si1} iguales, {no1} distintos · {det}"[:240]
     m2, o2 = preguntar(GEMINI_CONFIRMA + GEMINI_VISION, excepto=m1)
     if not o2:
+        ULTIMO_PROD["falto_segunda"] = True
         return None, f"[{m1}] parece el mismo pero no hubo segunda IA para confirmar · {det}"[:240]
     v2, si2, no2 = _veredicto_prod(o2)
     if v2 is True:
