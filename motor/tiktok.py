@@ -227,8 +227,9 @@ def buscar_videos(funcion, nombre, vistos):
     return [], "ninguno"
 
 
-FRAME_UP = "https://panel.hogariva.shop/webhook/hg-frame-ENGOD9gjuc-up"
-FRAME_GET = "https://panel.hogariva.shop/webhook/hg-frame-ENGOD9gjuc/hg-frame-ENGOD9gjuc/"
+import rutas  # noqa: E402
+FRAME_UP = rutas.frame_subir()
+FRAME_GET = rutas.frame_leer()
 ULTIMA_REVISION_IG = {}
 
 

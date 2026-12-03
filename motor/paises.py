@@ -16,7 +16,8 @@ import requests
 CJ = "https://developers.cjdropshipping.com/api2.0/v1"
 PAISES = ["CO", "MX", "CL", "EC", "PE", "VE", "US", "ES"]
 TOPE_USD, TOPE_DIAS = 12, 35
-SUBIR = "https://panel.hogariva.shop/webhook/hg-frame-ENGOD9gjuc-up"
+import rutas  # noqa: E402
+SUBIR = rutas.frame_subir()
 
 
 def pedir(metodo, tok, ruta, **kw):

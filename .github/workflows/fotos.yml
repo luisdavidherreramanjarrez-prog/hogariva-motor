@@ -21,6 +21,7 @@ jobs:
           pip install requests pillow
       - name: Ordenar
         env:
+          HG_CLAVE: ${{ secrets.HG_CLAVE }}
           FOTOS: ${{ github.event.inputs.fotos }}
           GEMINI_KEY: ${{ secrets.GEMINI_KEY }}
           GROQ_KEY: ${{ secrets.GROQ_KEY }}

@@ -39,4 +39,5 @@ if __name__ == "__main__":
         print(x["pid"], x["nombre"], "galería:", len(x["galeria"]), "descripción:", len(x["descripcion"]))
     t = json.dumps(res)
     print(t)
-    requests.post("https://panel.hogariva.shop/webhook/hg-frame-ENGOD9gjuc-up", json={"id": "cj_fotos_out", "b64": base64.b64encode(t.encode()).decode()}, timeout=30)
+    import rutas
+    requests.post(rutas.frame_subir(), json={"id": "cj_fotos_out", "b64": base64.b64encode(t.encode()).decode()}, timeout=30)

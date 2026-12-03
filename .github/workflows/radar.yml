@@ -32,6 +32,7 @@ jobs:
         run: curl -s -o /dev/null -w "%{http_code}\n" --max-time 90 https://hogariva-n8n.onrender.com/healthz || true
       - name: Correr el radar
         env:
+          HG_CLAVE: ${{ secrets.HG_CLAVE }}
           BUSQUEDA: ${{ github.event.inputs.busqueda }}
           META: "4"
           TOPE_MIN: "55"

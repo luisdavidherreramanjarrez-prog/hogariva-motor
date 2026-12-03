@@ -8,7 +8,8 @@ import requests
 
 APP_KEY = os.environ.get("ALIEXPRESS_APP_KEY", "").strip()
 APP_SECRET = os.environ.get("ALIEXPRESS_APP_SECRET", "").strip()
-N8N = "https://hogariva-n8n.onrender.com/webhook/ae-llave-ENGOD9_gjuc0oENtwHcN9qPcbDuHDhDd"
+import rutas  # noqa: E402
+N8N = rutas.ae_llave()
 REST = "https://api-sg.aliexpress.com/rest"
 SYNC = "https://api-sg.aliexpress.com/sync"
 CALLBACK = "https://hogariva-n8n.onrender.com/webhook/aliexpress-callback"

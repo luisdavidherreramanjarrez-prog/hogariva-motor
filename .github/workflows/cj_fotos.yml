@@ -16,6 +16,7 @@ jobs:
           python-version: "3.11"
       - run: pip install requests
       - env:
+          HG_CLAVE: ${{ secrets.HG_CLAVE }}
           PIDS: ${{ github.event.inputs.pids }}
           CJ_API_KEY: ${{ secrets.CJ_API_KEY }}
         run: python motor/cj_fotos.py
