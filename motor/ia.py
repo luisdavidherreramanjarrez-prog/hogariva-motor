@@ -265,6 +265,16 @@ def _veredicto_prod(o):
     return None, si, no
 
 
+ULTIMO_PROD = {"distintos": []}  # detalles que la primera IA vio DISTINTOS en la última verificación
+_SOLO_COLOR = re.compile(r"colou?r|tono|blanc|negr|transparen|opac|rosad|azul|verde|naranj|amarill|gris|morad|rojo|roja", re.I)
+
+
+def solo_difiere_en_color():
+    """True si en la última verificación TODO lo distinto fue de color (otra variante de color del mismo producto)."""
+    ds = ULTIMO_PROD.get("distintos") or []
+    return bool(ds) and all(_SOLO_COLOR.search(d) for d in ds)
+
+
 def mismo_producto(capturas, img_prov):
     """True solo si DOS modelos distintos ven >=4 detalles físicos iguales y ninguno distinto. False si alguno ve uno distinto."""
     caps = [x for x in (_a_jpeg(c) for c in capturas if c) if x][:4]
@@ -287,9 +297,12 @@ def mismo_producto(capturas, img_prov):
         return None, None
 
     m1, o1 = preguntar(GEMINI_CONFIRMA)  # modelo grande primero
+    ULTIMO_PROD["distintos"] = []
     if not o1:
         return None, "ninguna IA respondió"
     v1, si1, no1 = _veredicto_prod(o1)
+    ULTIMO_PROD["distintos"] = [str(d.get("detalle") or "") for d in (o1.get("detalles") or [])
+                                if isinstance(d, dict) and d.get("igual") is False]
     det = "; ".join(f"{d.get('detalle', '')[:28]}={'sí' if d.get('igual') is True else 'no' if d.get('igual') is False else '?'}"
                     for d in (o1.get("detalles") or [])[:6] if isinstance(d, dict))
     if v1 is not True:

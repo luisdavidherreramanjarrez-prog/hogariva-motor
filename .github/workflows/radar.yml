@@ -26,8 +26,8 @@ jobs:
       - name: Instalar
         run: |
           pip install -r requirements.txt
-          pip install torch --index-url https://download.pytorch.org/whl/cpu
-          pip install open_clip_torch pillow
+          pip install pillow
+          # torch/CLIP ya no se instala aquí: motor/clip_local.py lo instala solo si de verdad se usa
       - name: Despertar el servidor de n8n
         run: curl -s -o /dev/null -w "%{http_code}\n" --max-time 90 https://hogariva-n8n.onrender.com/healthz || true
       - name: Correr el radar

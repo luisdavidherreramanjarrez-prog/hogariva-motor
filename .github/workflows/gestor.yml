@@ -10,6 +10,10 @@ on:
         description: "¿Publicar en Shopify si se valida? (si/no)"
         required: false
         default: "no"
+      reanalizar:
+        description: "¿Revisar otra vez videos que ya se revisaron? (si/no)"
+        required: false
+        default: "no"
 
 jobs:
   gestor:
@@ -25,14 +29,15 @@ jobs:
         run: |
           which ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
           pip install -r requirements.txt
-          pip install torch --index-url https://download.pytorch.org/whl/cpu
-          pip install open_clip_torch pillow
+          pip install pillow
+          # torch/CLIP ya no se instala aquí: motor/clip_local.py lo instala solo si de verdad se usa
       - name: Despertar el servidor de n8n
         run: curl -s -o /dev/null --max-time 90 https://hogariva-n8n.onrender.com/healthz || true
       - name: Revisar los links
         env:
           LINKS: ${{ github.event.inputs.links }}
           PUBLICAR: ${{ github.event.inputs.publicar }}
+          REANALIZAR: ${{ github.event.inputs.reanalizar }}
           CJ_API_KEY: ${{ secrets.CJ_API_KEY }}
           GEMINI_KEY: ${{ secrets.GEMINI_KEY }}
           SERPER_KEY: ${{ secrets.SERPER_KEY }}

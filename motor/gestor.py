@@ -19,6 +19,7 @@ LINKS = os.environ.get("LINKS", "")
 PUBLICAR = os.environ.get("PUBLICAR", "si").lower().startswith("s")
 SOURCING_MAX = int(os.environ.get("SOURCING_MAX", "3"))  # pedidos de sourcing a CJ por corrida
 SOURCING_HECHOS = 0
+REANALIZAR = os.environ.get("REANALIZAR", "no").lower().startswith("s")  # "si" = revisar otra vez videos ya revisados
 
 
 def links_de(texto):
@@ -72,6 +73,23 @@ def cj_por_nombre(tok, en):
             out.append({"pid": p["id"], "nombre": p.get("nameEn"), "img": p.get("bigImage"), "tiendas": int(p.get("listedNum") or 0),
                         "precio": float(str(p.get("sellPrice") or "0").split("-")[0] or 0)})
     return out[:8]
+
+
+def fotos_variantes_cj(tok, pid, ya=""):
+    """Fotos de las otras variantes (colores) y de la galería de un producto de CJ, sin repetir la que ya se comparó."""
+    d = (radar.cj_get(tok, "/product/query", pid=pid).get("data") or {})
+    urls = [v.get("variantImage") for v in d.get("variants") or []]
+    imgs = d.get("productImageSet") or d.get("productImage") or []
+    if isinstance(imgs, str):
+        try:
+            imgs = json.loads(imgs)
+        except Exception:
+            imgs = [x.strip() for x in imgs.split(",") if x.strip().startswith("http")]
+    out = []
+    for u in urls + list(imgs):
+        if u and u != ya and u not in out:
+            out.append(u)
+    return out[:5]
 
 
 def otros_por_imagen(url_img):
@@ -140,8 +158,11 @@ def procesar(tok, fx, url, ya_videos):
         return res, None
     d = tiktok.tikwm_video(url)
     if not d:
-        paso(False, "No pude abrir el video: el link está roto o el video es privado.")
-        res.update(estado="error", motivo="No pude leer el video (link roto o privado)")
+        log(f"· {url} — no pude leerlo con tikwm ({tiktok.TIKWM_ERROR[0] or 'sin respuesta'})")
+        paso(False, "No pude abrir el video. Casi siempre es el servicio que lee TikTok que no respondió a tiempo "
+                    "(no que el video sea privado). Mándalo otra vez en unos minutos: " + url)
+        res.update(estado="error", motivo="El lector de TikTok no respondió (" + (tiktok.TIKWM_ERROR[0] or "sin respuesta")
+                   + "). Si el video se ve en TikTok, mándalo otra vez en unos minutos.")
         return res, None
     v = {"url": url, "views": int(d.get("play_count") or 0), "shares": int(d.get("share_count") or 0),
          "likes": int(d.get("digg_count") or 0), "coments": int(d.get("comment_count") or 0), "t": int(d.get("create_time") or 0),
@@ -227,6 +248,19 @@ def procesar(tok, fx, url, ya_videos):
             caps = tiktok.fotogramas(mp4) if mp4 else ([img_v] if img_v else [])
             ok, prueba = ia.mismo_producto(caps, imgs[k])
             log(f"  verificación por detalles de '{ok_c[k].get('nombre', '')[:50]}': {'IGUAL' if ok else 'DISTINTO' if ok is False else 'sin confirmar'} · {prueba}")
+            if ok is False and ok_c[k].get("pid") and ia.solo_difiere_en_color():
+                # Mismo producto en OTRO color: CJ suele vender varios colores. Se repite la MISMA verificación estricta
+                # (6 detalles, 2 modelos) contra las fotos de las otras variantes; no se afloja ninguna regla.
+                for u in fotos_variantes_cj(tok, ok_c[k]["pid"], ok_c[k].get("img")):
+                    b = ia.bajar_imagen(u)
+                    if not b:
+                        continue
+                    ok, prueba = ia.mismo_producto(caps, b)
+                    log(f"    otra variante de color: {'IGUAL' if ok else 'DISTINTO' if ok is False else 'sin confirmar'} · {prueba}")
+                    if ok:
+                        ok_c[k] = {**ok_c[k], "img": u}
+                        prueba = "(variante de otro color) " + prueba
+                        break
             if ok:
                 elegido, por_que = ok_c[k], prueba
                 break
@@ -316,7 +350,8 @@ def fila_no_paso(r):
     det = {"instagram": {"capturas": rv.get("capturas", 0), "revisados": (rv.get("revisados") or [])[:10]}, "no_paso": True,
            "pasos": ULTIMO.get("pasos") or [], "estado_gestor": r.get("estado")}
     return {"producto": (info.get("es") or "Video sin identificar")[:120],
-            "estado": "ENCARGADO" if r.get("estado") == "sourcing pedido" else "NO PASÓ", "video": r["link"],
+            "estado": "ENCARGADO" if r.get("estado") == "sourcing pedido" else "NO PASÓ",
+            "video": "" if r.get("estado") == "error" else r["link"],  # error = no se revisó: se puede volver a mandar
             "imagen": v.get("cover", ""), "vistas": mil(v.get("views", 0)) if v else "", "puntaje": "0",
             "motivo_rechazo": (r.get("motivo") or r.get("estado") or "")[:900],
             "proveedor_link": r.get("proveedor") or el.get("link") or "", "foto_producto": el.get("img", ""),
@@ -338,6 +373,11 @@ def main():
         if vid and vid in radar.PENDIENTES:
             log(f"· {url} — ya está en el tablero esperando tu decisión (no lo repito)")
             resultados.append({"link": url, "estado": "repetido", "motivo": "Ya está en el tablero esperando tu decisión"})
+            continue
+        if vid and vid in ya_videos and not REANALIZAR:
+            # Ya se revisó antes: el resultado sigue en el tablero. Repetirlo gasta minutos y crea tarjetas duplicadas.
+            log(f"· {url} — ya lo revisé antes; el resultado está en el tablero (no lo repito)")
+            resultados.append({"link": url, "estado": "repetido", "motivo": "Ya lo revisé antes: mira su tarjeta en el tablero"})
             continue
         try:
             r, f = procesar(tok, fx, url, ya_videos)
