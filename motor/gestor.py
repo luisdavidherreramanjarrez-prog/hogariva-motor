@@ -10,6 +10,7 @@ import time
 import requests
 
 sys.path.insert(0, os.path.dirname(__file__))
+import cerebro  # noqa: E402
 import ia  # noqa: E402
 import radar  # noqa: E402
 import tiktok  # noqa: E402
@@ -191,13 +192,19 @@ def procesar(tok, fx, url, ya_videos):
         paso(True, "No verificado del todo: hay un video del mismo producto que ni el cálculo ni la IA pudieron confirmar. "
              "Míralo tú antes de aprobar: " + rv["dudosos"][0])
     img_v = next((b for b in (ia.bajar_imagen(u) for u in v["covers"]) if b), None)
-    info = ia.identificar_video(mp4, v["titulo"]) if mp4 else None
+    # CEREBRO 1: entender el producto (ficha según su tipo), viendo el video completo
+    info = cerebro.ficha(mp4, v["titulo"]) if mp4 else None
+    if not info and img_v:
+        info = cerebro.ficha(None, v["titulo"], img_v)
     if not info:
         if not img_v:
             res.update(estado="error", motivo="No pude bajar ni el video ni la portada")
             return res, None
-        info = identificar(img_v, v["titulo"])
-        info["en"] = [info.get("en", "")]
+        paso(False, "No pude entender qué producto es: las IA no respondieron. Mándalo otra vez más tarde.")
+        res.update(estado="error", motivo="Las IA no respondieron al identificar el producto (no es que no exista)")
+        return res, None
+    log(f"  ficha: {info.get('categoria')} · identifica: {info.get('rasgos', '')[:200]} · puede variar: "
+        f"{', '.join(info.get('puede_variar') or [])} · venta: {info.get('venta')} · [{info.get('modelo')}]")
     ULTIMO["info"] = info
     paso(True, f"Producto del video: {info.get('es', '')}.")
     log(f"  producto: {info.get('es')} · búsquedas: {', '.join(info.get('en') or [])} {'(vio el video completo)' if mp4 else '(solo portada)'}")
@@ -229,71 +236,44 @@ def procesar(tok, fx, url, ya_videos):
             vistos.add(k)
             uniq.append(c)
     log(f"  candidatos de proveedor: {len(uniq)} ({', '.join(sorted({c['fuente'] for c in uniq}))})")
-    # La IA compara el VIDEO completo contra las fotos, de a 6
-    elegido, por_que, posible, sin_ia = None, "", None, 0
-    for i in range(0, min(len(uniq), 18), 6):
-        grupo = [c for c in uniq[i:i + 6]]
-        imgs, ok_c = [], []
-        for c in grupo:
-            b = ia.bajar_imagen(c["img"]) if c.get("img") else None
-            if b:
-                imgs.append(b)
-                ok_c.append(c)
-        if not imgs:
-            continue
-        if mp4:
-            k, por_que = ia.elegir_igual_al_video(mp4, imgs, info.get("rasgos", ""))
-            log(f"  fotos {i + 1}-{i + len(imgs)}: {'la IA eligió la ' + str(i + k + 1) if k is not None else 'ninguna igual'} · {por_que[:160]}")
-            if k is None and por_que == "la IA no respondió":
-                sin_ia += 1
+    # CEREBRO 2: filtro barato (1 llamada para muchos) y juez con todas las pruebas (capturas + ficha + variantes con precio)
+    caps = tiktok.fotogramas(mp4, 4) if mp4 else ([img_v] if img_v else [])
+    for c in uniq[:18]:
+        c["_foto"] = ia.bajar_imagen(c["img"]) if c.get("img") else None
+    finalistas, sin_ia, razones = [], 0, []
+    for i in range(0, min(len(uniq), 18), 9):
+        f_, r_ = cerebro.filtrar(caps, info, uniq[i:i + 9])
+        log(f"  filtro {i + 1}-{min(i + 9, len(uniq))}: {len(f_ or [])} posibles · {r_[:150]}")
+        if f_ is None:
+            sin_ia += 1
         else:
-            k = next((j for j, b in enumerate(imgs) if img_v and mismo(b, img_v)[0]), None)
-        if k is not None:
-            # Confirmación estricta: 6 detalles físicos, 2 modelos. Si no se confirma, se sigue buscando (nunca "posible").
-            caps = tiktok.fotogramas(mp4) if mp4 else ([img_v] if img_v else [])
-            ok, prueba = ia.mismo_producto(caps, imgs[k])
-            log(f"  verificación por detalles de '{ok_c[k].get('nombre', '')[:50]}': {'IGUAL' if ok else 'DISTINTO' if ok is False else 'sin confirmar'} · {prueba}")
-            if ok is False and ok_c[k].get("pid") and ia.solo_difiere_en_color():
-                # Mismo producto en OTRO color: CJ suele vender varios colores. Se repite la MISMA verificación estricta
-                # (6 detalles, 2 modelos) contra las fotos de las otras variantes; no se afloja ninguna regla.
-                for u in fotos_variantes_cj(tok, ok_c[k]["pid"], ok_c[k].get("img")):
-                    b = ia.bajar_imagen(u)
-                    if not b:
-                        continue
-                    ok, prueba = ia.mismo_producto(caps, b)
-                    log(f"    otra variante de color: {'IGUAL' if ok else 'DISTINTO' if ok is False else 'sin confirmar'} · {prueba}")
-                    if ok:
-                        ok_c[k] = {**ok_c[k], "img": u}
-                        prueba = "(variante de otro color) " + prueba
-                        break
-            if ok:
-                elegido, por_que = ok_c[k], prueba
-                break
-            if ok is None and ia.ULTIMO_PROD.get("falto_segunda") and not posible:
-                posible = ok_c[k]  # la 1.ª IA dijo "igual" pero no quedó IA con cupo para confirmar
-            por_que = "La IA propuso un proveedor, pero la verificación por detalles no lo confirmó: " + prueba
-    if not elegido and posible:
-        # No es "no hay proveedor": hay uno que parece igual, pero las IA se quedaron sin cupo para la 2.ª confirmación.
-        ULTIMO["elegido"] = posible
-        link = posible.get("link") or (f"https://cjdropshipping.com/product/producto-p-{posible['pid']}.html" if posible.get("pid") else "")
-        paso(False, "Encontré un proveedor que parece el mismo producto, pero las IA de confirmación se quedaron sin cupo hoy. "
-                    "Míralo tú o manda el video otra vez mañana: " + link)
-        res.update(estado="error", proveedor=link,
-                   motivo="Sin confirmar por falta de cupo de IA (no es que no haya proveedor). Posible: " + link)
-        log(f"  ? posible proveedor sin confirmar (IA sin cupo): {link}")
+            finalistas += f_
+            razones.append(r_)
+    elegido, dec, incierto = cerebro.decidir(caps, info, finalistas[:4], tok, radar.cj_get, log=log)
+    por_que = (dec or {}).get("pruebas", "")
+    sin_ia += (dec or {}).get("sin_ia", 0) if not elegido else 0
+    if not elegido and incierto:
+        # Ni sí ni no: se muestra con las pruebas para que Luis decida (no se inventa un "no hay proveedor").
+        c, r = incierto
+        ULTIMO["elegido"] = c
+        link = c.get("link") or (f"https://cjdropshipping.com/product/producto-p-{c['pid']}.html" if c.get("pid") else "")
+        paso(None, f"Encontré un proveedor que se parece ({r.get('confianza', 0)}%) pero no hay certeza: {r.get('razon', '')}. "
+                   "Míralo y, si es el mismo, vuelve a mandar el video mañana o apruébalo tú: " + link)
+        res.update(estado="error", proveedor=link, motivo=f"Sin certeza ({r.get('confianza', 0)}%): {r.get('razon', '')[:200]}. Posible: {link}")
+        log(f"  ? proveedor posible sin certeza: {link}")
         return res, None
-    if not elegido and sin_ia and not posible:
-        # No se pudo revisar: no es lo mismo que "no hay proveedor". Se deja reenviable.
-        paso(False, f"No pude comparar el video con los {len(uniq)} proveedores que encontré: las IA no respondieron "
+    if not elegido and sin_ia:
+        paso(False, f"No pude comparar el video con los proveedores que encontré: las IA no respondieron "
                     "(sin cupo o caídas). No significa que no exista. Mándalo otra vez más tarde.")
         res.update(estado="error", motivo=f"No se pudo revisar: las IA no respondieron ({len(uniq)} proveedores sin comparar).")
         log("  ? no se pudo comparar con los proveedores: las IA no respondieron")
         return res, None
     if not elegido:
-        paso(False, "No encontré ningún proveedor que venda exactamente ese mismo producto.")
-        res.update(estado="sin proveedor", motivo="Ningún proveedor es exactamente el mismo producto del video. " + por_que)
+        paso(False, f"No encontré ningún proveedor que venda exactamente ese mismo producto (revisé {len(uniq)}).")
+        res.update(estado="sin proveedor", motivo="Ningún proveedor es exactamente el mismo producto del video. " + " · ".join(razones)[:300])
         log("  ✗ sin proveedor igual al video")
         return res, None
+    por_que = (dec.get("pruebas") or "") + (" · " + dec.get("razon", "") if dec.get("razon") else "")
     ULTIMO["elegido"] = elegido
     log(f"  proveedor igual al video: {elegido['fuente']} — {elegido.get('nombre', '')[:60]} ({por_que})")
     if elegido.get("pid"):
@@ -301,6 +281,10 @@ def procesar(tok, fx, url, ya_videos):
         radar.ULTIMO_MX[0] = ""
         p = radar.cotizar(tok, {**elegido, "es": info.get("es"), "funcion_es": info.get("funcion_es"), "kw": (info.get("en") or [""])[0],
                                 "porque": "Video validado por Luis", "gancho": ""}, fx)
+        if p is not None:
+            ap = cerebro.alerta_piezas(info, elegido)
+            if ap:
+                p["alerta_costo"] = (p.get("alerta_costo", "") + " " + ap).strip()
         if not p or not p["paises"]:
             paso(False, "No sirve para México: " + (radar.ULTIMO_MX[0] or "CJ no envía ese producto a México") + ".")
             res.update(estado="rechazado", motivo=f"Está en CJ ({elegido['fuente']}) pero sin envío certificado a México (máx 12 USD y 35 días)")
@@ -344,7 +328,7 @@ def procesar(tok, fx, url, ya_videos):
         return res, fila
     global SOURCING_HECHOS
     ali = "aliexpress." in elegido["link"]
-    alta = por_que.startswith("[alta]")
+    alta = True  # el juez del cerebro solo da "igual" si DOS IA distintas lo confirman
     if ali and alta and SOURCING_HECHOS < SOURCING_MAX:
         sid, msg = pedir_sourcing(tok, info.get("es") or elegido.get("nombre", ""), elegido["img"], elegido["link"])
         if sid:

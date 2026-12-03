@@ -1,0 +1,44 @@
+name: Examen del cerebro
+
+on:
+  workflow_dispatch:
+    inputs:
+      solo:
+        description: "Opcional: correr solo un caso (parte del link o del nombre)"
+        required: false
+        default: ""
+
+jobs:
+  examen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Instalar
+        run: |
+          which ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+          pip install -r requirements.txt
+          pip install pillow
+          # torch/CLIP ya no se instala aquí: motor/clip_local.py lo instala solo si de verdad se usa
+      - name: Despertar el servidor de n8n
+        run: curl -s -o /dev/null --max-time 90 https://hogariva-n8n.onrender.com/healthz || true
+      - name: Examen
+        env:
+          SOLO: ${{ github.event.inputs.solo }}
+          CJ_API_KEY: ${{ secrets.CJ_API_KEY }}
+          GEMINI_KEY: ${{ secrets.GEMINI_KEY }}
+          SERPER_KEY: ${{ secrets.SERPER_KEY }}
+          GROQ_KEY: ${{ secrets.GROQ_KEY }}
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+        run: python motor/examen.py
+      - name: Guardar resultado
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resultado-examen
+          path: resultado.json
+          retention-days: 14

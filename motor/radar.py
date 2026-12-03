@@ -146,11 +146,13 @@ def cotizar(tok, p, fx):
             return 0.0
     # Costo CONSERVADOR: la variante más cara (talla grande, pack completo…). Antes se tomaba la primera, que a veces
     # es la más barata (ej. 1 pieza de un pack) y la ganancia salía inflada. Así la ganancia real nunca es menor.
-    v = max(vs, key=_pv)
+    # Si el cerebro identificó la variante que sale en el video, se usa esa; si no, la más cara (costo conservador)
+    v = next((x for x in vs if p.get("vid") and x.get("vid") == p.get("vid")), None) or max(vs, key=_pv)
     precios = sorted({round(_pv(x), 2) for x in vs if _pv(x) > 0})
     if len(precios) > 1:
-        p["rango_costo"] = f"{precios[0]}-{precios[-1]} USD ({len(vs)} variantes; se usa la más cara)"
-        if precios[-1] >= 3 * precios[0]:
+        elegida = "la del video" if p.get("vid") and v.get("vid") == p.get("vid") else "la más cara"
+        p["rango_costo"] = f"{precios[0]}-{precios[-1]} USD ({len(vs)} variantes; se usa {elegida}: {_pv(v)} USD)"
+        if precios[-1] >= 3 * precios[0] and elegida == "la más cara":
             p["alerta_costo"] = (f"Las variantes cuestan entre {precios[0]} y {precios[-1]} USD: revisa en CJ cuál es la que "
                                  "sale en el video antes de publicar")
     p.setdefault("nombre", d.get("productNameEn"))
