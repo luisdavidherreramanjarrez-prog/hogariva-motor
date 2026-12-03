@@ -80,9 +80,12 @@ def _gemini(modelo, partes, json_mode=True, timeout=60):
             _agotados.add(modelo)
             return None
         if r.status_code in (500, 502, 503, 504):
+            if intento:
+                print(f"  (IA {modelo} caída: error {r.status_code})", flush=True)
             time.sleep(4 + intento * 4)
             continue
         if r.status_code != 200:
+            print(f"  (IA {modelo} respondió error {r.status_code}: {r.text[:120]!r})", flush=True)
             return None
         try:
             ps = r.json()["candidates"][0]["content"]["parts"]
