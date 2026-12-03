@@ -67,16 +67,23 @@ def _apify(busqueda):
     return out
 
 
+TIKWM_ERROR = [""]  # último motivo por el que tikwm no devolvió el video (para explicarlo bien, no decir "privado" sin saber)
+
+
 def tikwm_video(url):
-    for intento in range(2):
+    """Lee el video con tikwm (servicio gratis). Falla a veces por límite de pedidos: se reintenta con más espera."""
+    TIKWM_ERROR[0] = ""
+    for espera in (3, 6, 12, 0):
         try:
             r = requests.get("https://www.tikwm.com/api/", params={"url": url}, timeout=45)
-            d = (r.json() or {}).get("data") or {}
+            j = r.json() or {}
+            d = j.get("data") or {}
             if d:
                 return d
-        except Exception:
-            pass
-        time.sleep(2)
+            TIKWM_ERROR[0] = f"HTTP {r.status_code}: {str(j.get('msg') or '')[:120]}"
+        except Exception as e:
+            TIKWM_ERROR[0] = str(e)[:120]
+        time.sleep(espera)
     return {}
 
 

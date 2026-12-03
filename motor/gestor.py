@@ -158,8 +158,11 @@ def procesar(tok, fx, url, ya_videos):
         return res, None
     d = tiktok.tikwm_video(url)
     if not d:
-        paso(False, "No pude abrir el video: el link está roto o el video es privado.")
-        res.update(estado="error", motivo="No pude leer el video (link roto o privado)")
+        log(f"· {url} — no pude leerlo con tikwm ({tiktok.TIKWM_ERROR[0] or 'sin respuesta'})")
+        paso(False, "No pude abrir el video. Casi siempre es el servicio que lee TikTok que no respondió a tiempo "
+                    "(no que el video sea privado). Mándalo otra vez en unos minutos: " + url)
+        res.update(estado="error", motivo="El lector de TikTok no respondió (" + (tiktok.TIKWM_ERROR[0] or "sin respuesta")
+                   + "). Si el video se ve en TikTok, mándalo otra vez en unos minutos.")
         return res, None
     v = {"url": url, "views": int(d.get("play_count") or 0), "shares": int(d.get("share_count") or 0),
          "likes": int(d.get("digg_count") or 0), "coments": int(d.get("comment_count") or 0), "t": int(d.get("create_time") or 0),
@@ -347,7 +350,8 @@ def fila_no_paso(r):
     det = {"instagram": {"capturas": rv.get("capturas", 0), "revisados": (rv.get("revisados") or [])[:10]}, "no_paso": True,
            "pasos": ULTIMO.get("pasos") or [], "estado_gestor": r.get("estado")}
     return {"producto": (info.get("es") or "Video sin identificar")[:120],
-            "estado": "ENCARGADO" if r.get("estado") == "sourcing pedido" else "NO PASÓ", "video": r["link"],
+            "estado": "ENCARGADO" if r.get("estado") == "sourcing pedido" else "NO PASÓ",
+            "video": "" if r.get("estado") == "error" else r["link"],  # error = no se revisó: se puede volver a mandar
             "imagen": v.get("cover", ""), "vistas": mil(v.get("views", 0)) if v else "", "puntaje": "0",
             "motivo_rechazo": (r.get("motivo") or r.get("estado") or "")[:900],
             "proveedor_link": r.get("proveedor") or el.get("link") or "", "foto_producto": el.get("img", ""),
