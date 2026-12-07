@@ -179,6 +179,10 @@ def avisar(cuerpo):
 def main():
     for p in json.loads(os.environ.get("FOTOS") or "[]"):
         pid = p.get("productId")
+        if not pid:
+            # n8n no mandó el código del producto: sin él no se puede tocar Shopify. Se avisa y se sigue con el resto.
+            print("  ⚠ n8n no mandó el código del producto (productId); no puedo ordenar estas fotos:", (p.get("video") or "")[:80])
+            continue
         imgs = [u for u in p.get("imgs") or [] if u]
         print(pid, "->", len(imgs), "fotos del proveedor")
         extra = [u for u in p.get("extra") or [] if u and u not in imgs][:META - len(imgs)]
