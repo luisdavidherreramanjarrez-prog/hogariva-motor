@@ -381,7 +381,8 @@ def es_video_ia(url):
 
 def video_en_instagram(v, mp4=None):
     """Verificación fuerte: ¿este video ya está en Instagram? Devuelve la lista de pruebas (vacía = no se encontró).
-    1) Cuenta: ¿el creador tiene Instagram con el mismo nombre? (si sí, lo más probable es que lo subió allá)
+    1) Cuenta: si el creador tiene Instagram con el mismo nombre, se anota (solo como pista; NO es prueba:
+       se rechaza únicamente si se encuentra el video exacto, regla de Luis del 3 dic 2026)
     2) Texto: busca la descripción del video en Instagram.
     3) Imagen: Google Lens con la portada + 4 capturas del video; un post de Instagram cuenta si sale en 2+ capturas
        o si coincide con el autor o con el texto."""
@@ -405,13 +406,12 @@ def video_en_instagram(v, mp4=None):
                 c["imgs"].append(o[k])
         c["img"] = c["imgs"][0] if c["imgs"] else ""
         c["por"].append(por)
-    # 1) Cuenta del creador (si tiene Instagram con el mismo nombre, lo más probable es que lo subió allá)
+    # 1) Cuenta del creador: se anota como pista, pero NO rechaza (tener cuenta no prueba que subió ESTE video)
     if autor and not re.fullmatch(r"user\d+", autor):
         for o in _serper("search", {"q": f'site:instagram.com "{autor}"', "gl": "co", "hl": "es", "num": 10}).get("organic") or []:
             l = str(o.get("link") or "").lower().split("?")[0]
             if re.fullmatch(rf"https?://(www\.)?instagram\.com/{re.escape(autor)}/?", l):
-                rev["cuenta"] = l
-                pruebas.append(f"el creador @{autor} tiene Instagram con el mismo nombre: {l}")
+                rev["cuenta"] = l  # pista para el informe; el rechazo solo lo da la huella del video exacto
             elif autor in (l + " " + str(o.get("title") or "") + " " + str(o.get("snippet") or "")).lower():
                 _cand(o, "autor")
     # 2) Texto del video
