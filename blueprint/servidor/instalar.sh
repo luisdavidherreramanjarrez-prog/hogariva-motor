@@ -14,7 +14,7 @@ verde(){ printf '\n\033[1;32m== %s\033[0m\n' "$1"; }
 verde "1/7 Actualizando Ubuntu"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get upgrade -yq
+apt-get -o Dpkg::Options::=--force-confold upgrade -yq
 apt-get install -yq ca-certificates curl git ufw fail2ban unattended-upgrades openssl
 dpkg-reconfigure -f noninteractive unattended-upgrades
 timedatectl set-timezone America/Bogota || true
@@ -39,7 +39,7 @@ if [ -d "$DIR/.repo" ]; then
   git -C "$DIR/.repo" pull -q
 else
   mkdir -p "$DIR"
-  git clone -q --depth 1 "$REPO" "$DIR/.repo"
+  git clone -q --depth 1 --branch "${RAMA:-main}" "$REPO" "$DIR/.repo"
 fi
 cp "$DIR/.repo/blueprint/servidor/docker-compose.yml" "$DIR/"
 cp "$DIR/.repo/blueprint/servidor/Caddyfile" "$DIR/"
@@ -51,12 +51,14 @@ chmod +x "$DIR/copia.sh" "$DIR/db/000_iniciar.sh"
 
 verde "5/7 Claves (se guardan solo en este servidor)"
 if [ ! -f "$DIR/.env" ]; then
-  read -rp "Dominio del panel (ej: panel.hogariva.shop): " DOMINIO
-  read -rp "Tu correo (para el certificado HTTPS): " CORREO
-  echo "Clave de cifrado de n8n."
-  echo "  - Si vas a traer los flujos de Render, pega la N8N_ENCRYPTION_KEY de Render."
-  echo "  - Si la dejas vacía se crea una nueva."
-  read -rsp "N8N_ENCRYPTION_KEY: " N8N_KEY; echo
+  # Sin preguntas si vienen DOMINIO y CORREO (instalación automática con cloud-init)
+  DOMINIO=${DOMINIO:-}; CORREO=${CORREO:-}; N8N_KEY=${N8N_KEY:-}
+  [ -n "$DOMINIO" ] || read -rp "Dominio del panel (ej: panel.hogariva.shop): " DOMINIO
+  if [ -z "$CORREO" ]; then
+    read -rp "Tu correo (para el certificado HTTPS): " CORREO
+    echo "Clave de cifrado de n8n (la de Render para traer flujos; vacía = nueva)."
+    read -rsp "N8N_ENCRYPTION_KEY: " N8N_KEY; echo
+  fi
   [ -n "$N8N_KEY" ] || N8N_KEY=$(openssl rand -hex 24)
   umask 077
   cat > "$DIR/.env" <<EOF
