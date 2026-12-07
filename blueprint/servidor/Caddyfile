@@ -2,7 +2,7 @@
 	email {$CORREO}
 }
 
-{$DOMINIO} {
+{$DOMINIO} {$DOMINIO_EXTRA} {
 	encode gzip
 	reverse_proxy n8n:5678
 	header {
