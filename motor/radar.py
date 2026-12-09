@@ -120,7 +120,7 @@ def redondear(v, cur):
 
 # Orden según la audiencia de Luis: México principal, luego Colombia, Chile, Ecuador, Perú, EE. UU., Venezuela y España
 PAISES = {"MX": ("México", "MXN"), "CO": ("Colombia", "COP"), "CL": ("Chile", "CLP"), "EC": ("Ecuador", "USD"), "PE": ("Perú", "PEN"),
-          "US": ("Estados Unidos", "USD"), "VE": ("Venezuela", "USD"), "ES": ("España", "EUR")}
+          "US": ("Estados Unidos", "USD"), "VE": ("Venezuela", "USD"), "AR": ("Argentina", "USD"), "ES": ("España", "EUR")}
 
 
 def tasas():
