@@ -158,8 +158,10 @@ def detalle(product_id, pais="MX"):
 
 def envio(product_id, sku_id, pais, cantidad=1):
     """Envío más barato con seguimiento hacia un país: (usd, dias, servicio) o None."""
-    dto = json.dumps({"countryCode": pais, "productId": int(product_id), "productNum": cantidad,
-                      "skuId": str(sku_id or ""), "sendGoodsCountryCode": "CN", "currency": "USD", "locale": "es_ES"})
+    # Nombres actuales de aliexpress.ds.freight.query (selectedSkuId, shipToCountry, quantity) y los viejos por compatibilidad.
+    dto = json.dumps({"shipToCountry": pais, "productId": int(product_id), "quantity": cantidad,
+                      "selectedSkuId": str(sku_id or ""), "language": "es_ES", "currency": "USD", "locale": "es_ES",
+                      "countryCode": pais, "productNum": cantidad, "skuId": str(sku_id or ""), "sendGoodsCountryCode": "CN"})
     d = llamar("aliexpress.ds.freight.query", {"queryDeliveryReq": dto})
     ops = _primero(d, "delivery_options", "deliveryOptions", "aeop_freight_calculate_result_for_buyer_dtolist") or []
     if isinstance(ops, dict):
