@@ -36,20 +36,48 @@ _ES = re.compile(r"\b(para|casa|cocina|que|con|los|las|una|esto|mira|compra|hoga
 _EN = re.compile(r"\b(the|and|this|for|with|you|your|home|kitchen|must|have|my)\b")
 
 
-def buscar(consulta, cuantos=30):
-    """Videos de TikTok para una búsqueda (tikwm). [] si el servicio no responde."""
-    for espera in (2, 5):
+def buscar_tikwm(consulta, cuantos=30):
+    """Buscador de tikwm. Hoy está detrás de Cloudflare ("Just a moment..."): devuelve [] y se usa Google."""
+    try:
+        r = requests.post("https://www.tikwm.com/api/feed/search",
+                          data={"keywords": consulta, "count": cuantos, "cursor": 0, "HD": 1}, timeout=40)
+        return ((r.json() or {}).get("data") or {}).get("videos") or []
+    except Exception:
+        return []
+
+
+def links_google(consulta, maximo=10):
+    """Videos de TikTok del ÚLTIMO MES que Google encuentra para la búsqueda (Serper: 2 créditos por búsqueda)."""
+    llave = os.environ.get("SERPER_KEY")
+    if not llave:
+        return []
+    links = []
+    for ruta, cuerpo in (("videos", {"q": consulta + " tiktok", "gl": "mx", "hl": "es", "tbs": "qdr:m", "num": 20}),
+                         ("search", {"q": "site:tiktok.com " + consulta, "gl": "mx", "hl": "es", "tbs": "qdr:m", "num": 20})):
         try:
-            r = requests.post("https://www.tikwm.com/api/feed/search",
-                              data={"keywords": consulta, "count": cuantos, "cursor": 0, "HD": 1}, timeout=40)
-            j = r.json() or {}
-            vs = (j.get("data") or {}).get("videos") or []
-            if vs:
-                return vs
+            r = requests.post("https://google.serper.dev/" + ruta, headers={"X-API-KEY": llave}, json=cuerpo, timeout=45)
+            for o in (r.json() or {}).get(ruta if ruta == "videos" else "organic") or []:
+                m = re.search(r"https?://(?:www\.)?tiktok\.com/@[\w.\-]+/video/\d+", str(o.get("link") or ""))
+                if m and m.group(0) not in links:
+                    links.append(m.group(0))
         except Exception:
             pass
-        time.sleep(espera)
-    return []
+    return links[:maximo]
+
+
+def buscar(consulta, cuantos=30):
+    """Videos recientes de TikTok con sus números. Primero tikwm; si no responde, Google + lectura de cada video."""
+    vs = buscar_tikwm(consulta, cuantos)
+    if vs:
+        return vs
+    os.environ.setdefault("HG_CLAVE", "x")
+    import tiktok
+    out = []
+    for link in links_google(consulta):
+        d = tiktok.tikwm_video(link)
+        if d and d.get("play_count") is not None:
+            out.append({**d, "video_id": str(d.get("id") or link.rsplit("/", 1)[-1]), "url": link})
+    return out
 
 
 def en_espanol(v):
