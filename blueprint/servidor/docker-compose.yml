@@ -89,6 +89,7 @@ services:
       CORREO: ${CORREO}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./medios:/srv/medios:ro
       - caddy_datos:/data
       - caddy_config:/config
 

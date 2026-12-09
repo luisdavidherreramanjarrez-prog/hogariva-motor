@@ -7,8 +7,15 @@ cd "$DIR"
 read -rp "¿Ya suspendiste Render y cambiaste 'panel' en el DNS de Shopify? Escribe SI: " OK
 [ "$OK" = "SI" ] || { echo "Cancelado, no cambié nada."; exit 1; }
 
-git -C .repo pull -q
+git -C .repo fetch -q origin main && git -C .repo checkout -q -B main origin/main
 cp .repo/blueprint/servidor/docker-compose.yml .repo/blueprint/servidor/Caddyfile .
+mkdir -p medios
+
+# Argentina en los flujos (catálogo de Shopify creado el 9 dic): crear producto y vigilante
+SQL_AR="UPDATE TABLA SET nodes = replace(nodes::text, 'VE: ''237512917155''', 'VE: ''237512917155'', AR: ''240393552035''')::json WHERE nodes::text LIKE '%VE: ''237512917155''%' AND nodes::text NOT LIKE '%AR: ''240393552035''%';"
+for t in workflow_entity workflow_history; do
+  docker compose exec -T postgres psql -q -U hogariva -d n8n -c "${SQL_AR/TABLA/$t}"
+done
 sed -i 's/^DOMINIO=.*/DOMINIO=panel.hogariva.shop/' .env
 grep -q '^DOMINIO_EXTRA=' .env || echo 'DOMINIO_EXTRA=servidor.hogariva.shop' >> .env
 docker compose up -d
@@ -26,4 +33,5 @@ done < migracion/activos.txt
 docker compose restart n8n
 sleep 30
 echo "Panel: $(curl -s -o /dev/null -w '%{http_code}' -m 60 https://panel.hogariva.shop/healthz) (200 = funciona)"
+echo "Flujos encendidos: $(docker compose exec -T postgres psql -At -U hogariva -d n8n -c 'SELECT count(*) FROM workflow_entity WHERE active')"
 echo "LISTO. Mándale captura a Claude."

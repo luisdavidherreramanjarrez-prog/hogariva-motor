@@ -41,3 +41,16 @@ Pruebas: `python -m pytest contenido/pruebas -q`
 ## Siguiente
 
 Publicar `reel.mp4` + `portada.jpg` + textos en Instagram y Facebook por la API oficial (necesita la app de Meta aprobada).
+
+# Contenido (CM) · paso 2: publicar
+
+```
+python -m contenido.publicar salida/reel-001            # publica en Instagram y Facebook
+python -m contenido.publicar salida/reel-001 --prueba   # muestra lo que haría, sin publicar
+```
+
+- API oficial de Meta: Instagram = contenedor `REELS` → esperar `FINISHED` → `media_publish`; Facebook = `video_reels` start → subida por `file_url` → finish `PUBLISHED`.
+- Cada plataforma por su lado; el resultado (id, enlace, error) queda en `manifiesto.json → publicaciones`.
+- Nunca publica dos veces; errores pasajeros de Meta se reintentan; sin credenciales queda "no configurada".
+- Etiqueta de IA (`is_ai_generated`) solo si `manifiesto.tiene_ia` es verdadero.
+- Variables: `META_TOKEN`, `IG_USER_ID`, `FB_PAGE_ID`, `MEDIOS_URL` (en el servidor: `https://panel.hogariva.shop/medios`, carpeta `/opt/hogariva/medios`).
