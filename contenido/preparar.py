@@ -64,8 +64,42 @@ def sonda(video):
 
 # ---------- subtítulos ----------
 
+GROQ_WHISPER = ["whisper-large-v3-turbo", "whisper-large-v3"]
+
+
+def transcribir_groq(video):
+    """Groq Whisper: rápido y gratis (hasta 8 h de audio al día). None si no hay llave o falla (se usa el local)."""
+    import os
+    import requests
+    clave = os.environ.get("GROQ_KEY", "").strip()
+    if not clave:
+        return None
+    audio = subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-vn", "-ac", "1", "-ar", "16000",
+                            "-c:a", "flac", "-f", "flac", "-"], capture_output=True).stdout
+    if len(audio) < 2000 or len(audio) > 24 * 1024 * 1024:
+        return None
+    for modelo in GROQ_WHISPER:
+        try:
+            r = requests.post("https://api.groq.com/openai/v1/audio/transcriptions",
+                              headers={"Authorization": "Bearer " + clave},
+                              files={"file": ("audio.flac", audio, "audio/flac")},
+                              data={"model": modelo, "language": "es", "response_format": "verbose_json",
+                                    "timestamp_granularities[]": "word"}, timeout=120)
+            if r.status_code != 200:
+                continue
+            palabras = [{"t": str(w.get("word", "")).strip(), "ini": float(w["start"]), "fin": float(w["end"])}
+                        for w in (r.json().get("words") or []) if str(w.get("word", "")).strip()]
+            return palabras
+        except Exception:
+            continue
+    return None
+
+
 def transcribir(video):
-    """Palabras con sus tiempos. Lista vacía si no hay voz."""
+    """Palabras con sus tiempos. Lista vacía si no hay voz. Primero Groq; si no se puede, faster-whisper local."""
+    p = transcribir_groq(video)
+    if p is not None:
+        return p
     import numpy as np
     from faster_whisper import WhisperModel
     # El audio lo saca ffmpeg (16 kHz, mono) para no depender de la versión de PyAV
