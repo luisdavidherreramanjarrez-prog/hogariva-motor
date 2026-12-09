@@ -315,8 +315,18 @@ def procesar(tok, fx, url, ya_videos):
             res.update(estado="rechazado", motivo=f"Está en CJ ({elegido['fuente']}) pero sin envío certificado a México (máx 12 USD y 35 días)")
             log("  ✗ está en CJ pero sin envío certificado a México (máx 12 USD y 35 días)")
             return res, None
-        cs = tiktok.tikwm_comentarios(url)
-        gm = ia.texto(radar.PROMPT_COM + "\n\nComentarios:\n" + "\n".join("- " + c for c in cs)) if cs else {}
+        import escucha
+        cs = escucha.comentarios(url)
+        pq = escucha.paquete(cs, producto=info.get("es") or elegido.get("nombre", ""),
+                             video=" · ".join(str(x) for x in (v.get("title"), info.get("funcion_es")) if x),
+                             ficha=str(elegido.get("nombre", "")) + " · " + str(p.get("descripcion") or "")[:600], ia=ia)
+        gm = escucha.para_radar(pq)
+        vid_id = (re.search(r"/video/(\d+)", url) or [None, url[-30:]])[1]
+        escucha.guardar(vid_id, url, info.get("es") or "", pq)
+        c = pq["conteo"]
+        paso(None, f"Escuché {c['total']} comentarios: {c['intencion']}% piden precio o lo quieren"
+             + (f" · ángulo: {pq['angulo']}" if pq.get("angulo") else "")
+             + (f" · ⚠ {pq['alerta']}" if pq.get("alerta") else ""))
         v.update(presenta="", casa=None, motor="video")
         rv_ig = tiktok.ULTIMA_REVISION_IG or {}
         p["instagram"] = {"videos_en_instagram": 0, "videos_libres": 1, "ejemplos": [],
@@ -333,6 +343,7 @@ def procesar(tok, fx, url, ya_videos):
         try:
             dd = json.loads(fila.get("detalle") or "{}")
             dd["pasos"] = ULTIMO["pasos"]
+            dd["paquete_venta"] = pq
             fila["detalle"] = json.dumps(dd, ensure_ascii=False)
         except Exception:
             pass

@@ -135,6 +135,32 @@ def cadena_videos() -> dict:
 
 
 @mcp.tool()
+def busqueda_nueva(dias: int = 3) -> dict:
+    """Lo que encontró la búsqueda v2: productos en tendencia (E1) con su video ganador y la predicción de viralidad (E3),
+    y cuánto ha acertado esa predicción midiendo los videos cada 24 h (si hay pocos medidos, dilo)."""
+    from trabajador import tendencias
+    with _bm() as db:
+        db.execute(tendencias.SQL)
+        elegidos = _filas(db, "SELECT DISTINCT ON (video_id) producto, e1::float AS e1, prediccion::float AS e3, vistas, url, tomada FROM bm.video_fotos "
+                              "WHERE prediccion IS NOT NULL AND tomada > now() - make_interval(days => %s) "
+                              "ORDER BY video_id, tomada", (max(1, min(int(dias), 30)),))
+        return {"elegidos": sorted(elegidos, key=lambda x: -(float(x["e1"] or 0) + float(x["e3"] or 0)))[:15],
+                "acierto": tendencias.acierto(db)}
+
+
+@mcp.tool()
+def paquete_venta(producto: str) -> dict:
+    """Paquete de venta (social listening) de un producto: qué piden y qué les frena a las clientas en los comentarios,
+    su lenguaje, ángulo, promesa, preguntas frecuentes y guion del CM. Busca por parte del nombre."""
+    with _bm() as db:
+        db.execute("CREATE TABLE IF NOT EXISTS bm.paquetes_venta (video_id text PRIMARY KEY, url text, producto text, "
+                   "paquete jsonb, creado timestamptz DEFAULT now())")
+        fs = _filas(db, "SELECT producto, url, paquete, creado FROM bm.paquetes_venta WHERE producto ILIKE %s "
+                        "ORDER BY creado DESC LIMIT 3", (f"%{producto.strip()[:60]}%",))
+    return {"encontrados": len(fs), "paquetes": fs}
+
+
+@mcp.tool()
 def candidatos_pendientes(limite: int = 10) -> dict:
     """Productos que esperan la decisión de Luis en el panel (Revisar): nombre, puntaje, precio, vistas y fecha."""
     from trabajador import n8n_tablas
