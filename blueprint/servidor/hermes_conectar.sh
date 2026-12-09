@@ -25,7 +25,7 @@ python3 - "$CLAVE" <<'PY'
 import re, sys
 p = "hermes/config.yaml"; s = open(p).read(); clave = sys.argv[1]
 bloque = ("  hogariva:\n    url: \"http://herramientas:8300/mcp\"\n    headers:\n      Authorization: \"Bearer " + clave + "\"\n"
-          "    tools:\n      include: [estado_general, errores_recientes, tarea, encolar_tarea, revisar_webs, lo_que_aprendi, cadena_videos]\n")
+          "    tools:\n      include: [estado_general, errores_recientes, tarea, encolar_tarea, revisar_webs, lo_que_aprendi, cadena_videos, candidatos_pendientes]\n")
 s = re.sub(r"(?m)^  hogariva:\n(    .*\n|      .*\n)*", "", s)  # quitar versión anterior
 if re.search(r"(?m)^mcp_servers:[ \t]*\{\}[ \t]*$", s):
     s = re.sub(r"(?m)^mcp_servers:[ \t]*\{\}[ \t]*$", "mcp_servers:\n" + bloque.rstrip("\n"), s)
@@ -44,7 +44,7 @@ sleep 30
 if grep -q '^TELEGRAM_BOT_TOKEN=.' .env; then
   H="docker compose exec -T --user 10000 hermes hermes"
   $H cron list 2>/dev/null | grep -q "resumen-diario" || \
-    $H cron create "0 12 * * *" "Usa estado_general (24 horas), errores_recientes, revisar_webs, cadena_videos y lo_que_aprendi. Escribe el resumen diario para Luis con el formato de tu SOUL." --deliver telegram --name "resumen-diario" </dev/null || true
+    $H cron create "0 12 * * *" "Usa estado_general (24 horas), errores_recientes, revisar_webs, cadena_videos, lo_que_aprendi y candidatos_pendientes (di cuántos productos esperan su decisión y los 3 mejores). Escribe el resumen diario para Luis con el formato de tu SOUL." --deliver telegram --name "resumen-diario" </dev/null || true
   $H cron list 2>/dev/null | grep -q "alerta-errores" || \
     $H cron create "every 3h" "Usa errores_recientes (3 horas) y revisar_webs. Si hay errores o una web no responde 200, explica a Luis en 3 líneas qué pasó y qué propones. Si todo está bien, responde solo: Todo en orden." --deliver telegram --name "alerta-errores" </dev/null || true
 fi
