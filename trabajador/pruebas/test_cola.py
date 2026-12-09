@@ -1,0 +1,46 @@
+import datetime as dt, json, sys
+from pathlib import Path
+from trabajador import cola
+
+
+class DB:
+    def __init__(self): self.sql = []
+    def execute(self, q, p=()):
+        self.sql.append((q, p)); return self
+    def fetchone(self): return (7,)
+
+
+def test_variables_pasa_solo_campos_conocidos():
+    env = cola.variables("validar_links", {"links": ["a", "b"], "publicar": "si", "raro": "x"})
+    assert env["LINKS"] == "a b" and env["PUBLICAR"] == "si" and "RARO" not in env
+
+
+def test_reintento_google_solo_links_marcados():
+    r = {"gestor": [{"link": "l1", "reintentar": True}, {"link": "l2"}]}
+    n = cola.reintentos_google("validar_links", {"links": "l1 l2", "intento": "0"}, r)
+    assert n["links"] == "l1" and n["intento"] == "1" and n["reanalizar"] == "si"
+    assert cola.reintentos_google("validar_links", {"intento": "3"}, r) is None
+    assert cola.reintentos_google("radar", {}, r) is None
+
+
+def test_programar_vigilante_una_vez_al_dia():
+    db = DB()
+    cola.programar(db, dt.datetime(2026, 12, 9, 10, 0)); assert db.sql == []
+    cola.programar(db, dt.datetime(2026, 12, 9, 11, 7))
+    assert db.sql[0][1][1] == "vigilante:diario:2026-12-09"
+
+
+def test_encolar_rechaza_tipo_desconocido():
+    try:
+        cola.encolar(DB(), "borrar_todo"); assert False
+    except ValueError:
+        pass
+
+
+def test_ejecutar_lee_resultado(tmp_path, monkeypatch):
+    (tmp_path / "motor").mkdir()
+    (tmp_path / "motor" / "vigilante.py").write_text(
+        "import json;json.dump({'ok':1},open('resultado.json','w'))")
+    monkeypatch.setattr(cola, "RAIZ", tmp_path)
+    ok, res, _ = cola.ejecutar("vigilante", {})
+    assert ok and res["ok"] == 1

@@ -19,6 +19,7 @@ done
 sed -i 's/^DOMINIO=.*/DOMINIO=panel.hogariva.shop/' .env
 grep -q '^DOMINIO_EXTRA=' .env || echo 'DOMINIO_EXTRA=servidor.hogariva.shop' >> .env
 grep -q '^VERIFY_TOKEN=' .env || echo "VERIFY_TOKEN=$(openssl rand -hex 16)" >> .env
+grep -q '^COLA_CLAVE=' .env || echo "COLA_CLAVE=$(openssl rand -hex 24)" >> .env
 docker compose up -d --build
 sleep 20
 

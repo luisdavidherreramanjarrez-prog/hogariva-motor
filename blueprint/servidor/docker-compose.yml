@@ -96,6 +96,31 @@ services:
         limits:
           memory: 512m
 
+  trabajador:
+    build:
+      context: ./.repo
+      dockerfile: trabajador/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PG_CLAVE: ${PG_CLAVE}
+      COLA_CLAVE: ${COLA_CLAVE:-}
+      HG_CLAVE: ${HG_CLAVE:-}
+      CJ_API_KEY: ${CJ_API_KEY:-}
+      GEMINI_KEY: ${GEMINI_KEY:-}
+      SERPER_KEY: ${SERPER_KEY:-}
+      GROQ_KEY: ${GROQ_KEY:-}
+      APIFY_TOKEN: ${APIFY_TOKEN:-}
+      ALIEXPRESS_APP_KEY: ${ALIEXPRESS_APP_KEY:-}
+      ALIEXPRESS_APP_SECRET: ${ALIEXPRESS_APP_SECRET:-}
+    deploy:
+      resources:
+        limits:
+          memory: 1536m
+          cpus: "1.5"
+
   hermes:
     image: nousresearch/hermes-agent:${HERMES_VERSION:-stable}
     restart: unless-stopped
