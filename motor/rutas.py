@@ -12,7 +12,7 @@ CLAVE = os.environ.get("HG_CLAVE", "").strip()
 
 def ruta(nombre):
     if not CLAVE:
-        raise SystemExit("Falta la clave HG_CLAVE en los Secrets de GitHub: no puedo hablar con n8n.")
+        raise SystemExit("Falta la clave HG_CLAVE (en el servidor: /opt/hogariva/.env; en GitHub: Secrets): no puedo hablar con n8n.")
     return f"{nombre}-{CLAVE}"
 
 
