@@ -321,28 +321,51 @@ def cuadros_densos(mp4, por_seg=3, maximo=240):
         return [open(x, "rb").read() for x in sorted(glob.glob(os.path.join(d, "c*.jpg")))]
 
 
-def huellas_video(imagenes):
+def _informativa(h):
+    """Una huella casi toda 0 o toda 1 sale de un cuadro plano (negro, borroso, fondo liso o texto sobre color):
+    se parece a cualquier otro cuadro plano. Esas huellas no sirven para acusar (falso 'ya está en Instagram' del 9-dic)."""
+    n = bin(h).count("1")
+    return 48 <= n <= 208
+
+
+def huellas_cuadros(imagenes):
+    """[(huella, imagen)] solo de cuadros con información; la imagen se guarda para que la IA mire el cuadro que coincidió."""
     from PIL import Image
-    hs = []
+    out = []
     for b in imagenes:
         try:
             im = Image.open(io.BytesIO(b)).convert("RGB")
-            hs.extend(_huella(x) for x in _recortes(im))
         except Exception:
-            pass
-    return hs
+            continue
+        for x in _recortes(im):
+            h = _huella(x)
+            if _informativa(h):
+                out.append((h, b))
+    return out
 
 
-def distancia_huella(img_ig, hs_video):
-    """0.0 = idéntica, 0.5 = sin relación. None si no se pudo leer la imagen."""
+def huellas_video(imagenes):
+    return [h for h, _ in huellas_cuadros(imagenes)]
+
+
+def coincidencia(img_ig, cuadros):
+    """(distancia, cuadro más parecido). 0.0 = idéntica, 0.5 = sin relación. (None, None) si no se puede medir."""
     from PIL import Image
-    if not img_ig or not hs_video:
-        return None
+    if not img_ig or not cuadros:
+        return None, None
     try:
         h = _huella(Image.open(io.BytesIO(img_ig)).convert("RGB"))
     except Exception:
-        return None
-    return min(bin(h ^ x).count("1") for x in hs_video) / 256.0
+        return None, None
+    if not _informativa(h):
+        return None, None
+    hs = [c if isinstance(c, int) else c[0] for c in cuadros]
+    i = min(range(len(hs)), key=lambda k: bin(h ^ hs[k]).count("1"))
+    return bin(h ^ hs[i]).count("1") / 256.0, (None if isinstance(cuadros[i], int) else cuadros[i][1])
+
+
+def distancia_huella(img_ig, hs_video):
+    return coincidencia(img_ig, hs_video)[0]
 
 
 def bajar_mp4(url):
@@ -443,7 +466,7 @@ def video_en_instagram(v, mp4=None):
     if not caps and mp4:
         caps = fotogramas(mp4)
     portadas = [b for b in (ia.bajar_imagen(u) for u in (v.get("covers") or [v.get("cover")]) if u) if b]
-    hs = huellas_video(dens + portadas)
+    cuadros = huellas_cuadros(dens + portadas)
     rev["cuadros"] = len(dens)
     # Control: la portada del propio video debe dar distancia baja (prueba de que el cálculo funciona)
     if portadas and dens:
@@ -461,9 +484,12 @@ def video_en_instagram(v, mp4=None):
             if img and ia._a_jpeg(img):
                 break
             img = None
-        dist = distancia_huella(img, hs) if img else None
+        dist, cuadro = coincidencia(img, cuadros) if img else (None, None)
         if dist is not None and dist <= HUELLA_MISMO:
-            si, por_que = True, f"huella {round((1 - dist) * 100)}% igual a un cuadro del video (cálculo)"
+            # El cálculo solo no basta para acusar: la IA (dos modelos) tiene que ver el mismo video, mirando
+            # justo el cuadro que coincidió. Si la IA dice que no, es otro video; si no puede, se avisa sin rechazar.
+            si, por_ia = ia.mismo_video(([cuadro] if cuadro else []) + caps, img)
+            por_que = f"huella {round((1 - dist) * 100)}% igual a un cuadro · IA: " + por_ia
         elif dist is not None and dist >= HUELLA_OTRO:
             si, por_que = False, f"huella solo {round((1 - dist) * 100)}% parecida: ninguna escena coincide (cálculo)"
         else:
