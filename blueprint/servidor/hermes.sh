@@ -8,7 +8,7 @@ git -C .repo fetch -q origin main:refs/remotes/origin/main && git -C .repo check
 cp .repo/blueprint/servidor/docker-compose.yml .repo/blueprint/servidor/Caddyfile .
 mkdir -p hermes
 cp .repo/blueprint/servidor/hermes/HOGARIVA.md hermes/
-chown -R 1000:1000 hermes 2>/dev/null || true
+chown -R 10000:10000 hermes 2>/dev/null || true  # Hermes corre como el usuario 10000 dentro del contenedor
 umask 077
 grep -q '^HERMES_CLAVE=' .env || echo "HERMES_CLAVE=$(openssl rand -hex 12)" >> .env
 grep -q '^HERMES_SECRETO=' .env || echo "HERMES_SECRETO=$(openssl rand -hex 32)" >> .env
