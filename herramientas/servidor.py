@@ -134,6 +134,16 @@ def cadena_videos() -> dict:
 
 
 @mcp.tool()
+def candidatos_pendientes(limite: int = 10) -> dict:
+    """Productos que esperan la decisión de Luis en el panel (Revisar): nombre, puntaje, precio, vistas y fecha."""
+    from trabajador import n8n_tablas
+    with n8n_tablas.conectar() as db:
+        fs = n8n_tablas.filas(db, "Candidatos supervisor", "upper(coalesce(estado, '')) = 'PENDIENTE'", limite=max(1, min(int(limite), 30)))
+    return {"pendientes": len(fs), "lista": [{k: str(f.get(k) or "")[:80] for k in ("producto", "puntaje", "precio_cop", "vistas", "fecha")}
+                                             for f in fs]}
+
+
+@mcp.tool()
 def revisar_webs() -> dict:
     """Comprueba que la tienda y el panel respondan (código HTTP y segundos)."""
     out = {}

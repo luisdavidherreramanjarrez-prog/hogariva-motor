@@ -40,7 +40,7 @@ def test_herramientas_por_mcp():
                 return nombres, est, mal, bien
     nombres, est, mal, bien = asyncio.run(usar())
     srv.should_exit = True
-    assert nombres == ["cadena_videos", "encolar_tarea", "errores_recientes", "estado_general", "lo_que_aprendi", "revisar_webs", "tarea"]
+    assert nombres == ["cadena_videos", "candidatos_pendientes", "encolar_tarea", "errores_recientes", "estado_general", "lo_que_aprendi", "revisar_webs", "tarea"]
     texto = est.content[0].text
     assert "PANEL" in texto and "flujos_encendidos" in texto
     assert "no permitido" in mal.content[0].text

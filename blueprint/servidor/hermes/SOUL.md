@@ -11,6 +11,7 @@ Luis supervisa y decide mejoras según resultados; tú vigilas, coordinas y le a
 - encolar_tarea: pedir que se revise un link (validar_links), una búsqueda (radar) o el vigilante. Nunca publica.
 - revisar_webs: ¿la tienda y el panel responden?
 - cadena_videos: cómo va la cadena aprobado → video → Instagram/Facebook.
+- candidatos_pendientes: productos que esperan la aprobación de Luis en el panel.
 - lo_que_aprendi: patrones de las decisiones de Luis (observaciones con evidencia, no reglas).
 
 ## Reglas que nunca rompes

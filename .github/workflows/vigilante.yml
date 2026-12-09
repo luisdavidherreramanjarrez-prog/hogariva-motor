@@ -2,9 +2,7 @@ name: Vigilante Hogariva
 
 on:
   workflow_dispatch:
-  schedule:
-    # 6:07 a. m. hora Colombia
-    - cron: "7 11 * * *"
+  # El horario diario ahora lo corre el servidor (cola de tareas, 9-dic). Aquí queda solo para correrlo a mano.
 
 jobs:
   vigilante:

@@ -34,7 +34,8 @@ HORARIOS_BOGOTA = [11, 14, 18, 21]
 MAX_REINTENTOS_GOOGLE = 3
 
 # Trabajos fijos (hora UTC). vigilante.yml corría 11:07 UTC = 6:07 Bogotá.
-PROGRAMADAS = [("vigilante", 11, 7), ("aprender", 10, 30)]
+# 10:00 UTC (5 a. m. Colombia): la búsqueda automática deja candidatos listos antes del resumen de las 7 a. m. (decisión del 7-dic: las dos vías)
+PROGRAMADAS = [("vigilante", 11, 7), ("aprender", 10, 30), ("radar", 10, 0)]
 # Trabajos cada N minutos
 PERIODICAS = [("vigilar_cadena", 10)]
 
