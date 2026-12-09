@@ -115,6 +115,25 @@ def encolar_tarea(tipo: str, links: str = "", motivo: str = "") -> dict:
 
 
 @mcp.tool()
+def lo_que_aprendi() -> dict:
+    """Lo que el sistema ha aprendido de las decisiones de Luis (qué aprueba y qué rechaza), con su evidencia.
+    Son observaciones, no reglas: dilo así."""
+    with _bm() as db:
+        return {"observaciones": _filas(db, "SELECT enunciado, actualizado FROM conocimiento WHERE ambito = 'decisiones_luis' "
+                                            "ORDER BY id")}
+
+
+@mcp.tool()
+def cadena_videos() -> dict:
+    """Cómo va la cadena automática: videos preparándose, esperando horario, esperando la app de Meta, publicados o con error."""
+    with _bm() as db:
+        return {"pasos": _filas(db, "SELECT tipo, estado::text AS estado, count(*) AS cantidad, max(actualizado) AS ultimo FROM tareas "
+                                    "WHERE tipo IN ('preparar_video', 'publicar_video') GROUP BY 1, 2 ORDER BY 1, 2"),
+                "esperando": _filas(db, "SELECT datos->>'carpeta' AS video, proximo_intento AS sale, left(resultado->>'nota', 160) AS nota "
+                                        "FROM tareas WHERE tipo = 'publicar_video' AND estado = 'en_espera' ORDER BY proximo_intento LIMIT 10")}
+
+
+@mcp.tool()
 def revisar_webs() -> dict:
     """Comprueba que la tienda y el panel respondan (código HTTP y segundos)."""
     out = {}

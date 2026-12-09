@@ -115,6 +115,13 @@ services:
       APIFY_TOKEN: ${APIFY_TOKEN:-}
       ALIEXPRESS_APP_KEY: ${ALIEXPRESS_APP_KEY:-}
       ALIEXPRESS_APP_SECRET: ${ALIEXPRESS_APP_SECRET:-}
+      MEDIOS_DIR: /medios
+      MEDIOS_URL: https://${DOMINIO}/medios
+      META_TOKEN: ${META_TOKEN:-}
+      IG_USER_ID: ${IG_USER_ID:-}
+      FB_PAGE_ID: ${FB_PAGE_ID:-}
+    volumes:
+      - ./medios:/medios
     deploy:
       resources:
         limits:
