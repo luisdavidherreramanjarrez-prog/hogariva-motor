@@ -120,6 +120,8 @@ services:
       META_TOKEN: ${META_TOKEN:-}
       IG_USER_ID: ${IG_USER_ID:-}
       FB_PAGE_ID: ${FB_PAGE_ID:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_HOME_CHANNEL: ${TELEGRAM_HOME_CHANNEL:-}
     volumes:
       - ./medios:/medios
     deploy:
