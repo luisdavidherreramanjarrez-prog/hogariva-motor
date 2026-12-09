@@ -5,6 +5,7 @@ set -euo pipefail
 cd /opt/hogariva
 git -C .repo fetch -q origin main:refs/remotes/origin/main && git -C .repo checkout -q -B main origin/main
 cp .repo/blueprint/servidor/docker-compose.yml .repo/blueprint/servidor/Caddyfile .
+mkdir -p medios && chown -R 1000:1000 medios   # el trabajador (usuario 1000) guarda ahí los reels
 cp .repo/blueprint/servidor/hermes/SOUL.md .repo/blueprint/servidor/hermes/HOGARIVA.md hermes/
 umask 077
 grep -q '^HERRAMIENTAS_CLAVE=' .env || echo "HERRAMIENTAS_CLAVE=$(openssl rand -hex 24)" >> .env
