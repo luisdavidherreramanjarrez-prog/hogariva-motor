@@ -3,7 +3,7 @@
 const tok = $('Token Shopify').first().json.access_token;
 const API = 'https://c4pttu-n2.myshopify.com/admin/api/2026-10/graphql.json';
 const gql = async (query, variables) => { const r = await this.helpers.httpRequest({ method: 'POST', url: API, headers: { 'X-Shopify-Access-Token': tok, 'Content-Type': 'application/json' }, body: { query, variables }, json: true, timeout: 40000 }); if (r.errors) throw new Error(JSON.stringify(r.errors).slice(0, 300)); return r.data; };
-const PUB = { CO: '237837353123', MX: '237512523939', CL: '237512556707', EC: '237512589475', PE: '237512622243', US: '237512655011', ES: '237512687779', VE: '237512917155' };
+const PUB = { CO: '237837353123', MX: '237512523939', CL: '237512556707', EC: '237512589475', PE: '237512622243', US: '237512655011', ES: '237512687779', VE: '237512917155', AR: '240393552035' };
 const NOMBRE = { CO: 'Colombia', MX: 'México', CL: 'Chile', EC: 'Ecuador', PE: 'Perú', US: 'EE. UU.', ES: 'España', VE: 'Venezuela' };
 const TIPOS = ['Belleza en casa', 'Iluminación', 'Cocina', 'Baño', 'Limpieza', 'Lavandería', 'Organización', 'Dormitorio', 'Mascotas', 'Bienestar y descanso', 'Sala y comedor', 'Decoración', 'Hogar'];
 const campos = Object.entries(PUB).map(([k, v]) => `${k}: publishedOnPublication(publicationId: "gid://shopify/Publication/${v}")`).join(' ');

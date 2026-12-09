@@ -14,7 +14,7 @@ import time
 import requests
 
 CJ = "https://developers.cjdropshipping.com/api2.0/v1"
-PAISES = ["CO", "MX", "CL", "EC", "PE", "VE", "US", "ES"]
+PAISES = ["CO", "MX", "CL", "EC", "PE", "VE", "AR", "US", "ES"]
 TOPE_USD, TOPE_DIAS = 12, 35
 import rutas  # noqa: E402
 SUBIR = rutas.frame_subir()

@@ -220,6 +220,6 @@ if __name__ == "__main__":  # prueba: python motor/aliexpress.py
             det = detalle(pid)
             print("Detalle crudo:", json.dumps(det, ensure_ascii=False)[:600])
             sku = _primero(det, "sku_id")
-            for pais in ["MX", "CO", "CL", "EC", "PE", "US", "VE", "ES"]:
+            for pais in ["MX", "CO", "CL", "EC", "PE", "US", "VE", "AR", "ES"]:
                 m, raw = envio(pid, sku, pais)
                 print(f"   envío {pais}:", m if m else json.dumps(raw, ensure_ascii=False)[:250])
