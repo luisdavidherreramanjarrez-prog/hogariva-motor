@@ -31,8 +31,10 @@ GEMINI_VISION = [
     "gemini-2.5-flash-lite",
     "gemma-4-31b-it",
 ]
-GROQ_TEXTO = ["openai/gpt-oss-120b", "llama-3.3-70b-versatile", "llama-3.1-8b-instant"]
-GROQ_VISION = ["meta-llama/llama-4-scout-17b-16e-instruct"]
+# Groq (9-dic, docs de Groq): texto gratis con gpt-oss-120b, qwen3.8-27b y gpt-oss-20b (1.000 al día cada uno).
+# Groq ya no ofrece modelos de visión: las fotos y los videos los mira Gemini.
+GROQ_TEXTO = ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b", "llama-3.3-70b-versatile"]
+GROQ_VISION = []
 
 _agotados = set()  # modelos sin cupo hoy (para no insistir)
 REGISTRO = {"texto": {}, "fotos": {}}  # qué motor respondió (para el vigilante)
