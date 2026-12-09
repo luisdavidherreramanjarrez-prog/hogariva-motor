@@ -1,0 +1,52 @@
+#!/bin/bash
+# Conecta Hermes al sistema: identidad (SOUL.md), herramientas del servidor (MCP) y, si hay bot de Telegram,
+# el resumen diario y las alertas. Se puede correr varias veces.
+set -euo pipefail
+cd /opt/hogariva
+git -C .repo fetch -q origin main:refs/remotes/origin/main && git -C .repo checkout -q -B main origin/main
+cp .repo/blueprint/servidor/docker-compose.yml .repo/blueprint/servidor/Caddyfile .
+cp .repo/blueprint/servidor/hermes/SOUL.md .repo/blueprint/servidor/hermes/HOGARIVA.md hermes/
+umask 077
+grep -q '^HERRAMIENTAS_CLAVE=' .env || echo "HERRAMIENTAS_CLAVE=$(openssl rand -hex 24)" >> .env
+CLAVE=$(grep '^HERRAMIENTAS_CLAVE=' .env | cut -d= -f2)
+
+# Telegram (opcional): token del bot de @BotFather y tu número de usuario de @userinfobot
+if ! grep -q '^TELEGRAM_BOT_TOKEN=.' .env; then
+  read -rsp "Token del bot de Telegram (Enter para dejarlo para después): " T; echo
+  if [ -n "$T" ]; then
+    read -rp "Tu ID de Telegram (números, de @userinfobot): " U
+    sed -i '/^TELEGRAM_/d' .env
+    printf 'TELEGRAM_BOT_TOKEN=%s\nTELEGRAM_ALLOWED_USERS=%s\nTELEGRAM_HOME_CHANNEL=%s\n' "$T" "$U" "$U" >> .env
+  fi
+fi
+
+# Herramientas en la configuración de Hermes (solo esas 5, sin borrar lo que ya tenga)
+python3 - "$CLAVE" <<'PY'
+import re, sys
+p = "hermes/config.yaml"; s = open(p).read(); clave = sys.argv[1]
+bloque = ("  hogariva:\n    url: \"http://herramientas:8300/mcp\"\n    headers:\n      Authorization: \"Bearer " + clave + "\"\n"
+          "    tools:\n      include: [estado_general, errores_recientes, tarea, encolar_tarea, revisar_webs]\n")
+s = re.sub(r"(?m)^  hogariva:\n(    .*\n|      .*\n)*", "", s)  # quitar versión anterior
+if re.search(r"(?m)^mcp_servers:[ \t]*\{\}[ \t]*$", s):
+    s = re.sub(r"(?m)^mcp_servers:[ \t]*\{\}[ \t]*$", "mcp_servers:\n" + bloque.rstrip("\n"), s)
+elif re.search(r"(?m)^mcp_servers:[ \t]*$", s):
+    s = re.sub(r"(?m)^mcp_servers:[ \t]*$", "mcp_servers:\n" + bloque.rstrip("\n"), s, count=1)
+else:
+    s = s.rstrip("\n") + "\nmcp_servers:\n" + bloque
+open(p, "w").write(s)
+PY
+chown -R 1000:1000 hermes 2>/dev/null || true
+docker compose up -d --build herramientas >/dev/null 2>&1
+docker compose up -d --force-recreate hermes >/dev/null 2>&1
+sleep 30
+
+if grep -q '^TELEGRAM_BOT_TOKEN=.' .env; then
+  H="docker compose exec -T hermes hermes"
+  $H cron list 2>/dev/null | grep -q "resumen-diario" || \
+    $H cron create "0 12 * * *" "Usa estado_general (24 horas), errores_recientes y revisar_webs. Escribe el resumen diario para Luis con el formato de tu SOUL." --deliver telegram --name "resumen-diario" </dev/null || true
+  $H cron list 2>/dev/null | grep -q "alerta-errores" || \
+    $H cron create "every 3h" "Usa errores_recientes (3 horas) y revisar_webs. Si hay errores o una web no responde 200, explica a Luis en 3 líneas qué pasó y qué propones. Si todo está bien, responde solo: Todo en orden." --deliver telegram --name "alerta-errores" </dev/null || true
+fi
+echo
+docker compose ps herramientas hermes --format '{{.Service}}: {{.Status}}'
+echo "HERMES CONECTADO. Prueba en el panel de Hermes o en Telegram: '¿cómo está el sistema?'"

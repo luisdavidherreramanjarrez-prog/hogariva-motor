@@ -1,0 +1,158 @@
+"""Herramientas de Hermes (servidor MCP interno).
+
+Hermes no recibe acceso libre al servidor (Blueprint 17: los agentes no tienen acceso ilimitado al sistema).
+Solo puede usar estas herramientas, cada una de solo lectura salvo `encolar_tarea`, que únicamente crea tareas
+de los tipos permitidos en la cola (nunca publica, nunca paga, nunca borra).
+Solo es accesible dentro de la red de Docker y con la clave HERRAMIENTAS_CLAVE.
+"""
+import datetime as dt
+import hmac
+import json
+import os
+
+import psycopg
+import requests
+from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
+
+from trabajador import cola
+
+CLAVE = os.environ.get("HERRAMIENTAS_CLAVE", "")
+WEBS = {"tienda": "https://hogariva.shop", "panel": "https://panel.hogariva.shop/healthz"}
+
+mcp = FastMCP("hogariva", host="0.0.0.0", port=8300, stateless_http=True, json_response=True,
+              transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+              instructions="Herramientas del sistema Hogariva. Solo datos reales; si algo no está, dilo.")
+
+
+def _bm():
+    return cola.conectar()
+
+
+def _n8n():
+    return psycopg.connect(host=os.environ.get("PG_HOST", "postgres"), dbname="n8n",
+                           user=os.environ.get("PG_USUARIO", "hogariva"), password=os.environ["PG_CLAVE"], autocommit=True)
+
+
+def _filas(con, sql, params=()):
+    cur = con.execute(sql, params)
+    cols = [c.name for c in cur.description]
+    return [{k: (str(v) if isinstance(v, (dt.datetime, dt.date)) else v) for k, v in zip(cols, r)} for r in cur.fetchall()]
+
+
+@mcp.tool()
+def estado_general(horas: int = 24) -> dict:
+    """Foto del sistema en las últimas `horas`: tareas de la cola por estado, errores registrados y
+    ejecuciones de n8n con error. Úsala para el resumen diario y para saber si algo está fallando."""
+    horas = max(1, min(int(horas), 168))
+    out = {"desde_horas": horas}
+    try:
+        with _bm() as db:
+            out["tareas"] = _filas(db, "SELECT tipo, estado::text AS estado, count(*) AS cantidad FROM tareas "
+                                       "WHERE actualizado > now() - make_interval(hours => %s) GROUP BY 1, 2 ORDER BY 1, 2", (horas,))
+            out["errores_registrados"] = _filas(db, "SELECT clase::text AS clase, count(*) AS cantidad FROM errores "
+                                                    "WHERE fecha > now() - make_interval(hours => %s) GROUP BY 1", (horas,))
+    except Exception as e:
+        out["cola"] = f"no pude leer la cola: {str(e)[:120]}"
+    try:
+        with _n8n() as db:
+            out["n8n"] = _filas(db, 'SELECT w.name AS flujo, e.status AS estado, count(*) AS cantidad FROM execution_entity e '
+                                    'JOIN workflow_entity w ON w.id = e."workflowId" '
+                                    'WHERE e."startedAt" > now() - make_interval(hours => %s) GROUP BY 1, 2 ORDER BY 1, 2', (horas,))
+            out["flujos_encendidos"] = _filas(db, "SELECT count(*) AS cantidad FROM workflow_entity WHERE active")[0]["cantidad"]
+    except Exception as e:
+        out["n8n"] = f"no pude leer n8n: {str(e)[:120]}"
+    return out
+
+
+@mcp.tool()
+def errores_recientes(horas: int = 24, limite: int = 10) -> dict:
+    """Detalle de los últimos errores: los de la cola (con su clase y consecuencia) y las ejecuciones de n8n que fallaron."""
+    horas, limite = max(1, min(int(horas), 168)), max(1, min(int(limite), 30))
+    out = {}
+    try:
+        with _bm() as db:
+            out["cola"] = _filas(db, "SELECT fecha, proceso, clase::text AS clase, left(mensaje, 300) AS mensaje, intentos, consecuencia "
+                                     "FROM errores WHERE fecha > now() - make_interval(hours => %s) ORDER BY fecha DESC LIMIT %s",
+                                 (horas, limite))
+    except Exception as e:
+        out["cola"] = f"no pude leer: {str(e)[:120]}"
+    try:
+        with _n8n() as db:
+            out["n8n"] = _filas(db, 'SELECT e.id, w.name AS flujo, e."startedAt" AS cuando FROM execution_entity e '
+                                    'JOIN workflow_entity w ON w.id = e."workflowId" WHERE e.status = \'error\' '
+                                    'AND e."startedAt" > now() - make_interval(hours => %s) ORDER BY e.id DESC LIMIT %s', (horas, limite))
+    except Exception as e:
+        out["n8n"] = f"no pude leer: {str(e)[:120]}"
+    return out
+
+
+@mcp.tool()
+def tarea(id: int) -> dict:
+    """Estado y resultado resumido de una tarea de la cola."""
+    with _bm() as db:
+        f = _filas(db, "SELECT id, tipo, estado::text AS estado, intentos, creada, actualizado, datos, "
+                       "left(coalesce(resultado->>'nota', resultado::text), 600) AS resultado FROM tareas WHERE id = %s", (int(id),))
+    return f[0] if f else {"error": "no existe esa tarea"}
+
+
+@mcp.tool()
+def encolar_tarea(tipo: str, links: str = "", motivo: str = "") -> dict:
+    """Crea una tarea en la cola. Tipos permitidos: validar_links (links de TikTok separados por espacio), radar, vigilante.
+    No publica en Shopify (publicar=no): lo publicado lo decide Luis. Explica el motivo."""
+    permitidos = {"validar_links", "radar", "vigilante"}
+    if tipo not in permitidos:
+        return {"error": f"tipo no permitido; usa uno de {sorted(permitidos)}"}
+    datos = {"motivo": motivo[:200], "pedido_por": "hermes"}
+    if tipo == "validar_links":
+        ls = [x for x in links.split() if "tiktok.com" in x][:10]
+        if not ls:
+            return {"error": "faltan links de TikTok"}
+        datos.update(links=" ".join(ls), publicar="no")
+    with _bm() as db:
+        tid = cola.encolar(db, tipo, datos)
+    return {"id": tid, "tipo": tipo}
+
+
+@mcp.tool()
+def revisar_webs() -> dict:
+    """Comprueba que la tienda y el panel respondan (código HTTP y segundos)."""
+    out = {}
+    for nombre, url in WEBS.items():
+        try:
+            r = requests.get(url, timeout=20)
+            out[nombre] = {"codigo": r.status_code, "segundos": round(r.elapsed.total_seconds(), 2)}
+        except Exception as e:
+            out[nombre] = {"error": str(e)[:120]}
+    return out
+
+
+def app():
+    inner = mcp.streamable_http_app()
+
+    async def con_clave(scope, receive, send):
+        if scope["type"] == "http":
+            h = dict(scope.get("headers") or [])
+            dado = h.get(b"authorization", b"").decode()
+            if not CLAVE or not hmac.compare_digest(dado, "Bearer " + CLAVE):
+                await send({"type": "http.response.start", "status": 401, "headers": [(b"content-type", b"application/json")]})
+                await send({"type": "http.response.body", "body": json.dumps({"error": "clave"}).encode()})
+                return
+        await inner(scope, receive, send)
+    return con_clave, inner
+
+
+if __name__ == "__main__":
+    import uvicorn
+    envuelta, inner = app()
+
+    # el ciclo de vida (session manager) lo maneja la app interna
+    class Conjunto:
+        def __init__(self):
+            self.router = inner.router
+
+        async def __call__(self, scope, receive, send):
+            if scope["type"] == "lifespan":
+                return await inner(scope, receive, send)
+            return await envuelta(scope, receive, send)
+    uvicorn.run(Conjunto(), host="0.0.0.0", port=8300, log_level="warning")
