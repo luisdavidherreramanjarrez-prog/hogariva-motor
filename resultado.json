@@ -1,0 +1,1 @@
+{"nota": "esperando la app de Meta (falta FB_PAGE_ID, IG_USER_ID, MEDIOS_URL, META_TOKEN)", "publicaciones": {"instagram": {"estado": "no configurada", "falta": ["META_TOKEN", "IG_USER_ID", "MEDIOS_URL"]}, "facebook": {"estado": "no configurada", "falta": ["META_TOKEN", "FB_PAGE_ID", "MEDIOS_URL"]}}, "esperar_min": 360}

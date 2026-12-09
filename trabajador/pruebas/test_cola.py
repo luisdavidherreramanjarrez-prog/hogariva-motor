@@ -25,9 +25,12 @@ def test_reintento_google_solo_links_marcados():
 
 def test_programar_vigilante_una_vez_al_dia():
     db = DB()
-    cola.programar(db, dt.datetime(2026, 12, 9, 10, 0)); assert db.sql == []
+    cola.programar(db, dt.datetime(2026, 12, 9, 10, 0))
+    assert [q[1][1].split(":")[0] for q in db.sql] == ["vigilar_cadena"]  # antes de las 10:30 solo lo periódico
+    db.sql.clear()
     cola.programar(db, dt.datetime(2026, 12, 9, 11, 7))
-    assert db.sql[0][1][1] == "vigilante:diario:2026-12-09"
+    claves = [q[1][1] for q in db.sql]
+    assert "vigilante:diario:2026-12-09" in claves and "aprender:diario:2026-12-09" in claves
 
 
 def test_encolar_rechaza_tipo_desconocido():

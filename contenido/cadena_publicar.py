@@ -1,0 +1,36 @@
+"""Paso 3 de la cadena: publica el Reel en Instagram y Facebook en su horario.
+Si falta la app de Meta, la tarea espera (código 75) sin contarse como error, y sale sola cuando haya permisos."""
+import json
+import os
+import sys
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parent
+sys.path.insert(0, str(RAIZ))
+import publicar  # noqa: E402
+
+MEDIOS = Path(os.environ.get("MEDIOS_DIR", "/medios"))
+ESPERAR = 75
+
+
+def main():
+    d = json.loads(os.environ.get("TAREA_DATOS") or "{}")
+    carpeta = MEDIOS / d.get("carpeta", "")
+    if not (carpeta / "manifiesto.json").exists():
+        json.dump({"nota": "no existe la carpeta del video"}, open("resultado.json", "w"))
+        sys.exit(2)
+    pubs = publicar.publicar(carpeta)
+    estados = {k: v.get("estado") for k, v in pubs.items()}
+    r = {"nota": f"publicación: {estados}", "publicaciones": pubs}
+    json.dump(r, open("resultado.json", "w"), ensure_ascii=False, default=str)
+    if any(v == "no configurada" for v in estados.values()):
+        json.dump({**r, "nota": "esperando la app de Meta (falta " +
+                   ", ".join(sorted({x for v in pubs.values() for x in v.get("falta", [])})) + ")", "esperar_min": 360},
+                  open("resultado.json", "w"), ensure_ascii=False, default=str)
+        sys.exit(ESPERAR)
+    if any(v == "error" for v in estados.values()):
+        sys.exit(1)  # la cola reintenta con espera creciente; nunca publica dos veces (publicar lo controla)
+
+
+if __name__ == "__main__":
+    main()

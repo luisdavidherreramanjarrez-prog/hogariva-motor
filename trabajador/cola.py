@@ -21,11 +21,22 @@ TIPOS = {
     "fotos":              ("motor/fotos.py", 30, {"fotos": "FOTOS", "pids": "PIDS"}),
     "cj_fotos":           ("motor/cj_fotos.py", 30, {"pids": "PIDS"}),
     "verificar_producto": ("motor/verificar_producto.py", 30, {"productos": "PRODUCTOS"}),
+    # Cadena automática: aprobado → video preparado → publicado en IG/FB → leads (servicio ventas)
+    "vigilar_cadena":     ("trabajador/cadena.py", 5, {}),
+    "preparar_video":     ("contenido/cadena_video.py", 30, {"video": "VIDEO", "producto": "PRODUCTO", "link": "LINK"}),
+    "publicar_video":     ("contenido/cadena_publicar.py", 20, {"carpeta": "CARPETA"}),
+    "aprender":           ("trabajador/aprender.py", 10, {}),
 }
+ESPERAR = 75  # código de salida "todavía no se puede (falta un permiso o un dato)": se espera sin contar como error
+
+# Horarios de publicación del CM (hora de Bogotá). Hasta tener datos propios; luego los decide el aprendizaje.
+HORARIOS_BOGOTA = [11, 14, 18, 21]
 MAX_REINTENTOS_GOOGLE = 3
 
 # Trabajos fijos (hora UTC). vigilante.yml corría 11:07 UTC = 6:07 Bogotá.
-PROGRAMADAS = [("vigilante", 11, 7)]
+PROGRAMADAS = [("vigilante", 11, 7), ("aprender", 10, 30)]
+# Trabajos cada N minutos
+PERIODICAS = [("vigilar_cadena", 10)]
 
 
 def conectar():
@@ -52,6 +63,7 @@ def encolar(db, tipo, datos=None, clave=None, en_minutos=0):
 
 def variables(tipo, datos):
     env = dict(os.environ)
+    env["TAREA_DATOS"] = json.dumps(datos or {}, ensure_ascii=False)
     for campo, var in TIPOS[tipo][2].items():
         if datos.get(campo) not in (None, ""):
             v = datos[campo]
@@ -76,6 +88,7 @@ def ejecutar(tipo, datos):
         except ValueError:
             pass
     resultado["registro"] = (p.stdout + p.stderr)[-4000:]
+    resultado["codigo"] = p.returncode
     return p.returncode == 0, resultado, (p.stderr or p.stdout)[-500:]
 
 
@@ -98,12 +111,20 @@ def una_vuelta(db):
         return False
     tid, tipo, datos = t
     ok, resultado, mensaje = ejecutar(tipo, datos or {})
+    if resultado.get("codigo") == ESPERAR:
+        # Todavía no se puede (por ejemplo, falta la app de Meta): esperar sin gastar intentos ni registrar error
+        db.execute("UPDATE tareas SET estado='en_espera', intentos=greatest(intentos-1, 0), tomada_por=NULL, tomada_hasta=NULL, "
+                   "resultado=%s, proximo_intento=now() + make_interval(mins => %s) WHERE id=%s",
+                   (json.dumps(resultado, ensure_ascii=False), int(resultado.get("esperar_min") or 360), tid))
+        print(f"[{dt.datetime.utcnow():%H:%M}] tarea {tid} {tipo}: en espera ({resultado.get('nota', '')})", flush=True)
+        return True
     if ok:
         db.execute("UPDATE tareas SET estado='hecha', resultado=%s, tomada_por=NULL, tomada_hasta=NULL WHERE id=%s",
                    (json.dumps(resultado, ensure_ascii=False), tid))
         nuevo = reintentos_google(tipo, datos or {}, resultado)
         if nuevo:
             encolar(db, tipo, nuevo, clave=f"{tipo}:reintento:{tid}", en_minutos=30)
+        encolar_siguientes(db, resultado.get("siguientes"))
     else:
         db.execute("UPDATE tareas SET resultado=%s WHERE id=%s", (json.dumps(resultado, ensure_ascii=False), tid))
         db.execute("SELECT fallar_tarea(%s, 'temporal', %s)", (tid, mensaje or "falló"))
@@ -116,6 +137,35 @@ def programar(db, ahora=None):
     for tipo, h, m in PROGRAMADAS:
         if (ahora.hour, ahora.minute) >= (h, m):
             encolar(db, tipo, clave=f"{tipo}:diario:{ahora:%Y-%m-%d}")
+    for tipo, cada in PERIODICAS:
+        encolar(db, tipo, clave=f"{tipo}:{int(ahora.timestamp()) // (cada * 60)}")
+
+
+def proximo_horario(ocupados, ahora=None, margen_min=10):
+    """Minutos hasta el próximo horario de publicación libre (hora de Bogotá = UTC-5)."""
+    ahora = ahora or dt.datetime.utcnow()
+    base = (ahora - dt.timedelta(hours=5)).replace(minute=0, second=0, microsecond=0)
+    for d in range(0, 30):
+        for h in HORARIOS_BOGOTA:
+            t = base.replace(hour=h) + dt.timedelta(days=d)
+            utc = t + dt.timedelta(hours=5)
+            if utc >= ahora + dt.timedelta(minutes=margen_min) and utc.strftime("%Y-%m-%d %H") not in ocupados:
+                return max(0, int((utc - ahora).total_seconds() // 60))
+    return 24 * 60
+
+
+def encolar_siguientes(db, siguientes):
+    """Un paso de la cadena pide el siguiente (resultado.json → "siguientes")."""
+    for x in siguientes or []:
+        tipo, en = x.get("tipo"), int(x.get("en_minutos") or 0)
+        if tipo not in TIPOS:
+            continue
+        if x.get("en_horario"):
+            ocupados = {r[0] for r in db.execute(
+                "SELECT to_char(proximo_intento AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24') FROM tareas "
+                "WHERE tipo = %s AND estado IN ('pendiente', 'en_espera')", (tipo,)).fetchall()}
+            en = proximo_horario(ocupados)
+        encolar(db, tipo, x.get("datos") or {}, x.get("clave"), en)
 
 
 def bucle():
