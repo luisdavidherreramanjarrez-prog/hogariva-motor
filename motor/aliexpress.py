@@ -12,7 +12,7 @@ import rutas  # noqa: E402
 N8N = rutas.ae_llave()
 REST = "https://api-sg.aliexpress.com/rest"
 SYNC = "https://api-sg.aliexpress.com/sync"
-CALLBACK = "https://hogariva-n8n.onrender.com/webhook/aliexpress-callback"
+CALLBACK = rutas.BASE + "/webhook/aliexpress-callback"  # servidor propio (Render quedó apagado el 9-dic)
 
 _TOKEN = None
 
@@ -158,9 +158,17 @@ def detalle(product_id, pais="MX"):
 
 def envio(product_id, sku_id, pais, cantidad=1):
     """Envío más barato con seguimiento hacia un país: (usd, dias, servicio) o None."""
-    dto = json.dumps({"countryCode": pais, "productId": int(product_id), "productNum": cantidad,
-                      "skuId": str(sku_id or ""), "sendGoodsCountryCode": "CN", "currency": "USD", "locale": "es_ES"})
-    d = llamar("aliexpress.ds.freight.query", {"queryDeliveryReq": dto})
+    # Nombres actuales de aliexpress.ds.freight.query (selectedSkuId, shipToCountry, quantity) y los viejos por compatibilidad.
+    dto = json.dumps({"shipToCountry": pais, "productId": int(product_id), "quantity": cantidad,
+                      "selectedSkuId": str(sku_id or ""), "language": "es_ES", "currency": "USD", "locale": "es_ES",
+                      "countryCode": pais, "productNum": cantidad, "skuId": str(sku_id or ""), "sendGoodsCountryCode": "CN"})
+    for intento in range(4):
+        # AliExpress limita las consultas seguidas (ApiCallLimit, y 508 DELIVERY_RATE_LIMIT por producto): esperar y repetir
+        d = llamar("aliexpress.ds.freight.query", {"queryDeliveryReq": dto})
+        t = json.dumps(d)
+        if "ApiCallLimit" not in t and "RATE_LIMIT" not in t:
+            break
+        time.sleep(2 + 3 * intento)
     ops = _primero(d, "delivery_options", "deliveryOptions", "aeop_freight_calculate_result_for_buyer_dtolist") or []
     if isinstance(ops, dict):
         ops = _primero(ops, "delivery_option_d_t_o", "aeop_freight_calculate_result_for_buyer_d_t_o") or []
