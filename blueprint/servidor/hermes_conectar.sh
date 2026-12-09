@@ -35,13 +35,14 @@ else:
     s = s.rstrip("\n") + "\nmcp_servers:\n" + bloque
 open(p, "w").write(s)
 PY
-chown -R 1000:1000 hermes 2>/dev/null || true
+chown -R 10000:10000 hermes 2>/dev/null || true  # Hermes corre como el usuario 10000 dentro del contenedor
 docker compose up -d --build herramientas >/dev/null 2>&1
+docker compose stop hermes >/dev/null 2>&1; rm -f hermes/gateway.sock hermes/state/*.sock hermes/gateway.pid
 docker compose up -d --force-recreate hermes >/dev/null 2>&1
 sleep 30
 
 if grep -q '^TELEGRAM_BOT_TOKEN=.' .env; then
-  H="docker compose exec -T hermes hermes"
+  H="docker compose exec -T --user 10000 hermes hermes"
   $H cron list 2>/dev/null | grep -q "resumen-diario" || \
     $H cron create "0 12 * * *" "Usa estado_general (24 horas), errores_recientes, revisar_webs, cadena_videos y lo_que_aprendi. Escribe el resumen diario para Luis con el formato de tu SOUL." --deliver telegram --name "resumen-diario" </dev/null || true
   $H cron list 2>/dev/null | grep -q "alerta-errores" || \
