@@ -12,7 +12,7 @@ import rutas  # noqa: E402
 N8N = rutas.ae_llave()
 REST = "https://api-sg.aliexpress.com/rest"
 SYNC = "https://api-sg.aliexpress.com/sync"
-CALLBACK = "https://hogariva-n8n.onrender.com/webhook/aliexpress-callback"
+CALLBACK = rutas.BASE + "/webhook/aliexpress-callback"  # servidor propio (Render quedó apagado el 9-dic)
 
 _TOKEN = None
 

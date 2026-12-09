@@ -48,7 +48,7 @@ jobs:
           pip install pillow
           # torch/CLIP ya no se instala aquí: motor/clip_local.py lo instala solo si de verdad se usa
       - name: Despertar el servidor de n8n
-        run: curl -s -o /dev/null --max-time 90 https://hogariva-n8n.onrender.com/healthz || true
+        run: curl -s -o /dev/null --max-time 90 https://panel.hogariva.shop/healthz || true
       - name: Revisar los links
         env:
           HG_CLAVE: ${{ secrets.HG_CLAVE }}
