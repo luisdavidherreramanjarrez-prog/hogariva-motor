@@ -162,7 +162,13 @@ def envio(product_id, sku_id, pais, cantidad=1):
     dto = json.dumps({"shipToCountry": pais, "productId": int(product_id), "quantity": cantidad,
                       "selectedSkuId": str(sku_id or ""), "language": "es_ES", "currency": "USD", "locale": "es_ES",
                       "countryCode": pais, "productNum": cantidad, "skuId": str(sku_id or ""), "sendGoodsCountryCode": "CN"})
-    d = llamar("aliexpress.ds.freight.query", {"queryDeliveryReq": dto})
+    for intento in range(4):
+        # AliExpress limita las consultas seguidas (ApiCallLimit, y 508 DELIVERY_RATE_LIMIT por producto): esperar y repetir
+        d = llamar("aliexpress.ds.freight.query", {"queryDeliveryReq": dto})
+        t = json.dumps(d)
+        if "ApiCallLimit" not in t and "RATE_LIMIT" not in t:
+            break
+        time.sleep(2 + 3 * intento)
     ops = _primero(d, "delivery_options", "deliveryOptions", "aeop_freight_calculate_result_for_buyer_dtolist") or []
     if isinstance(ops, dict):
         ops = _primero(ops, "delivery_option_d_t_o", "aeop_freight_calculate_result_for_buyer_d_t_o") or []
