@@ -18,7 +18,8 @@ for t in workflow_entity workflow_history; do
 done
 sed -i 's/^DOMINIO=.*/DOMINIO=panel.hogariva.shop/' .env
 grep -q '^DOMINIO_EXTRA=' .env || echo 'DOMINIO_EXTRA=servidor.hogariva.shop' >> .env
-docker compose up -d
+grep -q '^VERIFY_TOKEN=' .env || echo "VERIFY_TOKEN=$(openssl rand -hex 16)" >> .env
+docker compose up -d --build
 sleep 20
 
 if docker compose exec -T n8n n8n --help 2>/dev/null | grep -q 'publish:workflow'; then CMD=publish:workflow; else CMD=update:workflow; fi

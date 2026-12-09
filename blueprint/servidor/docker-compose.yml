@@ -75,6 +75,45 @@ services:
         limits:
           memory: 3g
 
+  ventas:
+    build:
+      context: ./.repo
+      dockerfile: ventas/Dockerfile
+    restart: unless-stopped
+    environment:
+      VERIFY_TOKEN: ${VERIFY_TOKEN:-}
+      APP_SECRET: ${APP_SECRET:-}
+      IG_TOKEN: ${IG_TOKEN:-}
+      IG_ID: ${IG_ID:-}
+      MEDIOS_DIR: /medios
+      VENTAS_DB: /datos/ventas.db
+      PALABRAS_CLAVE: ${PALABRAS_CLAVE:-PRECIO,INFO,LINK,QUIERO,COSTO,CUANTO}
+    volumes:
+      - ./medios:/medios:ro
+      - ventas_datos:/datos
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+
+  hermes:
+    image: nousresearch/hermes-agent:${HERMES_VERSION:-stable}
+    restart: unless-stopped
+    command: gateway run
+    environment:
+      HERMES_DASHBOARD: "1"
+      HERMES_DASHBOARD_BASIC_AUTH_USERNAME: luis
+      HERMES_DASHBOARD_BASIC_AUTH_PASSWORD: ${HERMES_CLAVE:-}
+      HERMES_DASHBOARD_BASIC_AUTH_SECRET: ${HERMES_SECRETO:-}
+    volumes:
+      - ./hermes:/opt/data
+    shm_size: 1g
+    deploy:
+      resources:
+        limits:
+          memory: 2g
+          cpus: "2.0"
+
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
@@ -99,3 +138,4 @@ volumes:
   n8n_datos:
   caddy_datos:
   caddy_config:
+  ventas_datos:
