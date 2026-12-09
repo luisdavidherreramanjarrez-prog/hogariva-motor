@@ -1,0 +1,380 @@
+"""Módulo de Contenido · deja un video listo para publicar como Reel.
+
+Entrada: un video y los datos verificados del producto (JSON).
+Salida (en la carpeta indicada):
+  original.<ext>   copia intacta del video recibido
+  reel.mp4         1080x1920, 30 fps, H.264, audio normalizado, subtítulos quemados
+  subtitulos.srt   lo que se dice en el video, con tiempos
+  portada.jpg      fotograma más nítido + frase corta con la marca
+  textos.json      descripción, llamada a la acción y hashtags
+  manifiesto.json  qué se hizo, con qué parámetros y qué falló
+
+Uso:
+  python -m contenido.preparar VIDEO --producto producto.json --salida carpeta
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parent
+FUENTES = RAIZ / "fuentes"
+sys.path.insert(0, str(RAIZ.parent / "motor"))
+
+# Marca Hogariva
+CREMA, CARBON, TERRACOTA, ARENA = "#F7F1E8", "#2E2724", "#B4583B", "#E8D5C0"
+ANCHO, ALTO, FPS = 1080, 1920, 30
+MODELO_VOZ = os.environ.get("WHISPER_MODELO", "small")
+PALABRA_CLAVE = os.environ.get("PALABRA_CLAVE", "PRECIO")
+
+
+def _correr(cmd):
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"{cmd[0]} falló: {r.stderr[-800:]}")
+    return r.stdout
+
+
+def sonda(video):
+    """Lo básico del archivo: tamaño, duración, si tiene audio."""
+    d = json.loads(_correr(["ffprobe", "-v", "error", "-print_format", "json",
+                            "-show_streams", "-show_format", str(video)]))
+    v = next((s for s in d["streams"] if s["codec_type"] == "video"), None)
+    if not v:
+        raise ValueError("El archivo no tiene video.")
+    w, h = int(v["width"]), int(v["height"])
+    rot = 0
+    for sd in v.get("side_data_list", []):
+        rot = int(sd.get("rotation", 0) or 0)
+    if abs(rot) in (90, 270):
+        w, h = h, w
+    return {
+        "ancho": w, "alto": h,
+        "duracion": round(float(d["format"]["duration"]), 2),
+        "audio": any(s["codec_type"] == "audio" for s in d["streams"]),
+        "hdr": v.get("color_transfer") in ("smpte2084", "arib-std-b67"),
+    }
+
+
+# ---------- subtítulos ----------
+
+def transcribir(video):
+    """Palabras con sus tiempos. Lista vacía si no hay voz."""
+    import numpy as np
+    from faster_whisper import WhisperModel
+    # El audio lo saca ffmpeg (16 kHz, mono) para no depender de la versión de PyAV
+    crudo = subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-vn", "-ac", "1", "-ar", "16000",
+                            "-f", "f32le", "-"], capture_output=True, check=True).stdout
+    audio = np.frombuffer(crudo, dtype=np.float32)
+    if audio.size < 16000:
+        return []
+    modelo = WhisperModel(MODELO_VOZ, device="cpu", compute_type="int8")
+    segmentos, _ = modelo.transcribe(audio, language="es", word_timestamps=True,
+                                     vad_filter=True, beam_size=5)
+    palabras = []
+    for s in segmentos:
+        for p in s.words or []:
+            t = p.word.strip()
+            if t:
+                palabras.append({"t": t, "ini": float(p.start), "fin": float(p.end)})
+    return palabras
+
+
+def agrupar(palabras, max_letras=30, max_seg=2.6):
+    """Junta palabras en frases cortas que se leen de un vistazo."""
+    frases, actual = [], []
+    for p in palabras:
+        texto = " ".join(x["t"] for x in actual + [p])
+        if actual and (len(texto) > max_letras or p["fin"] - actual[0]["ini"] > max_seg):
+            frases.append(actual)
+            actual = []
+        actual.append(p)
+        largo = len(" ".join(x["t"] for x in actual))
+        if re.search(r"[.!?…]$", p["t"]) or (p["t"].endswith(",") and largo >= 12):
+            frases.append(actual)
+            actual = []
+    if actual:
+        frases.append(actual)
+    # una palabra suelta al final se une a la frase anterior si cabe
+    if len(frases) > 1 and len(frases[-1]) == 1:
+        junta = " ".join(x["t"] for x in frases[-2] + frases[-1])
+        if len(junta) <= max_letras + 8:
+            ultima = frases.pop()
+            frases[-1] = frases[-1] + ultima
+    return [{"texto": " ".join(x["t"] for x in f), "ini": f[0]["ini"], "fin": f[-1]["fin"]}
+            for f in frases]
+
+
+def _hms(s, sep):
+    h, s = divmod(s, 3600)
+    m, s = divmod(s, 60)
+    return f"{int(h):02d}:{int(m):02d}:{s:06.3f}".replace(".", sep)
+
+
+def escribir_srt(frases, ruta):
+    with open(ruta, "w", encoding="utf-8") as f:
+        for i, c in enumerate(frases, 1):
+            f.write(f"{i}\n{_hms(c['ini'], ',')} --> {_hms(c['fin'], ',')}\n{c['texto']}\n\n")
+
+
+def escribir_ass(frases, ruta):
+    """Estilo de marca: DM Sans gruesa, blanca con borde oscuro, sobre la zona que tapa la app."""
+    def t(s):
+        h, s = divmod(s, 3600)
+        m, s = divmod(s, 60)
+        return f"{int(h)}:{int(m):02d}:{s:05.2f}"
+    cab = (
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 0\n\n"
+        "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
+        "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, "
+        "Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+        "Style: Marca,DM Sans,92,&H00FFFFFF,&H00FFFFFF,&H00242729,&H64000000,-1,0,0,0,100,100,0,0,1,"
+        "7,0,2,80,80,600,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+    )
+    with open(ruta, "w", encoding="utf-8") as f:
+        f.write(cab)
+        for c in frases:
+            f.write(f"Dialogue: 0,{t(c['ini'])},{t(c['fin'])},Marca,,0,0,0,,{c['texto']}\n")
+
+
+# ---------- video ----------
+
+def exportar_reel(origen, destino, info, ass=None):
+    """1080x1920. Si el video no es vertical, lo centra sobre una copia desenfocada (sin recortar el producto)."""
+    vertical = abs(info["ancho"] / info["alto"] - ANCHO / ALTO) < 0.03
+    if vertical:
+        cadena = f"[0:v]scale={ANCHO}:{ALTO}:force_original_aspect_ratio=increase,crop={ANCHO}:{ALTO}[v0]"
+    else:
+        cadena = (f"[0:v]split[a][b];[a]scale={ANCHO}:{ALTO}:force_original_aspect_ratio=increase,"
+                  f"crop={ANCHO}:{ALTO},boxblur=24:6[fondo];[b]scale={ANCHO}:{ALTO}:"
+                  f"force_original_aspect_ratio=decrease[frente];[fondo][frente]overlay=(W-w)/2:(H-h)/2[v0]")
+    cadena += f";[v0]fps={FPS},format=yuv420p"
+    if ass:
+        esc = str(ass).replace("\\", "/").replace(":", "\\:")
+        cadena += f",subtitles='{esc}':fontsdir='{FUENTES}'"
+    cadena += "[v]"
+    cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(origen), "-filter_complex", cadena, "-map", "[v]"]
+    if info["audio"]:
+        cmd += ["-map", "0:a:0", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-c:a", "aac", "-b:a", "128k", "-ar", "48000"]
+    cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-maxrate", "8M", "-bufsize", "16M",
+            "-profile:v", "high", "-movflags", "+faststart", str(destino)]
+    _correr(cmd)
+
+
+# ---------- portada ----------
+
+def elegir_fotograma(video, duracion, muestras=12):
+    """El fotograma más nítido y bien iluminado del primer 70 % del video."""
+    import cv2
+    cap = cv2.VideoCapture(str(video))
+    mejor, puntaje_mejor, seg_mejor = None, -1, 0
+    for i in range(muestras):
+        seg = 0.4 + (duracion * 0.7 - 0.4) * i / max(muestras - 1, 1)
+        cap.set(cv2.CAP_PROP_POS_MSEC, seg * 1000)
+        ok, img = cap.read()
+        if not ok:
+            continue
+        gris = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        nitidez = cv2.Laplacian(gris, cv2.CV_64F).var()
+        brillo = gris.mean()
+        puntaje = nitidez * (0.3 if brillo < 55 or brillo > 215 else 1.0)
+        if puntaje > puntaje_mejor:
+            mejor, puntaje_mejor, seg_mejor = img, puntaje, seg
+    cap.release()
+    if mejor is None:
+        raise RuntimeError("No pude leer fotogramas del video.")
+    return mejor, round(seg_mejor, 2)
+
+
+def _ajustar(draw, texto, fuente_ruta, ancho_max, tam_max=104, tam_min=58, lineas_max=3):
+    """Parte la frase en líneas y baja el tamaño hasta que quepa. Nunca deja texto cortado."""
+    from PIL import ImageFont
+    palabras = texto.split()
+    for tam in range(tam_max, tam_min - 1, -4):
+        f = ImageFont.truetype(str(fuente_ruta), tam)
+        lineas, actual = [], ""
+        for p in palabras:
+            prueba = (actual + " " + p).strip()
+            if draw.textlength(prueba, font=f) <= ancho_max:
+                actual = prueba
+            else:
+                if actual:
+                    lineas.append(actual)
+                actual = p
+        lineas.append(actual)
+        if len(lineas) <= lineas_max and all(draw.textlength(l, font=f) <= ancho_max for l in lineas):
+            return f, lineas
+    raise ValueError(f"La frase de portada es muy larga: «{texto}»")
+
+
+def componer_portada(img_bgr, frase, ruta):
+    import cv2
+    from PIL import Image, ImageDraw, ImageFont
+    rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
+    from PIL import ImageFilter
+    foto = Image.fromarray(rgb)
+    # mismo encuadre que el Reel: lleno si es vertical; si no, centrado sobre una copia desenfocada
+    escala = max(ANCHO / foto.width, ALTO / foto.height)
+    base = foto.resize((round(foto.width * escala), round(foto.height * escala)), Image.LANCZOS)
+    x0, y0 = (base.width - ANCHO) // 2, (base.height - ALTO) // 2
+    base = base.crop((x0, y0, x0 + ANCHO, y0 + ALTO))
+    if abs(foto.width / foto.height - ANCHO / ALTO) >= 0.03:
+        base = base.filter(ImageFilter.GaussianBlur(40))
+        e = min(ANCHO / foto.width, ALTO / foto.height)
+        frente = foto.resize((round(foto.width * e), round(foto.height * e)), Image.LANCZOS)
+        base.paste(frente, ((ANCHO - frente.width) // 2, (ALTO - frente.height) // 2))
+    d = ImageDraw.Draw(base)
+    f, lineas = _ajustar(d, frase, FUENTES / "Fraunces-SemiBold.ttf", 860)
+    alto_linea = int(f.size * 1.18)
+    caja_alto = alto_linea * len(lineas) + 72
+    caja = (70, 230, ANCHO - 70, 230 + caja_alto)
+    d.rounded_rectangle(caja, radius=36, fill=CREMA)
+    y = caja[1] + 36
+    for l in lineas:
+        w = d.textlength(l, font=f)
+        d.text(((ANCHO - w) / 2, y), l, font=f, fill=CARBON)
+        y += alto_linea
+    marca = ImageFont.truetype(str(FUENTES / "DMSans-Bold.ttf"), 40)
+    etiqueta = "hogariva.shop"
+    w = d.textlength(etiqueta, font=marca)
+    d.rounded_rectangle(((ANCHO - w) / 2 - 28, caja[3] + 28, (ANCHO + w) / 2 + 28, caja[3] + 96),
+                        radius=34, fill=TERRACOTA)
+    d.text(((ANCHO - w) / 2, caja[3] + 38), etiqueta, font=marca, fill=CREMA)
+    base.convert("RGB").save(ruta, "JPEG", quality=92)
+
+
+# ---------- textos ----------
+
+PROHIBIDAS = re.compile(r"\d+\s*%|descuento|gratis|oferta|garant|certificad|cl[ií]nicamente|n[uú]mero 1", re.I)
+
+
+def _seguro(texto, producto):
+    """Bloquea promesas que no están en los datos del producto (descuentos, garantías, etc.)."""
+    datos = json.dumps(producto, ensure_ascii=False).lower()
+    for m in PROHIBIDAS.finditer(texto or ""):
+        if m.group(0).lower() not in datos:
+            return False
+    return True
+
+
+def textos_de_respaldo(producto):
+    titulo = producto["titulo"]
+    beneficios = producto.get("beneficios", [])[:3]
+    desc = titulo + "."
+    if beneficios:
+        desc += " " + " ".join(b.rstrip(".") + "." for b in beneficios)
+    return {
+        "portada": " ".join(titulo.split()[:5]),
+        "descripcion": desc,
+        "cta": f"Comenta {PALABRA_CLAVE} y te mando el link 👇",
+        "hashtags": ["#hogar", "#organizacion", "#hogariva"],
+        "origen": "plantilla",
+    }
+
+
+def escribir_textos(producto, transcripcion):
+    """Textos con IA, usando SOLO los datos verificados del producto. Si algo sale mal, plantilla segura."""
+    respaldo = textos_de_respaldo(producto)
+    try:
+        import ia
+    except Exception:
+        return respaldo
+    prompt = f"""Eres el community manager de Hogariva, tienda de productos para el hogar para mujeres hispanohablantes de más de 30 años.
+Escribe los textos de un Reel. Usa SOLO estos datos verificados; no inventes descuentos, garantías, medidas ni beneficios:
+PRODUCTO: {json.dumps(producto, ensure_ascii=False)}
+LO QUE SE DICE EN EL VIDEO: {transcripcion[:800] or '(sin voz)'}
+Devuelve JSON: {{"portada": "frase de máximo 5 palabras que despierte curiosidad",
+"descripcion": "2 a 3 frases cortas, cálidas, en tuteo, que expliquen para qué sirve",
+"hashtags": ["máximo 5, relevantes, en español"]}}"""
+    for _ in range(2):
+        r = ia.texto(prompt, json_mode=True)
+        r = ia.limpiar_json(r) if isinstance(r, str) else r
+        if not isinstance(r, dict):
+            continue
+        portada = str(r.get("portada", "")).strip().strip('"')
+        desc = str(r.get("descripcion", "")).strip()
+        tags = [t if t.startswith("#") else "#" + t for t in (r.get("hashtags") or []) if isinstance(t, str)][:5]
+        if portada and desc and len(portada.split()) <= 6 and _seguro(portada + " " + desc, producto):
+            return {"portada": portada, "descripcion": desc, "cta": respaldo["cta"],
+                    "hashtags": [re.sub(r"\s+", "", t) for t in tags] or respaldo["hashtags"], "origen": "ia"}
+    return respaldo
+
+
+# ---------- todo junto ----------
+
+def _sha(ruta):
+    h = hashlib.sha256()
+    with open(ruta, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def preparar(video, producto, salida, subtitulos=True):
+    video, salida = Path(video), Path(salida)
+    salida.mkdir(parents=True, exist_ok=True)
+    m = {"fecha": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "producto": producto.get("titulo"),
+         "pasos": {}, "avisos": []}
+    original = salida / ("original" + video.suffix.lower())
+    shutil.copy2(video, original)
+    m["original_sha256"] = _sha(original)
+    info = sonda(original)
+    m["origen"] = info
+    if info["duracion"] > 90:
+        m["avisos"].append("Dura más de 90 s: los Reels cortos suelen retener mejor.")
+    if info["hdr"]:
+        m["avisos"].append("Video HDR: se convierte a SDR (8 bits) para que Instagram lo acepte.")
+
+    transcripcion, ass = "", None
+    if subtitulos and info["audio"]:
+        try:
+            frases = agrupar(transcribir(original))
+            if frases:
+                escribir_srt(frases, salida / "subtitulos.srt")
+                ass = salida / "subtitulos.ass"
+                escribir_ass(frases, ass)
+                transcripcion = " ".join(f["texto"] for f in frases)
+            m["pasos"]["subtitulos"] = f"{len(frases)} frases" if frases else "sin voz: no se ponen"
+        except Exception as e:
+            m["pasos"]["subtitulos"] = f"error: {e}"
+    else:
+        m["pasos"]["subtitulos"] = "no aplica (sin audio)" if not info["audio"] else "desactivados"
+
+    exportar_reel(original, salida / "reel.mp4", info, ass)
+    m["pasos"]["reel"] = sonda(salida / "reel.mp4")
+
+    t = escribir_textos(producto, transcripcion)
+    if producto.get("url"):
+        t["link"] = producto["url"]
+    (salida / "textos.json").write_text(json.dumps(t, ensure_ascii=False, indent=2), encoding="utf-8")
+    m["pasos"]["textos"] = t["origen"]
+
+    img, seg = elegir_fotograma(original, info["duracion"])
+    componer_portada(img, t["portada"], salida / "portada.jpg")
+    m["pasos"]["portada"] = {"segundo": seg, "frase": t["portada"]}
+
+    m["estado"] = "listo"
+    (salida / "manifiesto.json").write_text(json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
+    return m
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Deja un video listo para publicar como Reel.")
+    ap.add_argument("video")
+    ap.add_argument("--producto", required=True, help="JSON con titulo, url y beneficios verificados")
+    ap.add_argument("--salida", required=True)
+    ap.add_argument("--sin-subtitulos", action="store_true")
+    a = ap.parse_args()
+    producto = json.loads(Path(a.producto).read_text(encoding="utf-8"))
+    m = preparar(a.video, producto, a.salida, subtitulos=not a.sin_subtitulos)
+    print(json.dumps(m, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()
