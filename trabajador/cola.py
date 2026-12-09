@@ -26,7 +26,8 @@ TIPOS = {
     "preparar_video":     ("contenido/cadena_video.py", 30, {"video": "VIDEO", "producto": "PRODUCTO", "link": "LINK"}),
     "publicar_video":     ("contenido/cadena_publicar.py", 20, {"carpeta": "CARPETA"}),
     "aprender":           ("trabajador/aprender.py", 10, {}),
-    "descubrir":          ("trabajador/descubrir.py", 15, {}),
+    "descubrir":          ("trabajador/descubrir.py", 20, {}),
+    "medir_videos":       ("trabajador/medir_videos.py", 15, {}),
 }
 ESPERAR = 75  # código de salida "todavía no se puede (falta un permiso o un dato)": se espera sin contar como error
 
@@ -38,7 +39,7 @@ MAX_REINTENTOS_GOOGLE = 3
 # 10:00 UTC (5 a. m. Colombia): la búsqueda automática nueva (descubrir.py, por velocidad) deja candidatos listos antes del resumen de las 7 a. m. (decisión del 7-dic: las dos vías)
 PROGRAMADAS = [("vigilante", 11, 7), ("aprender", 10, 30), ("descubrir", 10, 0)]
 # Trabajos cada N minutos
-PERIODICAS = [("vigilar_cadena", 10)]
+PERIODICAS = [("vigilar_cadena", 10), ("medir_videos", 360)]
 
 
 def conectar():

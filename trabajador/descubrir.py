@@ -110,28 +110,41 @@ def elegir(videos, vistos, cuantos=CUANTOS, ahora=None):
 
 
 def main():
+    """Motor v2: videos recientes → producto en tendencia (E1) → mejor video con predicción (E3) → validación estricta."""
+    sys.path.insert(0, str(RAIZ / "motor"))
+    import ia  # noqa: E402
+    from trabajador import cola, tendencias
     datos = json.loads(os.environ.get("TAREA_DATOS") or "{}")
     hoy = int(time.time() // 86400)
-    consultas = datos.get("consultas") or [CONSULTAS[(hoy * 5 + i * 3) % len(CONSULTAS)] for i in range(6)]
-    todos = []
+    consultas = datos.get("consultas") or [CONSULTAS[(hoy * 5 + i * 3) % len(CONSULTAS)] for i in range(8)]
+    todos, ids = [], set()
     for q in consultas:
         vs = buscar(q)
         print(f"· {q}: {len(vs)} videos", flush=True)
-        todos += vs
+        for v in vs:
+            vid = str(v.get("video_id") or v.get("id") or "")
+            if vid and vid not in ids and en_espanol(v):
+                ids.add(vid)
+                todos.append({**v, "video_id": vid})
         time.sleep(1.2)
-    elegidos = elegir(todos, ya_vistos())
-    for p, v in elegidos:
-        print(f"  ✓ {p:>8} · {int(v.get('play_count') or 0):>9} vistas · {url_de(v)} · {str(v.get('title') or '')[:60]}")
-    links = [url_de(v) for _, v in elegidos if url_de(v)]
-    r = {"nota": f"{len(todos)} videos revisados en {len(consultas)} búsquedas · {len(links)} van a validación",
-         "consultas": consultas, "elegidos": [{"url": url_de(v), "velocidad": p, "vistas": v.get("play_count"),
-                                               "titulo": str(v.get("title") or "")[:100]} for p, v in elegidos]}
-    if links:
-        r["siguientes"] = [{"tipo": "validar_links", "clave": f"descubrir:{hoy}:{len(links)}",
-                            "datos": {"links": " ".join(links), "publicar": "no", "origen": "descubrir"}}]
-    json.dump(r, open("resultado.json", "w"), ensure_ascii=False)
     if not todos:
-        sys.exit(1)  # TikTok no respondió: la cola reintenta más tarde
+        json.dump({"nota": "TikTok no respondió"}, open("resultado.json", "w"))
+        sys.exit(1)
+    nombres = tendencias.nombrar_productos(todos, ia)
+    elegidos, descartes = tendencias.elegir(todos, nombres, ya_vistos())
+    for x in elegidos:
+        print(f"  ✓ {x['producto']}: E1 {x['e1']} · E3 {x['e3']} · {x['detalle']} · {url_de(x['video'])}")
+    with cola.conectar() as db:
+        tendencias.guardar_fotos(db, elegidos, url_de)
+    links = [url_de(x["video"]) for x in elegidos if url_de(x["video"])]
+    r = {"nota": f"{len(todos)} videos en español · {len(set(nombres.values()) - {''})} productos · "
+                 f"{len(elegidos)} en tendencia con video nuevo → validación",
+         "elegidos": [{"producto": x["producto"], "e1": x["e1"], "e3": x["e3"], "url": url_de(x["video"]), **x["detalle"]} for x in elegidos],
+         "descartes": descartes[:30], "parametros": tendencias.P}
+    if links:
+        r["siguientes"] = [{"tipo": "validar_links", "clave": f"descubrir:{hoy}:{','.join(sorted(l[-6:] for l in links))}",
+                            "datos": {"links": " ".join(links), "publicar": "no", "origen": "descubrir"}}]
+    json.dump(r, open("resultado.json", "w"), ensure_ascii=False, default=str)
 
 
 if __name__ == "__main__":

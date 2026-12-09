@@ -85,6 +85,14 @@ def main():
         filas = n8n_tablas.filas(n8n, "Candidatos supervisor", limite=2000)
     resumen, patrones = analizar(filas)
     with cola.conectar() as db:
+        try:
+            from trabajador import tendencias
+            a = tendencias.acierto(db)
+            if a.get("correlacion") is not None:
+                patrones.append({"enunciado": f"Predicción de viralidad: correlación {a['correlacion']} con lo que de verdad creció "
+                                              f"en 72 h ({a['videos_medidos']} videos). {a['nota']}", "campo": "prediccion"})
+        except Exception as e:
+            print("no pude medir el acierto:", e)
         guardar(db, resumen, patrones)
     json.dump({"nota": f"{resumen['decisiones']} decisiones · {len(patrones)} patrones", "resumen": resumen,
                "patrones": [p["enunciado"] for p in patrones]}, open("resultado.json", "w"), ensure_ascii=False)
