@@ -99,9 +99,9 @@ def tarea(id: int) -> dict:
 @mcp.tool()
 def encolar_tarea(tipo: str, links: str = "", motivo: str = "") -> dict:
     """Crea una tarea en la cola. Tipos permitidos: validar_links (links de TikTok separados por espacio), descubrir
-    (búsqueda nueva por velocidad: la preferida), radar (búsqueda vieja), vigilante.
+    (búsqueda nueva: tendencia del producto + video ganador + comentarios) o vigilante. La búsqueda vieja (radar) está apagada: no la ofrezcas.
     No publica en Shopify (publicar=no): lo publicado lo decide Luis. Explica el motivo."""
-    permitidos = {"validar_links", "descubrir", "radar", "vigilante"}
+    permitidos = {"validar_links", "descubrir", "vigilante"}
     if tipo not in permitidos:
         return {"error": f"tipo no permitido; usa uno de {sorted(permitidos)}"}
     datos = {"motivo": motivo[:200], "pedido_por": "hermes"}

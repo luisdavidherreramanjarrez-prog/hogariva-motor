@@ -24,3 +24,28 @@ def test_filtra_viejos_ingles_repetidos_y_sin_compartidos():
 
 def test_url():
     assert descubrir.url_de(v(9, 1, 1, 1, autor="hogar.tips")) == "https://www.tiktok.com/@hogar.tips/video/9"
+
+
+def test_si_tikwm_esta_bloqueado_usa_google(monkeypatch):
+    import sys
+    import types
+    monkeypatch.setenv("SERPER_KEY", "k")
+
+    class R:
+        def __init__(self, j): self._j = j
+        def json(self): return self._j
+
+    def post(url, **kw):
+        if "tikwm" in url:
+            raise ValueError("Just a moment...")
+        if url.endswith("/videos"):
+            return R({"videos": [{"link": "https://www.tiktok.com/@ana/video/111"}, {"link": "https://youtube.com/x"}]})
+        return R({"organic": [{"link": "https://www.tiktok.com/@ana/video/111"}, {"link": "https://www.tiktok.com/@bea/video/222?x=1"}]})
+
+    monkeypatch.setattr(descubrir.requests, "post", post)
+    falso = types.SimpleNamespace(tikwm_video=lambda u: {"id": u.rsplit("/", 1)[-1], "play_count": 1000,
+                                                         "author": {"unique_id": u.split("@")[1].split("/")[0]}})
+    monkeypatch.setitem(sys.modules, "tiktok", falso)
+    vs = descubrir.buscar("organizador cocina")
+    assert [v["video_id"] for v in vs] == ["111", "222"]
+    assert descubrir.url_de(vs[1]) == "https://www.tiktok.com/@bea/video/222"
