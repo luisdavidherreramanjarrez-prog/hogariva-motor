@@ -36,7 +36,7 @@ else:
 open(p, "w").write(s)
 PY
 chown -R 10000:10000 hermes 2>/dev/null || true  # Hermes corre como el usuario 10000 dentro del contenedor
-docker compose up -d --build herramientas >/dev/null 2>&1
+docker compose up -d --build trabajador herramientas >/dev/null 2>&1
 docker compose stop hermes >/dev/null 2>&1; rm -f hermes/gateway.sock hermes/state/*.sock hermes/gateway.pid
 docker compose up -d --force-recreate hermes >/dev/null 2>&1
 sleep 30
@@ -49,5 +49,5 @@ if grep -q '^TELEGRAM_BOT_TOKEN=.' .env; then
     $H cron create "every 3h" "Usa errores_recientes (3 horas) y revisar_webs. Si hay errores o una web no responde 200, explica a Luis en 3 líneas qué pasó y qué propones. Si todo está bien, responde solo: Todo en orden." --deliver telegram --name "alerta-errores" </dev/null || true
 fi
 echo
-docker compose ps herramientas hermes --format '{{.Service}}: {{.Status}}'
+docker compose ps trabajador herramientas hermes --format '{{.Service}}: {{.Status}}'
 echo "HERMES CONECTADO. Prueba en el panel de Hermes o en Telegram: '¿cómo está el sistema?'"
