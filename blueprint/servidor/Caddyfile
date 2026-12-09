@@ -10,6 +10,9 @@
 		file_server
 	}
 	# Avisos de Meta (comentarios y mensajes) para el módulo de Ventas
+	handle /cola/* {
+		reverse_proxy trabajador:8200
+	}
 	handle /meta/* {
 		reverse_proxy ventas:8100
 	}

@@ -1,0 +1,12 @@
+#!/bin/bash
+# Pide (sin mostrarlas) las claves que el motor usaba en GitHub y las guarda en /opt/hogariva/.env.
+# Si una ya está, la salta. Enter vacío = dejarla para después.
+set -euo pipefail
+cd /opt/hogariva
+umask 077
+for K in CJ_API_KEY GEMINI_KEY SERPER_KEY GROQ_KEY APIFY_TOKEN HG_CLAVE ALIEXPRESS_APP_KEY ALIEXPRESS_APP_SECRET; do
+  if grep -q "^$K=." .env; then echo "✔ $K ya está"; continue; fi
+  read -rsp "Pega $K (no se ve) y Enter, o solo Enter para saltar: " V; echo
+  [ -n "$V" ] && { sed -i "/^$K=/d" .env; echo "$K=$V" >> .env; echo "  guardada"; }
+done
+docker compose up -d trabajador >/dev/null && echo "Trabajador reiniciado con las claves."
