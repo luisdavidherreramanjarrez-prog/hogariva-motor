@@ -1,0 +1,43 @@
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import os
+os.environ.setdefault("HG_CLAVE", "x")
+import ae_principal  # noqa: E402
+
+FX = {"MXN": 18.0, "COP": 4000, "CLP": 950, "PEN": 3.7, "EUR": 0.92}
+DET = {"ae_item_sku_info_dtos": {"ae_item_sku_info_d_t_o": [
+    {"sku_id": "a", "offer_sale_price": "4.10", "sku_available_stock": 50},
+    {"sku_id": "b", "offer_sale_price": "5.00", "sku_available_stock": 9},
+    {"sku_id": "c", "offer_sale_price": "1.00", "sku_available_stock": 0}]}, "order_count": "2350"}
+
+
+def preparar(monkeypatch, envios):
+    monkeypatch.setattr(ae_principal.aliexpress, "detalle", lambda pid, pais="MX": DET)
+    monkeypatch.setattr(ae_principal.aliexpress, "envio", lambda pid, sku, cc, cantidad=1: (envios.get(cc), {}))
+    monkeypatch.setattr(ae_principal.time, "sleep", lambda s: None)
+
+
+def test_cotiza_9_paises_con_la_variante_mas_cara(monkeypatch):
+    preparar(monkeypatch, {cc: (3.0, 15, "AliExpress Standard") for cc in ae_principal.radar.PAISES})
+    p, motivo = ae_principal.cotizar("100", FX)
+    assert motivo is None and p["sku"] == "b" and p["costo"] == 5.0 and p["tiendas"] == 2350
+    assert set(p["paises"]) == set(ae_principal.radar.PAISES) and p["proveedor"] == "AliExpress"
+    mx = p["paises"]["MX"]
+    assert mx["gana1"] > 0 and mx["venta2"] > mx["venta"]
+
+
+def test_sin_envio_a_mexico_no_sirve(monkeypatch):
+    preparar(monkeypatch, {"CO": (2.0, 12, "x")})
+    p, motivo = ae_principal.cotizar("100", FX)
+    assert p is None and "México" in motivo
+
+
+def test_pais_caro_se_marca_sin_tumbar(monkeypatch):
+    e = {cc: (3.0, 15, "x") for cc in ae_principal.radar.PAISES}
+    e["ES"] = (20.0, 15, "x")
+    e["VE"] = None
+    preparar(monkeypatch, e)
+    p, _ = ae_principal.cotizar("100", FX)
+    assert sorted(p["sin_envio"]) == ["ES", "VE"] and "MX" in p["paises"]

@@ -283,7 +283,9 @@ def puntuar(p, v, lista, cs, gm):
         {"n": "Comentarios queriendo comprar", "p": 0 if intencion is None else min(20, round(intencion / 40 * 20)), "m": 20,
          "t": "No se pudieron leer comentarios" if intencion is None else f"{intencion}% de {len(cs)} comentarios quieren comprar según la IA (20 pts = 40%)"},
         {"n": "Videos que lo confirman", "p": min(15, len(lista) * 5), "m": 15, "t": f"{len(lista)} videos en español del mismo producto (15 pts = 3 o más)"},
-        {"n": "Tiendas que ya lo venden (CJ)", "p": min(10, round(p["tiendas"] / 1000 * 10)), "m": 10, "t": mil(p["tiendas"]) + " tiendas (10 pts = 1.000)"},
+        ({"n": "Pedidos en AliExpress", "p": min(10, round(p["tiendas"] / 1000 * 10)), "m": 10, "t": mil(p["tiendas"]) + " pedidos (10 pts = 1.000)"}
+         if p.get("proveedor") == "AliExpress" else
+         {"n": "Tiendas que ya lo venden (CJ)", "p": min(10, round(p["tiendas"] / 1000 * 10)), "m": 10, "t": mil(p["tiendas"]) + " tiendas (10 pts = 1.000)"}),
         {"n": "Video reciente", "p": 0 if dias is None else 10 if dias <= 30 else 7 if dias <= 60 else 4 if dias <= 90 else 2, "m": 10,
          "t": "Sin fecha" if dias is None else f"Publicado hace {dias} días"},
         {"n": "Envío barato", "p": 0 if env is None else 5 if env <= 8 else 3 if env <= 12 else 1, "m": 5, "t": "Sin dato" if env is None else f"Envío desde {env} USD"},
