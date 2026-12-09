@@ -33,6 +33,14 @@ def bajar(url):
     return tiktok.bajar_mp4(url)
 
 
+def paquete_de(vid):
+    try:
+        import escucha
+        return escucha.leer(vid)
+    except Exception:
+        return None
+
+
 def main():
     d = json.loads(os.environ.get("TAREA_DATOS") or "{}")
     video, link = d.get("video", ""), d.get("link", "")
@@ -50,7 +58,12 @@ def main():
         with tempfile.TemporaryDirectory() as t:
             f = Path(t) / "v.mp4"
             f.write_bytes(mp4)
-            m = preparar.preparar(f, {"titulo": d.get("producto") or "Producto Hogariva", "url": link_medible(link, carpeta)}, salida)
+            prod = {"titulo": d.get("producto") or "Producto Hogariva", "url": link_medible(link, carpeta)}
+            pq = paquete_de(vid)
+            if pq:  # lo que dijeron las clientas en los comentarios (E5): ángulo, su lenguaje y lo que les frena
+                prod["lo_que_dicen_las_clientas"] = {k: pq[k] for k in ("angulo", "promesa", "lenguaje_clienta", "casos_de_uso",
+                                                                         "top_objeciones", "gancho_instagram") if pq.get(k)}
+            m = preparar.preparar(f, prod, salida)
         r = {"nota": f"video listo: {m.get('pasos')}", "carpeta": carpeta}
     r["siguientes"] = [{"tipo": "publicar_video", "clave": f"cm:publicar:{carpeta}", "datos": {"carpeta": carpeta},
                         "en_horario": True}]
