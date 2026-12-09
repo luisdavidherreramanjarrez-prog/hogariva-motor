@@ -48,7 +48,7 @@ done
 # 2) cada tabla con sus filas
 for T in $TABLAS; do
   DDL=$(origen -c "SELECT string_agg(format('%I %s', column_name,
-           CASE WHEN column_name='id' AND column_default LIKE 'nextval%' THEN 'serial PRIMARY KEY'
+           CASE WHEN column_name='id' AND (column_default LIKE 'nextval%' OR is_identity='YES') THEN 'serial PRIMARY KEY'
                 WHEN data_type='USER-DEFINED' THEN 'text' ELSE data_type END
            || CASE WHEN column_name<>'id' AND column_default IS NOT NULL THEN ' DEFAULT '||column_default ELSE '' END
            || CASE WHEN column_name<>'id' AND is_nullable='NO' THEN ' NOT NULL' ELSE '' END), ', ' ORDER BY ordinal_position)
