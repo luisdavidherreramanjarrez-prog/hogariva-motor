@@ -30,7 +30,7 @@ def test_programar_vigilante_una_vez_al_dia():
     db.sql.clear()
     cola.programar(db, dt.datetime(2026, 12, 9, 11, 7))
     claves = [q[1][1] for q in db.sql]
-    assert {"vigilante:diario:2026-12-09", "aprender:diario:2026-12-09", "radar:diario:2026-12-09"} <= set(claves)
+    assert {"vigilante:diario:2026-12-09", "aprender:diario:2026-12-09", "descubrir:diario:2026-12-09"} <= set(claves)
 
 
 def test_encolar_rechaza_tipo_desconocido():
