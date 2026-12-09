@@ -4,7 +4,7 @@
 set -euo pipefail
 DIR=/opt/hogariva
 cd "$DIR"
-git -C .repo fetch -q origin main && git -C .repo checkout -q -B main origin/main
+git -C .repo fetch -q origin main:refs/remotes/origin/main && git -C .repo checkout -q -B main origin/main
 cp .repo/blueprint/servidor/docker-compose.yml .repo/blueprint/servidor/Caddyfile .
 mkdir -p hermes
 cp .repo/blueprint/servidor/hermes/HOGARIVA.md hermes/

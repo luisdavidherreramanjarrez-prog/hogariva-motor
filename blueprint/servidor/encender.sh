@@ -7,7 +7,7 @@ cd "$DIR"
 read -rp "¿Ya suspendiste Render y cambiaste 'panel' en el DNS de Shopify? Escribe SI: " OK
 [ "$OK" = "SI" ] || { echo "Cancelado, no cambié nada."; exit 1; }
 
-git -C .repo fetch -q origin main && git -C .repo checkout -q -B main origin/main
+git -C .repo fetch -q origin main:refs/remotes/origin/main && git -C .repo checkout -q -B main origin/main
 cp .repo/blueprint/servidor/docker-compose.yml .repo/blueprint/servidor/Caddyfile .
 mkdir -p medios
 
@@ -27,9 +27,9 @@ if docker compose exec -T n8n n8n --help 2>/dev/null | grep -q 'publish:workflow
 while read -r id; do
   [ -n "$id" ] || continue
   if [ "$CMD" = publish:workflow ]; then
-    docker compose exec -T n8n n8n publish:workflow --id="$id"
+    docker compose exec -T n8n n8n publish:workflow --id="$id" </dev/null
   else
-    docker compose exec -T n8n n8n update:workflow --id="$id" --active=true
+    docker compose exec -T n8n n8n update:workflow --id="$id" --active=true </dev/null
   fi
 done < migracion/activos.txt
 docker compose restart n8n
