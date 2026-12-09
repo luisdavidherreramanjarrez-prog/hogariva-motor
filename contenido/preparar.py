@@ -385,6 +385,7 @@ def preparar(video, producto, salida, subtitulos=True):
     componer_portada(img, t["portada"], salida / "portada.jpg")
     m["pasos"]["portada"] = {"segundo": seg, "frase": t["portada"]}
 
+    m["tiene_ia"] = False  # True si el video lleva voz o imágenes hechas con IA (etiqueta obligatoria en Meta)
     m["estado"] = "listo"
     (salida / "manifiesto.json").write_text(json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
     return m

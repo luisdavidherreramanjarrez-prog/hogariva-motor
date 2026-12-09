@@ -1,0 +1,97 @@
+"""Pruebas del publicador con una Meta simulada (no llama a internet)."""
+import json
+
+from contenido import publicar as PUB
+
+
+class Resp:
+    def __init__(self, d, code=200):
+        self._d, self.status_code, self.content = d, code, b"x"
+
+    def json(self):
+        return self._d
+
+
+class MetaFalsa:
+    def __init__(self, fallar_ig_veces=0, fb_error=False):
+        self.llamadas, self.fallar_ig, self.fb_error = [], fallar_ig_veces, fb_error
+
+    def request(self, metodo, url, **kw):
+        self.llamadas.append((metodo, url, kw.get("data") or kw.get("params") or kw.get("headers")))
+        if url.endswith("/media") and metodo == "POST":
+            if self.fallar_ig:
+                self.fallar_ig -= 1
+                return Resp({"error": {"code": 2, "message": "Service temporarily unavailable"}}, 500)
+            return Resp({"id": "C1"})
+        if url.endswith("/C1"):
+            return Resp({"status_code": "FINISHED"})
+        if url.endswith("/media_publish"):
+            return Resp({"id": "M1"})
+        if url.endswith("/M1"):
+            return Resp({"permalink": "https://www.instagram.com/reel/abc/"})
+        if url.endswith("/video_reels"):
+            if self.fb_error:
+                return Resp({"error": {"code": 200, "message": "Permissions error"}}, 400)
+            fase = kw["data"]["upload_phase"]
+            return Resp({"video_id": "V1"} if fase == "start" else {"success": True})
+        if "rupload" in url:
+            return Resp({"success": True})
+        if url.endswith("/V1"):
+            return Resp({"status": {"video_status": "ready"}})
+        return Resp({"error": {"message": "ruta desconocida " + url}}, 404)
+
+
+def _carpeta(tmp_path, ia=False):
+    c = tmp_path / "reel-001"
+    c.mkdir()
+    (c / "manifiesto.json").write_text(json.dumps({"estado": "listo", "tiene_ia": ia}))
+    (c / "textos.json").write_text(json.dumps({"descripcion": "Ordena tu baño.", "cta": "Comenta PRECIO y te mando el link 👇",
+                                                "hashtags": ["#hogar", "#orden"]}))
+    return c
+
+
+def _env(monkeypatch, completo=True):
+    for k, v in {"META_TOKEN": "t", "IG_USER_ID": "IG1", "FB_PAGE_ID": "PG1",
+                 "MEDIOS_URL": "https://servidor.hogariva.shop/medios"}.items():
+        if completo or k == "MEDIOS_URL":
+            monkeypatch.setenv(k, v)
+        else:
+            monkeypatch.delenv(k, raising=False)
+
+
+def test_publica_en_las_dos_y_no_repite(tmp_path, monkeypatch):
+    _env(monkeypatch)
+    c, meta = _carpeta(tmp_path), MetaFalsa()
+    r = PUB.publicar(c, sesion=meta, espera=0, cada=0)
+    assert r["instagram"]["estado"] == "publicado" and r["instagram"]["enlace"].startswith("https://www.instagram.com/")
+    assert r["facebook"]["estado"] == "publicado"
+    datos_ig = next(d for m, u, d in meta.llamadas if u.endswith("/media"))
+    assert datos_ig["media_type"] == "REELS" and datos_ig["video_url"].endswith("/reel-001/reel.mp4")
+    assert "Comenta PRECIO" in datos_ig["caption"] and "is_ai_generated" not in datos_ig
+    n = len(meta.llamadas)
+    PUB.publicar(c, sesion=meta, espera=0, cada=0)
+    assert len(meta.llamadas) == n  # segunda vez: no vuelve a publicar
+
+
+def test_etiqueta_ia_solo_cuando_corresponde(tmp_path, monkeypatch):
+    _env(monkeypatch)
+    meta = MetaFalsa()
+    PUB.publicar(_carpeta(tmp_path, ia=True), solo="instagram", sesion=meta, espera=0, cada=0)
+    datos_ig = next(d for m, u, d in meta.llamadas if u.endswith("/media"))
+    assert datos_ig["is_ai_generated"] == "true"
+
+
+def test_reintenta_error_pasajero_y_sigue_si_una_falla(tmp_path, monkeypatch):
+    _env(monkeypatch)
+    meta = MetaFalsa(fallar_ig_veces=2, fb_error=True)
+    r = PUB.publicar(_carpeta(tmp_path), sesion=meta, espera=0, cada=0)
+    assert r["instagram"]["estado"] == "publicado"  # se recuperó tras 2 caídas
+    assert r["facebook"]["estado"] == "error" and r["facebook"]["reintentar"] is False
+
+
+def test_sin_credenciales_no_llama_a_nadie(tmp_path, monkeypatch):
+    _env(monkeypatch, completo=False)
+    meta = MetaFalsa()
+    r = PUB.publicar(_carpeta(tmp_path), sesion=meta, espera=0, cada=0)
+    assert r["instagram"]["estado"] == "no configurada" and "META_TOKEN" in r["instagram"]["falta"]
+    assert meta.llamadas == []

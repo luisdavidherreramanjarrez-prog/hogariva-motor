@@ -4,7 +4,14 @@
 
 {$DOMINIO} {$DOMINIO_EXTRA} {
 	encode gzip
-	reverse_proxy n8n:5678
+	# Videos y portadas listos para publicar: Meta los descarga de aquí
+	handle_path /medios/* {
+		root * /srv/medios
+		file_server
+	}
+	handle {
+		reverse_proxy n8n:5678
+	}
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options nosniff
