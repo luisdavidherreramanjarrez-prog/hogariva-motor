@@ -9,6 +9,10 @@
 		root * /srv/medios
 		file_server
 	}
+	# Avisos de Meta (comentarios y mensajes) para el módulo de Ventas
+	handle /meta/* {
+		reverse_proxy ventas:8100
+	}
 	handle {
 		reverse_proxy n8n:5678
 	}
