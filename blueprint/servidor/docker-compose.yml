@@ -121,12 +121,31 @@ services:
           memory: 1536m
           cpus: "1.5"
 
+  herramientas:
+    build:
+      context: ./.repo
+      dockerfile: herramientas/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PG_CLAVE: ${PG_CLAVE}
+      HERRAMIENTAS_CLAVE: ${HERRAMIENTAS_CLAVE:-}
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+
   hermes:
     image: nousresearch/hermes-agent:${HERMES_VERSION:-stable}
     restart: unless-stopped
     command: gateway run
     environment:
       HERMES_DASHBOARD: "1"
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_ALLOWED_USERS: ${TELEGRAM_ALLOWED_USERS:-}
+      TELEGRAM_HOME_CHANNEL: ${TELEGRAM_HOME_CHANNEL:-}
       HERMES_DASHBOARD_BASIC_AUTH_USERNAME: luis
       HERMES_DASHBOARD_BASIC_AUTH_PASSWORD: ${HERMES_CLAVE:-}
       HERMES_DASHBOARD_BASIC_AUTH_SECRET: ${HERMES_SECRETO:-}
