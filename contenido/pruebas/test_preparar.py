@@ -34,3 +34,16 @@ def test_portada_nunca_corta_el_texto():
 def test_textos_de_respaldo_sin_ia():
     t = P.textos_de_respaldo({"titulo": "Torre Slim organizador de baño de 3 niveles", "beneficios": ["Tres niveles"]})
     assert t["cta"].startswith("Comenta PRECIO") and len(t["portada"].split()) <= 5
+
+
+def test_portada_no_tapa_el_texto_del_video():
+    from PIL import Image, ImageDraw, ImageFont
+    img = Image.new("RGB", (1080, 1920), (120, 90, 80))
+    d = ImageDraw.Draw(img)
+    f = ImageFont.truetype(str(P.FUENTES / "DMSans-Bold.ttf"), 80)
+    d.text((140, 180), "Labial de calidad", font=f, fill="white", stroke_width=6, stroke_fill="black")
+    d.text((140, 280), "nunca se desgasta", font=f, fill="white", stroke_width=6, stroke_fill="black")
+    franja = P._texto_del_video(img)
+    assert franja and franja[0] < 220 and franja[1] > 330
+    assert P._lugar_libre(img, 300) > franja[1]
+    assert P._lugar_libre(Image.new("RGB", (1080, 1920), (120, 90, 80)), 300) == 230
