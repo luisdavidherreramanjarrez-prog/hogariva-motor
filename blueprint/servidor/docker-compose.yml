@@ -96,6 +96,24 @@ services:
         limits:
           memory: 512m
 
+  hermes:
+    image: nousresearch/hermes-agent:${HERMES_VERSION:-stable}
+    restart: unless-stopped
+    command: gateway run
+    environment:
+      HERMES_DASHBOARD: "1"
+      HERMES_DASHBOARD_BASIC_AUTH_USERNAME: luis
+      HERMES_DASHBOARD_BASIC_AUTH_PASSWORD: ${HERMES_CLAVE:-}
+      HERMES_DASHBOARD_BASIC_AUTH_SECRET: ${HERMES_SECRETO:-}
+    volumes:
+      - ./hermes:/opt/data
+    shm_size: 1g
+    deploy:
+      resources:
+        limits:
+          memory: 2g
+          cpus: "2.0"
+
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped

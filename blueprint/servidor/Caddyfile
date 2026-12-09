@@ -23,3 +23,9 @@
 		-Server
 	}
 }
+
+# Panel de Hermes (coordinador): usuario luis + HERMES_CLAVE del .env
+{$DOMINIO_HERMES:hermes.hogariva.shop} {
+	encode gzip
+	reverse_proxy hermes:9119
+}
