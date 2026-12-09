@@ -61,6 +61,8 @@ jobs:
           SERPER_KEY: ${{ secrets.SERPER_KEY }}
           GROQ_KEY: ${{ secrets.GROQ_KEY }}
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+          ALIEXPRESS_APP_KEY: ${{ secrets.ALIEXPRESS_APP_KEY }}
+          ALIEXPRESS_APP_SECRET: ${{ secrets.ALIEXPRESS_APP_SECRET }}
         run: python motor/gestor.py
       - name: Reintentar solo lo que Google no dejó revisar
         if: always()

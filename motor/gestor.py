@@ -12,7 +12,8 @@ import requests
 sys.path.insert(0, os.path.dirname(__file__))
 import ia  # noqa: E402
 import radar  # noqa: E402
-import tiktok  # noqa: E402
+import tiktok
+import ae_colombia  # noqa: E402
 from radar import log, mil  # noqa: E402
 
 LINKS = os.environ.get("LINKS", "")
@@ -347,9 +348,13 @@ def procesar(tok, fx, url, ya_videos):
             fila["detalle"] = json.dumps(dd, ensure_ascii=False)
         except Exception:
             pass
+        colombia(mp4, img_v, v, info, fx, fila, paso)
         res.update(estado="validado", motivo=f"{elegido['fuente']} · {pz}/100", proveedor=p["link"])
         log(f"  ✓ validado · {pz}/100")
         return res, fila
+    co = colombia(mp4, img_v, v, info, fx, None, paso)
+    if co:
+        res["colombia"] = co
     global SOURCING_HECHOS
     ali = "aliexpress." in elegido["link"]
     alta = por_que.startswith("[alta]")
@@ -373,6 +378,29 @@ def procesar(tok, fx, url, ya_videos):
                motivo=f"No está en CJ y no se puede pedir: {razon}. Proveedor encontrado: {elegido['link']}")
     log(f"  … no está en CJ; proveedor: {elegido['link']} ({razon})")
     return res, None
+
+
+def colombia(mp4, img_v, v, info, fx, fila, paso):
+    """Regla de Luis (9-dic): Colombia se vende con AliExpress. Busca el mismo producto con envío a Colombia y lo anota."""
+    try:
+        caps = tiktok.fotogramas(mp4) if mp4 else ([img_v] if img_v else [])
+        co, por_que = ae_colombia.buscar(mp4, caps, v.get("cover"), info, fx["COP"], ia, log)
+    except Exception as e:
+        co, por_que = None, f"falló la consulta a AliExpress ({str(e)[:80]})"
+    if co:
+        paso(True, f"Colombia con AliExpress: el mismo producto llega en {co['dias']} días, envío {co['envio']} USD, "
+                   f"precio en Colombia ${co['precio_cop']:,.0f} COP: {co['link']}".replace(",", "."))
+    else:
+        paso(None, "Colombia: " + por_que + ".")
+    if fila is not None:
+        try:
+            dd = json.loads(fila.get("detalle") or "{}")
+            dd["pasos"] = ULTIMO["pasos"]
+            dd["colombia"] = co or {"no": por_que}
+            fila["detalle"] = json.dumps(dd, ensure_ascii=False)
+        except Exception:
+            pass
+    return co
 
 
 def fila_no_paso(r):
