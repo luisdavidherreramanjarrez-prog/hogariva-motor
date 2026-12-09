@@ -213,6 +213,31 @@ def _ajustar(draw, texto, fuente_ruta, ancho_max, tam_max=104, tam_min=58, linea
     raise ValueError(f"La frase de portada es muy larga: «{texto}»")
 
 
+def _texto_del_video(img_pil):
+    """Franja (y_ini, y_fin) del texto que el video ya trae arriba: letras claras con borde oscuro,
+    como los textos de TikTok. None si no hay."""
+    import cv2
+    import numpy as np
+    gris = cv2.cvtColor(np.array(img_pil.convert("RGB")), cv2.COLOR_RGB2GRAY)
+    claro = gris > 215
+    oscuro = cv2.dilate((gris < 70).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+    letras = (claro & oscuro)[:, 70:ANCHO - 70]
+    filas = letras.mean(axis=1)
+    tope = int(ALTO * 0.42)
+    marcadas = [y for y in range(tope) if filas[y] > 0.012]
+    if len(marcadas) < 25:
+        return None
+    return min(marcadas), max(marcadas)
+
+
+def _lugar_libre(img_pil, alto):
+    """Arriba por defecto; si el video ya trae texto arriba, la frase va justo debajo de ese texto."""
+    franja = _texto_del_video(img_pil)
+    if not franja:
+        return 230
+    return min(franja[1] + 40, ALTO - alto - 380)
+
+
 def componer_portada(img_bgr, frase, ruta):
     import cv2
     from PIL import Image, ImageDraw, ImageFont
@@ -233,7 +258,8 @@ def componer_portada(img_bgr, frase, ruta):
     f, lineas = _ajustar(d, frase, FUENTES / "Fraunces-SemiBold.ttf", 860)
     alto_linea = int(f.size * 1.18)
     caja_alto = alto_linea * len(lineas) + 72
-    caja = (70, 230, ANCHO - 70, 230 + caja_alto)
+    y0 = _lugar_libre(base, caja_alto + 96)
+    caja = (70, y0, ANCHO - 70, y0 + caja_alto)
     d.rounded_rectangle(caja, radius=36, fill=CREMA)
     y = caja[1] + 36
     for l in lineas:
