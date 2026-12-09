@@ -132,6 +132,8 @@ def una_vuelta(db):
         db.execute("UPDATE tareas SET resultado=%s WHERE id=%s", (json.dumps(resultado, ensure_ascii=False), tid))
         db.execute("SELECT fallar_tarea(%s, 'temporal', %s)", (tid, mensaje or "falló"))
     print(f"[{dt.datetime.utcnow():%H:%M}] tarea {tid} {tipo}: {'ok' if ok else 'falló'}", flush=True)
+    from trabajador import avisar
+    avisar.tarea(tipo, ok, resultado, mensaje)
     return True
 
 
