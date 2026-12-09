@@ -1,0 +1,133 @@
+"""AliExpress como PROVEEDOR PRINCIPAL (Blueprint 2.1/3.1 y decisión de Luis, 9-dic). CJ queda de respaldo.
+
+Busca el MISMO producto del video en AliExpress (por la imagen y por palabras), lo verifica igual que siempre
+(la IA elige mirando el video completo y 2 modelos confirman detalle por detalle) y lo cotiza en los 9 países
+con la misma fórmula de precios que CJ, para que el panel, la tienda y la calificación no cambien.
+"""
+import time
+
+import aliexpress
+import ae_colombia
+import radar
+
+MAX_DIAS = 35          # igual que CJ
+MAX_ENVIO = 12         # USD, igual que CJ
+COSTO_MAX = 60         # USD: más caro ya es ticket alto (otra línea)
+
+
+def _skus(det):
+    skus = aliexpress._primero(det, "ae_item_sku_info_d_t_o", "ae_item_sku_info_dtos") or []
+    if isinstance(skus, dict):
+        skus = aliexpress._primero(skus, "ae_item_sku_info_d_t_o") or [skus]
+    out = []
+    for s in skus if isinstance(skus, list) else []:
+        precio = ae_colombia._num(s.get("offer_sale_price") or s.get("sku_price"))
+        stock = s.get("sku_available_stock")
+        if precio and not (stock is not None and int(ae_colombia._num(stock) or 0) <= 0):
+            out.append((str(s.get("sku_id")), precio))
+    return out
+
+
+def _fotos(det, img):
+    base = aliexpress._primero(det, "ae_multimedia_info_dto", "multimedia_info") or {}
+    urls = str(aliexpress._primero(base, "image_urls") or "").split(";")
+    return [u for u in [img] + urls if u and u.startswith("http")][:4]
+
+
+def _ventas(det):
+    v = aliexpress._primero(det, "order_count", "orders", "sale_count", "lastest_volume")
+    return int(ae_colombia._num(v) or 0)
+
+
+def cotizar(pid, fx, img="", nombre=""):
+    """Mismo formato que radar.cotizar. (p, None) o (None, motivo en palabras simples)."""
+    det = aliexpress.detalle(pid, "MX")
+    skus = _skus(det)
+    if not skus:
+        return None, "AliExpress no muestra una variante con precio y existencias"
+    precios = sorted({round(x[1], 2) for x in skus})
+    sku, costo = max(skus, key=lambda x: x[1])  # costo conservador: la variante más cara (como en CJ)
+    if costo > COSTO_MAX:
+        return None, f"cuesta {costo} USD (más de {COSTO_MAX}: es ticket alto)"
+    p = {"pid": str(pid), "sku": sku, "costo": costo, "precio": precios[0], "nombre": nombre, "img": img,
+         "imgs": _fotos(det, img), "tiendas": _ventas(det), "paises": {}, "sin_envio": [], "proveedor": "AliExpress",
+         "link": f"https://es.aliexpress.com/item/{pid}.html"}
+    if len(precios) > 1:
+        p["rango_costo"] = f"{precios[0]}-{precios[-1]} USD ({len(skus)} variantes; se usa la más cara)"
+        if precios[-1] >= 3 * precios[0]:
+            p["alerta_costo"] = (f"Las variantes cuestan entre {precios[0]} y {precios[-1]} USD: revisa en AliExpress cuál "
+                                 "es la del video antes de publicar")
+    for cc, (nom, cur) in radar.PAISES.items():
+        env, raw = aliexpress.envio(pid, sku, cc)
+        time.sleep(0.8)
+        if not env or env[0] > MAX_ENVIO or env[1] > MAX_DIAS:
+            if cc == "MX":
+                return None, ("no envía a México" if not env else
+                              f"a México el envío cuesta {env[0]} USD o tarda {env[1]} días (tope {MAX_ENVIO} USD y {MAX_DIAS} días)")
+            p["sin_envio"].append(cc)
+            continue
+        tasa = 1 if cur == "USD" else fx.get(cur)
+        if not tasa:
+            continue
+        envio, dias = env[0], env[1]
+        c1, c2 = costo + envio, 2 * (costo + envio)
+        gan = max(14, c1 * 0.8)
+        v1 = radar.redondear((c1 + gan) / 0.96 * tasa, cur)
+        v2 = radar.redondear(max((c1 + gan) / 0.96 * 1.5, (c2 + gan) / 0.96) * tasa, cur)
+        p["paises"][cc] = {"nom": nom, "cur": cur, "envio": envio, "dias": f"{max(1, dias - 5)}-{dias}", "venta": v1, "venta2": v2,
+                           "gana1": round(v1 - c1 * tasa), "gana2": round(v2 - c2 * tasa), "servicio": env[2]}
+    return p, None
+
+
+def candidatos(url_portada, palabras, n=12):
+    out, vistos = [], set()
+    listas = []
+    if url_portada:
+        listas.append(aliexpress.buscar_imagen(url_portada, "MX", 12)[0])
+    for q in (palabras or [])[:2]:
+        if q:
+            listas.append(aliexpress.buscar_texto(q, "MX", 12)[0])
+    for lista in listas:
+        for x in lista or []:
+            c = ae_colombia._normal(x)
+            if c and c["pid"] not in vistos:
+                vistos.add(c["pid"])
+                out.append(c)
+    return out[:n]
+
+
+def buscar(mp4, caps, url_portada, info, fx, ia, log=print):
+    """(p, prueba) con el mismo producto del video cotizado en 9 países, o (None, por qué no)."""
+    if not (aliexpress.APP_KEY and aliexpress.APP_SECRET):
+        return None, "AliExpress no está conectado en este equipo"
+    cands = candidatos(url_portada, info.get("en") or [])
+    log(f"  AliExpress (proveedor principal): {len(cands)} candidatos")
+    if not cands:
+        return None, "no encontré productos parecidos en AliExpress"
+    sin_ia, motivo = False, ""
+    for i in range(0, len(cands), 6):
+        grupo, imgs = [], []
+        for c in cands[i:i + 6]:
+            b = ia.bajar_imagen(c["img"])
+            if b:
+                grupo.append(c)
+                imgs.append(b)
+        if not imgs:
+            continue
+        k, por_que = ia.elegir_igual_al_video(mp4, imgs, info.get("rasgos", "")) if mp4 else (None, "sin video")
+        if k is None:
+            sin_ia = sin_ia or por_que == "la IA no respondió"
+            continue
+        ok, prueba = ia.mismo_producto(caps, imgs[k])
+        log(f"  AliExpress '{grupo[k]['nombre'][:50]}': {'IGUAL' if ok else 'DISTINTO' if ok is False else 'sin confirmar'} · {prueba}")
+        if not ok:
+            continue
+        p, motivo = cotizar(grupo[k]["pid"], fx, grupo[k]["img"], grupo[k]["nombre"])
+        if p:
+            return {**p, "prueba": prueba}, prueba
+        motivo = f"es el mismo producto, pero {motivo}: {grupo[k]['link']}"
+    if motivo:
+        return None, motivo
+    if sin_ia:
+        return None, "las IA no respondieron para comparar (no significa que no exista)"
+    return None, "ninguno de AliExpress es exactamente el producto del video"

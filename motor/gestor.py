@@ -221,15 +221,28 @@ def procesar(tok, fx, url, ya_videos):
         paso(True, "El video usa IA: lo permitimos, pero el producto se verifica detalle por detalle y en la edición se tapan "
                    "las promesas exageradas (alcance, horas, medidas) que no estén en la ficha del proveedor.")
         log("  · video con IA: se permite; verificación estricta del producto y promesas a tapar en edición")
-    # Juntar candidatos de todas las fuentes
+    # 1) AliExpress es el proveedor principal (Blueprint 2.1/3.1). CJ solo si AliExpress no lo tiene o no sirve.
+    ae_p = None
+    try:
+        import ae_principal
+        caps_ae = tiktok.fotogramas(mp4) if mp4 else ([img_v] if img_v else [])
+        ae_p, ae_msg = ae_principal.buscar(mp4, caps_ae, v.get("cover"), info, fx, ia, log)
+    except Exception as e:
+        ae_p, ae_msg = None, f"falló la consulta ({str(e)[:80]})"
+    if ae_p:
+        paso(True, f"Lo encontré igual en AliExpress (proveedor principal): {ae_p['link']} · Ojo: los pedidos de AliExpress "
+                   "todavía no salen solos; si se vende, el pedido se hace a mano en AliExpress.")
+    else:
+        paso(None, f"AliExpress: {ae_msg}. Lo busco en CJ.")
+    # 2) Respaldo: CJ y otras fuentes
     cands = []
-    ci = cj_por_imagen(tok, v["cover"]) if v.get("cover") else []
+    ci = (cj_por_imagen(tok, v["cover"]) if v.get("cover") else []) if not ae_p else []
     log(f"  CJ por imagen: {'sin permiso (cuenta nivel <3)' if ci is None else str(len(ci)) + ' resultados'}")
     cands += [{**c, "fuente": "CJ por imagen"} for c in (ci or [])[:4]]
-    for q in (info.get("en") or [])[:3]:
+    for q in ((info.get("en") or [])[:3] if not ae_p else []):
         cn = cj_por_nombre(tok, q)
         cands += [{**c, "fuente": "CJ por nombre"} for c in cn[:4]]
-    otros = otros_por_imagen(v["cover"]) if v.get("cover") else []
+    otros = otros_por_imagen(v["cover"]) if v.get("cover") and not ae_p else []
     cands += [{"link": o["link"], "img": o["img"], "nombre": o["titulo"], "fuente": "AliExpress/Temu por imagen"} for o in otros[:4] if o.get("img")]
     vistos, uniq = set(), []
     for c in cands:
@@ -240,6 +253,9 @@ def procesar(tok, fx, url, ya_videos):
     log(f"  candidatos de proveedor: {len(uniq)} ({', '.join(sorted({c['fuente'] for c in uniq}))})")
     # La IA compara el VIDEO completo contra las fotos, de a 6
     elegido, por_que, posible, sin_ia = None, "", None, 0
+    if ae_p:
+        elegido = {"pid": ae_p["pid"], "img": ae_p["img"], "nombre": ae_p["nombre"], "link": ae_p["link"], "fuente": "AliExpress"}
+        por_que = ae_p.get("prueba", "")
     for i in range(0, min(len(uniq), 18), 6):
         grupo = [c for c in uniq[i:i + 6]]
         imgs, ok_c = [], []
@@ -306,9 +322,10 @@ def procesar(tok, fx, url, ya_videos):
     ULTIMO["elegido"] = elegido
     log(f"  proveedor igual al video: {elegido['fuente']} — {elegido.get('nombre', '')[:60]} ({por_que})")
     if elegido.get("pid"):
-        paso(True, "Lo encontré igual en CJ (el proveedor que despacha solo).")
+        if not ae_p:
+            paso(True, "Lo encontré igual en CJ (el proveedor que despacha solo).")
         radar.ULTIMO_MX[0] = ""
-        p = radar.cotizar(tok, {**elegido, "es": info.get("es"), "funcion_es": info.get("funcion_es"), "kw": (info.get("en") or [""])[0],
+        p = ae_p if ae_p else radar.cotizar(tok, {**elegido, "es": info.get("es"), "funcion_es": info.get("funcion_es"), "kw": (info.get("en") or [""])[0],
                                 "porque": "Video validado por Luis", "gancho": ""}, fx)
         if not p or not p["paises"]:
             paso(False, "No sirve para México: " + (radar.ULTIMO_MX[0] or "CJ no envía ese producto a México") + ".")
@@ -359,7 +376,18 @@ def procesar(tok, fx, url, ya_videos):
             fila["detalle"] = json.dumps(dd, ensure_ascii=False)
         except Exception:
             pass
-        colombia(mp4, img_v, v, info, fx, fila, paso)
+        if not ae_p:
+            colombia(mp4, img_v, v, info, fx, fila, paso)
+        else:  # con AliExpress Colombia ya va incluida en la cotización de los 9 países
+            try:
+                dd = json.loads(fila.get("detalle") or "{}")
+                co = p["paises"].get("CO")
+                dd["colombia"] = ({"precio_cop": co["venta"], "envio": co["envio"], "dias": co["dias"], "link": p["link"]}
+                                  if co else {"no": "AliExpress no envía a Colombia"})
+                dd["proveedor"] = "AliExpress"
+                fila["detalle"] = json.dumps(dd, ensure_ascii=False)
+            except Exception:
+                pass
         res.update(estado="validado", motivo=f"{elegido['fuente']} · {pz}/100", proveedor=p["link"])
         log(f"  ✓ validado · {pz}/100")
         return res, fila
