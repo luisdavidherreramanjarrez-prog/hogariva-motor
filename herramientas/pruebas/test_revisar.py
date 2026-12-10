@@ -40,3 +40,10 @@ def test_decidir_muestra_confirmacion(monkeypatch):
         r = c.get(f"/revisar/{'K' * 48}/decidir?id=95&a=aprobar")
         assert r.status_code == 400 and "ya no está pendiente" in r.text
         assert c.get(f"/revisar/{'X' * 48}/decidir?id=1&a=aprobar").status_code == 404  # sin la clave, nada
+
+
+def test_revisar_marca_proveedor_por_confirmar():
+    import json
+    from herramientas import revisar
+    f = {"id": 7, "producto": "X", "detalle": json.dumps({"proveedor_por_confirmar": True})}
+    assert "POR CONFIRMAR" in revisar.tarjeta(f)

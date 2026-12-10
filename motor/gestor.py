@@ -280,6 +280,7 @@ def procesar(tok, fx, url, ya_videos):
     log(f"  candidatos de proveedor: {len(uniq)} ({', '.join(sorted({c['fuente'] for c in uniq}))})")
     # La IA compara el VIDEO completo contra las fotos, de a 6
     elegido, por_que, posible, sin_ia = None, "", None, 0
+    parecido, prueba_parecido, por_confirmar = None, "", False  # la 1.ª IA dijo "igual" y la verificación no confirmó
     if ae_p:
         elegido = {"pid": ae_p["pid"], "img": ae_p["img"], "nombre": ae_p["nombre"], "link": ae_p["link"], "fuente": "AliExpress"}
         por_que = ae_p.get("prueba", "")
@@ -321,9 +322,18 @@ def procesar(tok, fx, url, ya_videos):
             if ok:
                 elegido, por_que = ok_c[k], prueba
                 break
+            if ok_c[k].get("pid") and not parecido:  # se guarda para que Luis lo confirme en vez de botarlo
+                parecido, prueba_parecido = ok_c[k], prueba
             if ok is None and ia.ULTIMO_PROD.get("falto_segunda") and not posible:
                 posible = ok_c[k]  # la 1.ª IA dijo "igual" pero no quedó IA con cupo para confirmar
             por_que = "La IA propuso un proveedor, pero la verificación por detalles no lo confirmó: " + prueba
+    if not elegido and not posible and parecido:
+        # Antes se descartaba sin que Luis lo viera (6 de 8 validaciones se caían aquí). Ahora va a Revisar marcado
+        # "por confirmar": nunca se aprueba solo, Luis compara la foto del proveedor con el video y decide.
+        elegido, por_que, por_confirmar = parecido, "POR CONFIRMAR: " + prueba_parecido, True
+        paso(None, "🔎 Proveedor PARECIDO, la IA no lo pudo confirmar al 100%: compara tú la foto del proveedor con el video "
+                   "antes de aprobar. " + (parecido.get("link") or ""))
+        log(f"  🔎 proveedor parecido sin confirmar: {parecido.get('nombre', '')[:60]}")
     if not elegido and posible:
         # No es "no hay proveedor": hay uno que parece igual, pero las IA se quedaron sin cupo para la 2.ª confirmación.
         ULTIMO["elegido"] = posible
@@ -432,7 +442,8 @@ def procesar(tok, fx, url, ya_videos):
                 res.update(estado="no pasó", proveedor=p.get("link", ""), motivo="No llega al mínimo: " + falta)
                 log("  ✗ no llega al mínimo: " + falta)
                 return res, None
-        fila["motivo_ia"] = f"Video enviado por Luis · proveedor: {elegido['fuente']} · {por_que}"
+        fila["motivo_ia"] = (("🔎 PROVEEDOR POR CONFIRMAR · " if por_confirmar else "")
+                             + f"Video enviado por Luis · proveedor: {elegido['fuente']} · {por_que}")
         rv2 = tiktok.ULTIMA_REVISION_IG or {}
         fila["motivo_ia"] += (f" · Instagram verificado: {rv2.get('capturas', 0)} capturas + portada en Google Lens, "
                               f"{len(rv2.get('revisados') or [])} posts parecidos revisados por IA, ninguno es este video")
@@ -470,6 +481,7 @@ def procesar(tok, fx, url, ya_videos):
             dd["precio_todos_cop"] = precio_todos
             dd["ofertas"] = ofs
             dd["origen"] = "manual" if MANUAL else "automatico"
+            dd["proveedor_por_confirmar"] = por_confirmar
             fila["detalle"] = json.dumps(dd, ensure_ascii=False)
         except Exception:
             pass

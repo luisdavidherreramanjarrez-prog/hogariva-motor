@@ -16,7 +16,7 @@ FASES = {
         # Tendencia del producto
         "e1_dias": None,                # sin ventana: en testeo cuentan todos los videos del producto (Luis, 10-dic)
         "e1_min_creadores": 2,
-        "e1_un_creador_vel": 15000,     # 1 solo creador sirve si su video crece fuerte (vistas/día)
+        "e1_un_creador_vel": 5000,      # 1 solo creador sirve si su video crece fuerte (vistas/día)
         "e1_min_vel_mediana": 300,      # vistas por día (mediana de todos sus videos, viejos incluidos)
         "e1_max_saturacion": 0.70,      # % de videos con +1 millón
         "relleno": True,                # si no llegan 6, completa con los mejores que quedaron cerca

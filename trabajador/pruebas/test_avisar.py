@@ -96,3 +96,13 @@ def test_enviar_sin_token_no_falla(monkeypatch):
     from trabajador import avisar
     monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
     assert avisar.enviar("hola") is False
+
+
+def test_tarjeta_avisa_proveedor_por_confirmar():
+    import json
+    from trabajador import avisar
+    f = {"id": "200", "producto": "Bolsas", "puntaje": "60", "detalle": json.dumps({"proveedor_por_confirmar": True, "origen": "automatico"})}
+    foto, txt, _ = avisar.ficha(f)
+    assert "POR CONFIRMAR" in txt
+    f["detalle"] = json.dumps({"origen": "automatico"})
+    assert "POR CONFIRMAR" not in avisar.ficha(f)[1]
