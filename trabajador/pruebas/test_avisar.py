@@ -56,7 +56,8 @@ def test_ofertas_por_pais_y_segundo_mensaje():
     assert o["lleva1"] == {"precio": 101900, "costo": 41900, "ganas": round(101900 * 0.96 - 41900)}
     assert o["bienvenida"]["precio"] == round(169900 * 0.92) and o["lleva3"]["precio"] == 3 * 101900
     t = radar.ofertas_texto(o)
-    assert "🇨🇴 Colombia" in t and "Lleva 2 $169.900" in t and "Bienvenida −8%" in t and "Lleva 3 $305.700" in t
+    assert "🇨🇴 Colombia" in t and "Lleva 2: $169.900" in t and "Bienvenida −8%" in t and "Lleva 3: $305.700" in t
+    assert "Presupuesto en 1 países" in radar.ofertas_resumen([o]) and "Revisar" in radar.ofertas_resumen([o])
     f = {"id": "108", "producto": "bolsas", "detalle": json.dumps({"ofertas": [o], "origen": "manual"}), "video": "", "proveedor_link": ""}
     assert "Nº 108" in avisar.ofertas_mensaje(f) and "Colombia" in avisar.ofertas_mensaje(f)
     _, txt, _ = avisar.ficha(f)

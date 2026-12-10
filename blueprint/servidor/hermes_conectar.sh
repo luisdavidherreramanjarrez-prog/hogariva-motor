@@ -103,12 +103,12 @@ if [ -n "${NUEVA_LECTURA:-}" ]; then
 https://${DOM}/lectura/${LK}/mcp
 No compartas esta dirección con nadie más." >/dev/null
 fi
-if [ -n "${NUEVA_REVISAR:-}" ]; then
+if [ -n "${NUEVA_REVISAR:-}" ] || [ ! -f .revisar_link_enviado ]; then  # se manda una vez (y otra si cambia la clave)
   RK=$(grep -E '^REVISAR_CLAVE=' .env | cut -d= -f2-); DOM=$(grep -E '^DOMINIO=' .env | cut -d= -f2-)
   TOKEN=$(grep -E '^TELEGRAM_BOT_TOKEN=' .env | cut -d= -f2-); CHAT=$(grep -E '^TELEGRAM_HOME_CHANNEL=' .env | cut -d= -f2-)
   [ -n "$TOKEN" ] && [ -n "$CHAT" ] && curl -s -m 20 "https://api.telegram.org/bot${TOKEN}/sendMessage" --data-urlencode "chat_id=${CHAT}" \
     --data-urlencode "text=🗂 Tu página Revisar con MANUAL y AUTOMÁTICO separados (guárdala en favoritos del celular):
 https://${DOM}/revisar/${RK}/
-Ahí y en los botones de las tarjetas puedes aprobar o rechazar. No compartas esta dirección." >/dev/null
+Ahí y en los botones de las tarjetas puedes aprobar o rechazar. No compartas esta dirección." >/dev/null && touch .revisar_link_enviado || true
 fi
 echo "ACTUALIZACIÓN AUTOMÁTICA ACTIVADA: después de cada merge el servidor se actualiza solo en 10 minutos."
