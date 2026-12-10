@@ -19,7 +19,7 @@ def test_conteo_sin_ia():
 
 
 def test_pocos_comentarios_no_inventa():
-    p = escucha.paquete(CS, ia=IA({"angulo": "x"}))  # 12 comentarios: muy pocos
+    p = escucha.paquete(CS[:5], ia=IA({"angulo": "x"}))  # 5 comentarios: muy pocos
     assert "angulo" not in p and "pocos" in p["nota"]
 
 

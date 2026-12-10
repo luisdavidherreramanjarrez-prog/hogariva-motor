@@ -20,14 +20,16 @@ def texto(tipo, ok, r, mensaje=""):
         els = r.get("elegidos") or []
         if not els:
             from collections import Counter
-            motivos = Counter(re.sub(r"\s*\(.*", "", str(d.get("motivo") or "")) for d in r.get("descartes") or [] if d.get("motivo"))
+            motivos = Counter(r.get("motivos") or {}) or Counter(
+                re.sub(r"\s*\(.*", "", str(d.get("motivo") or "")) for d in r.get("descartes") or [] if d.get("motivo"))
             top = " · ".join(f"{m}: {n}" for m, n in motivos.most_common(3))
             return ("🔎 Búsqueda nueva terminada: hoy ningún producto pasó (" + str(r.get("nota") or "")[:200] + ")."
                     + (f"\nPor qué no pasaron: {top}" if top else ""))
         lineas = [f"🔎 Búsqueda nueva: {len(els)} productos en tendencia con video nuevo. Van a validación estricta (no se publica nada solo):"]
         for x in els[:6]:
             ae = f" · {x['pedidos_ae']:,} pedidos en AliExpress".replace(",", ".") if x.get("pedidos_ae") else ""
-            lineas.append(f"• {x.get('producto')} · tendencia {x.get('e1')} · viralidad {x.get('e3')}{ae}\n  {x.get('url')}")
+            rel = " · (relleno de testeo: quedó cerca)" if x.get("relleno") else ""
+            lineas.append(f"• {x.get('producto')} · tendencia {x.get('e1')} · viralidad {x.get('e3')}{ae}{rel}\n  {x.get('url')}")
         return "\n".join(lineas)
     if tipo == "validar_links" and ok:
         g = [x for x in r.get("gestor") or [] if not x.get("reintentar")]
