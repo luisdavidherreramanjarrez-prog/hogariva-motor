@@ -174,6 +174,20 @@ def gasto_ia() -> dict:
 
 
 @mcp.tool()
+def finanzas_productos() -> dict:
+    """Cuánto ganó cada producto, cuánto reinvirtió (videos con IA o pauta) y cuánto tiene disponible para reinvertir
+    (interés compuesto: lo de cada producto solo se invierte en ese producto). Si hay costos sin convertir, dilo."""
+    with _bm() as db:
+        try:
+            fs = _filas(db, "SELECT producto_id, nombre, linea::text, fase, ventas, ganancia_antes_inversion_cop::float AS ganancia, "
+                            "videos_ia_cop::float AS videos_ia, pauta_cop::float AS pauta, disponible_cop::float AS disponible, "
+                            "movimientos_sin_convertir FROM bm.v_reinversion ORDER BY disponible_cop DESC LIMIT 30", ())
+        except Exception as e:
+            return {"error": f"las finanzas todavía no están instaladas: {str(e)[:100]}"}
+    return {"productos": fs, "nota": "Todavía no se importan las ventas de Shopify: falta darle acceso al servidor." if not fs else ""}
+
+
+@mcp.tool()
 def candidatos_pendientes(limite: int = 10) -> dict:
     """Productos que esperan la decisión de Luis en el panel (Revisar): nombre, puntaje, precio, vistas y fecha."""
     from trabajador import n8n_tablas
