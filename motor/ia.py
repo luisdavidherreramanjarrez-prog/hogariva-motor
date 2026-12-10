@@ -47,7 +47,13 @@ REGISTRO = {"texto": {}, "fotos": {}}  # qué motor respondió (para el vigilant
 
 
 def _anotar(tipo, quien):
-    REGISTRO[tipo][quien] = REGISTRO[tipo].get(quien, 0) + 1
+    """Solo cuenta qué motor respondió. Nunca puede tumbar el trabajo (antes "texto_fino" no existía y fallaba
+    DESPUÉS de pagarle a Claude, así que cada video se reintentaba y se volvía a pagar)."""
+    try:
+        d = REGISTRO.setdefault(tipo, {})
+        d[quien] = d.get(quien, 0) + 1
+    except Exception:
+        pass
 
 
 def limpiar_json(t):
