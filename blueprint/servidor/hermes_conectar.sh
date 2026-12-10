@@ -45,6 +45,9 @@ done
 mkdir -p modelos && chown -R 1000:1000 modelos   # el modelo CLIP se descarga aquí una sola vez
 # Conector de solo lectura para Claude: la clave se crea una vez y la dirección se le manda a Luis por Telegram
 NUEVA_LECTURA=""
+if ! grep -q '^REVISAR_CLAVE=.' .env; then  # página Revisar (manual/automático) y botones de decidir
+  sed -i '/^REVISAR_CLAVE=/d' .env; echo "REVISAR_CLAVE=$(openssl rand -hex 24)" >> .env; NUEVA_REVISAR=1
+fi
 if ! grep -q '^LECTURA_CLAVE=.' .env; then
   sed -i '/^LECTURA_CLAVE=/d' .env; echo "LECTURA_CLAVE=$(openssl rand -hex 24)" >> .env; NUEVA_LECTURA=1
 fi
@@ -99,5 +102,13 @@ if [ -n "$NUEVA_LECTURA" ]; then
     --data-urlencode "text=🔌 Conector de solo lectura para Claude listo. Agrégalo en claude.ai → Configuración → Conectores → Agregar conector personalizado, nombre: Hogariva, URL:
 https://${DOM}/lectura/${LK}/mcp
 No compartas esta dirección con nadie más." >/dev/null
+fi
+if [ -n "$NUEVA_REVISAR" ]; then
+  RK=$(grep -E '^REVISAR_CLAVE=' .env | cut -d= -f2-); DOM=$(grep -E '^DOMINIO=' .env | cut -d= -f2-)
+  TOKEN=$(grep -E '^TELEGRAM_BOT_TOKEN=' .env | cut -d= -f2-); CHAT=$(grep -E '^TELEGRAM_HOME_CHANNEL=' .env | cut -d= -f2-)
+  [ -n "$TOKEN" ] && [ -n "$CHAT" ] && curl -s -m 20 "https://api.telegram.org/bot${TOKEN}/sendMessage" --data-urlencode "chat_id=${CHAT}" \
+    --data-urlencode "text=🗂 Tu página Revisar con MANUAL y AUTOMÁTICO separados (guárdala en favoritos del celular):
+https://${DOM}/revisar/${RK}/
+Ahí y en los botones de las tarjetas puedes aprobar o rechazar. No compartas esta dirección." >/dev/null
 fi
 echo "ACTUALIZACIÓN AUTOMÁTICA ACTIVADA: después de cada merge el servidor se actualiza solo en 10 minutos."

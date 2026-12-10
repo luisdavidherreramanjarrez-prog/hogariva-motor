@@ -126,6 +126,7 @@ services:
       FB_PAGE_ID: ${FB_PAGE_ID:-}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_HOME_CHANNEL: ${TELEGRAM_HOME_CHANNEL:-}
+      REVISAR_CLAVE: ${REVISAR_CLAVE:-}
       ANTHROPIC_KEY: ${ANTHROPIC_KEY:-}
       SHOPIFY_CLIENT_ID: ${SHOPIFY_CLIENT_ID:-}
       SHOPIFY_CLIENT_SECRET: ${SHOPIFY_CLIENT_SECRET:-}
@@ -166,6 +167,8 @@ services:
     environment:
       PG_CLAVE: ${PG_CLAVE}
       LECTURA_CLAVE: ${LECTURA_CLAVE:-}
+      REVISAR_CLAVE: ${REVISAR_CLAVE:-}
+      HG_CLAVE: ${HG_CLAVE:-}
     deploy:
       resources:
         limits:

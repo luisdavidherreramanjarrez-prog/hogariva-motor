@@ -66,6 +66,50 @@ def vigilancia() -> dict:
             return {"error": f"la vigilancia todavía no ha corrido: {str(e)[:100]}"}
 
 
+# ---------- Página Revisar (manual / automático) y decisiones con confirmación clara ----------
+# Ruta propia con su clave (REVISAR_CLAVE), separada del conector: el conector sigue siendo solo lectura.
+REVISAR = os.environ.get("REVISAR_CLAVE", "")
+
+
+def _html(t, code=200):
+    from starlette.responses import HTMLResponse
+    return HTMLResponse(t, status_code=code)
+
+
+if len(REVISAR) >= 32:
+    @lectura.custom_route(f"/revisar/{REVISAR}/", methods=["GET"], include_in_schema=False)
+    async def pagina_revisar(request):
+        from trabajador import n8n_tablas
+        from herramientas import revisar
+        with n8n_tablas.conectar() as db:
+            fs = n8n_tablas.filas(db, "Candidatos supervisor", "upper(coalesce(estado, '')) = 'PENDIENTE'", limite=60)
+        fs = [{k: (str(v) if v is not None else "") for k, v in f.items()} for f in fs]
+        return _html(revisar.pagina(fs, request.query_params.get("v", "manual"), decidir=f"/revisar/{REVISAR}/decidir",
+                                    base=f"/revisar/{REVISAR}/"))
+
+    @lectura.custom_route(f"/revisar/{REVISAR}/decidir", methods=["GET"], include_in_schema=False)
+    async def decidir(request):
+        import asyncio
+        q = request.query_params
+        try:
+            r = await asyncio.to_thread(s.decidir_producto, int(q.get("id", "0")), q.get("a", ""), q.get("m", ""))
+        except Exception as e:
+            r = {"error": str(e)[:200]}
+        ok = not r.get("error")
+        titulo = ("✅ Aprobado: se publica en la tienda en 1-2 minutos" if q.get("a") == "aprobar" else
+                  f"❌ Rechazado ({q.get('m', '')}): el sistema aprende de esto") if ok else "⚠️ No se pudo"
+        detalle = html_escape(r.get("producto") or "") if ok else html_escape(r.get("error", ""))
+        return _html(f"""<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<body style="font-family:system-ui;padding:24px;background:#f6f2ee"><h2>{titulo}</h2><p>Nº {html_escape(q.get('id', ''))} · {detalle}</p>
+<p><a href="/revisar/{REVISAR}/" style="display:inline-block;padding:12px 16px;background:#222;color:#fff;border-radius:10px;text-decoration:none">
+Volver a Revisar</a></p><p style="color:#777">Ya puedes cerrar esta página y volver a Telegram.</p></body>""", 200 if ok else 400)
+
+
+def html_escape(x):
+    import html
+    return html.escape(str(x))
+
+
 if __name__ == "__main__":
     if len(CLAVE) < 32:
         raise SystemExit("LECTURA_CLAVE falta o es muy corta (mínimo 32 caracteres)")
