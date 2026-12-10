@@ -59,3 +59,31 @@ def test_elegir_toma_producto_en_tendencia_y_salta_vistos():
     assert [x["producto"] for x in elegidos] == ["organizador de cocina"]
     assert elegidos[0]["video"]["video_id"] != "v0"
     assert any(d["producto"] == "lámpara" for d in descartes)
+
+
+def test_senal_aliexpress_y_bono():
+    buscar = lambda q, pais, n: ([{"orders": "350"}, {"lastest_volume": "2,400+"}, {"title": "x"}], {})
+    s = t.senal_aliexpress("organizador", buscar)
+    assert s == {"resultados": 3, "pedidos": 2400} and t.bono_aliexpress(s) == 15
+    assert t.senal_aliexpress("x", lambda *a: ([{"title": "sin dato"}], {}))["pedidos"] is None
+    assert t.bono_aliexpress({"pedidos": None}) == 0 and t.senal_aliexpress("x", lambda *a: 1 / 0) is None
+
+
+def test_aliexpress_reordena():
+    els = [{"producto": "a", "e1": 50, "e3": 50}, {"producto": "b", "e1": 49, "e3": 49}]
+    t.con_aliexpress(els, lambda q, p, n: ([{"orders": 1000}] if q == "b" else [], {}))
+    assert [x["producto"] for x in els] == ["b", "a"]
+
+
+def test_memoria_de_decisiones():
+    filas = [{"producto": "Sandalias de tiburón para ducha", "estado": "RECHAZADO", "motivo_rechazo": "fuera del nicho"},
+             {"producto": "Organizador giratorio de especias", "estado": "PUBLICADO"},
+             {"producto": "", "estado": "RECHAZADO"}]
+    mem = t.memoria(filas, {"PUBLICADO"}, {"RECHAZADO"})
+    assert len(mem["rechazados"]) == 1 and mem["aprobados"] == ["Organizador giratorio de especias"]
+    els = [{"producto": "sandalia tiburón ducha", "e1": 90, "e3": 90},
+           {"producto": "organizador de especias giratorio", "e1": 40, "e3": 40},
+           {"producto": "lámpara recargable", "e1": 45, "e3": 40}]
+    quedan, fuera = t.aplicar_memoria(els, mem)
+    assert [x["producto"] for x in quedan] == ["organizador de especias giratorio", "lámpara recargable"]
+    assert "fuera del nicho" in fuera[0]["motivo"]

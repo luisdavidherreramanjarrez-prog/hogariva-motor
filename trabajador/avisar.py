@@ -26,7 +26,8 @@ def texto(tipo, ok, r, mensaje=""):
                     + (f"\nPor qué no pasaron: {top}" if top else ""))
         lineas = [f"🔎 Búsqueda nueva: {len(els)} productos en tendencia con video nuevo. Van a validación estricta (no se publica nada solo):"]
         for x in els[:6]:
-            lineas.append(f"• {x.get('producto')} · tendencia {x.get('e1')} · viralidad {x.get('e3')}\n  {x.get('url')}")
+            ae = f" · {x['pedidos_ae']:,} pedidos en AliExpress".replace(",", ".") if x.get("pedidos_ae") else ""
+            lineas.append(f"• {x.get('producto')} · tendencia {x.get('e1')} · viralidad {x.get('e3')}{ae}\n  {x.get('url')}")
         return "\n".join(lineas)
     if tipo == "validar_links" and ok:
         g = [x for x in r.get("gestor") or [] if not x.get("reintentar")]

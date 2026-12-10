@@ -199,7 +199,23 @@ def main():
     todos = sorted(recientes, key=lambda v: -int(v.get("play_count") or 0))[:320] + viejos
     print(f"· {revisados} videos en español · {len(recientes)} del último mes → {len(todos)} a la IA", flush=True)
     nombres = tendencias.nombrar_productos(todos, ia)
-    elegidos, descartes = tendencias.elegir(todos, nombres, ya_vistos())
+    elegidos, descartes = tendencias.elegir(todos, nombres, ya_vistos(), cuantos=10)
+    try:  # Mejora 4: ¿ya se vende en AliExpress? (el proveedor principal)
+        import aliexpress
+        if aliexpress.APP_KEY and aliexpress.APP_SECRET:
+            tendencias.con_aliexpress(elegidos, aliexpress.buscar_texto)
+    except Exception as e:
+        print("AliExpress no respondió para la señal de ventas:", str(e)[:100])
+    try:  # Mejora 7: memoria de lo que Luis ya aprobó o rechazó
+        from trabajador import n8n_tablas, aprender
+        with n8n_tablas.conectar() as n8n:
+            mem = tendencias.memoria(n8n_tablas.filas(n8n, "Candidatos supervisor", limite=3000),
+                                     aprender.APROBADOS, aprender.RECHAZADOS)
+        elegidos, fuera = tendencias.aplicar_memoria(elegidos, mem)
+        descartes = fuera + descartes
+    except Exception as e:
+        print("no pude usar la memoria de decisiones:", str(e)[:100])
+    elegidos = elegidos[:6]
     for x in elegidos:
         print(f"  ✓ {x['producto']}: E1 {x['e1']} · E3 {x['e3']} · {x['detalle']} · {url_de(x['video'])}")
     with cola.conectar() as db:
@@ -207,7 +223,8 @@ def main():
     links = [url_de(x["video"]) for x in elegidos if url_de(x["video"])]
     r = {"nota": f"{revisados} videos revisados · {len(recientes)} del último mes · {len(set(nombres.values()) - {''})} productos · "
                  f"{len(elegidos)} en tendencia con video nuevo → validación",
-         "elegidos": [{"producto": x["producto"], "e1": x["e1"], "e3": x["e3"], "url": url_de(x["video"]), **x["detalle"]} for x in elegidos],
+         "elegidos": [{"producto": x["producto"], "e1": x["e1"], "e3": x["e3"], "url": url_de(x["video"]),
+                       "pedidos_ae": (x.get("aliexpress") or {}).get("pedidos"), **x["detalle"]} for x in elegidos],
          "descartes": descartes[:30], "parametros": tendencias.P}
     if links:
         r["siguientes"] = [{"tipo": "validar_links", "clave": f"descubrir:{hoy}:{','.join(sorted(l[-6:] for l in links))}",
