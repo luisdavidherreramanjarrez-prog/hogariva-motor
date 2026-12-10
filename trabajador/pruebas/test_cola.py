@@ -47,3 +47,18 @@ def test_ejecutar_lee_resultado(tmp_path, monkeypatch):
     monkeypatch.setattr(cola, "RAIZ", tmp_path)
     ok, res, _ = cola.ejecutar("vigilante", {})
     assert ok and res["ok"] == 1
+
+
+def test_recupera_tareas_huerfanas_al_arrancar():
+    from trabajador import cola as c
+
+    class DB:
+        def __init__(self): self.sql = []
+        def execute(self, q, p=()):
+            self.sql.append((q, p))
+            class R:
+                def fetchall(_): return [(15584, "validar_links")]
+            return R()
+    db = DB()
+    assert c.recuperar_huerfanas(db) == 1
+    assert "en_curso" in db.sql[0][0] and db.sql[0][1] == (c.WORKER,)

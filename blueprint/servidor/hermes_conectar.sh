@@ -3,7 +3,7 @@
 # el resumen diario y las alertas. Se puede correr varias veces.
 set -euo pipefail
 cd /opt/hogariva
-git -C .repo fetch -q origin main:refs/remotes/origin/main && git -C .repo checkout -q -B main origin/main
+git -C .repo fetch -q origin main:refs/remotes/origin/main && git -C .repo checkout -q -B main "${HG_COMMIT:-origin/main}"
 cp .repo/blueprint/servidor/docker-compose.yml .repo/blueprint/servidor/Caddyfile .
 mkdir -p medios && chown -R 1000:1000 medios   # el trabajador (usuario 1000) guarda ahí los reels
 cp .repo/blueprint/servidor/hermes/SOUL.md .repo/blueprint/servidor/hermes/HOGARIVA.md hermes/
