@@ -142,6 +142,18 @@ def cadena_videos() -> dict:
 
 
 @mcp.tool()
+def reintentar_videos(dias: int = 7) -> dict:
+    """Vuelve a poner en la cola los videos (preparar_video) que quedaron muertos o con error en los últimos días,
+    por ejemplo después de que se arregló el fallo que los tumbaba. Solo prepara el video; no publica nada."""
+    with _bm() as db:
+        r = _filas(db, "UPDATE tareas SET estado = 'pendiente', intentos = 0, proximo_intento = now(), tomada_por = NULL, "
+                       "tomada_hasta = NULL WHERE tipo = 'preparar_video' AND estado IN ('muerta', 'error') "
+                       "AND actualizado > now() - make_interval(days => %s) RETURNING id, datos->>'producto' AS producto",
+                   (max(1, min(int(dias), 30)),))
+    return {"reintentados": len(r), "videos": r}
+
+
+@mcp.tool()
 def busqueda_nueva(dias: int = 3) -> dict:
     """Lo que encontró la búsqueda v2: productos en tendencia (E1) con su video ganador y la predicción de viralidad (E3),
     y cuánto ha acertado esa predicción midiendo los videos cada 24 h (si hay pocos medidos, dilo)."""
@@ -223,7 +235,7 @@ def candidatos_pendientes(limite: int = 10) -> dict:
     from trabajador import n8n_tablas
     with n8n_tablas.conectar() as db:
         fs = n8n_tablas.filas(db, "Candidatos supervisor", "upper(coalesce(estado, '')) = 'PENDIENTE'", limite=max(1, min(int(limite), 30)))
-    return {"pendientes": len(fs), "lista": [{k: str(f.get(k) or "")[:80] for k in ("id", "producto", "puntaje", "precio_cop", "vistas", "fecha", "video")}
+    return {"pendientes": len(fs), "lista": [{k: str(f.get(k) or "")[:(300 if k == "video" else 80)] for k in ("id", "producto", "puntaje", "precio_cop", "vistas", "fecha", "video")}
                                              for f in fs]}
 
 

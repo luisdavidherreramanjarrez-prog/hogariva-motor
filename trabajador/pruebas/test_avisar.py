@@ -77,3 +77,21 @@ def test_tarjeta_no_se_repite_si_telegram_tarda(monkeypatch):
         ok = False
     monkeypatch.setattr(avisar.requests, "post", lambda *a, **k: No())
     assert avisar.enviar_ficha("https://ae/foto.jpg", "txt", []) is False  # Telegram dijo que no: se reintenta (máx 3)
+
+
+def test_existe_enviar_que_usan_vigilancia_pedidos_y_videos():
+    # se borró por accidente y la vigilancia, los avisos de pedidos y los videos fallaban callados
+    from trabajador import avisar
+    assert callable(getattr(avisar, "enviar", None))
+    import re
+    from pathlib import Path
+    raiz = Path(__file__).resolve().parents[2]
+    for f in list(raiz.glob("trabajador/*.py")) + list(raiz.glob("contenido/*.py")):
+        for nombre in set(re.findall(r"\bavisar\.(\w+)\(", f.read_text(encoding="utf-8"))):
+            assert hasattr(avisar, nombre), f"{f.name} llama avisar.{nombre} y no existe"
+
+
+def test_enviar_sin_token_no_falla(monkeypatch):
+    from trabajador import avisar
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    assert avisar.enviar("hola") is False

@@ -53,3 +53,19 @@ def test_dm_y_filtro():
     assert t["cta"].startswith("Comenta BOLSA") and "−31 %" in t["dm"] and "hogariva.shop" in t["dm"]
     extra, ultimo, af = edicion.filtro([(1, 2)], [(3, 4, 10, 20, 100, 50, "x")], [("r.png", 5, 6, 0, 3, "gancho")], None)
     assert "boxblur" in extra and "overlay=5:6" in extra and ultimo == "[rv0]" and "volume" in af
+
+
+def test_fotograma_con_respaldo_ffmpeg(tmp_path):
+    import shutil, subprocess, sys, pytest
+    if not shutil.which("ffmpeg"):
+        pytest.skip("sin ffmpeg")
+    pytest.importorskip("cv2")
+    v = tmp_path / "v.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=10", "-t", "3", str(v)], check=True)
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import preparar
+    img = preparar._fotograma_ffmpeg(v, 1.0)
+    assert img is not None and img.shape[0] == 240
+    img2, seg = preparar.elegir_fotograma(v, 3.0, muestras=3)
+    assert img2 is not None

@@ -214,16 +214,34 @@ def exportar_reel(origen, destino, info, ass=None, ed=None):
 
 # ---------- portada ----------
 
+def _fotograma_ffmpeg(video, seg):
+    """Respaldo: OpenCV no abre algunos códecs de TikTok (HEVC/AV1); ffmpeg sí. Devuelve la imagen o None."""
+    import tempfile
+    import cv2
+    with tempfile.TemporaryDirectory() as d:
+        jpg = Path(d) / "f.jpg"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{seg:.2f}", "-i", str(video), "-frames:v", "1", str(jpg)],
+                       capture_output=True)
+        return cv2.imread(str(jpg)) if jpg.exists() else None
+
+
 def elegir_fotograma(video, duracion, muestras=12):
     """El fotograma más nítido y bien iluminado del primer 70 % del video."""
     import cv2
     cap = cv2.VideoCapture(str(video))
+    abre = cap.isOpened()
     mejor, puntaje_mejor, seg_mejor = None, -1, 0
     for i in range(muestras):
-        seg = 0.4 + (duracion * 0.7 - 0.4) * i / max(muestras - 1, 1)
-        cap.set(cv2.CAP_PROP_POS_MSEC, seg * 1000)
-        ok, img = cap.read()
-        if not ok:
+        seg = 0.4 + (max(duracion, 1) * 0.7 - 0.4) * i / max(muestras - 1, 1)
+        img = None
+        if abre:
+            cap.set(cv2.CAP_PROP_POS_MSEC, seg * 1000)
+            ok, img = cap.read()
+            if not ok:
+                img = None
+        if img is None:
+            img = _fotograma_ffmpeg(video, seg)
+        if img is None:
             continue
         gris = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
         nitidez = cv2.Laplacian(gris, cv2.CV_64F).var()
@@ -233,7 +251,7 @@ def elegir_fotograma(video, duracion, muestras=12):
             mejor, puntaje_mejor, seg_mejor = img, puntaje, seg
     cap.release()
     if mejor is None:
-        raise RuntimeError("No pude leer fotogramas del video.")
+        raise RuntimeError("No pude leer fotogramas del video (ni con OpenCV ni con ffmpeg).")
     return mejor, round(seg_mejor, 2)
 
 
@@ -462,9 +480,13 @@ def preparar(video, producto, salida, subtitulos=True):
     (salida / "textos.json").write_text(json.dumps(t, ensure_ascii=False, indent=2), encoding="utf-8")
     m["pasos"]["textos"] = t["origen"]
 
-    img, seg = elegir_fotograma(original, info["duracion"])
-    componer_portada(img, t["portada"], salida / "portada.jpg")
-    m["pasos"]["portada"] = {"segundo": seg, "frase": t["portada"]}
+    try:  # sin portada el reel igual sale: la portada nunca tumba el video entero
+        img, seg = elegir_fotograma(original, info["duracion"])
+        componer_portada(img, t["portada"], salida / "portada.jpg")
+        m["pasos"]["portada"] = {"segundo": seg, "frase": t["portada"]}
+    except Exception as e:
+        m["pasos"]["portada"] = f"error: {str(e)[:150]}"
+        m["avisos"].append("No pude hacer la portada; el reel está listo, elige tú la portada en Instagram.")
 
     m["tiene_ia"] = False  # True si el video lleva voz o imágenes hechas con IA (etiqueta obligatoria en Meta)
     m["estado"] = "listo"
