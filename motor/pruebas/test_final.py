@@ -60,10 +60,11 @@ def test_cupo_diario_reparte_el_tope(monkeypatch):
     monkeypatch.setattr(ia, "TOPE_MES_USD", 4.0)
     # 10 de diciembre: quedan 22 días con hoy; gastado 0,198 antes de hoy → ~0,17 USD hoy
     c = ia.cupo_hoy(0.198, 0.0, datetime.date(2026, 12, 10))
-    assert abs(c - (4.0 - 0.198) / 22) < 1e-9
+    assert abs(c - 2 * (4.0 - 0.198) / 22) < 1e-9
     # lo gastado hoy no achica el cupo de hoy
     assert ia.cupo_hoy(0.398, 0.2, datetime.date(2026, 12, 10)) == c
     assert ia.cupo_hoy(4.5, 0.0, datetime.date(2026, 12, 31)) == 0.0
+    assert ia.cupo_hoy(3.0, 0.0, datetime.date(2026, 12, 31)) == 1.0  # último día: nunca más de lo que queda
 
 
 def test_cupo_de_hoy_usado_no_llama(monkeypatch):

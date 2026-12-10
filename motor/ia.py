@@ -169,14 +169,15 @@ def _anotar_gasto(modelo, uso):
 
 
 def cupo_hoy(gastado_mes, gastado_hoy, hoy=None):
-    """Reparte el tope del mes parejo: hoy se puede gastar lo que queda dividido entre los días que faltan (con hoy).
-    Lo que no se gasta un día queda para los siguientes. Así no se acaba a mitad de mes."""
+    """Reparte el tope del mes: hoy se puede gastar hasta el doble de lo que queda dividido entre los días que faltan
+    (con hoy). Lo que no se gasta un día queda para los siguientes. Así no se acaba a mitad de mes."""
     import calendar
     import datetime
     hoy = hoy or datetime.date.today()
     dias_restantes = calendar.monthrange(hoy.year, hoy.month)[1] - hoy.day + 1
     queda = TOPE_MES_USD - (gastado_mes - gastado_hoy)
-    return max(0.0, queda / dias_restantes)
+    # Un día cargado puede usar hasta el DOBLE de su parte (nunca más de lo que queda del mes): los días tranquilos lo compensan
+    return max(0.0, min(queda, 2 * queda / dias_restantes))
 
 
 def gasto_hoy():
