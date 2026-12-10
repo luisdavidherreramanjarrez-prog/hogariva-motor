@@ -79,33 +79,73 @@ def cotizar(pid, fx, img="", nombre=""):
     return p, None
 
 
-def candidatos(url_portada, palabras, n=12):
+def consultas_texto(info):
+    """Varias formas de buscar el mismo producto: las palabras en inglés, el nombre en español y una versión corta."""
+    en = [q for q in (info.get("en") or []) if q][:2]
+    qs = en + [info.get("es") or ""] + ([" ".join(en[0].split()[:3])] if en else [])
+    out = []
+    for q in qs:
+        q = " ".join(str(q).split())
+        if q and q.lower() not in [x.lower() for x in out]:
+            out.append(q)
+    return out[:4]
+
+
+def candidatos(caps, url_portada, info, n=40):
+    """Hasta 40 productos de AliExpress: por los fotogramas del video donde se ve el producto (no la portada, que
+    trae personas y textos) y por varias búsquedas de texto. Cada uno anota de dónde salió."""
     out, vistos = [], set()
     listas = []
-    if url_portada:
-        listas.append(aliexpress.buscar_imagen(url_portada, "MX", 12)[0])
-    for q in (palabras or [])[:2]:
-        if q:
-            listas.append(aliexpress.buscar_texto(q, "MX", 12)[0])
-    for lista in listas:
+    for k, img in enumerate((caps or [])[1:3]):  # fotogramas del 35% y 55%: suele verse el producto en uso
+        listas.append((f"fotograma {k + 1}", aliexpress.buscar_imagen(None, "MX", 20, imagen_bytes=img)[0]))
+    if not caps and url_portada:
+        listas.append(("portada", aliexpress.buscar_imagen(url_portada, "MX", 20)[0]))
+    for q in consultas_texto(info):
+        listas.append((f"texto '{q}'", aliexpress.buscar_texto(q, "MX", 20)[0]))
+    for origen, lista in listas:
         for x in lista or []:
             c = ae_colombia._normal(x)
             if c and c["pid"] not in vistos:
                 vistos.add(c["pid"])
-                out.append(c)
+                out.append({**c, "origen": origen})
     return out[:n]
+
+
+def ordenar_por_parecido(caps, cands, url=None):
+    """CLIP (memoria visual, gratis, en el servidor) ordena los candidatos por parecido con el video.
+    Si no responde, quedan en el orden de AliExpress."""
+    import base64
+    import os
+    import requests
+    if not caps or not cands:
+        return cands
+    try:
+        r = requests.post((url or os.environ.get("MEMORIA_URL", "http://memoria:8400")) + "/comparar", timeout=240,
+                          json={"fotos_video": [base64.b64encode(c).decode() for c in caps[:4]], "candidatos": [c["img"] for c in cands]})
+        ps = r.json().get("parecido") if r.status_code == 200 else None
+    except Exception:
+        ps = None
+    if not ps or len(ps) != len(cands):
+        return cands
+    for c, p in zip(cands, ps):
+        c["clip"] = p
+    return sorted(cands, key=lambda c: -(c.get("clip") or 0))
+
+
+def resumen(cands, k=3):
+    return " · ".join(f"{c['nombre'][:40]} ({c['clip']:.0%})" if c.get("clip") is not None else c["nombre"][:40] for c in cands[:k])
 
 
 def buscar(mp4, caps, url_portada, info, fx, ia, log=print):
     """(p, prueba) con el mismo producto del video cotizado en 9 países, o (None, por qué no)."""
     if not (aliexpress.APP_KEY and aliexpress.APP_SECRET):
         return None, "AliExpress no está conectado en este equipo"
-    cands = candidatos(url_portada, info.get("en") or [])
-    log(f"  AliExpress (proveedor principal): {len(cands)} candidatos")
+    cands = ordenar_por_parecido(caps, candidatos(caps, url_portada, info))
+    log(f"  AliExpress (proveedor principal): {len(cands)} candidatos · más parecidos: {resumen(cands)}")
     if not cands:
-        return None, "no encontré productos parecidos en AliExpress"
+        return None, f"AliExpress no devolvió productos para {', '.join(consultas_texto(info))} ni para los fotogramas del video"
     sin_ia, motivo = False, ""
-    for i in range(0, len(cands), 6):
+    for i in range(0, min(len(cands), 12), 6):  # Gemini compara solo los 12 más parecidos (cuida su cupo)
         grupo, imgs = [], []
         for c in cands[i:i + 6]:
             b = ia.bajar_imagen(c["img"])
@@ -130,4 +170,5 @@ def buscar(mp4, caps, url_portada, info, fx, ia, log=print):
         return None, motivo
     if sin_ia:
         return None, "las IA no respondieron para comparar (no significa que no exista)"
-    return None, "ninguno de AliExpress es exactamente el producto del video"
+    return None, (f"revisé {len(cands)} productos de AliExpress y ninguno es exactamente el del video. "
+                  f"Los más parecidos: {resumen(cands)}")

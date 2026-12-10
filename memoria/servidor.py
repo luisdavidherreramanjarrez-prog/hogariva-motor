@@ -109,6 +109,29 @@ def guardar(x: Guardar):
     return {"ok": True}
 
 
+class Comparar(BaseModel):
+    fotos_video: list[str]      # fotogramas del video en base64 (jpeg)
+    candidatos: list[str]       # urls de las fotos de proveedores
+
+
+@app.post("/comparar")
+def comparar(x: Comparar):
+    """Qué tanto se parece cada foto de proveedor al producto del video (máximo entre los fotogramas). 0 a 1.
+    Sirve para ordenar candidatos antes de pedirle a Gemini la comparación fina (ahorra cupo)."""
+    import base64
+    vids = [huella_de_bytes(base64.b64decode(b)) for b in x.fotos_video[:4]]
+    if not vids:
+        raise HTTPException(422, "faltan fotos del video")
+    out = []
+    for u in x.candidatos[:60]:
+        try:
+            c = huella_de_bytes(bajar(u))
+            out.append(round(max(sum(a * b for a, b in zip(v, c)) for v in vids), 3))
+        except Exception:
+            out.append(None)
+    return {"parecido": out}
+
+
 @app.post("/parecidos")
 def parecidos(x: Img):
     v = huella_de_bytes(bajar(x.url))

@@ -138,11 +138,14 @@ def buscar_texto(palabras, pais="MX", n=20):
     return lista if isinstance(lista, list) else [], d
 
 
-def buscar_imagen(url_imagen, pais="MX", n=20):
-    try:
-        b = requests.get(url_imagen, timeout=30).content
-    except Exception as e:
-        return [], {"error": str(e)}
+def buscar_imagen(url_imagen, pais="MX", n=20, imagen_bytes=None):
+    """Busca por imagen: por url, o directamente con los bytes de un fotograma (mejor: solo el producto)."""
+    b = imagen_bytes
+    if b is None:
+        try:
+            b = requests.get(url_imagen, timeout=30).content
+        except Exception as e:
+            return [], {"error": str(e)}
     d = llamar("aliexpress.ds.image.search", {"image_file_bytes": base64.b64encode(b).decode(), "shpt_to": pais,
                                               "target_currency": "USD", "target_language": "ES", "product_cnt": n})
     lista = _primero(d, "products", "product") or []
