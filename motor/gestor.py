@@ -431,9 +431,18 @@ def procesar(tok, fx, url, ya_videos):
             import fases
             fp = fases.P()
             icp = (pq or {}).get("intencion_icp_porcentaje")
-            tot = int(((pq or {}).get("conteo") or {}).get("total", 0) or 0)
+            cnt = (pq or {}).get("conteo") or {}
+            tot = int(cnt.get("total", 0) or 0)
+            inten = cnt.get("intencion")
+            if inten is None:
+                inten = (pq or {}).get("intencion_compra_porcentaje")
+            quejas = cnt.get("queja")
             falta = (f"solo {tot} comentarios (mínimo {fp['min_comentarios_clientas']}): no se sabe si de verdad quieren comprar"
                      if tot < fp["min_comentarios_clientas"] else
+                     f"solo {inten}% de los comentarios quieren comprar (mínimo {fp['min_intencion']}%)"
+                     if isinstance(inten, (int, float)) and inten < fp["min_intencion"] else
+                     f"{quejas}% de los comentarios son quejas (máximo {fp['max_quejas']}%)"
+                     if isinstance(quejas, (int, float)) and quejas >= fp["max_quejas"] else
                      f"puntaje {fin['total']}/100 (mínimo {fp['min_puntaje_final']})" if fin["total"] < fp["min_puntaje_final"] else
                      f"solo {icp}% de mujeres 30+ hispanohablantes quieren comprar (mínimo {fp['min_intencion_icp']}%)"
                      if isinstance(icp, (int, float)) and icp < fp["min_intencion_icp"] else None)
