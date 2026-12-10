@@ -193,9 +193,10 @@ def gasto_ia() -> dict:
     import calendar
     import datetime
     d = datetime.date.today()  # misma regla que motor/ia.py cupo_hoy: lo que queda / días que faltan (con hoy)
-    cupo = round(max(0.0, (4 - (total - hoy_usd)) / (calendar.monthrange(d.year, d.month)[1] - d.day + 1)), 3)
+    queda = 4 - (total - hoy_usd)
+    cupo = round(max(0.0, min(queda, 2 * queda / (calendar.monthrange(d.year, d.month)[1] - d.day + 1))), 3)
     return {"mes_usd": total, "tope_usd": 4, "hoy_usd": hoy_usd, "cupo_hoy_usd": cupo, "por_modelo": fs,
-            "nota": "El tope se reparte parejo: cada día se puede gastar lo que queda dividido entre los días que faltan; "
+            "nota": "El tope se reparte parejo: cada día se puede gastar hasta el doble de lo que queda dividido entre los días que faltan; "
                     "si se usa el cupo del día, sigue con IA gratis hasta mañana. Lo repetido no se paga dos veces. "
                     "Hermes (Haiku) se cobra aparte en la consola de Anthropic."}
 
