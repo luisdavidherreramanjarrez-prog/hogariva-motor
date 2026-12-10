@@ -69,3 +69,36 @@ def test_si_instagram_bloquea_usa_apify(monkeypatch):
     assert existe and posts[0]["imgs"] == ["https://cdn/z.jpg"] and "Apify" in nota
     monkeypatch.setattr(tiktok.requests, "post", lambda *a, **k: R(402, {}))
     assert tiktok.perfil_ig("alguien")[0] is None  # sin saldo: no se sabe, nunca "no está"
+
+
+def test_busqueda_por_imagen_gratis(monkeypatch):
+    import types
+
+    class It:
+        def __init__(self, url, thumb):
+            self.url, self.title, self.thumbnail = url, "t", thumb
+
+    class Motor:
+        def __init__(self, client=None, **k):
+            self.k = k
+
+        async def search(self, file=None, url=None):
+            if self.k.get("search_type") == "exact_matches":
+                return types.SimpleNamespace(raw=[It("https://www.instagram.com/reel/AAA/", "https://img/a.jpg")])
+            raise RuntimeError("bloqueado")
+
+    class Net:
+        def __init__(self, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+    monkeypatch.setitem(sys.modules, "PicImageSearch", types.SimpleNamespace(GoogleLens=Motor, Bing=Motor, Yandex=Motor, Network=Net))
+    tiktok.ULTIMA_REVISION_IG.clear()
+    r = tiktok.lens_gratis(b"jpg")
+    assert r == [{"link": "https://www.instagram.com/reel/AAA/", "title": "t", "thumbnailUrl": "https://img/a.jpg"}]
+    m = tiktok.ULTIMA_REVISION_IG["motores_imagen"]
+    assert m["lens"] == "1 resultados" and m["bing"].startswith("falló") and tiktok.ULTIMA_REVISION_IG["ok"] == 1

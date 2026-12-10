@@ -372,6 +372,46 @@ def _perfil_directo(usuario):
     return True, posts, ("cuenta privada: no se ven sus publicaciones" if privada else f"{len(posts)} publicaciones recientes")
 
 
+def ia_bajar(url):
+    try:
+        import ia
+        return ia.bajar_imagen(url)
+    except Exception:
+        return None
+
+
+def lens_gratis(imagen):
+    """Búsqueda por IMAGEN gratis (librería abierta PicImageSearch, MIT): Google Lens (coincidencias exactas), Bing y
+    Yandex. Sirve para encontrar el video resubido por OTRA cuenta de Instagram. Devuelve resultados con el formato
+    de Serper (link, title, thumbnailUrl). Cada buscador que responde suma a ULTIMA_REVISION_IG["ok"]."""
+    import asyncio
+
+    async def _todo():
+        from PicImageSearch import Bing, GoogleLens, Network, Yandex
+        out = []
+        async with Network(timeout=40) as c:
+            for nombre, eng in (("lens", GoogleLens(client=c, search_type="exact_matches", hl="es", country="CO")),
+                                ("bing", Bing(client=c)), ("yandex", Yandex(client=c))):
+                try:
+                    r = await eng.search(file=imagen)
+                except Exception as e:
+                    ULTIMA_REVISION_IG.setdefault("motores_imagen", {})[nombre] = "falló: " + str(e)[:40]
+                    continue
+                items = list(getattr(r, "raw", []) or []) + list(getattr(r, "pages_including", []) or []) + \
+                    list(getattr(r, "visual_search", []) or [])
+                ULTIMA_REVISION_IG.setdefault("motores_imagen", {})[nombre] = f"{len(items)} resultados"
+                ULTIMA_REVISION_IG["ok"] = ULTIMA_REVISION_IG.get("ok", 0) + 1
+                for it in items:
+                    out.append({"link": getattr(it, "url", ""), "title": getattr(it, "title", "") or getattr(it, "name", ""),
+                                "thumbnailUrl": getattr(it, "thumbnail", "") or getattr(it, "image_url", "")})
+        return out
+    try:
+        return asyncio.run(_todo())
+    except Exception as e:
+        ULTIMA_REVISION_IG["error_imagen"] = str(e)[:60]
+        return []
+
+
 def _buscar_ig(q):
     """Buscar en Instagram GRATIS (DuckDuckGo: textos e imágenes, con miniatura para la huella digital).
     Serper solo si DuckDuckGo no trajo nada y hay créditos. Devuelve resultados con el formato de Serper."""
@@ -596,10 +636,16 @@ def video_en_instagram(v, mp4=None):
         if u:
             urls.append(u)
             rev["capturas"] += 1
-    # Google Lens no tiene versión gratis: se usa solo si quedan créditos de Serper (es un extra, no lo único)
+    # Sin autor ni texto, buscar al menos por palabras del título
     if not (autor or len(frase.split()) >= 4):  # sin autor ni texto, la búsqueda por imagen es lo único que queda
         for o in _buscar_ig(f'site:instagram.com {" ".join(re.findall(r"[a-záéíóúñ]{4,}", titulo.lower())[:5])}'):
             _cand(o, "texto")
+    # 3a) Búsqueda por imagen GRATIS (Google Lens, Bing, Yandex) con la portada y 2 capturas del video
+    portada_b = ia_bajar(urls[0]) if urls else None
+    for b in ([portada_b] if portada_b else []) + list(caps[1:3]):
+        for o in lens_gratis(b):
+            _cand(o, "lens")
+    # 3b) Serper (Google Lens pagado) solo si quedan créditos
     for u in urls if SERPER_KEY else []:
         lens = _serper("lens", {"url": u, "gl": "co", "hl": "es"}).get("organic") or []
         if lens:
