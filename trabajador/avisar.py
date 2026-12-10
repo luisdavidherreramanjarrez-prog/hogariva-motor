@@ -29,6 +29,8 @@ def texto(tipo, ok, r, mensaje=""):
         for x in els[:6]:
             ae = f" · {x['pedidos_ae']:,} pedidos en AliExpress".replace(",", ".") if x.get("pedidos_ae") else ""
             rel = " · (relleno de testeo: quedó cerca)" if x.get("relleno") else ""
+            if x.get("intencion") is not None:
+                rel = f" · {x['intencion']}% de {x.get('comentarios')} comentarios quieren comprar" + rel
             lineas.append(f"• {x.get('producto')} · tendencia {x.get('e1')} · viralidad {x.get('e3')}{ae}{rel}\n  {x.get('url')}")
         return "\n".join(lineas)
     if tipo == "validar_links" and ok:

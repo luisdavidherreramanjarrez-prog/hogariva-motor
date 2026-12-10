@@ -12,7 +12,7 @@ import requests
 
 # Conteo fijo (sin IA) para que siempre haya un número aunque todas las IA fallen
 SENALES = {
-    "intencion": r"\b(precio|cu[aá]nto (vale|cuesta|sale)|d[oó]nde (lo|la) (compro|consigo|venden)|link|lo quiero|la quiero|me interesa|env[ií]an|hacen env[ií]os|lo necesito|info)\b",
+    "intencion": r"\b(precio|cu[aá]nto (vale|cuesta|sale|cobran|es)|cu[aá]nto\?|d[oó]nde (lo|la|los|las)? ?(compro|consigo|venden|encuentro)|link|enlace|lo quiero|la quiero|los quiero|las quiero|yo quiero|quiero uno|quiero una|me interesa|env[ií]an|hacen env[ií]os|lo necesito|la necesito|info|informaci[oó]n|p[aá]sa(me|lo)|v[eé]nde(me|lo)|tienen disponible|hay disponible|c[oó]mo (lo|la) (compro|pido|consigo)|me lo vendes|lo vendes|cu[aá]l es el precio)\b",
     "envio": r"\b(env[ií]o|env[ií]an|llega|demora|a (m[eé]xico|colombia|per[uú]|chile)|contra ?entrega)\b",
     "precio": r"\b(caro|barato|precio|vale|cuesta|\$|pesos|d[oó]lares)\b",
     "duda_calidad": r"\b(sirve|funciona|dura|aguanta|se rompe|calidad|de verdad|es real|estafa|fake)\b",

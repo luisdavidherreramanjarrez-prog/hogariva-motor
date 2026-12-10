@@ -199,7 +199,7 @@ def main():
     todos = sorted(recientes, key=lambda v: -int(v.get("play_count") or 0))[:320] + viejos
     print(f"· {revisados} videos en español · {len(recientes)} del último mes → {len(todos)} a la IA", flush=True)
     nombres = tendencias.unificar_nombres(tendencias.nombrar_productos(todos, ia))
-    elegidos, descartes = tendencias.elegir(todos, nombres, ya_vistos(), cuantos=10)
+    elegidos, descartes = tendencias.elegir(todos, nombres, ya_vistos(), cuantos=20)  # 20: el filtro de clientas descarta varios
     try:  # Mejora 4: ¿ya se vende en AliExpress? (el proveedor principal)
         import aliexpress
         if aliexpress.APP_KEY and aliexpress.APP_SECRET:
@@ -230,7 +230,17 @@ def main():
         descartes = fuera + descartes
     except Exception as e:
         print("no pude usar la memoria visual:", str(e)[:100])
-    elegidos = elegidos[:(tendencias.P.get("productos_dia") or 4) + 2]  # meta 4 al día: van 6 a validación porque algunos caen
+    objetivo = (tendencias.P.get("productos_dia") or 4) + 2  # meta 4 al día: van 6 a validación porque algunos caen
+    try:  # E5 en la búsqueda: solo pasan videos con gente queriendo comprar (comentarios, gratis, sin IA)
+        import escucha
+        for x in elegidos:
+            x["url_video"] = url_de(x["video"])
+        elegidos, fuera = tendencias.filtro_clientas(elegidos, lambda u: escucha.comentarios(u, paginas=2),
+                                                     escucha.contar, objetivo)
+        descartes = fuera + descartes
+    except Exception as e:
+        print("no pude leer los comentarios en la búsqueda:", str(e)[:100])
+    elegidos = elegidos[:objetivo]
     for x in elegidos:
         print(f"  ✓ {x['producto']}: E1 {x['e1']} · E3 {x['e3']} · {x['detalle']} · {url_de(x['video'])}")
     with cola.conectar() as db:
@@ -240,6 +250,7 @@ def main():
                  f"{len(elegidos)} en tendencia con video nuevo → validación",
          "elegidos": [{"producto": x["producto"], "e1": x["e1"], "e3": x["e3"], "url": url_de(x["video"]),
                        "pedidos_ae": (x.get("aliexpress") or {}).get("pedidos"), "relleno": x.get("relleno"),
+                       "intencion": (x.get("clientas") or {}).get("intencion"), "comentarios": (x.get("clientas") or {}).get("total"),
                        **x["detalle"]} for x in elegidos],
          "descartes": descartes[:30], "motivos": dict(__import__("collections").Counter(
              re.sub(r"\s*\(.*", "", str(d.get("motivo") or "")) for d in descartes if d.get("motivo"))), "fase": tendencias.P.get("fase"), "parametros": tendencias.P}
