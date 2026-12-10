@@ -41,6 +41,31 @@ def paquete_de(vid):
         return None
 
 
+def avisar_listo(carpeta, m, salida):
+    """Telegram: el video editado (link para verlo o bajarlo), el caption, la palabra y el texto del DM."""
+    try:
+        sys.path.insert(0, str(RAIZ.parent))
+        from trabajador import avisar
+        base = os.environ.get("MEDIOS_URL", "").rstrip("/")
+        e = m.get("edicion") or {}
+        if salida is None:
+            avisar.enviar(f"🎬 {m.get('producto')}: no se pudo editar. " + "; ".join(m.get("avisos") or [])[:600])
+            return
+        t = json.loads((salida / "textos.json").read_text(encoding="utf-8"))
+        ls = [f"🎬 Video editado listo: {m.get('producto')}",
+              f"▶️ Verlo / bajarlo: {base}/{carpeta}/reel.mp4" if base else "",
+              f"🔑 Palabra: {e.get('palabra')} · 🌎 {', '.join(e.get('paises') or []) or 'sin países'}"
+              + (f" · 🎁 bienvenida −{e.get('descuento')} %" if e.get("descuento") else ""),
+              "🧹 Limpieza: " + ("; ".join(e.get("limpieza") or []) or "no había menciones de otras tiendas"),
+              "✅ " + str((m.get("pasos") or {}).get("verificacion") or ""),
+              "\n📝 Caption:\n" + str(t.get("descripcion", "")) + "\n" + str(t.get("cta", "")) + "\n" + " ".join(t.get("hashtags") or []),
+              "\n💬 DM automático (Meta, comentario → DM con la palabra " + str(e.get("palabra")) + "):\n" + str(t.get("dm", ""))]
+        ls += ["⚠️ " + a for a in (m.get("avisos") or [])]
+        avisar.enviar("\n".join(x for x in ls if x))
+    except Exception as ex:
+        print("no pude avisar por Telegram:", ex)
+
+
 def main():
     d = json.loads(os.environ.get("TAREA_DATOS") or "{}")
     video, link = d.get("video", ""), d.get("link", "")
@@ -60,11 +85,29 @@ def main():
             f.write_bytes(mp4)
             prod = {"titulo": d.get("producto") or "Producto Hogariva", "url": link_medible(link, carpeta)}
             pq = paquete_de(vid)
+            if not pq:  # validación manual (sin escucha): se escucha al aprobar, para el ángulo, las objeciones y el copy
+                try:
+                    import escucha
+                    import ia
+                    cs = escucha.comentarios(video)
+                    pq = escucha.paquete(cs, producto=d.get("producto", ""), ia=ia)
+                    escucha.guardar(vid, video, d.get("producto", ""), pq)
+                except Exception as e:
+                    print("no pude escuchar los comentarios:", str(e)[:100])
             if pq:  # lo que dijeron las clientas en los comentarios (E5): ángulo, su lenguaje y lo que les frena
                 prod["lo_que_dicen_las_clientas"] = {k: pq[k] for k in ("angulo", "promesa", "lenguaje_clienta", "casos_de_uso",
                                                                          "top_objeciones", "gancho_instagram") if pq.get(k)}
+                prod["gancho"] = pq.get("gancho_instagram") or ""
+            prod["gancho"] = d.get("gancho") or prod.get("gancho", "")
+            prod["palabra"] = d.get("palabra") or None
             m = preparar.preparar(f, prod, salida)
+        if m.get("estado") == "descartado":
+            r = {"nota": "video descartado: " + "; ".join(m.get("avisos") or []), "carpeta": carpeta, "descartado": True}
+            avisar_listo(carpeta, m, None)
+            json.dump(r, open("resultado.json", "w"), ensure_ascii=False)
+            return
         r = {"nota": f"video listo: {m.get('pasos')}", "carpeta": carpeta}
+        avisar_listo(carpeta, m, salida)
     r["siguientes"] = [{"tipo": "publicar_video", "clave": f"cm:publicar:{carpeta}", "datos": {"carpeta": carpeta},
                         "en_horario": True}]
     json.dump(r, open("resultado.json", "w"), ensure_ascii=False)

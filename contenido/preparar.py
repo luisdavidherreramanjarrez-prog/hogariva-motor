@@ -179,8 +179,9 @@ def escribir_ass(frases, ruta):
 
 # ---------- video ----------
 
-def exportar_reel(origen, destino, info, ass=None):
-    """1080x1920. Si el video no es vertical, lo centra sobre una copia desenfocada (sin recortar el producto)."""
+def exportar_reel(origen, destino, info, ass=None, ed=None):
+    """1080x1920. Si el video no es vertical, lo centra sobre una copia desenfocada (sin recortar el producto).
+    ed (edición para leads): corte del final, silencios, tapas difuminadas y rótulos."""
     vertical = abs(info["ancho"] / info["alto"] - ANCHO / ALTO) < 0.03
     if vertical:
         cadena = f"[0:v]scale={ANCHO}:{ALTO}:force_original_aspect_ratio=increase,crop={ANCHO}:{ALTO}[v0]"
@@ -188,14 +189,24 @@ def exportar_reel(origen, destino, info, ass=None):
         cadena = (f"[0:v]split[a][b];[a]scale={ANCHO}:{ALTO}:force_original_aspect_ratio=increase,"
                   f"crop={ANCHO}:{ALTO},boxblur=24:6[fondo];[b]scale={ANCHO}:{ALTO}:"
                   f"force_original_aspect_ratio=decrease[frente];[fondo][frente]overlay=(W-w)/2:(H-h)/2[v0]")
-    cadena += f";[v0]fps={FPS},format=yuv420p"
+    entradas, af, ultimo = ["-i", str(origen)], "", "[v0]"
+    if ed:
+        import edicion
+        for png, *_r in ed.get("rotulos") or []:
+            entradas += ["-i", png]
+        extra, ultimo, af = edicion.filtro(ed.get("silencios") or [], ed.get("tapas") or [], ed.get("rotulos") or [], ed.get("corte"))
+        if extra:
+            cadena += ";" + extra
+    cadena += f";{ultimo}fps={FPS},format=yuv420p"
     if ass:
         esc = str(ass).replace("\\", "/").replace(":", "\\:")
         cadena += f",subtitles='{esc}':fontsdir='{FUENTES}'"
     cadena += "[v]"
-    cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(origen), "-filter_complex", cadena, "-map", "[v]"]
+    cmd = ["ffmpeg", "-y", "-v", "error"] + entradas + ["-filter_complex", cadena, "-map", "[v]"]
+    if ed and ed.get("corte"):
+        cmd += ["-t", str(ed["corte"])]
     if info["audio"]:
-        cmd += ["-map", "0:a:0", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-c:a", "aac", "-b:a", "128k", "-ar", "48000"]
+        cmd += ["-map", "0:a:0", "-af", (af + "," if af else "") + "loudnorm=I=-14:TP=-1.5:LRA=11", "-c:a", "aac", "-b:a", "128k", "-ar", "48000"]
     cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-maxrate", "8M", "-bufsize", "16M",
             "-profile:v", "high", "-movflags", "+faststart", str(destino)]
     _correr(cmd)
@@ -391,10 +402,38 @@ def preparar(video, producto, salida, subtitulos=True):
     if info["hdr"]:
         m["avisos"].append("Video HDR: se convierte a SDR (8 bits) para que Instagram lo acepte.")
 
-    transcripcion, ass = "", None
-    if subtitulos and info["audio"]:
+    transcripcion, ass, palabras = "", None, []
+    if info["audio"]:
         try:
-            frases = agrupar(transcribir(original))
+            palabras = transcribir(original)
+        except Exception as e:
+            m["avisos"].append(f"no pude transcribir el audio: {e}")
+    ed = None
+    if producto.get("leads", True):  # edición para leads: limpiar + rótulos (plan de Luis, 2 dic)
+        try:
+            import edicion
+            try:
+                import ia
+            except Exception:
+                ia = None
+            ed = edicion.editar(original, info, palabras, producto, salida, ia=ia)
+            m["edicion"] = {k: ed.get(k) for k in ("limpieza", "avisos", "palabra", "paises", "descuento", "gancho", "corte", "descartar")}
+            m["edicion"]["rotulos"] = [{"rotulo": r[5], "desde": r[3], "hasta": r[4]} for r in ed.get("rotulos") or []]
+            if ed.get("descartar"):
+                m["estado"] = "descartado"
+                m["avisos"].append("Video descartado: " + ed["descartar"])
+                (salida / "manifiesto.json").write_text(json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
+                return m
+        except Exception as e:
+            ed = None
+            m["avisos"].append(f"no pude hacer la edición para leads ({str(e)[:120]}): sale sin rótulos; míralo tú")
+    if subtitulos and palabras:
+        try:
+            calla = (ed or {}).get("silencios") or []
+            corte = (ed or {}).get("corte")
+            visibles = [p for p in palabras if not any(a - 0.05 <= p["ini"] <= b for a, b in calla)
+                        and not (corte and p["ini"] >= corte)]  # lo silenciado o cortado tampoco sale escrito
+            frases = agrupar(visibles)
             if frases:
                 escribir_srt(frases, salida / "subtitulos.srt")
                 ass = salida / "subtitulos.ass"
@@ -404,14 +443,22 @@ def preparar(video, producto, salida, subtitulos=True):
         except Exception as e:
             m["pasos"]["subtitulos"] = f"error: {e}"
     else:
-        m["pasos"]["subtitulos"] = "no aplica (sin audio)" if not info["audio"] else "desactivados"
+        m["pasos"]["subtitulos"] = "no aplica (sin audio)" if not info["audio"] else ("sin voz: no se ponen" if subtitulos else "desactivados")
 
-    exportar_reel(original, salida / "reel.mp4", info, ass)
+    exportar_reel(original, salida / "reel.mp4", info, ass, ed)
     m["pasos"]["reel"] = sonda(salida / "reel.mp4")
+    if ed and info["audio"]:
+        ok, nota = edicion.verificar(salida / "reel.mp4", transcribir)
+        m["pasos"]["verificacion"] = nota
+        if ok is False:
+            m["avisos"].append("La verificación encontró menciones en el audio final: " + nota + ". Míralo antes de publicar.")
 
     t = escribir_textos(producto, transcripcion)
     if producto.get("url"):
         t["link"] = producto["url"]
+    if ed and ed.get("palabra"):  # la misma palabra en el rótulo, el caption y el DM
+        import edicion
+        t.update(edicion.textos_dm(producto.get("titulo", ""), ed["palabra"], ed.get("descuento"), producto.get("url", "")))
     (salida / "textos.json").write_text(json.dumps(t, ensure_ascii=False, indent=2), encoding="utf-8")
     m["pasos"]["textos"] = t["origen"]
 

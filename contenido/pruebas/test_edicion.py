@@ -1,0 +1,55 @@
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import edicion  # noqa: E402
+
+
+def P(txt, t0=0.0, paso=0.5):
+    return [{"t": w, "ini": t0 + i * paso, "fin": t0 + i * paso + 0.4} for i, w in enumerate(txt.split())]
+
+
+def test_menciones_exactas_y_plan():
+    pal = P("mira este organizador sígueme para más trucos", 0) + P("consíguelo en mi tienda", 15)
+    ts = edicion.menciones_audio(pal)
+    assert [t[2] for t in ts] == ["sigueme", "consiguelo en mi tienda"]
+    corte, silencios, inf = edicion.plan_audio(ts, 20)
+    assert corte == round(15 - 0.15, 2) and len(silencios) == 1 and "corte final" in inf[1]
+
+
+def test_corte_nunca_deja_menos_de_8_segundos():
+    ts = edicion.menciones_audio(P("link en mi perfil", 6))
+    corte, silencios, _ = edicion.plan_audio(ts, 9)
+    assert corte is None and silencios  # al principio: se silencia, no se corta
+
+
+def test_palabra_del_audio_y_descuento():
+    assert edicion.palabra_del_audio(P("comenta QUIERO y te lo mando")) == "QUIERO"
+    assert edicion.palabra_del_audio(P("qué lindo")) is None
+    assert edicion.descuento_bienvenida({1: 59900, 2: 89900}) == round((1 - 89900 * 0.92 / (2 * 59900)) * 100)
+    assert edicion.descuento_bienvenida({1: 59900}) is None
+    assert edicion.handle_de("https://hogariva.shop/products/bolsas-de-compresion?utm=x") == "bolsas-de-compresion"
+
+
+def test_linea_de_tiempo_del_plan(tmp_path, monkeypatch):
+    monkeypatch.setattr(edicion, "banderas", lambda paises, c: [])
+    rs = {r[5]: r for r in edicion.rotulos(20, "Mira lo que pasó", ["MX", "CO"], 31, "BOLSA", tmp_path)}
+    assert rs["gancho"][3:5] == (0, 3.0)
+    assert rs["envio"][3:5] == (11.0, 16.0)          # 55 % a 80 %
+    assert rs["bienvenida"][3:5] == (15.0, 20)       # 75 % al final
+    assert rs["cta"][3:5] == (17.0, 20)              # últimos 3 s
+    assert all(Path(r[0]).exists() for r in rs.values())
+    assert rs["cta"][1] + 10 < 1080 * 0.85           # fuera de la zona de botones de la derecha
+
+
+def test_video_corto_usa_tarjeta_combinada(tmp_path, monkeypatch):
+    monkeypatch.setattr(edicion, "banderas", lambda paises, c: [])
+    rs = {r[5]: r for r in edicion.rotulos(10, "", ["MX"], 20, "LUZ", tmp_path)}
+    assert "envio" not in rs and rs["bienvenida"][3] == 6.0
+
+
+def test_dm_y_filtro():
+    t = edicion.textos_dm("Bolsas", "BOLSA", 31, "https://hogariva.shop/products/x")
+    assert t["cta"].startswith("Comenta BOLSA") and "−31 %" in t["dm"] and "hogariva.shop" in t["dm"]
+    extra, ultimo, af = edicion.filtro([(1, 2)], [(3, 4, 10, 20, 100, 50, "x")], [("r.png", 5, 6, 0, 3, "gancho")], None)
+    assert "boxblur" in extra and "overlay=5:6" in extra and ultimo == "[rv0]" and "volume" in af
