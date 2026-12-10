@@ -14,6 +14,8 @@ import requests
 
 GEMINI_KEY = os.environ.get("GEMINI_KEY", "")
 GROQ_KEY = os.environ.get("GROQ_KEY", "")
+ANTHROPIC_KEY = os.environ.get("ANTHROPIC_KEY", "")
+CLAUDE_FINO = ["claude-sonnet-5-5"]      # razonar con matices y escribir español que vende (Blueprint 10.3)
 
 # Cada modelo de Google tiene su propio cupo diario gratis: si uno se acaba, pasamos al siguiente.
 GEMINI_TEXTO = [
@@ -126,6 +128,37 @@ def _groq(modelo, contenido, json_mode=True, timeout=60):
         return r.json()["choices"][0]["message"]["content"]
     except Exception:
         return None
+
+
+def _claude(modelo, prompt, json_mode=True, timeout=90, max_tokens=4000):
+    if not ANTHROPIC_KEY:
+        return None
+    if json_mode:
+        prompt += "\n\nResponde SOLO con el JSON, sin texto antes ni después."
+    try:
+        r = requests.post("https://api.anthropic.com/v1/messages", timeout=timeout,
+                          headers={"x-api-key": ANTHROPIC_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json"},
+                          json={"model": modelo, "max_tokens": max_tokens, "messages": [{"role": "user", "content": prompt}]})
+        if r.status_code != 200:
+            print(f"  Claude {modelo}: HTTP {r.status_code} {r.text[:120]}", flush=True)
+            return None
+        return "".join(b.get("text", "") for b in r.json().get("content") or [] if b.get("type") == "text")
+    except Exception as e:
+        print(f"  Claude {modelo}: {str(e)[:120]}", flush=True)
+        return None
+
+
+def texto_fino(prompt, json_mode=True):
+    """Trabajo que necesita criterio y buen español (paquete de venta, textos del CM, auditoría de promesas):
+    Claude Sonnet primero; si no hay llave, no hay cupo o falla, las IA gratis de siempre."""
+    for m in CLAUDE_FINO:
+        t = _claude(m, prompt, json_mode)
+        if t:
+            o = limpiar_json(t) if json_mode else t.strip()
+            if o is not None:
+                _anotar("texto_fino", "claude:" + m)
+                return o
+    return texto(prompt, json_mode)
 
 
 def texto(prompt, json_mode=True):

@@ -36,3 +36,10 @@ def test_ia_caida_deja_conteo_para_radar():
     p = escucha.paquete(CS * 3, ia=IA(None))
     assert "IA no respondió" in p["nota"]
     assert escucha.para_radar(p)["intencion_compra_porcentaje"] == p["conteo"]["intencion"]
+
+
+def test_usa_claude_si_existe():
+    class IAFina(IA):
+        def texto_fino(self, prompt, json_mode=True): self.prompts.append("fino"); return {"angulo": "fino"}
+    ia = IAFina({"angulo": "gratis"})
+    assert escucha.paquete(CS * 3, ia=ia)["angulo"] == "fino"

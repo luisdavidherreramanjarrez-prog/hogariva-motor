@@ -84,7 +84,8 @@ def paquete(cs, producto="", video="", ficha="", ia=None):
     if len(cs) < MIN_COMENTARIOS or ia is None:
         return base | {"nota": f"solo {len(cs)} comentarios: muy pocos para sacar conclusiones"}
     lista = "\n".join("- " + c[:200] for c in cs[:150])
-    o = ia.texto(PROMPT.format(producto=producto or "?", video=(video or "?")[:600], ficha=(ficha or "sin ficha")[:800],
+    escribir = getattr(ia, "texto_fino", ia.texto)  # Claude Sonnet si está activado
+    o = escribir(PROMPT.format(producto=producto or "?", video=(video or "?")[:600], ficha=(ficha or "sin ficha")[:800],
                                n=len(cs), lista=lista))
     if isinstance(o, str):
         try:
