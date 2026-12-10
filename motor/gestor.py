@@ -170,6 +170,8 @@ def procesar(tok, fx, url, ya_videos):
     def paso(ok, texto):
         ULTIMO["pasos"].append({"ok": ok, "t": texto})
     res = {"link": url, "estado": "", "motivo": ""}
+    paso(None, "🖐 VALIDACIÓN MANUAL (la mandaste tú): solo busco el proveedor y saco el presupuesto; tú decides el precio."
+         if MANUAL else "🤖 BÚSQUEDA AUTOMÁTICA: pasa por todos los filtros (comentarios, ICP, puntaje mínimo).")
     if "instagram.com" in url:
         paso(False, "Ese link es de Instagram. Manda el link del video de TikTok.")
         res.update(estado="rechazado", motivo="Es un link de Instagram: manda el link de TikTok del video")
@@ -202,15 +204,22 @@ def procesar(tok, fx, url, ya_videos):
         for x in ig[:5]:
             log("  ✗ ya está en Instagram: " + x)
         return res, None
+    diag_ig = (f"Cómo lo revisé: buscadores gratis {'respondieron' if rv.get('ok') else 'NO respondieron'}"
+               + (f" ({rv.get('error')})" if rv.get("error") else "")
+               + f" · Google Lens: {len(rv.get('lens') or {})} posts de Instagram"
+               + (f" (falló: {rv.get('error_serper')})" if rv.get("error_serper") else "" if tiktok.SERPER_KEY else " (sin Serper)")
+               + f" · {len(rv.get('revisados') or [])} comparados con la huella digital.")
     if not rv.get("ok") and not rv.get("revisados"):
         # Ningún buscador respondió: no se dice "no está" (sería mentir). Se avisa y Luis lo mira antes de aprobar.
         paso(None, "⚠ NO PUDE REVISAR INSTAGRAM: los buscadores no respondieron ("
                    + (rv.get("error") or rv.get("error_serper") or "sin respuesta") + "). Míralo tú antes de aprobar.")
         log("  ⚠ Instagram sin revisar: ningún buscador respondió")
+        paso(None, diag_ig)
     else:
         paso(True, f"No está en Instagram. Revisé {len(rv.get('revisados') or [])} publicaciones parecidas y ninguna es tu video"
                    + (" (los buscadores no mostraron ninguna parecida)." if not rv.get("revisados") else ".")
                    + ("" if rv.get("lens") or tiktok.SERPER_KEY else " Sin búsqueda por imagen (Lens)."))
+        paso(None, diag_ig)
     if rv.get("dudosos"):
         paso(True, "No verificado del todo: hay un video del mismo producto que ni el cálculo ni la IA pudieron confirmar. "
              "Míralo tú antes de aprobar: " + rv["dudosos"][0])
@@ -422,6 +431,13 @@ def procesar(tok, fx, url, ya_videos):
         fila["motivo_ia"] += (f" · Instagram verificado: {rv2.get('capturas', 0)} capturas + portada en Google Lens, "
                               f"{len(rv2.get('revisados') or [])} posts parecidos revisados por IA, ninguno es este video")
         fila["estado"] = "APROBADO" if PUBLICAR else "PENDIENTE"
+        try:
+            ofs = radar.ofertas(p)
+            for o in ofs:
+                paso(None, "💰 " + radar.ofertas_texto(o))
+        except Exception as e:
+            ofs = []
+            log(f"  no pude calcular las ofertas por país: {str(e)[:80]}")
         paso(True, f"Se puede vender en {len(p['paises'])} de 9 países: "
              + ", ".join(f"{x['nom']} ({x['envio']} USD, {x['dias']} días)" for x in p["paises"].values()) + "."
              + (f" No llega a: {', '.join(radar.PAISES[c][0] for c in p.get('sin_envio') or [])}." if p.get("sin_envio") else ""))
@@ -444,6 +460,8 @@ def procesar(tok, fx, url, ya_videos):
             dd = json.loads(fila.get("detalle") or "{}")
             dd["pasos"] = ULTIMO["pasos"]
             dd["precio_todos_cop"] = precio_todos
+            dd["ofertas"] = ofs
+            dd["origen"] = "manual" if MANUAL else "automatico"
             fila["detalle"] = json.dumps(dd, ensure_ascii=False)
         except Exception:
             pass

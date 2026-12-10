@@ -28,6 +28,7 @@ TIPOS = {
     "publicar_video":     ("contenido/cadena_publicar.py", 20, {"carpeta": "CARPETA"}),
     "aprender":           ("trabajador/aprender.py", 10, {}),
     "retro":              ("trabajador/retro.py", 10, {"avisar": "AVISAR"}),
+    "avisar_fichas":      ("trabajador/avisar_fichas.py", 5, {}),
     "descubrir":          ("trabajador/descubrir.py", 40, {}),
     "medir_videos":       ("trabajador/medir_videos.py", 15, {}),
     "memoria_visual":     ("trabajador/memoria_visual.py", 30, {}),
@@ -45,7 +46,7 @@ MAX_REINTENTOS_GOOGLE = 3
 # 10:00 UTC (5 a. m. Colombia): la búsqueda automática nueva (descubrir.py, por velocidad) deja candidatos listos antes del resumen de las 7 a. m. (decisión del 7-dic: las dos vías)
 PROGRAMADAS = [("vigilante", 11, 7), ("aprender", 10, 30), ("descubrir", 10, 0), ("retro", 10, 45)]
 # Trabajos cada N minutos
-PERIODICAS = [("vigilar_cadena", 10), ("medir_videos", 360), ("memoria_visual", 360), ("finanzas", 60), ("pedidos_ae", 15), ("vigilancia", 5)]
+PERIODICAS = [("vigilar_cadena", 10), ("medir_videos", 360), ("memoria_visual", 360), ("finanzas", 60), ("pedidos_ae", 15), ("vigilancia", 5), ("avisar_fichas", 3)]
 
 
 def conectar():

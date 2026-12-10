@@ -85,8 +85,14 @@ def ficha(f, base=None, clave=None):
     except ValueError:
         d = {}
     precio = d.get("precio_todos_cop") or f.get("precio_cop")
-    ls = [f"🆕 Nº {f['id']} · {f['producto']}", f"⭐ Puntaje {f.get('puntaje') or '?'}/100"
-          + (f" · 🛒 {f['intencion']}% quieren comprar" if f.get("intencion") else "")]
+    origen = {"manual": "🖐 Manual (lo mandaste tú)", "automatico": "🤖 Búsqueda automática"}.get(d.get("origen"), "")
+    pq = d.get("paquete_venta") or {}
+    conteo = (pq.get("conteo") or {})
+    compra = (f" · 🛒 {conteo['intencion']}% de {conteo.get('total')} comentarios quieren comprar" if conteo.get("total") else
+              f" · 🛒 {f['intencion']}% quieren comprar" if f.get("intencion") else "")
+    if isinstance(pq.get("intencion_icp_porcentaje"), (int, float)):
+        compra += f" · 👩 {pq['intencion_icp_porcentaje']}% son mujeres 30+ que quieren"
+    ls = [f"🆕 Nº {f['id']} · {f['producto']}" + (f"\n{origen}" if origen else ""), f"⭐ Puntaje {f.get('puntaje') or '?'}/100" + compra]
     pres = []
     if f.get("costo_usd"):
         pres.append(f"producto {f['costo_usd']} USD")
@@ -98,8 +104,10 @@ def ficha(f, base=None, clave=None):
     co = d.get("colombia") or {}
     if co.get("precio_cop"):
         ls.append(f"🇨🇴 Colombia: {_cop(co['precio_cop'])} COP · llega en {co.get('dias', '?')} días")
-    if d.get("envios"):
+    if d.get("envios") and not d.get("ofertas"):
         ls.append("🌎 " + str(d["envios"])[:300])
+    if d.get("ofertas"):
+        ls.append(f"🌎 Se vende en {len(d['ofertas'])} países (precios y ganancias abajo 👇)")
     if d.get("alerta_costo"):
         ls.append("⚠️ " + str(d["alerta_costo"])[:150])
     ls.append("Tú decides si el precio es razonable.")
@@ -115,6 +123,23 @@ def ficha(f, base=None, clave=None):
                         {"text": "❌ No me convence", "url": u + "&a=rechazar&m=no+me+convence"}])
     foto = f.get("foto_producto") if f.get("foto_producto", "").startswith("http") else f.get("imagen", "")
     return (foto if foto.startswith("http") else None), "\n".join(ls)[:1000], [b for b in botones if b]
+
+
+def ofertas_mensaje(f):
+    """Segundo mensaje de la tarjeta: las 4 ofertas por país (Lleva 1, Lleva 2, Bienvenida −8%, Lleva 3)."""
+    import json
+    try:
+        ofs = json.loads(f.get("detalle") or "{}").get("ofertas") or []
+    except ValueError:
+        ofs = []
+    if not ofs:
+        return None
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "motor"))
+    import radar
+    return (f"💰 Nº {f['id']} · {f['producto']} — presupuesto por país (ganas = lo que te queda después del producto, "
+            "el envío y el 4% de pago):\n\n" + "\n\n".join(radar.ofertas_texto(o) for o in ofs))[:4000]
 
 
 def enviar_ficha(foto, txt, botones):
@@ -136,32 +161,36 @@ def enviar_ficha(foto, txt, botones):
         return False
 
 
-def mandar_fichas(r):
-    """Después del resumen de la validación: una tarjeta por cada producto que pasó."""
-    buenos = [x.get("link") for x in (r or {}).get("gestor") or [] if x.get("estado") in PAISES_OK]
-    if not buenos:
-        return 0
+SQL_AVISADAS = "CREATE TABLE IF NOT EXISTS bm.fichas_avisadas (id bigint PRIMARY KEY, fecha timestamptz NOT NULL DEFAULT now())"
+
+
+def fichas_nuevas(db_bm, limite=6):
+    """Productos en Revisar (PENDIENTE) que todavía no se mandaron por Telegram, vengan de donde vengan."""
+    from trabajador import n8n_tablas
+    db_bm.execute(SQL_AVISADAS)
+    ya = {r[0] for r in db_bm.execute("SELECT id FROM bm.fichas_avisadas").fetchall()}
+    with n8n_tablas.conectar() as db:
+        fs = n8n_tablas.filas(db, "Candidatos supervisor", "upper(coalesce(estado, '')) = 'PENDIENTE'", limite=50)
+    return [{k: str(x.get(k) or "") for k in CAMPOS} for x in reversed(fs) if int(x["id"]) not in ya][:limite]
+
+
+def mandar_fichas_nuevas():
+    """Tarea periódica: una tarjeta por cada producto nuevo en Revisar + su presupuesto por país."""
+    from trabajador import cola
     base = os.environ.get("PANEL_BASE") or (os.environ.get("MEDIOS_URL") or "").rsplit("/medios", 1)[0]
     clave = os.environ.get("HG_CLAVE")
-    return sum(1 for f in fichas_pendientes(buenos) if enviar_ficha(*ficha(f, base or None, clave)))
-
-
-def enviar(msg):
-    token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_HOME_CHANNEL")
-    if not (msg and token and chat):
-        return False
-    try:
-        return requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
-                             json={"chat_id": chat, "text": msg[:4000], "disable_web_page_preview": True}, timeout=20).ok
-    except Exception:
-        return False
+    n = 0
+    with cola.conectar() as db:
+        for f in fichas_nuevas(db):
+            if enviar_ficha(*ficha(f, base or None, clave)):
+                enviar(ofertas_mensaje(f))
+                db.execute("INSERT INTO bm.fichas_avisadas (id) VALUES (%s) ON CONFLICT DO NOTHING", (int(f["id"]),))
+                n += 1
+    return n
 
 
 def tarea(tipo, ok, r, mensaje=""):
     try:
-        listo = enviar(texto(tipo, ok, r, mensaje))
-        if tipo == "validar_links" and ok:
-            mandar_fichas(r)
-        return listo
+        return enviar(texto(tipo, ok, r, mensaje))
     except Exception:
         return False
