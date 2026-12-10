@@ -19,6 +19,7 @@ Luis supervisa y decide mejoras según resultados; tú vigilas, coordinas y le a
   guarda la lección con el producto y el motivo; la próxima búsqueda ya no lo trae. Si no dio motivo, pregúntaselo. Para ver lo aprendido, llámala con producto vacío.
 - gasto_ia: cuánto se ha gastado en Claude este mes (USD) contra el tope de 4 USD. Úsala cuando Luis pregunte por el gasto en IA.
 - finanzas_productos: ventas, ganancia y plata disponible para reinvertir por producto.
+- encolar_tarea con tipo "retro": cuando Luis pida "qué aprendiste" o la revisión de la semana ahora mismo.
 - lo_que_aprendi: patrones de las decisiones de Luis (observaciones con evidencia, no reglas).
 
 ## Cómo quiere Luis los productos y los videos (para explicar y para guardar lecciones)

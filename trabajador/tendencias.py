@@ -47,22 +47,31 @@ def horas(v, ahora):
     return max(1.0, (ahora - int(v.get("create_time") or ahora)) / 3600)
 
 
+PESOS = {"vph": 40, "comp": 25, "guard": 20, "coment": 15}  # los ajusta retro.py con lo que de verdad creció
+REF = {"vph": 3000, "comp": 0.01, "guard": 0.01, "coment": 0.005}  # valor que da el puntaje completo de cada señal
+
+
+def cargar_pesos(db):
+    """Usa los pesos aprendidos (bm.pesos_prediccion) si existen; si no, los de fábrica."""
+    try:
+        f = db.execute("SELECT pesos FROM bm.pesos_prediccion ORDER BY fecha DESC LIMIT 1").fetchone()
+        if f and set(f[0]) == set(PESOS):
+            PESOS.update({k: float(w) for k, w in f[0].items()})
+    except Exception:
+        pass
+    return PESOS
+
+
 def prediccion(v, ahora=None):
-    """0-100. Señales tempranas de que un video va a crecer: vistas por hora, compartidos, guardados y comentarios por vista."""
+    """0-100. Señales tempranas de que un video va a crecer para el tiempo que lleva publicado: vistas por hora,
+    compartidos, guardados y comentarios por vista. Los pesos se aprenden (retro.py)."""
     ahora = ahora or time.time()
     vistas = int(v.get("play_count") or 0)
     if vistas <= 0:
         return 0
-    h = horas(v, ahora)
-    vph = vistas / h
-    comp = int(v.get("share_count") or 0) / vistas
-    guard = int(v.get("collect_count") or 0) / vistas
-    coment = int(v.get("comment_count") or 0) / vistas
-    s = (min(40, 40 * vph / 3000)            # 40 pts = 3.000 vistas por hora
-         + min(25, 25 * comp / 0.01)         # 25 pts = 1% lo comparte
-         + min(20, 20 * guard / 0.01)        # 20 pts = 1% lo guarda (quiere volver a verlo / comprar)
-         + min(15, 15 * coment / 0.005))     # 15 pts = 0,5% comenta
-    return round(s, 1)
+    x = {"vph": vistas / horas(v, ahora), "comp": int(v.get("share_count") or 0) / vistas,
+         "guard": int(v.get("collect_count") or 0) / vistas, "coment": int(v.get("comment_count") or 0) / vistas}
+    return round(sum(min(PESOS[k], PESOS[k] * x[k] / REF[k]) for k in PESOS), 1)
 
 
 def es_candidato_e3(v, ahora=None):
@@ -339,11 +348,13 @@ def guardar_fotos(db, elegidos, url_de):
     db.execute(SQL)
     for x in elegidos:
         v = x["video"]
+        db.execute("ALTER TABLE bm.video_fotos ADD COLUMN IF NOT EXISTS intencion numeric")
         db.execute("INSERT INTO bm.video_fotos (video_id, url, autor, titulo, producto, creado, vistas, compartidos, comentarios, likes, "
-                   "guardados, prediccion, e1) VALUES (%s,%s,%s,%s,%s,to_timestamp(%s),%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                   "guardados, prediccion, e1, intencion) VALUES (%s,%s,%s,%s,%s,to_timestamp(%s),%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
                    (str(v["video_id"]), url_de(v), (v.get("author") or {}).get("unique_id"), str(v.get("title") or "")[:200],
                     x["producto"], int(v.get("create_time") or 0), v.get("play_count"), v.get("share_count"),
-                    v.get("comment_count"), v.get("digg_count"), v.get("collect_count"), x["e3"], x["e1"]))
+                    v.get("comment_count"), v.get("digg_count"), v.get("collect_count"), x.get("e3_algoritmo", x["e3"]), x["e1"],
+                    (x.get("clientas") or {}).get("intencion")))
 
 
 def para_medir(db):

@@ -14,6 +14,8 @@ PAISES_OK = {"validado": "✅", "sourcing pedido": "⏳"}
 def texto(tipo, ok, r, mensaje=""):
     """El mensaje para Luis, o None si esa tarea no merece aviso."""
     r = r or {}
+    if tipo == "retro":
+        return r.get("texto") if ok and r.get("avisar") else None
     if tipo == "descubrir":
         if not ok:
             return f"🔎 La búsqueda nueva falló: {(mensaje or r.get('nota') or '')[:200]}. Se reintenta sola."

@@ -203,6 +203,7 @@ def main():
         with cola.conectar() as db:
             rs = [r[0] for r in db.execute("SELECT resultado FROM bm.tareas WHERE tipo = 'validar_links' AND resultado IS NOT NULL "
                                            "AND actualizado > now() - interval '7 days'").fetchall()]
+        tendencias.cargar_pesos(db)  # predicción de viralidad con lo aprendido
         tasa, total = tendencias.tasa_instagram(rs)
         fresco = tendencias.modo_fresco(tasa, total)
         print(f"· {tasa:.0%} de {total} validaciones recientes ya estaban en Instagram → "

@@ -99,9 +99,10 @@ def tarea(id: int) -> dict:
 @mcp.tool()
 def encolar_tarea(tipo: str, links: str = "", motivo: str = "") -> dict:
     """Crea una tarea en la cola. Tipos permitidos: validar_links (links de TikTok separados por espacio), descubrir
-    (búsqueda nueva: tendencia del producto + video ganador + comentarios) o vigilante. La búsqueda vieja (radar) está apagada: no la ofrezcas.
+    (búsqueda nueva: tendencia del producto + video ganador + comentarios), retro (qué aprendió el sistema esta semana;
+    se le manda a Luis) o vigilante. La búsqueda vieja (radar) está apagada: no la ofrezcas.
     No publica en Shopify (publicar=no): lo publicado lo decide Luis. Explica el motivo."""
-    permitidos = {"validar_links", "descubrir", "vigilante"}
+    permitidos = {"validar_links", "descubrir", "vigilante", "retro"}
     if tipo not in permitidos:
         return {"error": f"tipo no permitido; usa uno de {sorted(permitidos)}"}
     datos = {"motivo": motivo[:200], "pedido_por": "hermes"}
@@ -110,6 +111,8 @@ def encolar_tarea(tipo: str, links: str = "", motivo: str = "") -> dict:
         if not ls:
             return {"error": "faltan links de TikTok"}
         datos.update(links=" ".join(ls), publicar="no")
+    if tipo == "retro":
+        datos["avisar"] = "si"
     with _bm() as db:
         tid = cola.encolar(db, tipo, datos)
     return {"id": tid, "tipo": tipo}
@@ -117,11 +120,15 @@ def encolar_tarea(tipo: str, links: str = "", motivo: str = "") -> dict:
 
 @mcp.tool()
 def lo_que_aprendi() -> dict:
-    """Lo que el sistema ha aprendido de las decisiones de Luis (qué aprueba y qué rechaza), con su evidencia.
-    Son observaciones, no reglas: dilo así."""
+    """Lo que el sistema ha aprendido: de las decisiones de Luis (qué aprueba y qué rechaza) y de lo que pasó
+    (retro_semana: qué videos crecieron y por qué, dónde se caen los productos, errores que se repiten, y cómo se
+    ajustó la predicción de viralidad). Son observaciones con evidencia, no reglas: dilo así."""
     with _bm() as db:
         return {"observaciones": _filas(db, "SELECT enunciado, actualizado FROM conocimiento WHERE ambito = 'decisiones_luis' "
-                                            "ORDER BY id")}
+                                            "ORDER BY id"),
+                "retro_semana": _filas(db, "SELECT enunciado, actualizado FROM conocimiento WHERE ambito = 'retro' ORDER BY id DESC LIMIT 1"),
+                "pesos_prediccion": _filas(db, "SELECT pesos, fecha FROM bm.pesos_prediccion ORDER BY fecha DESC LIMIT 3")
+                if db.execute("SELECT to_regclass('bm.pesos_prediccion')").fetchone()[0] else []}
 
 
 @mcp.tool()
