@@ -291,11 +291,18 @@ def _subir_fotograma(b, nombre):
 
 
 def _serper(ruta, body):
+    """Google (Serper). Si falla (sin créditos, clave mala, caído) lo anota: un 'no encontré nada' por falla NO es
+    lo mismo que 'no está en Instagram'."""
     try:
         r = requests.post("https://google.serper.dev/" + ruta, headers={"X-API-KEY": SERPER_KEY}, json=body, timeout=60)
         REGISTRO[ruta] = REGISTRO.get(ruta, 0) + 1
-        return r.json() or {}
-    except Exception:
+        d = r.json() or {}
+        if r.status_code != 200 or (d.get("message") and not d.get("organic")):
+            raise RuntimeError(f"{r.status_code} {str(d.get('message') or '')[:60]}")
+        return d
+    except Exception as e:
+        ULTIMA_REVISION_IG["fallos"] = ULTIMA_REVISION_IG.get("fallos", 0) + 1
+        ULTIMA_REVISION_IG["error"] = str(e)[:80]
         return {}
 
 
@@ -434,9 +441,10 @@ def video_en_instagram(v, mp4=None):
     3) Imagen: Google Lens con la portada + 4 capturas del video; un post de Instagram cuenta si sale en 2+ capturas
        o si coincide con el autor o con el texto."""
     global ULTIMA_REVISION_IG
-    rev = {"cuenta": None, "texto": [], "lens": {}, "capturas": 0}
+    rev = {"cuenta": None, "texto": [], "lens": {}, "capturas": 0, "fallos": 0, "busquedas": 0}
     ULTIMA_REVISION_IG = rev
     if not SERPER_KEY:
+        rev["fallos"], rev["error"] = 1, "falta la clave de Serper"
         return []
     autor = (v.get("autor") or "").lower().strip()
     titulo = re.sub(r"[#@]\S+", " ", v.get("titulo") or "")
@@ -478,6 +486,7 @@ def video_en_instagram(v, mp4=None):
         if u:
             urls.append(u)
             rev["capturas"] += 1
+    rev["busquedas"] = 2 + len(urls)
     for u in urls:
         for o in _serper("lens", {"url": u, "gl": "co", "hl": "es"}).get("organic") or []:
             _cand(o, "lens")

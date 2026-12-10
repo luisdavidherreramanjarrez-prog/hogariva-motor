@@ -202,7 +202,14 @@ def procesar(tok, fx, url, ya_videos):
         for x in ig[:5]:
             log("  ✗ ya está en Instagram: " + x)
         return res, None
-    paso(True, f"No está en Instagram. Revisé {len(rv.get('revisados') or [])} publicaciones parecidas y ninguna es tu video.")
+    if rv.get("fallos") and not rv.get("revisados"):
+        # Sin buscador no hay revisión: no se dice "no está" (sería mentir). Se avisa y Luis lo mira antes de aprobar.
+        paso(None, f"⚠ NO PUDE REVISAR INSTAGRAM: el buscador de Google (Serper) falló {rv['fallos']} vez/veces "
+                   f"({rv.get('error', '')}). Míralo tú antes de aprobar.")
+        log(f"  ⚠ Instagram sin revisar: Serper falló ({rv.get('error', '')})")
+    else:
+        paso(True, f"No está en Instagram. Revisé {len(rv.get('revisados') or [])} publicaciones parecidas y ninguna es tu video"
+                   + (" (Google no mostró ninguna parecida)." if not rv.get("revisados") else "."))
     if rv.get("dudosos"):
         paso(True, "No verificado del todo: hay un video del mismo producto que ni el cálculo ni la IA pudieron confirmar. "
              "Míralo tú antes de aprobar: " + rv["dudosos"][0])
