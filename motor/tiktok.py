@@ -310,8 +310,43 @@ IG_APP = "936619743392459"
 
 
 def perfil_ig(usuario):
-    """Perfil público de Instagram con ese mismo nombre y sus últimas publicaciones (gratis, directo a Instagram).
-    (existe: True/False/None, [{"link","imgs","texto"}], nota). None = Instagram no respondió (no se sabe)."""
+    """Perfil de Instagram con ese mismo nombre y sus últimas publicaciones.
+    1.º directo a Instagram (gratis); si Instagram bloquea al servidor, 2.º Apify (scraper de perfiles, ya conectado;
+    el crédito gratis mensual alcanza para ~1.900 perfiles).
+    (existe: True/False/None, [{"link","imgs","texto"}], nota). None = no se pudo saber (nunca se dice "no está")."""
+    existe, posts, nota = _perfil_directo(usuario)
+    if existe is None and APIFY_TOKEN:
+        e2, p2, n2 = _perfil_apify(usuario)
+        if e2 is not None:
+            return e2, p2, n2 + " (vía Apify)"
+        nota += f"; Apify: {n2}"
+    return existe, posts, nota
+
+
+def _perfil_apify(usuario):
+    try:
+        r = requests.post("https://api.apify.com/v2/acts/apify~instagram-profile-scraper/run-sync-get-dataset-items",
+                          params={"timeout": 120}, headers={"Authorization": "Bearer " + APIFY_TOKEN},
+                          json={"usernames": [usuario]}, timeout=150)
+    except Exception as e:
+        return None, [], f"no respondió ({str(e)[:40]})"
+    if r.status_code not in (200, 201):
+        return None, [], f"respondió {r.status_code}"
+    try:
+        items = r.json() or []
+    except ValueError:
+        return None, [], "respuesta rara"
+    u = next((x for x in items if isinstance(x, dict) and str(x.get("username", "")).lower() == usuario.lower()), None)
+    if not u:
+        err = next((x.get("error") for x in items if isinstance(x, dict) and x.get("error")), "")
+        return (False, [], "no existe esa cuenta en Instagram") if "not" in str(err).lower() else (None, [], err or "sin datos")
+    posts = [{"link": x.get("url") or f"https://www.instagram.com/p/{x.get('shortCode')}/",
+              "imgs": [y for y in (x.get("displayUrl"),) + tuple(x.get("images") or [])[:1] if y],
+              "texto": str(x.get("caption") or "")[:200]} for x in (u.get("latestPosts") or [])[:12]]
+    return True, posts, ("cuenta privada: no se ven sus publicaciones" if u.get("private") else f"{len(posts)} publicaciones recientes")
+
+
+def _perfil_directo(usuario):
     try:
         r = requests.get("https://i.instagram.com/api/v1/users/web_profile_info/", params={"username": usuario}, timeout=30,
                          headers={"x-ig-app-id": IG_APP, "User-Agent": "Mozilla/5.0 (Linux; Android 13) Instagram 300.0.0.0"})

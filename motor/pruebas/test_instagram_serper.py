@@ -50,9 +50,22 @@ def test_perfil_de_instagram_directo(monkeypatch):
         {"node": {"shortcode": "ABC", "thumbnail_src": "https://cdn/t.jpg", "display_url": "https://cdn/d.jpg",
                   "edge_media_to_caption": {"edges": [{"node": {"text": "mira esto"}}]}}}]}}}}
     monkeypatch.setattr(tiktok.requests, "get", lambda *a, **k: R(200, j))
+    monkeypatch.setattr(tiktok, "APIFY_TOKEN", "")
     existe, posts, nota = tiktok.perfil_ig("alguien")
     assert existe and posts[0]["link"] == "https://www.instagram.com/p/ABC/" and posts[0]["imgs"][0] == "https://cdn/t.jpg"
     monkeypatch.setattr(tiktok.requests, "get", lambda *a, **k: R(404, {}))
     assert tiktok.perfil_ig("nadie")[0] is False
     monkeypatch.setattr(tiktok.requests, "get", lambda *a, **k: R(429, {}))
     assert tiktok.perfil_ig("x")[0] is None  # Instagram no respondió: no se sabe (nunca "no está")
+
+
+def test_si_instagram_bloquea_usa_apify(monkeypatch):
+    monkeypatch.setattr(tiktok.requests, "get", lambda *a, **k: R(401, {}))
+    monkeypatch.setattr(tiktok, "APIFY_TOKEN", "t")
+    item = [{"username": "Alguien", "private": False, "latestPosts": [{"shortCode": "Z9", "url": "https://www.instagram.com/p/Z9/",
+                                                                       "displayUrl": "https://cdn/z.jpg", "caption": "hola"}]}]
+    monkeypatch.setattr(tiktok.requests, "post", lambda *a, **k: R(201, item))
+    existe, posts, nota = tiktok.perfil_ig("alguien")
+    assert existe and posts[0]["imgs"] == ["https://cdn/z.jpg"] and "Apify" in nota
+    monkeypatch.setattr(tiktok.requests, "post", lambda *a, **k: R(402, {}))
+    assert tiktok.perfil_ig("alguien")[0] is None  # sin saldo: no se sabe, nunca "no está"
