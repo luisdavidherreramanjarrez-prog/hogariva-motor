@@ -69,3 +69,22 @@ def test_fotograma_con_respaldo_ffmpeg(tmp_path):
     assert img is not None and img.shape[0] == 240
     img2, seg = preparar.elegir_fotograma(v, 3.0, muestras=3)
     assert img2 is not None
+
+
+def test_tapas_ignora_texto_de_la_escena(monkeypatch):
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import edicion
+    monkeypatch.setattr(edicion, "cuadricula", lambda v, d: (b"jpg", [0, 1]))
+
+    class IA:
+        GEMINI_VISION = ["g"]
+        def _gemini(self, m, partes):
+            return "x"
+        def limpiar_json(self, t):
+            return {"tapar": [
+                {"segundo": 1, "x": 0.1, "y": 0.1, "ancho": 0.2, "alto": 0.1, "texto": "Hotels Phuket"},  # libro de fondo, sin tipo
+                {"segundo": 2, "x": 0.1, "y": 0.8, "ancho": 0.3, "alto": 0.05, "texto": "@mimu_ags", "tipo": "usuario"}]}
+    tapas, aviso = edicion.tapas_pantalla("v.mp4", 5, IA())
+    assert aviso is None and [t[6] for t in tapas] == ["@mimu_ags"]

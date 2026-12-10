@@ -25,6 +25,7 @@ NARANJA = (196, 81, 46)          # color de la marca para el CTA
 OSCURO = (24, 24, 24)
 MIN_DURACION = 8.0
 MAX_TAPADO = 0.30
+TIPOS_TAPAR = {"usuario", "tienda", "url", "precio", "codigo", "telefono", "marca_de_agua"}
 
 # Publicaciones (catálogos) de Shopify por país: las mismas que usa n8n al publicar
 CATALOGOS = {"CO": "237837353123", "MX": "237512523939", "CL": "237512556707", "EC": "237512589475",
@@ -101,11 +102,15 @@ def plan_audio(tramos, duracion):
 # ---------- 2. Limpieza en pantalla (una sola llamada a la IA gratis con una cuadrícula de cuadros) ----------
 
 PROMPT_PANTALLA = """Cada recuadro numerado es un cuadro de un video (1 por segundo, el número es el segundo).
-Busca SOLO texto sobrepuesto que haya que tapar para vender este producto en otra tienda: nombre de otra tienda o marca
-vendedora, @usuario, URL o página web, precio, código de descuento, "link en mi perfil", logo de tienda o marca de agua.
-NO marques subtítulos normales, ni frases que describen el producto, ni la marca impresa en el propio producto.
-Responde SOLO JSON {"tapar": [{"segundo": n, "x": 0-1, "y": 0-1, "ancho": 0-1, "alto": 0-1, "texto": "..."}]}
-(x, y, ancho, alto relativos al recuadro). Si no hay nada, {"tapar": []}."""
+Busca SOLO texto AGREGADO EN LA EDICIÓN del video (letras sobrepuestas encima de la imagen) o marcas de agua, y solo si
+promociona a OTRO vendedor: @usuario, nombre de tienda, URL o página web, precio, código de descuento, "link en mi perfil",
+número de teléfono, logo o marca de agua de una cuenta o de TikTok.
+NUNCA marques texto que es parte de la escena real: títulos de libros, revistas, cuadros, carteles, cajas, envases,
+decoración o cualquier objeto que está ahí físicamente. Tampoco subtítulos normales, frases que describen el producto,
+ni la marca impresa en el propio producto. Si dudas, NO lo marques.
+Responde SOLO JSON {"tapar": [{"segundo": n, "x": 0-1, "y": 0-1, "ancho": 0-1, "alto": 0-1, "texto": "...",
+"tipo": "usuario|tienda|url|precio|codigo|telefono|marca_de_agua"}]} (x, y, ancho, alto relativos al recuadro).
+Si no hay nada, {"tapar": []}."""
 
 
 def cuadricula(video, duracion, cada=1.0, max_cuadros=30, lado=240):
@@ -161,6 +166,8 @@ def tapas_pantalla(video, duracion, ia=None):
         return [], "la IA no pudo leer la pantalla: míralo tú antes de publicar"
     out = []
     for t in o.get("tapar") or []:
+        if str(t.get("tipo", "")).strip().lower() not in TIPOS_TAPAR:  # sin tipo promocional = decoración de la escena
+            continue
         try:
             s = float(t["segundo"])
             x, y, w, h = (float(t[k]) for k in ("x", "y", "ancho", "alto"))
@@ -375,8 +382,10 @@ def editar(original, info, palabras, producto, carpeta, ia=None, shop=None):
         inf["avisos"].append(aviso)
     frac = fraccion_tapada(tapas, fin)
     if frac > MAX_TAPADO:
-        return {"descartar": f"habría que tapar el {frac:.0%} del video (máximo {MAX_TAPADO:.0%}): ya no es la pieza ganadora",
-                **inf}
+        textos = sorted({str(t[6]) for t in tapas if t[6]})[:6]
+        return {"descartar": f"habría que tapar el {frac:.0%} del video (máximo {MAX_TAPADO:.0%}): ya no es la pieza ganadora. "
+                             f"La IA quería tapar: {', '.join(repr(x) for x in textos) or 'sin texto leído'}. "
+                             "Si eso no es de otra tienda, dile a Hermes que lo reintente", **inf}
     inf["limpieza"] += [f"tapado {a:.1f}-{b:.1f} s: '{t}'" for a, b, *_r, t in tapas]
     if fin < MIN_DURACION:
         return {"descartar": f"limpio quedaría de {fin:.1f} s (mínimo {MIN_DURACION:.0f} s)", **inf}
