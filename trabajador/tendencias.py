@@ -19,6 +19,9 @@ P = {
     "e3_max_dias": 21,            # video reciente
     "e3_viejo_dias": 60,          # o viejo con muy poca circulación…
     "e3_viejo_max_vistas": 30000,
+    "e1_dias": 14,                # ventana de la tendencia
+    "e3_min_comentarios": 50,     # un video ganador tiene conversación (el de 5 comentarios no pasa)
+    "e3_viejo_min_comentarios": 15,
 }
 
 SQL = """
@@ -60,9 +63,10 @@ def es_candidato_e3(v, ahora=None):
     ahora = ahora or time.time()
     dias = horas(v, ahora) / 24
     vistas = int(v.get("play_count") or 0)
+    coment = int(v.get("comment_count") or 0)
     if dias <= P["e3_max_dias"]:
-        return True
-    return dias >= P["e3_viejo_dias"] and vistas <= P["e3_viejo_max_vistas"]  # viejo casi sin distribución: nadie lo resubió
+        return coment >= P["e3_min_comentarios"]
+    return dias >= P["e3_viejo_dias"] and vistas <= P["e3_viejo_max_vistas"] and coment >= P["e3_viejo_min_comentarios"]  # viejo casi sin distribución: nadie lo resubió
 
 
 def nombrar_productos(videos, ia):
@@ -93,12 +97,16 @@ def agrupar(videos, nombres, ahora=None):
 def calificar_e1(vs, ahora=None):
     """(puntaje 0-100, detalle) o (None, motivo) si no pasa los parámetros."""
     ahora = ahora or time.time()
+    todos = vs
+    vs = [v for v in todos if horas(v, ahora) <= P["e1_dias"] * 24]  # la tendencia se mide en los últimos 14 días
+    if not vs:
+        return None, "sin videos de los últimos 14 días", {"videos": len(todos)}
     creadores = {((v.get("author") or {}).get("unique_id") or "") for v in vs} - {""}
     vel = [int(v.get("play_count") or 0) / max(1.0, horas(v, ahora) / 24) for v in vs]
     med = statistics.median(vel) if vel else 0
-    sat = sum(1 for v in vs if int(v.get("play_count") or 0) >= 1_000_000) / len(vs)
+    sat = sum(1 for v in todos if int(v.get("play_count") or 0) >= 1_000_000) / len(todos)  # quemado = también lo viejo
     comp = statistics.median([int(v.get("share_count") or 0) / max(1, int(v.get("play_count") or 0)) for v in vs])
-    det = {"creadores": len(creadores), "videos": len(vs), "vel_mediana": round(med), "saturacion": round(sat, 2), "comparte": round(comp, 4)}
+    det = {"creadores": len(creadores), "videos": len(vs), "videos_total": len(todos), "vel_mediana": round(med), "saturacion": round(sat, 2), "comparte": round(comp, 4)}
     if len(creadores) < P["e1_min_creadores"]:
         return None, f"pocos creadores ({len(creadores)})", det
     if med < P["e1_min_vel_mediana"]:

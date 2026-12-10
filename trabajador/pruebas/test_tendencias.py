@@ -22,9 +22,20 @@ def test_prediccion_premia_velocidad_y_compartidos():
 
 
 def test_e3_acepta_reciente_y_viejo_sin_distribucion():
-    assert t.es_candidato_e3(video("a", "x", 5, 100_000), AHORA)
-    assert not t.es_candidato_e3(video("b", "x", 40, 900_000), AHORA)
-    assert t.es_candidato_e3(video("c", "x", 90, 8_000), AHORA)
+    assert t.es_candidato_e3(video("a", "x", 5, 100_000, coment=0.001), AHORA)
+    assert not t.es_candidato_e3(video("b", "x", 40, 900_000, coment=0.001), AHORA)
+    assert t.es_candidato_e3(video("c", "x", 90, 8_000, coment=0.002), AHORA)
+
+
+def test_e3_no_acepta_video_sin_conversacion():
+    assert not t.es_candidato_e3(video("a", "x", 5, 579_000, coment=0.00001), AHORA)  # 5 comentarios
+    assert not t.es_candidato_e3(video("c", "x", 90, 8_000), AHORA)
+
+
+def test_e1_solo_cuenta_los_ultimos_14_dias():
+    vs = [video(str(i), f"c{i}", 40 + i, 200_000) for i in range(5)]
+    s, motivo, _ = t.calificar_e1(vs, AHORA)
+    assert s is None and "14 días" in motivo
 
 
 def test_e1_pide_varios_creadores():
@@ -40,7 +51,7 @@ def test_e1_descarta_saturado():
 
 
 def test_elegir_toma_producto_en_tendencia_y_salta_vistos():
-    vs = [video(f"v{i}", f"c{i}", 1 + i, 120_000, comp=0.004) for i in range(4)]
+    vs = [video(f"v{i}", f"c{i}", 1 + i, 120_000, comp=0.004, coment=0.001) for i in range(4)]
     vs += [video("z1", "solo", 2, 300_000)]
     nombres = {f"v{i}": "organizador de cocina" for i in range(4)}
     nombres["z1"] = "lámpara"

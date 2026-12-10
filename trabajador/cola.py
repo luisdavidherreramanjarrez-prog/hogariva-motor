@@ -26,7 +26,7 @@ TIPOS = {
     "preparar_video":     ("contenido/cadena_video.py", 30, {"video": "VIDEO", "producto": "PRODUCTO", "link": "LINK"}),
     "publicar_video":     ("contenido/cadena_publicar.py", 20, {"carpeta": "CARPETA"}),
     "aprender":           ("trabajador/aprender.py", 10, {}),
-    "descubrir":          ("trabajador/descubrir.py", 20, {}),
+    "descubrir":          ("trabajador/descubrir.py", 40, {}),
     "medir_videos":       ("trabajador/medir_videos.py", 15, {}),
 }
 ESPERAR = 75  # código de salida "todavía no se puede (falta un permiso o un dato)": se espera sin contar como error

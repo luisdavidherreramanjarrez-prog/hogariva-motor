@@ -65,10 +65,43 @@ def links_google(consulta, maximo=10):
     return links[:maximo]
 
 
+def hashtags(consulta, n=2, minimo_usuarios=2000):
+    """Los hashtags más usados para la búsqueda (tikwm). Son la fuente con más volumen del nicho."""
+    try:
+        r = requests.get("https://www.tikwm.com/api/challenge/search", params={"keywords": consulta, "count": 10}, timeout=40)
+        hs = ((r.json() or {}).get("data") or {}).get("challenge_list") or []
+    except Exception:
+        return []
+    hs = [h for h in hs if int(h.get("user_count") or 0) >= minimo_usuarios and h.get("id")]
+    return sorted(hs, key=lambda h: -int(h.get("user_count") or 0))[:n]
+
+
+def videos_hashtag(hid, paginas=5):
+    """Hasta ~150 videos de un hashtag (30 por página)."""
+    out, cursor = [], 0
+    for _ in range(paginas):
+        try:
+            r = requests.get("https://www.tikwm.com/api/challenge/posts",
+                             params={"challenge_id": hid, "count": 30, "cursor": cursor}, timeout=40)
+            d = (r.json() or {}).get("data") or {}
+        except Exception:
+            break
+        out += d.get("videos") or []
+        if not d.get("hasMore"):
+            break
+        cursor = d.get("cursor") or cursor + 30
+        time.sleep(1.2)
+    return out
+
+
 def buscar(consulta, cuantos=30):
     """Videos recientes de TikTok con sus números. Primero tikwm; si no responde, Google + lectura de cada video."""
-    vs = buscar_tikwm(consulta, cuantos)
-    if vs:
+    vs = []
+    for h in hashtags(consulta):
+        vs += videos_hashtag(h["id"])
+        time.sleep(1.2)
+    vs += buscar_tikwm(consulta, cuantos)
+    if len(vs) >= 40:
         return vs
     os.environ.setdefault("HG_CLAVE", "x")
     import tiktok
@@ -77,7 +110,7 @@ def buscar(consulta, cuantos=30):
         d = tiktok.tikwm_video(link)
         if d and d.get("play_count") is not None:
             out.append({**d, "video_id": str(d.get("id") or link.rsplit("/", 1)[-1]), "url": link})
-    return out
+    return vs + out
 
 
 def en_espanol(v):
@@ -144,7 +177,7 @@ def main():
     from trabajador import cola, tendencias
     datos = json.loads(os.environ.get("TAREA_DATOS") or "{}")
     hoy = int(time.time() // 86400)
-    consultas = datos.get("consultas") or [CONSULTAS[(hoy * 5 + i * 3) % len(CONSULTAS)] for i in range(8)]
+    consultas = datos.get("consultas") or list(CONSULTAS)  # las 16 cada día: los hashtags dan volumen
     todos, ids = [], set()
     for q in consultas:
         vs = buscar(q)
@@ -158,6 +191,13 @@ def main():
     if not todos:
         json.dump({"nota": "TikTok no respondió"}, open("resultado.json", "w"))
         sys.exit(1)
+    # Para no gastar la IA en miles de videos: todos los del último mes + los 80 viejos más vistos (miden saturación)
+    ahora = time.time()
+    recientes = [v for v in todos if tendencias.horas(v, ahora) <= 30 * 24]
+    viejos = sorted([v for v in todos if v not in recientes], key=lambda v: -int(v.get("play_count") or 0))[:80]
+    revisados = len(todos)
+    todos = sorted(recientes, key=lambda v: -int(v.get("play_count") or 0))[:320] + viejos
+    print(f"· {revisados} videos en español · {len(recientes)} del último mes → {len(todos)} a la IA", flush=True)
     nombres = tendencias.nombrar_productos(todos, ia)
     elegidos, descartes = tendencias.elegir(todos, nombres, ya_vistos())
     for x in elegidos:
@@ -165,7 +205,7 @@ def main():
     with cola.conectar() as db:
         tendencias.guardar_fotos(db, elegidos, url_de)
     links = [url_de(x["video"]) for x in elegidos if url_de(x["video"])]
-    r = {"nota": f"{len(todos)} videos en español · {len(set(nombres.values()) - {''})} productos · "
+    r = {"nota": f"{revisados} videos revisados · {len(recientes)} del último mes · {len(set(nombres.values()) - {''})} productos · "
                  f"{len(elegidos)} en tendencia con video nuevo → validación",
          "elegidos": [{"producto": x["producto"], "e1": x["e1"], "e3": x["e3"], "url": url_de(x["video"]), **x["detalle"]} for x in elegidos],
          "descartes": descartes[:30], "parametros": tendencias.P}
