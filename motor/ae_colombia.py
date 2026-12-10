@@ -55,7 +55,9 @@ def _sku_mas_barato(det):
         skus = aliexpress._primero(skus, "ae_item_sku_info_d_t_o") or [skus]
     mejor = None
     for s in skus if isinstance(skus, list) else []:
-        precio = _num(s.get("offer_sale_price") or s.get("sku_price"))
+        # Precio REAL de compra: el normal (sku_price), no el de promoción ni el "descuento de bienvenida" de nuevo
+        # comprador, que se acaban (ej. 3.888 COP con descuento vs 69.238 COP normal). Se usa el MAYOR de los dos.
+        precio = max([x for x in (_num(s.get("offer_sale_price")), _num(s.get("sku_price"))) if x] or [None])
         stock = s.get("sku_available_stock")
         if precio is None or (stock is not None and int(_num(stock) or 0) <= 0):
             continue

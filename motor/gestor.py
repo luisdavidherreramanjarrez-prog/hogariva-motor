@@ -444,6 +444,8 @@ def procesar(tok, fx, url, ya_videos):
         except Exception as e:
             ofs = []
             log(f"  no pude calcular las ofertas por país: {str(e)[:80]}")
+        if p.get("aviso_promo"):
+            paso(None, "💲 " + p["aviso_promo"] + ".")
         paso(True, f"Se puede vender en {len(p['paises'])} de 9 países: "
              + ", ".join(f"{x['nom']} ({x['envio']} USD, {x['dias']} días)" for x in p["paises"].values()) + "."
              + (f" No llega a: {', '.join(radar.PAISES[c][0] for c in p.get('sin_envio') or [])}." if p.get("sin_envio") else ""))

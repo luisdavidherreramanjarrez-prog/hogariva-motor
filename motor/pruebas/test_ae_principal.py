@@ -47,3 +47,9 @@ def test_pais_caro_se_marca_sin_tumbar(monkeypatch):
     preparar(monkeypatch, e)
     p, _ = ae_principal.cotizar("100", FX)
     assert sorted(p["sin_envio"]) == ["ES", "VE"] and "MX" in p["paises"]
+
+
+def test_usa_el_precio_normal_no_el_de_promocion(monkeypatch):
+    det = {"ae_item_sku_info_dtos": {"ae_item_sku_info_d_t_o": [
+        {"sku_id": "x", "offer_sale_price": "0.96", "sku_price": "17.10", "sku_available_stock": 50}]}}
+    assert ae_principal._skus(det) == [("x", 17.1)]  # promo de nuevo comprador 0,96 USD; normal 17,10 USD
