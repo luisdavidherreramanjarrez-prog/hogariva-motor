@@ -22,7 +22,9 @@ def _skus(det):
         skus = aliexpress._primero(skus, "ae_item_sku_info_d_t_o") or [skus]
     out = []
     for s in skus if isinstance(skus, list) else []:
-        precio = ae_colombia._num(s.get("offer_sale_price") or s.get("sku_price"))
+        # Precio REAL de compra: el normal (sku_price), no el de promoción ni el "descuento de bienvenida" de nuevo
+        # comprador, que se acaban (ej. 3.888 COP con descuento vs 69.238 COP normal). Se usa el MAYOR de los dos.
+        precio = max([x for x in (ae_colombia._num(s.get("offer_sale_price")), ae_colombia._num(s.get("sku_price"))) if x] or [None])
         stock = s.get("sku_available_stock")
         if precio and not (stock is not None and int(ae_colombia._num(stock) or 0) <= 0):
             out.append((str(s.get("sku_id")), precio))
@@ -53,6 +55,12 @@ def cotizar(pid, fx, img="", nombre=""):
     p = {"pid": str(pid), "sku": sku, "costo": costo, "precio": precios[0], "nombre": nombre, "img": img,
          "imgs": _fotos(det, img), "tiendas": _ventas(det), "paises": {}, "sin_envio": [], "proveedor": "AliExpress",
          "link": f"https://es.aliexpress.com/item/{pid}.html"}
+    promos = [ae_colombia._num(x.get("offer_sale_price")) for x in (aliexpress._primero(det, "ae_item_sku_info_d_t_o") or [])
+              if isinstance(x, dict)] if isinstance(aliexpress._primero(det, "ae_item_sku_info_d_t_o"), list) else []
+    promos = [x for x in promos if x]
+    if promos and min(promos) < costo * 0.8:
+        p["aviso_promo"] = (f"AliExpress muestra hoy una promoción desde {min(promos)} USD, pero se calculó con el precio normal "
+                            f"({costo} USD) porque las promociones y el descuento de nuevo comprador se acaban")
     if len(precios) > 1:
         p["rango_costo"] = f"{precios[0]}-{precios[-1]} USD ({len(skus)} variantes; se usa la más cara)"
         if precios[-1] >= 3 * precios[0]:
