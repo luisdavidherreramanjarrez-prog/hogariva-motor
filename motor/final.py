@@ -43,7 +43,8 @@ def e3_video(v, prediccion=None):
 def e5_clientas(pq):
     """0-100 desde el paquete de venta (escucha.py). None si hubo muy pocos comentarios."""
     c = (pq or {}).get("conteo") or {}
-    if c.get("total", 0) < 30:
+    import fases
+    if c.get("total", 0) < fases.P()["min_comentarios_clientas"]:
         return None, f"solo {c.get('total', 0)} comentarios"
     inten = float(pq.get("intencion_compra_porcentaje", c.get("intencion", 0)) or 0)
     s = min(100, inten * 2.5) - 5 * float(c.get("queja", 0))

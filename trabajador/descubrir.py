@@ -224,7 +224,7 @@ def main():
         descartes = fuera + descartes
     except Exception as e:
         print("no pude usar la memoria visual:", str(e)[:100])
-    elegidos = elegidos[:6]
+    elegidos = elegidos[:(tendencias.P.get("productos_dia") or 4) + 2]  # meta 4 al día: van 6 a validación porque algunos caen
     for x in elegidos:
         print(f"  ✓ {x['producto']}: E1 {x['e1']} · E3 {x['e3']} · {x['detalle']} · {url_de(x['video'])}")
     with cola.conectar() as db:
@@ -234,7 +234,7 @@ def main():
                  f"{len(elegidos)} en tendencia con video nuevo → validación",
          "elegidos": [{"producto": x["producto"], "e1": x["e1"], "e3": x["e3"], "url": url_de(x["video"]),
                        "pedidos_ae": (x.get("aliexpress") or {}).get("pedidos"), **x["detalle"]} for x in elegidos],
-         "descartes": descartes[:30], "parametros": tendencias.P}
+         "descartes": descartes[:30], "fase": tendencias.P.get("fase"), "parametros": tendencias.P}
     if links:
         r["siguientes"] = [{"tipo": "validar_links", "clave": f"descubrir:{hoy}:{','.join(sorted(l[-6:] for l in links))}",
                             "datos": {"links": " ".join(links), "publicar": "no", "origen": "descubrir",
