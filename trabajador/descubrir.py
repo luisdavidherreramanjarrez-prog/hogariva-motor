@@ -30,6 +30,10 @@ CONSULTAS = [
     "organizador de cocina", "organización del hogar", "limpieza del hogar trucos", "productos de limpieza virales",
     "cosas de amazon para la casa", "temu hogar", "lámpara recargable", "accesorios para el baño",
     "ideas para la cocina", "inventos para la casa", "mamá organizada", "hogar práctico",
+    # 10-dic: más fuentes para llegar a 4 al día
+    "cosas útiles para el hogar", "hallazgos de cocina", "organizador de closet", "decoración del hogar barata",
+    "lavandería trucos", "dormitorio ideas", "productos que facilitan la vida", "ama de casa tips",
+    "cocina práctica", "orden y limpieza", "compras para la casa", "electrodomésticos pequeños",
 ]
 MAX_DIAS, MIN_VISTAS, MIN_COMPARTE, CUANTOS = 30, 20000, 0.0015, 6
 _ES = re.compile(r"\b(para|casa|cocina|que|con|los|las|una|esto|mira|compra|hogar|limpieza|mamá|necesitas|el|la)\b")
@@ -170,6 +174,20 @@ def elegir(videos, vistos, cuantos=CUANTOS, ahora=None):
     return mejores[:cuantos]
 
 
+def validados_hoy():
+    """Productos de la búsqueda que llegaron hoy (hora de Colombia) a Revisar o ya se aprobaron."""
+    import datetime as dt
+    try:
+        from trabajador import n8n_tablas
+        hoy = (dt.datetime.utcnow() - dt.timedelta(hours=5)).strftime("%Y-%m-%d")
+        with n8n_tablas.conectar() as db:
+            fs = n8n_tablas.filas(db, "Candidatos supervisor", "fecha = %s", (hoy,), limite=100)
+        return sum(1 for f in fs if str(f.get("estado") or "").upper() in ("PENDIENTE", "APROBADO", "PUBLICADO"))
+    except Exception as e:
+        print("no pude contar los validados de hoy:", str(e)[:100])
+        return 0
+
+
 def main():
     """Motor v2: videos recientes → producto en tendencia (E1) → mejor video con predicción (E3) → validación estricta."""
     sys.path.insert(0, str(RAIZ / "motor"))
@@ -177,6 +195,11 @@ def main():
     from trabajador import cola, tendencias
     datos = json.loads(os.environ.get("TAREA_DATOS") or "{}")
     hoy = int(time.time() // 86400)
+    meta = tendencias.P.get("productos_dia") or 4
+    ya_hoy = validados_hoy()
+    if ya_hoy >= meta and not datos.get("pedido_por"):  # las vueltas automáticas paran al llegar a la meta; si Luis pide, busca igual
+        json.dump({"nota": f"meta del día cumplida: {ya_hoy} de {meta} productos validados hoy"}, open("resultado.json", "w"))
+        return
     consultas = datos.get("consultas") or list(CONSULTAS)  # las 16 cada día: los hashtags dan volumen
     todos, ids = [], set()
     for q in consultas:

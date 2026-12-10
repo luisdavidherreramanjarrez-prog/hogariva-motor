@@ -33,6 +33,14 @@ def test_programar_vigilante_una_vez_al_dia():
     assert {"vigilante:diario:2026-12-09", "aprender:diario:2026-12-09", "descubrir:diario:2026-12-09"} <= set(claves)
 
 
+def test_busqueda_varias_vueltas_al_dia():
+    db = DB()
+    cola.programar(db, dt.datetime(2026, 12, 9, 22, 5))
+    claves = {q[1][1] for q in db.sql}
+    assert {"descubrir:diario:2026-12-09", "descubrir:diario:2026-12-09:14", "descubrir:diario:2026-12-09:18",
+            "descubrir:diario:2026-12-09:22"} <= claves
+
+
 def test_encolar_rechaza_tipo_desconocido():
     try:
         cola.encolar(DB(), "borrar_todo"); assert False

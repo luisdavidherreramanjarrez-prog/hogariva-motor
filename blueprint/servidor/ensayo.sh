@@ -20,7 +20,7 @@ docker run --rm --entrypoint python hogariva-trabajador:ensayo -c \
   "import cv2, numpy, faster_whisper, yt_dlp, psycopg, PIL, requests, fastapi, uvicorn, ddgs; print('ok')" >>"$LOG" 2>&1 \
   || falla "falta una librería en el trabajador"
 docker run --rm -e PG_CLAVE=x --entrypoint python hogariva-herramientas:ensayo \
-  -c "import herramientas.servidor, herramientas.lectura; print('ok')" >>"$LOG" 2>&1 || falla "las herramientas de Hermes no cargan"
+  -c "import herramientas.servidor, herramientas.lectura, trabajador.tendencias; print('ok')" >>"$LOG" 2>&1 || falla "las herramientas de Hermes no cargan"
 if docker image inspect hogariva-memoria:ensayo >/dev/null 2>&1; then
   docker run --rm --entrypoint python hogariva-memoria:ensayo -c "import memoria.servidor; print('ok')" >>"$LOG" 2>&1 \
     || falla "la memoria visual no carga"
