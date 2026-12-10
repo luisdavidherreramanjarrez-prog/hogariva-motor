@@ -141,6 +141,7 @@ services:
     environment:
       PG_CLAVE: ${PG_CLAVE}
       HERRAMIENTAS_CLAVE: ${HERRAMIENTAS_CLAVE:-}
+      HG_CLAVE: ${HG_CLAVE:-}
     deploy:
       resources:
         limits:

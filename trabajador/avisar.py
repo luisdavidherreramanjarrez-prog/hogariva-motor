@@ -39,11 +39,35 @@ def texto(tipo, ok, r, mensaje=""):
             icono = PAISES_OK.get(x.get("estado"), "✗")
             lineas.append(f"{icono} {str(x.get('motivo') or x.get('estado'))[:140]}")
         if buenos:
-            lineas.append("Los que pasaron te esperan en el panel → Revisar.")
+            fichas = fichas_pendientes([x.get("link") for x in buenos])
+            for f in fichas:
+                lineas.append(f"\n🆕 Nº {f['id']} · {f['producto']} · puntaje {f['puntaje']}/100"
+                              + (f" · ${int(float(f['precio_cop'])):,} COP".replace(",", ".") if f.get("precio_cop") else "")
+                              + f"\n  video: {f['video']}\n  foto: {f['imagen']}")
+            if fichas:
+                n = fichas[0]["id"]
+                lineas.append(f"\nPara decidir escríbele a Hermes: \"aprobar {n}\" o \"rechazar {n} motivo\". También puedes usar el panel → Revisar.")
+            else:
+                lineas.append("Los que pasaron te esperan en el panel → Revisar.")
         return "\n".join(lineas)
     if tipo == "publicar_video" and ok:
         return "📲 Video publicado: " + str(r.get("nota") or "")[:200]
     return None
+
+
+def fichas_pendientes(links):
+    """Número, nombre, puntaje y foto de los productos recién validados que esperan decisión (tabla de n8n)."""
+    try:
+        from trabajador import n8n_tablas
+        ids = [m.group(1) for l in links for m in [re.search(r"/video/(\d+)", str(l or ""))] if m]
+        if not ids:
+            return []
+        with n8n_tablas.conectar() as db:
+            fs = n8n_tablas.filas(db, "Candidatos supervisor", "upper(coalesce(estado, '')) = 'PENDIENTE'", limite=200)
+        return [{k: str(f.get(k) or "") for k in ("id", "producto", "puntaje", "precio_cop", "video", "imagen")}
+                for f in fs if any(i in str(f.get("video") or "") for i in ids)][:6]
+    except Exception:
+        return []
 
 
 def enviar(msg):
