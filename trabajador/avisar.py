@@ -90,6 +90,8 @@ def ficha(f, base=None, clave=None):
     conteo = (pq.get("conteo") or {})
     compra = (f" · 🛒 {conteo['intencion']}% de {conteo.get('total')} comentarios quieren comprar" if conteo.get("total") else
               f" · 🛒 {f['intencion']}% quieren comprar" if f.get("intencion") else "")
+    if conteo.get("total") is not None and int(conteo.get("total") or 0) < 20:
+        compra += f"\n⚠️ Solo {conteo.get('total')} comentarios: ese % no es confiable"
     if isinstance(pq.get("intencion_icp_porcentaje"), (int, float)):
         compra += f" · 👩 {pq['intencion_icp_porcentaje']}% son mujeres 30+ que quieren"
     ls = [f"🆕 Nº {f['id']} · {f['producto']}" + (f"\n{origen}" if origen else ""), f"⭐ Puntaje {f.get('puntaje') or '?'}/100" + compra]
@@ -144,20 +146,30 @@ def ofertas_mensaje(f):
 
 
 def enviar_ficha(foto, txt, botones):
+    """True = Telegram la recibió (o puede que sí: se cortó esperando). False = Telegram dijo que no.
+    Telegram tarda en bajar fotos de AliExpress: si se corta la espera, la tarjeta igual suele llegar, así que NO se
+    reenvía (antes se reenviaba cada 3 minutos y llegaba repetida)."""
     token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_HOME_CHANNEL")
     if not (token and chat):
         return False
     marca = {"inline_keyboard": botones} if botones else None
-    try:
-        if foto:
+    if foto:
+        try:
             r = requests.post(f"https://api.telegram.org/bot{token}/sendPhoto",
                               json={"chat_id": chat, "photo": foto, "caption": txt, **({"reply_markup": marca} if marca else {})},
-                              timeout=30)
+                              timeout=90)
             if r.ok:
                 return True
+        except requests.exceptions.Timeout:
+            return True
+        except Exception:
+            pass
+    try:
         return requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
                              json={"chat_id": chat, "text": txt, "disable_web_page_preview": True,
-                                   **({"reply_markup": marca} if marca else {})}, timeout=20).ok
+                                   **({"reply_markup": marca} if marca else {})}, timeout=60).ok
+    except requests.exceptions.Timeout:
+        return True
     except Exception:
         return False
 
@@ -169,24 +181,39 @@ def fichas_nuevas(db_bm, limite=6):
     """Productos en Revisar (PENDIENTE) que todavía no se mandaron por Telegram, vengan de donde vengan."""
     from trabajador import n8n_tablas
     db_bm.execute(SQL_AVISADAS)
-    ya = {r[0] for r in db_bm.execute("SELECT id FROM bm.fichas_avisadas").fetchall()}
+    db_bm.execute("ALTER TABLE bm.fichas_avisadas ADD COLUMN IF NOT EXISTS fallas int NOT NULL DEFAULT 0")
+    db_bm.execute("ALTER TABLE bm.fichas_avisadas ADD COLUMN IF NOT EXISTS enviado boolean NOT NULL DEFAULT true")
+    ya = {r[0] for r in db_bm.execute("SELECT id FROM bm.fichas_avisadas WHERE enviado OR fallas >= 3").fetchall()}
     with n8n_tablas.conectar() as db:
         fs = n8n_tablas.filas(db, "Candidatos supervisor", "upper(coalesce(estado, '')) = 'PENDIENTE'", limite=50)
     return [{k: str(x.get(k) or "") for k in CAMPOS} for x in reversed(fs) if int(x["id"]) not in ya][:limite]
 
 
 def mandar_fichas_nuevas():
-    """Tarea periódica: una tarjeta por cada producto nuevo en Revisar + su presupuesto por país."""
+    """Tarea periódica: una tarjeta por cada producto nuevo en Revisar + su presupuesto por país.
+    Se anota apenas Telegram la recibe (nunca llega repetida); si Telegram dice que no, se reintenta máximo 3 veces."""
     from trabajador import cola
     base = os.environ.get("PANEL_BASE") or (os.environ.get("MEDIOS_URL") or "").rsplit("/medios", 1)[0]
     clave = os.environ.get("HG_CLAVE")
     n = 0
     with cola.conectar() as db:
         for f in fichas_nuevas(db):
-            if enviar_ficha(*ficha(f, base or None, clave)):
-                enviar(ofertas_mensaje(f))
-                db.execute("INSERT INTO bm.fichas_avisadas (id) VALUES (%s) ON CONFLICT DO NOTHING", (int(f["id"]),))
+            i = int(f["id"])
+            try:
+                ok = enviar_ficha(*ficha(f, base or None, clave))
+            except Exception:
+                ok = False
+            if ok:  # se anota apenas Telegram la recibe: lo de después (presupuesto) nunca hace que se repita
+                db.execute("INSERT INTO bm.fichas_avisadas (id, enviado) VALUES (%s, true) "
+                           "ON CONFLICT (id) DO UPDATE SET enviado = true", (i,))
+                try:
+                    enviar(ofertas_mensaje(f))
+                except Exception:
+                    pass
                 n += 1
+            else:  # Telegram dijo que no: se reintenta en otra vuelta, máximo 3 veces
+                db.execute("INSERT INTO bm.fichas_avisadas (id, enviado, fallas) VALUES (%s, false, 1) "
+                           "ON CONFLICT (id) DO UPDATE SET fallas = bm.fichas_avisadas.fallas + 1", (i,))
     return n
 
 

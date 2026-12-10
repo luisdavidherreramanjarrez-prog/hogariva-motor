@@ -38,6 +38,8 @@ def tarjeta(f, decidir=None):
     pq = d.get("paquete_venta") or {}
     c = pq.get("conteo") or {}
     compra = f"🛒 {c['intencion']}% de {c['total']} comentarios quieren comprar" if c.get("total") else ""
+    if c.get("total") is not None and int(c.get("total") or 0) < 20:
+        compra += f" · ⚠️ solo {c.get('total')} comentarios: poco confiable"
     if isinstance(pq.get("intencion_icp_porcentaje"), (int, float)):
         compra += f" · 👩 {pq['intencion_icp_porcentaje']}% mujeres 30+"
     filas = ""
