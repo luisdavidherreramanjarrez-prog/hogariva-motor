@@ -6,7 +6,7 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parents[2]
 # módulo que se importa → paquete que lo instala
 PAQUETE = {"cv2": "opencv-python-headless", "numpy": "opencv-python-headless", "faster_whisper": "faster-whisper",
-           "requests": "requests", "ddgs": "ddgs", "PicImageSearch": "PicImageSearch", "psycopg": "psycopg", "fastapi": "fastapi", "uvicorn": "uvicorn",
+           "requests": "requests", "ddgs": "ddgs", "PicImageSearch": "PicImageSearch", "instagrapi": "instagrapi", "psycopg": "psycopg", "fastapi": "fastapi", "uvicorn": "uvicorn",
            "PIL": "pillow", "yt_dlp": "yt-dlp", "pydantic": "fastapi"}
 OPCIONALES = {"open_clip", "torch", "mcp", "transformers", "playwright"}  # try/except, otro contenedor o módulo sin uso (tiktok_web)
 

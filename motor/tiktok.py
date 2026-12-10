@@ -640,12 +640,34 @@ def video_en_instagram(v, mp4=None):
     if not (autor or len(frase.split()) >= 4):  # sin autor ni texto, la búsqueda por imagen es lo único que queda
         for o in _buscar_ig(f'site:instagram.com {" ".join(re.findall(r"[a-záéíóúñ]{4,}", titulo.lower())[:5])}'):
             _cand(o, "texto")
+    # 2b) DENTRO de Instagram (cuenta de búsqueda): reels por las palabras y los hashtags del video
+    try:
+        import ig_busqueda
+        tags = re.findall(r"#(\w+)", v.get("titulo") or "")
+        clave = " ".join(re.findall(r"[a-záéíóúñ]{4,}", titulo.lower())[:4])
+        for o in ig_busqueda.buscar([clave, v.get("producto") or ""], tags):
+            _cand(o, "instagram")
+        rev["dentro_ig"] = ig_busqueda.ESTADO["nota"]
+        if ig_busqueda.ESTADO["nota"].endswith("dentro de Instagram"):
+            rev["ok"] += 1
+    except Exception as e:
+        rev["dentro_ig"] = "falló: " + str(e)[:60]
     # 3a) Búsqueda por imagen GRATIS (Google Lens, Bing, Yandex) con la portada y 2 capturas del video
     portada_b = ia_bajar(urls[0]) if urls else None
     for b in ([portada_b] if portada_b else []) + list(caps[1:3]):
         for o in lens_gratis(b):
             _cand(o, "lens")
-    # 3b) Serper (Google Lens pagado) solo si quedan créditos
+    # 3b) Google Lens exacto con SerpApi (250 gratis al mes) con la portada
+    try:
+        import ig_busqueda
+        lens2 = ig_busqueda.serpapi_lens(urls[0]) if urls else []
+        if lens2:
+            rev["ok"] += 1
+        for o in lens2:
+            _cand(o, "lens")
+    except Exception:
+        pass
+    # 3c) Serper (Google Lens pagado) solo si quedan créditos
     for u in urls if SERPER_KEY else []:
         lens = _serper("lens", {"url": u, "gl": "co", "hl": "es"}).get("organic") or []
         if lens:
@@ -673,7 +695,7 @@ def video_en_instagram(v, mp4=None):
         caps = [b] if b else []
     orden = sorted(cands.items(), key=lambda kv: (-("texto" in kv[1]["por"]) - ("autor" in kv[1]["por"]), -len(kv[1]["por"])))
     rev["revisados"], rev["dudosos"] = [], []
-    for l, c in orden[:12]:
+    for l, c in orden[:40]:  # la huella es un cálculo rápido; la IA solo mira los de zona gris
         img = None
         for u in c.get("imgs") or []:
             img = ia.bajar_imagen(u)
