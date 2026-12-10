@@ -150,6 +150,23 @@ services:
         limits:
           memory: 256m
 
+  lectura:
+    build:
+      context: ./.repo
+      dockerfile: herramientas/Dockerfile
+    command: ["python", "-m", "herramientas.lectura"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PG_CLAVE: ${PG_CLAVE}
+      LECTURA_CLAVE: ${LECTURA_CLAVE:-}
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+
   memoria:
     build:
       context: ./.repo

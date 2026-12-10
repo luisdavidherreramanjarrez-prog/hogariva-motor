@@ -43,7 +43,13 @@ for f in .repo/blueprint/db/003_*.sql; do
     || echo "AVISO: no se pudo aplicar $(basename "$f")"
 done
 mkdir -p modelos && chown -R 1000:1000 modelos   # el modelo CLIP se descarga aquí una sola vez
-docker compose up -d --build trabajador herramientas memoria >/dev/null 2>&1
+# Conector de solo lectura para Claude: la clave se crea una vez y la dirección se le manda a Luis por Telegram
+NUEVA_LECTURA=""
+if ! grep -q '^LECTURA_CLAVE=.' .env; then
+  sed -i '/^LECTURA_CLAVE=/d' .env; echo "LECTURA_CLAVE=$(openssl rand -hex 24)" >> .env; NUEVA_LECTURA=1
+fi
+docker compose up -d --build trabajador herramientas memoria lectura >/dev/null 2>&1
+docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile >/dev/null 2>&1 || docker compose restart caddy >/dev/null 2>&1
 docker compose stop hermes >/dev/null 2>&1; rm -f hermes/gateway.sock hermes/state/*.sock hermes/gateway.pid
 docker compose up -d --force-recreate hermes >/dev/null 2>&1
 sleep 30
@@ -73,7 +79,7 @@ if grep -q '^ANTHROPIC_KEY=.' .env; then
   fi
 fi
 echo
-docker compose ps trabajador herramientas memoria hermes --format '{{.Service}}: {{.Status}}'
+docker compose ps trabajador herramientas memoria lectura hermes --format '{{.Service}}: {{.Status}}'
 echo "HERMES CONECTADO. Prueba en el panel de Hermes o en Telegram: '¿cómo está el sistema?'"
 # Desde ahora el sistema se actualiza solo cada 10 minutos después de cada merge (y avisa por Telegram)
 install -m 755 .repo/blueprint/servidor/actualizar_solo.sh /opt/hogariva/actualizar_solo.sh
@@ -83,4 +89,12 @@ command -v cron >/dev/null || command -v crond >/dev/null || echo "AVISO: este s
 install -m 755 .repo/blueprint/servidor/vigilar_contenedores.sh /opt/hogariva/vigilar_contenedores.sh
 printf '*/5 * * * * root /opt/hogariva/vigilar_contenedores.sh >> /opt/hogariva/vigilancia.log 2>&1\n' > /etc/cron.d/hogariva-vigilar
 chmod 644 /etc/cron.d/hogariva-vigilar
+if [ -n "$NUEVA_LECTURA" ]; then
+  LK=$(grep -E '^LECTURA_CLAVE=' .env | cut -d= -f2-); DOM=$(grep -E '^DOMINIO=' .env | cut -d= -f2-)
+  TOKEN=$(grep -E '^TELEGRAM_BOT_TOKEN=' .env | cut -d= -f2-); CHAT=$(grep -E '^TELEGRAM_HOME_CHANNEL=' .env | cut -d= -f2-)
+  [ -n "$TOKEN" ] && [ -n "$CHAT" ] && curl -s -m 20 "https://api.telegram.org/bot${TOKEN}/sendMessage" --data-urlencode "chat_id=${CHAT}" \
+    --data-urlencode "text=🔌 Conector de solo lectura para Claude listo. Agrégalo en claude.ai → Configuración → Conectores → Agregar conector personalizado, nombre: Hogariva, URL:
+https://${DOM}/lectura/${LK}/mcp
+No compartas esta dirección con nadie más." >/dev/null
+fi
 echo "ACTUALIZACIÓN AUTOMÁTICA ACTIVADA: después de cada merge el servidor se actualiza solo en 10 minutos."

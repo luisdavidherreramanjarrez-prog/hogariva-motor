@@ -16,6 +16,10 @@
 	handle /meta/* {
 		reverse_proxy ventas:8100
 	}
+	# Conector de SOLO LECTURA para Claude (la clave larga en la dirección es la protección)
+	handle /lectura/* {
+		reverse_proxy lectura:8301
+	}
 	handle {
 		reverse_proxy n8n:5678
 	}
