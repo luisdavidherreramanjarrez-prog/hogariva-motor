@@ -44,7 +44,7 @@ for f in .repo/blueprint/db/00[3-9]_*.sql; do
 done
 mkdir -p modelos && chown -R 1000:1000 modelos   # el modelo CLIP se descarga aquí una sola vez
 # Conector de solo lectura para Claude: la clave se crea una vez y la dirección se le manda a Luis por Telegram
-NUEVA_LECTURA=""
+NUEVA_LECTURA=""; NUEVA_REVISAR=""
 if ! grep -q '^REVISAR_CLAVE=.' .env; then  # página Revisar (manual/automático) y botones de decidir
   sed -i '/^REVISAR_CLAVE=/d' .env; echo "REVISAR_CLAVE=$(openssl rand -hex 24)" >> .env; NUEVA_REVISAR=1
 fi
@@ -95,7 +95,7 @@ command -v cron >/dev/null || command -v crond >/dev/null || echo "AVISO: este s
 install -m 755 .repo/blueprint/servidor/vigilar_contenedores.sh /opt/hogariva/vigilar_contenedores.sh
 printf '*/5 * * * * root /opt/hogariva/vigilar_contenedores.sh >> /opt/hogariva/vigilancia.log 2>&1\n' > /etc/cron.d/hogariva-vigilar
 chmod 644 /etc/cron.d/hogariva-vigilar
-if [ -n "$NUEVA_LECTURA" ]; then
+if [ -n "${NUEVA_LECTURA:-}" ]; then
   LK=$(grep -E '^LECTURA_CLAVE=' .env | cut -d= -f2-); DOM=$(grep -E '^DOMINIO=' .env | cut -d= -f2-)
   TOKEN=$(grep -E '^TELEGRAM_BOT_TOKEN=' .env | cut -d= -f2-); CHAT=$(grep -E '^TELEGRAM_HOME_CHANNEL=' .env | cut -d= -f2-)
   [ -n "$TOKEN" ] && [ -n "$CHAT" ] && curl -s -m 20 "https://api.telegram.org/bot${TOKEN}/sendMessage" --data-urlencode "chat_id=${CHAT}" \
@@ -103,7 +103,7 @@ if [ -n "$NUEVA_LECTURA" ]; then
 https://${DOM}/lectura/${LK}/mcp
 No compartas esta dirección con nadie más." >/dev/null
 fi
-if [ -n "$NUEVA_REVISAR" ]; then
+if [ -n "${NUEVA_REVISAR:-}" ]; then
   RK=$(grep -E '^REVISAR_CLAVE=' .env | cut -d= -f2-); DOM=$(grep -E '^DOMINIO=' .env | cut -d= -f2-)
   TOKEN=$(grep -E '^TELEGRAM_BOT_TOKEN=' .env | cut -d= -f2-); CHAT=$(grep -E '^TELEGRAM_HOME_CHANNEL=' .env | cut -d= -f2-)
   [ -n "$TOKEN" ] && [ -n "$CHAT" ] && curl -s -m 20 "https://api.telegram.org/bot${TOKEN}/sendMessage" --data-urlencode "chat_id=${CHAT}" \
