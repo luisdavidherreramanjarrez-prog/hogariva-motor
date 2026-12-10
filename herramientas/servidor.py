@@ -142,14 +142,21 @@ def cadena_videos() -> dict:
 
 
 @mcp.tool()
-def reintentar_videos(dias: int = 7) -> dict:
+def reintentar_videos(dias: int = 7, producto: str = "") -> dict:
     """Vuelve a poner en la cola los videos (preparar_video) que quedaron muertos o con error en los últimos días,
-    por ejemplo después de que se arregló el fallo que los tumbaba. Solo prepara el video; no publica nada."""
+    por ejemplo después de que se arregló el fallo que los tumbaba. Con producto (parte del nombre) reintenta también
+    ese video aunque haya quedado descartado. Solo prepara el video; no publica nada."""
+    dias = max(1, min(int(dias), 30))
     with _bm() as db:
-        r = _filas(db, "UPDATE tareas SET estado = 'pendiente', intentos = 0, proximo_intento = now(), tomada_por = NULL, "
-                       "tomada_hasta = NULL WHERE tipo = 'preparar_video' AND estado IN ('muerta', 'error') "
-                       "AND actualizado > now() - make_interval(days => %s) RETURNING id, datos->>'producto' AS producto",
-                   (max(1, min(int(dias), 30)),))
+        if producto.strip():
+            r = _filas(db, "UPDATE tareas SET estado = 'pendiente', intentos = 0, proximo_intento = now(), tomada_por = NULL, "
+                           "tomada_hasta = NULL WHERE tipo = 'preparar_video' AND estado IN ('muerta', 'error', 'hecha') "
+                           "AND datos->>'producto' ILIKE %s AND actualizado > now() - make_interval(days => %s) "
+                           "RETURNING id, datos->>'producto' AS producto", (f"%{producto.strip()[:60]}%", dias))
+        else:
+            r = _filas(db, "UPDATE tareas SET estado = 'pendiente', intentos = 0, proximo_intento = now(), tomada_por = NULL, "
+                           "tomada_hasta = NULL WHERE tipo = 'preparar_video' AND estado IN ('muerta', 'error') "
+                           "AND actualizado > now() - make_interval(days => %s) RETURNING id, datos->>'producto' AS producto", (dias,))
     return {"reintentados": len(r), "videos": r}
 
 
