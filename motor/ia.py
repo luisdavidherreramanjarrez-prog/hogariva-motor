@@ -168,11 +168,56 @@ def _anotar_gasto(modelo, uso):
                        (modelo, ent, sal, round((ent * pe + sal * ps) / 1e6, 5)))
 
 
+def cupo_hoy(gastado_mes, gastado_hoy, hoy=None):
+    """Reparte el tope del mes parejo: hoy se puede gastar lo que queda dividido entre los días que faltan (con hoy).
+    Lo que no se gasta un día queda para los siguientes. Así no se acaba a mitad de mes."""
+    import calendar
+    import datetime
+    hoy = hoy or datetime.date.today()
+    dias_restantes = calendar.monthrange(hoy.year, hoy.month)[1] - hoy.day + 1
+    queda = TOPE_MES_USD - (gastado_mes - gastado_hoy)
+    return max(0.0, queda / dias_restantes)
+
+
+def gasto_hoy():
+    db = _gasto_db()
+    if db is None:
+        return None
+    with db:
+        r = db.execute("SELECT coalesce(sum(usd), 0) FROM bm.gasto_ia WHERE fecha >= date_trunc('day', now())").fetchone()
+    return float(r[0])
+
+
+def _cache(clave, texto=None):
+    """Mismo pedido, misma respuesta: si un video se reintenta, no se le vuelve a pagar a Claude por el mismo texto."""
+    db = _gasto_db()
+    if db is None:
+        return None
+    try:
+        with db:
+            db.execute("CREATE TABLE IF NOT EXISTS bm.cache_ia (clave text PRIMARY KEY, texto text, fecha timestamptz DEFAULT now())")
+            if texto is None:
+                r = db.execute("SELECT texto FROM bm.cache_ia WHERE clave = %s AND fecha > now() - interval '30 days'", (clave,)).fetchone()
+                return r[0] if r else None
+            db.execute("INSERT INTO bm.cache_ia (clave, texto) VALUES (%s, %s) ON CONFLICT (clave) DO UPDATE SET texto = EXCLUDED.texto, "
+                       "fecha = now()", (clave, texto))
+    except Exception:
+        return None
+
+
 def _claude(modelo, prompt, json_mode=True, timeout=90, max_tokens=4000):
     if not ANTHROPIC_KEY:
         return None
+    import hashlib
+    clave = hashlib.sha256(f"{modelo}|{json_mode}|{prompt}".encode()).hexdigest()
+    guardado = _cache(clave)
+    if guardado:
+        return guardado
     g = gasto_mes()
     if g is None or g >= TOPE_MES_USD:  # tope del mes alcanzado (o sin forma de medirlo): IA gratis
+        return None
+    gh = gasto_hoy()
+    if gh is None or gh >= cupo_hoy(g, gh):  # cupo de hoy usado: IA gratis hasta mañana (el tope alcanza todo el mes)
         return None
     if json_mode:
         prompt += "\n\nResponde SOLO con el JSON, sin texto antes ni después."
@@ -185,7 +230,10 @@ def _claude(modelo, prompt, json_mode=True, timeout=90, max_tokens=4000):
             return None
         j = r.json()
         _anotar_gasto(modelo, j.get("usage") or {})
-        return "".join(b.get("text", "") for b in j.get("content") or [] if b.get("type") == "text")
+        t = "".join(b.get("text", "") for b in j.get("content") or [] if b.get("type") == "text")
+        if t:
+            _cache(clave, t)
+        return t
     except Exception as e:
         print(f"  Claude {modelo}: {str(e)[:120]}", flush=True)
         return None

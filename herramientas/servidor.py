@@ -187,9 +187,17 @@ def gasto_ia() -> dict:
                    "tokens_entrada int, tokens_salida int, usd numeric(10,5))")
         fs = _filas(db, "SELECT modelo, count(*) AS llamadas, sum(usd)::float AS usd FROM bm.gasto_ia "
                         "WHERE fecha >= date_trunc('month', now()) GROUP BY modelo ORDER BY 3 DESC", ())
+        hoy = _filas(db, "SELECT coalesce(sum(usd), 0)::float AS usd FROM bm.gasto_ia WHERE fecha >= date_trunc('day', now())", ())
     total = round(sum(f["usd"] or 0 for f in fs), 3)
-    return {"mes_usd": total, "tope_usd": 4, "por_modelo": fs,
-            "nota": "Al llegar al tope el sistema usa solo IA gratis hasta el próximo mes. Hermes (Haiku) se cobra aparte en la consola de Anthropic."}
+    hoy_usd = round((hoy[0]["usd"] if hoy else 0) or 0, 3)
+    import calendar
+    import datetime
+    d = datetime.date.today()  # misma regla que motor/ia.py cupo_hoy: lo que queda / días que faltan (con hoy)
+    cupo = round(max(0.0, (4 - (total - hoy_usd)) / (calendar.monthrange(d.year, d.month)[1] - d.day + 1)), 3)
+    return {"mes_usd": total, "tope_usd": 4, "hoy_usd": hoy_usd, "cupo_hoy_usd": cupo, "por_modelo": fs,
+            "nota": "El tope se reparte parejo: cada día se puede gastar lo que queda dividido entre los días que faltan; "
+                    "si se usa el cupo del día, sigue con IA gratis hasta mañana. Lo repetido no se paga dos veces. "
+                    "Hermes (Haiku) se cobra aparte en la consola de Anthropic."}
 
 
 @mcp.tool()

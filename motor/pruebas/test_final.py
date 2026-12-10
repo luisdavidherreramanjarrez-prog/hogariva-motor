@@ -37,6 +37,7 @@ def test_proveedor_sin_mexico():
 def test_tope_de_gasto_corta_claude(monkeypatch):
     import ia
     monkeypatch.setattr(ia, "ANTHROPIC_KEY", "k")
+    monkeypatch.setattr(ia, "_cache", lambda *a, **k: None)
     monkeypatch.setattr(ia, "gasto_mes", lambda: 4.2)
     llamado = []
     monkeypatch.setattr(ia.requests, "post", lambda *a, **k: llamado.append(1))
@@ -51,3 +52,35 @@ def test_texto_usa_groq_antes_que_gemini(monkeypatch):
     monkeypatch.setattr(ia, "_groq", lambda m, p, j=True, **k: orden.append("groq") or '{"ok": 1}')
     monkeypatch.setattr(ia, "_gemini", lambda m, partes, j=True, **k: orden.append("gemini") or '{"ok": 2}')
     assert ia.texto("x") == {"ok": 1} and orden == ["groq"]
+
+
+def test_cupo_diario_reparte_el_tope(monkeypatch):
+    import datetime
+    import ia
+    monkeypatch.setattr(ia, "TOPE_MES_USD", 4.0)
+    # 10 de diciembre: quedan 22 días con hoy; gastado 0,198 antes de hoy → ~0,17 USD hoy
+    c = ia.cupo_hoy(0.198, 0.0, datetime.date(2026, 12, 10))
+    assert abs(c - (4.0 - 0.198) / 22) < 1e-9
+    # lo gastado hoy no achica el cupo de hoy
+    assert ia.cupo_hoy(0.398, 0.2, datetime.date(2026, 12, 10)) == c
+    assert ia.cupo_hoy(4.5, 0.0, datetime.date(2026, 12, 31)) == 0.0
+
+
+def test_cupo_de_hoy_usado_no_llama(monkeypatch):
+    import ia
+    monkeypatch.setattr(ia, "ANTHROPIC_KEY", "k")
+    monkeypatch.setattr(ia, "_cache", lambda *a, **k: None)
+    monkeypatch.setattr(ia, "gasto_mes", lambda: 1.0)
+    monkeypatch.setattr(ia, "gasto_hoy", lambda: 0.9)
+    llamado = []
+    monkeypatch.setattr(ia.requests, "post", lambda *a, **k: llamado.append(1))
+    assert ia._claude("claude-sonnet-5-5", "hola") is None and llamado == []
+
+
+def test_respuesta_guardada_no_paga_de_nuevo(monkeypatch):
+    import ia
+    monkeypatch.setattr(ia, "ANTHROPIC_KEY", "k")
+    monkeypatch.setattr(ia, "_cache", lambda clave, texto=None: "ya escrito" if texto is None else None)
+    llamado = []
+    monkeypatch.setattr(ia.requests, "post", lambda *a, **k: llamado.append(1))
+    assert ia._claude("claude-sonnet-5-5", "hola") == "ya escrito" and llamado == []
