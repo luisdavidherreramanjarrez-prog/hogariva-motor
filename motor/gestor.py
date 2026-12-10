@@ -204,9 +204,12 @@ def procesar(tok, fx, url, ya_videos):
         for x in ig[:5]:
             log("  ✗ ya está en Instagram: " + x)
         return res, None
-    diag_ig = (f"Cómo lo revisé: buscadores gratis {'respondieron' if rv.get('ok') else 'NO respondieron'}"
+    diag_ig = (f"Cómo lo revisé: perfil del creador en Instagram: {rv.get('perfil') or 'sin dato'} · "
+               f"búsqueda dentro de Instagram: {rv.get('dentro_ig') or 'no se hizo'} · "
+               f"buscadores gratis {'respondieron' if rv.get('ok') else 'NO respondieron'}"
                + (f" ({rv.get('error')})" if rv.get("error") else "")
-               + f" · Google Lens: {len(rv.get('lens') or {})} posts de Instagram"
+               + f" · por imagen (gratis): {', '.join(f'{k} {v}' for k, v in (rv.get('motores_imagen') or {}).items()) or 'sin respuesta'}"
+               + f" · {len(rv.get('lens') or {})} posts de Instagram encontrados por imagen"
                + (f" (falló: {rv.get('error_serper')})" if rv.get("error_serper") else "" if tiktok.SERPER_KEY else " (sin Serper)")
                + f" · {len(rv.get('revisados') or [])} comparados con la huella digital.")
     if not rv.get("ok") and not rv.get("revisados"):

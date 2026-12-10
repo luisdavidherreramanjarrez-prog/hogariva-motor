@@ -4,7 +4,7 @@
 set -euo pipefail
 cd /opt/hogariva
 umask 077
-for K in CJ_API_KEY GEMINI_KEY SERPER_KEY GROQ_KEY APIFY_TOKEN HG_CLAVE ALIEXPRESS_APP_KEY ALIEXPRESS_APP_SECRET ANTHROPIC_KEY SHOPIFY_CLIENT_ID SHOPIFY_CLIENT_SECRET; do
+for K in CJ_API_KEY GEMINI_KEY SERPER_KEY GROQ_KEY APIFY_TOKEN HG_CLAVE ALIEXPRESS_APP_KEY ALIEXPRESS_APP_SECRET ANTHROPIC_KEY SHOPIFY_CLIENT_ID SHOPIFY_CLIENT_SECRET SERPAPI_KEY SEARCHAPI_KEY IG_BUSCADOR_USER IG_BUSCADOR_CLAVE; do
   if grep -q "^$K=." .env; then echo "✔ $K ya está"; continue; fi
   read -rsp "Pega $K (no se ve) y Enter, o solo Enter para saltar: " V; echo
   V=$(printf '%s' "$V" | tr -d '[:space:]')   # quita espacios y saltos de línea pegados por accidente

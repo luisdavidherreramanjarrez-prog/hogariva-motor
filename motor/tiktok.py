@@ -306,6 +306,112 @@ def _serper(ruta, body):
         return {}
 
 
+IG_APP = "936619743392459"
+
+
+def perfil_ig(usuario):
+    """Perfil de Instagram con ese mismo nombre y sus últimas publicaciones.
+    1.º directo a Instagram (gratis); si Instagram bloquea al servidor, 2.º Apify (scraper de perfiles, ya conectado;
+    el crédito gratis mensual alcanza para ~1.900 perfiles).
+    (existe: True/False/None, [{"link","imgs","texto"}], nota). None = no se pudo saber (nunca se dice "no está")."""
+    existe, posts, nota = _perfil_directo(usuario)
+    if existe is None and APIFY_TOKEN:
+        e2, p2, n2 = _perfil_apify(usuario)
+        if e2 is not None:
+            return e2, p2, n2 + " (vía Apify)"
+        nota += f"; Apify: {n2}"
+    return existe, posts, nota
+
+
+def _perfil_apify(usuario):
+    try:
+        r = requests.post("https://api.apify.com/v2/acts/apify~instagram-profile-scraper/run-sync-get-dataset-items",
+                          params={"timeout": 120}, headers={"Authorization": "Bearer " + APIFY_TOKEN},
+                          json={"usernames": [usuario]}, timeout=150)
+    except Exception as e:
+        return None, [], f"no respondió ({str(e)[:40]})"
+    if r.status_code not in (200, 201):
+        return None, [], f"respondió {r.status_code}"
+    try:
+        items = r.json() or []
+    except ValueError:
+        return None, [], "respuesta rara"
+    u = next((x for x in items if isinstance(x, dict) and str(x.get("username", "")).lower() == usuario.lower()), None)
+    if not u:
+        err = next((x.get("error") for x in items if isinstance(x, dict) and x.get("error")), "")
+        return (False, [], "no existe esa cuenta en Instagram") if "not" in str(err).lower() else (None, [], err or "sin datos")
+    posts = [{"link": x.get("url") or f"https://www.instagram.com/p/{x.get('shortCode')}/",
+              "imgs": [y for y in (x.get("displayUrl"),) + tuple(x.get("images") or [])[:1] if y],
+              "texto": str(x.get("caption") or "")[:200]} for x in (u.get("latestPosts") or [])[:12]]
+    return True, posts, ("cuenta privada: no se ven sus publicaciones" if u.get("private") else f"{len(posts)} publicaciones recientes")
+
+
+def _perfil_directo(usuario):
+    try:
+        r = requests.get("https://i.instagram.com/api/v1/users/web_profile_info/", params={"username": usuario}, timeout=30,
+                         headers={"x-ig-app-id": IG_APP, "User-Agent": "Mozilla/5.0 (Linux; Android 13) Instagram 300.0.0.0"})
+    except Exception as e:
+        return None, [], f"Instagram no respondió ({str(e)[:50]})"
+    if r.status_code == 404:
+        return False, [], "no existe esa cuenta en Instagram"
+    if r.status_code != 200:
+        return None, [], f"Instagram respondió {r.status_code}"
+    try:
+        u = ((r.json() or {}).get("data") or {}).get("user")
+    except ValueError:
+        return None, [], "Instagram respondió algo raro"
+    if not u:
+        return False, [], "no existe esa cuenta en Instagram"
+    posts = []
+    for e in ((u.get("edge_owner_to_timeline_media") or {}).get("edges") or [])[:12]:
+        n = e.get("node") or {}
+        cap = ((((n.get("edge_media_to_caption") or {}).get("edges") or [{}])[0]).get("node") or {}).get("text", "")
+        posts.append({"link": f"https://www.instagram.com/p/{n.get('shortcode')}/",
+                      "imgs": [x for x in (n.get("thumbnail_src"), n.get("display_url")) if x], "texto": cap[:200]})
+    privada = u.get("is_private")
+    return True, posts, ("cuenta privada: no se ven sus publicaciones" if privada else f"{len(posts)} publicaciones recientes")
+
+
+def ia_bajar(url):
+    try:
+        import ia
+        return ia.bajar_imagen(url)
+    except Exception:
+        return None
+
+
+def lens_gratis(imagen):
+    """Búsqueda por IMAGEN gratis (librería abierta PicImageSearch, MIT): Google Lens (coincidencias exactas), Bing y
+    Yandex. Sirve para encontrar el video resubido por OTRA cuenta de Instagram. Devuelve resultados con el formato
+    de Serper (link, title, thumbnailUrl). Cada buscador que responde suma a ULTIMA_REVISION_IG["ok"]."""
+    import asyncio
+
+    async def _todo():
+        from PicImageSearch import Bing, GoogleLens, Network, Yandex
+        out = []
+        async with Network(timeout=40) as c:
+            for nombre, eng in (("lens", GoogleLens(client=c, search_type="exact_matches", hl="es", country="CO")),
+                                ("bing", Bing(client=c)), ("yandex", Yandex(client=c))):
+                try:
+                    r = await eng.search(file=imagen)
+                except Exception as e:
+                    ULTIMA_REVISION_IG.setdefault("motores_imagen", {})[nombre] = "falló: " + str(e)[:40]
+                    continue
+                items = list(getattr(r, "raw", []) or []) + list(getattr(r, "pages_including", []) or []) + \
+                    list(getattr(r, "visual_search", []) or [])
+                ULTIMA_REVISION_IG.setdefault("motores_imagen", {})[nombre] = f"{len(items)} resultados"
+                ULTIMA_REVISION_IG["ok"] = ULTIMA_REVISION_IG.get("ok", 0) + 1
+                for it in items:
+                    out.append({"link": getattr(it, "url", ""), "title": getattr(it, "title", "") or getattr(it, "name", ""),
+                                "thumbnailUrl": getattr(it, "thumbnail", "") or getattr(it, "image_url", "")})
+        return out
+    try:
+        return asyncio.run(_todo())
+    except Exception as e:
+        ULTIMA_REVISION_IG["error_imagen"] = str(e)[:60]
+        return []
+
+
 def _buscar_ig(q):
     """Buscar en Instagram GRATIS (DuckDuckGo: textos e imágenes, con miniatura para la huella digital).
     Serper solo si DuckDuckGo no trajo nada y hay créditos. Devuelve resultados con el formato de Serper."""
@@ -315,12 +421,15 @@ def _buscar_ig(q):
         d = DDGS()
 
         def _pedir(f, **k):  # "No results found" = buscó y no hay nada (respuesta válida), no una falla
-            try:
-                return f(q, region="co-es", **k) or []
-            except Exception as e:
-                if "no results" in str(e).lower():
-                    return []
-                raise
+            ultimo = None
+            for motor in ("bing, brave, yahoo, mojeek", "auto"):  # DuckDuckGo bloquea algunos servidores: se usan otros
+                try:
+                    return f(q, region="co-es", backend=motor, **k) or []
+                except Exception as e:
+                    if "no results" in str(e).lower():
+                        return []
+                    ultimo = e
+            raise ultimo
         for o in _pedir(d.text, max_results=10):
             out.append({"link": o.get("href", ""), "title": o.get("title", ""), "snippet": o.get("body", "")})
         time.sleep(1.2)
@@ -491,8 +600,19 @@ def video_en_instagram(v, mp4=None):
                 c["imgs"].append(o[k])
         c["img"] = c["imgs"][0] if c["imgs"] else ""
         c["por"].append(por)
-    # 1) Cuenta del creador (si tiene Instagram con el mismo nombre, lo más probable es que lo subió allá)
+    # 1) Cuenta del creador: directo a Instagram (gratis). Si existe, sus últimas publicaciones se comparan con la huella.
     if autor and not re.fullmatch(r"user\d+", autor):
+        existe, posts, nota = perfil_ig(autor)
+        rev["perfil"] = nota
+        if existe is not None:
+            rev["ok"] += 1
+        if existe:
+            rev["cuenta"] = f"https://www.instagram.com/{autor}/"
+            for po in posts:
+                _cand({"link": po["link"], "thumbnailUrl": (po["imgs"] or [""])[0], "imageUrl": (po["imgs"] or ["", ""])[-1]}, "autor")
+            if not posts:  # no se pueden ver sus videos: queda la sospecha de siempre (misma cuenta = probablemente lo subió)
+                pruebas.append(f"el creador @{autor} tiene Instagram con el mismo nombre ({nota}): {rev['cuenta']}")
+    if autor and not re.fullmatch(r"user\d+", autor) and rev.get("cuenta") is None and not rev.get("perfil", "").startswith("no existe"):
         for o in _buscar_ig(f'site:instagram.com "{autor}"'):
             l = str(o.get("link") or "").lower().split("?")[0]
             if re.fullmatch(rf"https?://(www\.)?instagram\.com/{re.escape(autor)}/?", l):
@@ -516,10 +636,38 @@ def video_en_instagram(v, mp4=None):
         if u:
             urls.append(u)
             rev["capturas"] += 1
-    # Google Lens no tiene versión gratis: se usa solo si quedan créditos de Serper (es un extra, no lo único)
+    # Sin autor ni texto, buscar al menos por palabras del título
     if not (autor or len(frase.split()) >= 4):  # sin autor ni texto, la búsqueda por imagen es lo único que queda
         for o in _buscar_ig(f'site:instagram.com {" ".join(re.findall(r"[a-záéíóúñ]{4,}", titulo.lower())[:5])}'):
             _cand(o, "texto")
+    # 2b) DENTRO de Instagram (cuenta de búsqueda): reels por las palabras y los hashtags del video
+    try:
+        import ig_busqueda
+        tags = re.findall(r"#(\w+)", v.get("titulo") or "")
+        clave = " ".join(re.findall(r"[a-záéíóúñ]{4,}", titulo.lower())[:4])
+        for o in ig_busqueda.buscar([clave, v.get("producto") or ""], tags):
+            _cand(o, "instagram")
+        rev["dentro_ig"] = ig_busqueda.ESTADO["nota"]
+        if ig_busqueda.ESTADO["nota"].endswith("dentro de Instagram"):
+            rev["ok"] += 1
+    except Exception as e:
+        rev["dentro_ig"] = "falló: " + str(e)[:60]
+    # 3a) Búsqueda por imagen GRATIS (Google Lens, Bing, Yandex) con la portada y 2 capturas del video
+    portada_b = ia_bajar(urls[0]) if urls else None
+    for b in ([portada_b] if portada_b else []) + list(caps[1:3]):
+        for o in lens_gratis(b):
+            _cand(o, "lens")
+    # 3b) Google Lens exacto: SerpApi → SearchApi (planes gratis), uno de respaldo del otro
+    try:
+        import ig_busqueda
+        lens2 = [o for u in urls[:2] for o in ig_busqueda.lens_exacto(u)]  # portada y 1.ª captura
+        if lens2:
+            rev["ok"] += 1
+        for o in lens2:
+            _cand(o, "lens")
+    except Exception:
+        pass
+    # 3c) Serper (Google Lens pagado) solo si quedan créditos
     for u in urls if SERPER_KEY else []:
         lens = _serper("lens", {"url": u, "gl": "co", "hl": "es"}).get("organic") or []
         if lens:
@@ -547,7 +695,7 @@ def video_en_instagram(v, mp4=None):
         caps = [b] if b else []
     orden = sorted(cands.items(), key=lambda kv: (-("texto" in kv[1]["por"]) - ("autor" in kv[1]["por"]), -len(kv[1]["por"])))
     rev["revisados"], rev["dudosos"] = [], []
-    for l, c in orden[:8]:
+    for l, c in orden[:40]:  # la huella es un cálculo rápido; la IA solo mira los de zona gris
         img = None
         for u in c.get("imgs") or []:
             img = ia.bajar_imagen(u)

@@ -1,0 +1,101 @@
+"""Página "Revisar" con dos pestañas separadas: 🖐 MANUAL (los links que manda Luis: él decide el precio) y
+🤖 AUTOMÁTICO (la búsqueda nueva, con todos los filtros). Cada tarjeta trae foto, puntaje, intención de compra,
+presupuesto por país con las 4 ofertas, proveedor, video y botones para aprobar o rechazar (el mismo enlace de
+decisión del panel). Hecha para verse bien en el celular. Solo muestra datos; decidir es el enlace de n8n."""
+import html
+import json
+import sys
+from pathlib import Path
+
+
+
+class _Num:
+    """Formato de precios igual que radar.num (la imagen de herramientas no trae el motor completo)."""
+    @staticmethod
+    def num(n, moneda):
+        t = f"{n:,.0f}".replace(",", ".") if moneda not in ("USD", "EUR") else f"{n:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        return ("$" if moneda in ("COP", "MXN", "CLP", "ARS", "USD") else "") + t + (" €" if moneda == "EUR" else "")
+
+
+def origen(f, d):
+    o = d.get("origen")
+    if o in ("manual", "automatico"):
+        return o
+    m = str(f.get("motivo_ia") or "")
+    return "automatico" if "búsqueda nueva" in m.lower() else "manual"
+
+
+def _e(x):
+    return html.escape(str(x if x is not None else ""))
+
+
+def tarjeta(f, decidir=None):
+    try:
+        d = json.loads(f.get("detalle") or "{}")
+    except ValueError:
+        d = {}
+    foto = f.get("foto_producto") or f.get("imagen") or ""
+    pq = d.get("paquete_venta") or {}
+    c = pq.get("conteo") or {}
+    compra = f"🛒 {c['intencion']}% de {c['total']} comentarios quieren comprar" if c.get("total") else ""
+    if isinstance(pq.get("intencion_icp_porcentaje"), (int, float)):
+        compra += f" · 👩 {pq['intencion_icp_porcentaje']}% mujeres 30+"
+    filas = ""
+    try:
+        radar = _Num
+        for o in d.get("ofertas") or []:
+            m = o["moneda"]
+            celdas = "".join(f"<td>{_e(radar.num(o[k]['precio'], m))}<small>ganas {_e(radar.num(o[k]['ganas'], m))}</small></td>"
+                             for k in ("lleva1", "lleva2", "bienvenida", "lleva3"))
+            filas += (f"<tr><th>{_e(o['bandera'])} {_e(o['pais'])}<small>envío {_e(o['envio_usd'])} USD · {_e(o['dias'])} días"
+                      f"</small></th>{celdas}</tr>")
+    except Exception:
+        filas = ""
+    tabla = (f"<table><tr><th></th><th>Lleva 1</th><th>Lleva 2</th><th>Bienvenida −8%</th><th>Lleva 3</th></tr>{filas}</table>"
+             if filas else "")
+    precio = d.get("precio_todos_cop") or f.get("precio_cop")
+    botones = ""
+    if decidir and f.get("id"):
+        u = f"{decidir}?id={_e(f['id'])}"
+        botones = (f'<a class="b si" href="{u}&a=aprobar&v=0">✅ Aprobar y publicar</a>'
+                   + "".join(f'<a class="b no" href="{u}&a=rechazar&m={m.replace(" ", "+")}">❌ {m.capitalize()}</a>'
+                             for m in ("precio alto", "fuera del nicho", "video malo", "no me convence")))
+    links = "".join(f'<a href="{_e(u)}" target="_blank">{t}</a>' for t, u in
+                    (("🎬 Video", f.get("video")), ("📦 Proveedor", f.get("proveedor_link"))) if u)
+    return f"""<article>
+<div class="top">{f'<img src="{_e(foto)}" loading="lazy">' if foto else ''}<div>
+<h3>Nº {_e(f.get('id'))} · {_e(f.get('producto'))}</h3>
+<p class="pz">⭐ {_e(f.get('puntaje') or '?')}/100{(' · 💰 tienda $' + f'{int(float(precio)):,}'.replace(',', '.') + ' COP') if precio else ''}</p>
+<p>{_e(compra)}</p><p class="ln">{links}</p></div></div>
+{tabla}<div class="bs">{botones}</div></article>"""
+
+
+CSS = """body{font-family:system-ui,sans-serif;margin:0;background:#f6f2ee;color:#222}header{background:#C4512E;color:#fff;padding:14px}
+h1{margin:0;font-size:20px}nav{display:flex;gap:8px;padding:10px;position:sticky;top:0;background:#f6f2ee}
+nav a{flex:1;text-align:center;padding:12px;border-radius:12px;background:#fff;color:#222;text-decoration:none;font-weight:700}
+nav a.on{background:#222;color:#fff}main{padding:10px;display:grid;gap:12px}article{background:#fff;border-radius:14px;padding:12px}
+.top{display:flex;gap:10px}.top img{width:96px;height:96px;object-fit:cover;border-radius:10px}h3{margin:0 0 4px;font-size:16px}
+p{margin:2px 0;font-size:14px}.pz{font-weight:700}.ln a{margin-right:10px}table{width:100%;border-collapse:collapse;margin-top:8px;font-size:12px}
+td,th{border-top:1px solid #eee;padding:4px;text-align:left;vertical-align:top}small{display:block;color:#777;font-weight:400}
+.bs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.b{padding:10px;border-radius:10px;text-decoration:none;font-size:13px;font-weight:700}
+.si{background:#1d7a3a;color:#fff;flex-basis:100%;text-align:center}.no{background:#f3e3df;color:#8a2a14;flex:1;text-align:center}
+.vacio{text-align:center;color:#777;padding:30px}"""
+
+
+def pagina(filas, vista="manual", decidir=None, base=""):
+    grupos = {"manual": [], "automatico": []}
+    for f in filas:
+        try:
+            d = json.loads(f.get("detalle") or "{}")
+        except ValueError:
+            d = {}
+        grupos[origen(f, d)].append(f)
+    vista = vista if vista in grupos else "manual"
+    tabs = "".join(f'<a href="{base}?v={k}" class="{"on" if k == vista else ""}">{t} ({len(grupos[k])})</a>'
+                   for k, t in (("manual", "🖐 Manual"), ("automatico", "🤖 Automático")))
+    nota = ("Los links que mandaste tú: solo proveedor y presupuesto. Tú decides si el precio es razonable."
+            if vista == "manual" else "La búsqueda automática: pasaron comentarios, ICP, Instagram y puntaje mínimo.")
+    cuerpo = "".join(tarjeta(f, decidir) for f in grupos[vista]) or '<p class="vacio">Nada esperando aquí 🙌</p>'
+    return f"""<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Revisar · Hogariva</title><style>{CSS}</style></head><body><header><h1>Revisar y publicar</h1><p>{_e(nota)}</p></header>
+<nav>{tabs}</nav><main>{cuerpo}</main></body></html>"""

@@ -1,0 +1,42 @@
+import json
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+os.environ.setdefault("PG_CLAVE", "x")
+os.environ["REVISAR_CLAVE"] = "K" * 48
+os.environ.setdefault("LECTURA_CLAVE", "L" * 48)
+
+
+def test_pagina_separa_manual_y_automatico():
+    from herramientas import revisar
+    of = [{"cc": "CO", "pais": "Colombia", "bandera": "🇨🇴", "moneda": "COP", "envio_usd": 2.0, "dias": "14-19",
+           **{k: {"precio": 101900, "costo": 41900, "ganas": 55900} for k in ("lleva1", "lleva2", "bienvenida", "lleva3")}}]
+    fs = [{"id": "1", "producto": "Bolsas", "detalle": json.dumps({"origen": "automatico", "ofertas": of}), "puntaje": "74"},
+          {"id": "2", "producto": "Masilla", "detalle": json.dumps({"origen": "manual"})},
+          {"id": "3", "producto": "Viejo", "detalle": "{}", "motivo_ia": "Video enviado por Luis"}]
+    h = revisar.pagina(fs, "automatico", decidir="/revisar/K/decidir", base="/revisar/K/")
+    assert "Bolsas" in h and "Masilla" not in h and "🖐 Manual (2)" in h and "🤖 Automático (1)" in h
+    assert "/revisar/K/decidir?id=1&a=aprobar&v=0" in h and "m=precio+alto" in h
+    assert "Colombia" in h and "$101.900" in h and "ganas $55.900" in h
+    assert "Masilla" in revisar.pagina(fs, "manual")
+
+
+def test_decidir_muestra_confirmacion(monkeypatch):
+    import pytest
+    pytest.importorskip("mcp")      # en la imagen del trabajador no está: esta prueba corre donde sí
+    pytest.importorskip("httpx")
+    from starlette.testclient import TestClient
+    import importlib
+    from herramientas import lectura
+    importlib.reload(lectura)
+    monkeypatch.setattr(lectura.s, "decidir_producto", lambda id, a, m="": {"producto": "Bolsas", "accion": a})
+    app = lectura.lectura.streamable_http_app()
+    with TestClient(app) as c:
+        r = c.get(f"/revisar/{'K' * 48}/decidir?id=95&a=rechazar&m=precio+alto")
+        assert r.status_code == 200 and "Rechazado (precio alto)" in r.text and "Bolsas" in r.text
+        monkeypatch.setattr(lectura.s, "decidir_producto", lambda id, a, m="": {"error": "ya no está pendiente"})
+        r = c.get(f"/revisar/{'K' * 48}/decidir?id=95&a=aprobar")
+        assert r.status_code == 400 and "ya no está pendiente" in r.text
+        assert c.get(f"/revisar/{'X' * 48}/decidir?id=1&a=aprobar").status_code == 404  # sin la clave, nada

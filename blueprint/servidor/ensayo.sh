@@ -32,7 +32,7 @@ docker run --rm --entrypoint python hogariva-trabajador:ensayo -m compileall -q 
 
 paso "4/5 pruebas automáticas dentro de la imagen real"
 docker run --rm -e HG_CLAVE=ensayo --entrypoint python hogariva-trabajador:ensayo -m pytest -q -p no:cacheprovider \
-  trabajador/pruebas motor/pruebas contenido/pruebas/test_edicion.py >>"$LOG" 2>&1 || falla "fallaron pruebas automáticas"
+  trabajador/pruebas motor/pruebas herramientas/pruebas/test_revisar.py contenido/pruebas/test_edicion.py contenido/pruebas/test_copy_tienda.py >>"$LOG" 2>&1 || falla "fallaron pruebas automáticas"
 
 paso "5/5 cambios de la base de datos en una base desechable"
 docker rm -f hg-ensayo-pg >/dev/null 2>&1

@@ -20,6 +20,9 @@
 	handle /lectura/* {
 		reverse_proxy lectura:8301
 	}
+	handle /revisar/* {
+		reverse_proxy lectura:8301
+	}
 	handle {
 		reverse_proxy n8n:5678
 	}

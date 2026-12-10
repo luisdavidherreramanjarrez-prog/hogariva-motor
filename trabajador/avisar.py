@@ -110,12 +110,13 @@ def ficha(f, base=None, clave=None):
         ls.append(f"🌎 Se vende en {len(d['ofertas'])} países (precios y ganancias abajo 👇)")
     if d.get("alerta_costo"):
         ls.append("⚠️ " + str(d["alerta_costo"])[:150])
-    ls.append("Tú decides si el precio es razonable.")
+    ls.append("Tú decides si el precio es razonable. También puedes escribirle a Hermes: aprobar " + str(f.get("id")))
     botones = [[{"text": "🎬 Video", "url": f["video"]}] if f.get("video", "").startswith("http") else []]
     if f.get("proveedor_link", "").startswith("http"):
         botones[0].append({"text": "📦 Proveedor", "url": f["proveedor_link"]})
-    if base and clave and f.get("id"):
-        u = f"{base}/webhook/hogariva-decidir-{clave}?id={f['id']}"
+    rk = os.environ.get("REVISAR_CLAVE", "")
+    if base and len(rk) >= 32 and f.get("id"):  # página propia: decide y muestra "✅ Aprobado" o "❌ Rechazado" claro
+        u = f"{base}/revisar/{rk}/decidir?id={f['id']}"
         botones.append([{"text": "✅ Aprobar y publicar", "url": u + "&a=aprobar&v=0"}])
         botones.append([{"text": "❌ Precio alto", "url": u + "&a=rechazar&m=precio+alto"},
                         {"text": "❌ Fuera del nicho", "url": u + "&a=rechazar&m=fuera+del+nicho"}])

@@ -32,14 +32,16 @@ def test_validacion_manda_tarjeta_como_el_panel(monkeypatch):
                                 "envios": "México: 559 MXN (10-14 días)"})}
     t = avisar.texto("validar_links", True, {"gestor": [{"estado": "validado", "motivo": "ok", "link": f["video"]}]})
     assert "1 de 1 pasaron" in t and "botones" in t
+    monkeypatch.setenv("REVISAR_CLAVE", "R" * 48)
     foto, txt, bot = avisar.ficha(f, "https://panel.hogariva.shop", "CLAVE")
     assert foto == "https://ae/foto.jpg"
     assert "Nº 95" in txt and "$92.900 COP" in txt and "35% quieren comprar" in txt and "ganancia $50.000" in txt and "Colombia" in txt
     urls = [b["url"] for fila in bot for b in fila]
     assert "https://es.aliexpress.com/item/9.html" in urls
-    assert "https://panel.hogariva.shop/webhook/hogariva-decidir-CLAVE?id=95&a=aprobar&v=0" in urls
+    assert f"https://panel.hogariva.shop/revisar/{'R' * 48}/decidir?id=95&a=aprobar&v=0" in urls
     assert any("a=rechazar&m=precio+alto" in u for u in urls)
-    _, _, sin_clave = avisar.ficha(f, None, None)  # sin clave: solo video y proveedor, nunca botones rotos
+    monkeypatch.delenv("REVISAR_CLAVE")
+    _, _, sin_clave = avisar.ficha(f, "https://panel.hogariva.shop", "CLAVE")  # sin clave: solo video y proveedor, nunca botones rotos
     assert all("decidir" not in b["url"] for fila in sin_clave for b in fila)
 
 

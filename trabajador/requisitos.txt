@@ -6,3 +6,5 @@ yt-dlp>=2026.11.1
 opencv-python-headless>=4.10
 faster-whisper>=1.1
 pytest>=8
+PicImageSearch>=3.12
+instagrapi>=2.1
