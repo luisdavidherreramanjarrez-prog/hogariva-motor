@@ -15,7 +15,11 @@ import requests
 GEMINI_KEY = os.environ.get("GEMINI_KEY", "")
 GROQ_KEY = os.environ.get("GROQ_KEY", "")
 ANTHROPIC_KEY = os.environ.get("ANTHROPIC_KEY", "")
-CLAUDE_FINO = ["claude-sonnet-5-5"]      # razonar con matices y escribir español que vende (Blueprint 10.3)
+CLAUDE_FINO = ["claude-sonnet-5-5"]      # escribir lo que lee la clienta (textos del reel): pocos tokens, máxima calidad
+CLAUDE_BARATO = ["claude-haiku-5-5"]     # leer mucho (cientos de comentarios): 20 veces más barato que Sonnet
+# Precios oficiales USD por millón de tokens (entrada, salida) — platform.claude.com/docs/en/about-claude/pricing, 10-dic-2026
+PRECIOS = {"claude-sonnet-5-5": (2.0, 10.0), "claude-haiku-5-5": (0.10, 0.50)}
+TOPE_MES_USD = float(os.environ.get("CLAUDE_TOPE_MES_USD", "4"))  # al llegar aquí se usan solo las IA gratis
 
 # Cada modelo de Google tiene su propio cupo diario gratis: si uno se acaba, pasamos al siguiente.
 GEMINI_TEXTO = [
@@ -130,8 +134,45 @@ def _groq(modelo, contenido, json_mode=True, timeout=60):
         return None
 
 
+def _gasto_db():
+    try:
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from trabajador import cola
+        db = cola.conectar()
+        db.execute("CREATE TABLE IF NOT EXISTS bm.gasto_ia (fecha timestamptz DEFAULT now(), modelo text, "
+                   "tokens_entrada int, tokens_salida int, usd numeric(10,5))")
+        return db
+    except Exception:
+        return None
+
+
+def gasto_mes():
+    """USD gastados en Claude este mes (None si no hay base de datos: entonces no se usa Claude, por seguridad)."""
+    db = _gasto_db()
+    if db is None:
+        return None
+    with db:
+        r = db.execute("SELECT coalesce(sum(usd), 0) FROM bm.gasto_ia WHERE fecha >= date_trunc('month', now())").fetchone()
+    return float(r[0])
+
+
+def _anotar_gasto(modelo, uso):
+    ent, sal = int(uso.get("input_tokens") or 0), int(uso.get("output_tokens") or 0)
+    pe, ps = PRECIOS.get(modelo, (2.0, 10.0))
+    db = _gasto_db()
+    if db is not None:
+        with db:
+            db.execute("INSERT INTO bm.gasto_ia (modelo, tokens_entrada, tokens_salida, usd) VALUES (%s,%s,%s,%s)",
+                       (modelo, ent, sal, round((ent * pe + sal * ps) / 1e6, 5)))
+
+
 def _claude(modelo, prompt, json_mode=True, timeout=90, max_tokens=4000):
     if not ANTHROPIC_KEY:
+        return None
+    g = gasto_mes()
+    if g is None or g >= TOPE_MES_USD:  # tope del mes alcanzado (o sin forma de medirlo): IA gratis
         return None
     if json_mode:
         prompt += "\n\nResponde SOLO con el JSON, sin texto antes ni después."
@@ -142,10 +183,24 @@ def _claude(modelo, prompt, json_mode=True, timeout=90, max_tokens=4000):
         if r.status_code != 200:
             print(f"  Claude {modelo}: HTTP {r.status_code} {r.text[:120]}", flush=True)
             return None
-        return "".join(b.get("text", "") for b in r.json().get("content") or [] if b.get("type") == "text")
+        j = r.json()
+        _anotar_gasto(modelo, j.get("usage") or {})
+        return "".join(b.get("text", "") for b in j.get("content") or [] if b.get("type") == "text")
     except Exception as e:
         print(f"  Claude {modelo}: {str(e)[:120]}", flush=True)
         return None
+
+
+def texto_barato(prompt, json_mode=True):
+    """Leer mucho y resumir (comentarios, reseñas): Claude Haiku; si no, las IA gratis."""
+    for m in CLAUDE_BARATO:
+        t = _claude(m, prompt, json_mode)
+        if t:
+            o = limpiar_json(t) if json_mode else t.strip()
+            if o is not None:
+                _anotar("texto_barato", "claude:" + m)
+                return o
+    return texto(prompt, json_mode)
 
 
 def texto_fino(prompt, json_mode=True):

@@ -40,6 +40,6 @@ def test_ia_caida_deja_conteo_para_radar():
 
 def test_usa_claude_si_existe():
     class IAFina(IA):
-        def texto_fino(self, prompt, json_mode=True): self.prompts.append("fino"); return {"angulo": "fino"}
+        def texto_barato(self, prompt, json_mode=True): self.prompts.append("barato"); return {"angulo": "fino"}
     ia = IAFina({"angulo": "gratis"})
     assert escucha.paquete(CS * 3, ia=ia)["angulo"] == "fino"

@@ -29,3 +29,14 @@ def test_pocos_comentarios_no_califican_y_descartado_baja():
 
 def test_proveedor_sin_mexico():
     assert final.e2_proveedor({"paises": {}})[0] is None
+
+
+def test_tope_de_gasto_corta_claude(monkeypatch):
+    import ia
+    monkeypatch.setattr(ia, "ANTHROPIC_KEY", "k")
+    monkeypatch.setattr(ia, "gasto_mes", lambda: 4.2)
+    llamado = []
+    monkeypatch.setattr(ia.requests, "post", lambda *a, **k: llamado.append(1))
+    assert ia._claude("claude-haiku-5-5", "hola") is None and llamado == []
+    monkeypatch.setattr(ia, "gasto_mes", lambda: None)  # sin forma de medir: no gasta
+    assert ia._claude("claude-haiku-5-5", "hola") is None and llamado == []
