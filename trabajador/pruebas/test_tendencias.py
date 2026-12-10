@@ -44,7 +44,7 @@ def test_e1_sin_ventana_en_testeo_y_con_ventana_al_escalar():
 
 
 def test_e1_pide_varios_creadores_salvo_video_fuerte():
-    vs = [video(str(i), "mismo", 2, 20_000) for i in range(5)]  # 10.000 vistas/día: no basta con 1 creador
+    vs = [video(str(i), "mismo", 2, 6_000) for i in range(5)]  # 3.000 vistas/día: no basta con 1 creador (mínimo 5.000)
     s, motivo, _ = t.calificar_e1(vs, AHORA)
     assert s is None and "creadores" in motivo
     vs = [video(str(i), "mismo", 2, 200_000) for i in range(5)]  # 100.000 vistas/día: 1 creador sirve en testeo
