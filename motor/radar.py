@@ -182,12 +182,9 @@ def cotizar(tok, p, fx):
             if q == 1 and (not ms or ms[0]["fee"] > 12):
                 break
         if 1 not in f or f[1]["fee"] > 12:
-            if cc == "MX":  # para explicarle a Luis en palabras simples
+            if cc == "MX":  # para explicarle a Luis en palabras simples (México ya no es obligatorio: Luis, 10-dic)
                 p["mx_info"] = (f"el envío más barato a México cuesta {f[1]['fee']:.2f} USD (el tope es 12 USD)" if 1 in f
                                 else "CJ no tiene un envío a México que llegue en 35 días o menos")
-                # México es obligatorio: sin envío allá el producto no sirve, no vale la pena cotizar los otros 7 países
-                ULTIMO_MX[0] = p["mx_info"]
-                return None
             p["sin_envio"].append(cc)  # ese país no tiene envío certificado: se marca, no tumba el producto
             continue
         tasa = 1 if cur == "USD" else fx.get(cur)
@@ -200,12 +197,16 @@ def cotizar(tok, p, fx):
         v2 = redondear(max((c1 + gan) / 0.96 * 1.5, (c2 + gan) / 0.96) * tasa, cur)
         p["paises"][cc] = {"nom": nom, "cur": cur, "envio": f[1]["fee"], "dias": f[1]["txt"], "venta": v1, "venta2": v2,
                            "gana1": round(v1 - c1 * tasa), "gana2": round(v2 - c2 * tasa)}
-    if "MX" not in p["paises"]:  # México es el país principal: sin envío allá, no sirve
-        ULTIMO_MX[0] = p.get("mx_info") or "no hay envío a México"
+    if len(p["paises"]) < MIN_PAISES:  # regla de Luis (10-dic): vendible en al menos 3 de los 9 países
+        ULTIMO_MX[0] = (f"solo se puede vender en {len(p['paises'])} país(es) ({', '.join(x['nom'] for x in p['paises'].values()) or 'ninguno'}); "
+                        f"el mínimo es {MIN_PAISES} con envío ≤12 USD y ≤35 días")
         return None
     if p["sin_envio"]:
         log(f"   sin envío certificado a: {', '.join(p['sin_envio'])} (el resto sí)")
     return p
+
+
+MIN_PAISES = 3
 
 
 def productos_cj(tok, kws):

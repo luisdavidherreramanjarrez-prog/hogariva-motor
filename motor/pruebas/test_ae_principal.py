@@ -28,10 +28,16 @@ def test_cotiza_9_paises_con_la_variante_mas_cara(monkeypatch):
     assert mx["gana1"] > 0 and mx["venta2"] > mx["venta"]
 
 
-def test_sin_envio_a_mexico_no_sirve(monkeypatch):
+def test_menos_de_3_paises_no_sirve(monkeypatch):
     preparar(monkeypatch, {"CO": (2.0, 12, "x")})
     p, motivo = ae_principal.cotizar("100", FX)
-    assert p is None and "México" in motivo
+    assert p is None and "1 país" in motivo and "mínimo es 3" in motivo
+
+
+def test_sin_mexico_pero_con_3_paises_si_sirve(monkeypatch):
+    preparar(monkeypatch, {"CO": (2.0, 12, "x"), "CL": (3.0, 15, "x"), "PE": (3.0, 15, "x")})
+    p, motivo = ae_principal.cotizar("100", FX)
+    assert motivo is None and "MX" not in p["paises"] and len(p["paises"]) == 3
 
 
 def test_pais_caro_se_marca_sin_tumbar(monkeypatch):

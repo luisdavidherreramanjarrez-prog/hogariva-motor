@@ -195,7 +195,7 @@ def test_filtro_clientas_deja_solo_con_ganas_de_comprar():
     import escucha
     bromas = ["sabana de lesbianas", "cobijas jaja", "Por qué anuncian una cosa y es otra jajaja", "qué lindo"] * 5
     compran = ["precio?", "dónde lo compro", "lo quiero 😍", "envían a Colombia?", "info porfa", "qué bonito", "wow",
-               "me interesa", "cuánto cuesta", "link"]
+               "me interesa", "cuánto cuesta", "link"] * 2  # 20 comentarios (mínimo de testeo)
     els = [{"producto": "sábanas", "e1": 50, "e3": 60, "url_video": "u1"},
            {"producto": "escurridor", "e1": 45, "e3": 60, "url_video": "u2"},
            {"producto": "tapas", "e1": 40, "e3": 50, "url_video": "u3"}]

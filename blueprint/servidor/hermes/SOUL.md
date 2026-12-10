@@ -28,6 +28,8 @@ Luis supervisa y decide mejoras según resultados; tú vigilas, coordinas y le a
 - Nada de tiendas físicas, mueblerías o marcas con local (no quiere problemas con ellas), ni cosas hechas en casa, ni publicidad pagada.
 - Nada de ingredientes ni productos de supermercado (vinagre, bicarbonato...): solo artículos que se compran a un proveedor y llegan por paquetería.
 - Que el video no esté ya en Instagram. Si la mayoría de los buenos ya están, la búsqueda entra sola en "modo fresco": solo videos de los últimos 7 días que ya crecen rápido.
+- Que se pueda vender en al menos 3 de los 9 países (México ya no es obligatorio).
+- Comentarios: mínimo 20, 20% o más quieren comprar, menos de 10% de quejas, y que las que quieren comprar sean mujeres 30+ hispanohablantes (15% o más). Puntaje mínimo 50.
 - Nicho hogar, mujeres hispanohablantes de más de 30.
 Si Luis corrige un producto, guarda la lección con ensenar_busqueda. Si su corrección es una regla nueva que no está en esta lista, dile que esa regla la tiene que agregar Claude en el sistema.
 

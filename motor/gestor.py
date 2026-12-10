@@ -202,14 +202,15 @@ def procesar(tok, fx, url, ya_videos):
         for x in ig[:5]:
             log("  ✗ ya está en Instagram: " + x)
         return res, None
-    if rv.get("fallos") and not rv.get("revisados"):
-        # Sin buscador no hay revisión: no se dice "no está" (sería mentir). Se avisa y Luis lo mira antes de aprobar.
-        paso(None, f"⚠ NO PUDE REVISAR INSTAGRAM: el buscador de Google (Serper) falló {rv['fallos']} vez/veces "
-                   f"({rv.get('error', '')}). Míralo tú antes de aprobar.")
-        log(f"  ⚠ Instagram sin revisar: Serper falló ({rv.get('error', '')})")
+    if not rv.get("ok") and not rv.get("revisados"):
+        # Ningún buscador respondió: no se dice "no está" (sería mentir). Se avisa y Luis lo mira antes de aprobar.
+        paso(None, "⚠ NO PUDE REVISAR INSTAGRAM: los buscadores no respondieron ("
+                   + (rv.get("error") or rv.get("error_serper") or "sin respuesta") + "). Míralo tú antes de aprobar.")
+        log("  ⚠ Instagram sin revisar: ningún buscador respondió")
     else:
         paso(True, f"No está en Instagram. Revisé {len(rv.get('revisados') or [])} publicaciones parecidas y ninguna es tu video"
-                   + (" (Google no mostró ninguna parecida)." if not rv.get("revisados") else "."))
+                   + (" (los buscadores no mostraron ninguna parecida)." if not rv.get("revisados") else ".")
+                   + ("" if rv.get("lens") or tiktok.SERPER_KEY else " Sin búsqueda por imagen (Lens)."))
     if rv.get("dudosos"):
         paso(True, "No verificado del todo: hay un video del mismo producto que ni el cálculo ni la IA pudieron confirmar. "
              "Míralo tú antes de aprobar: " + rv["dudosos"][0])
@@ -351,9 +352,10 @@ def procesar(tok, fx, url, ya_videos):
             if ae_p:
                 ae_p = p
         if not p or not p["paises"]:
-            paso(False, "No sirve para México: " + (radar.ULTIMO_MX[0] or "CJ no envía ese producto a México") + ".")
-            res.update(estado="rechazado", motivo=f"Está en CJ ({elegido['fuente']}) pero sin envío certificado a México (máx 12 USD y 35 días)")
-            log("  ✗ está en CJ pero sin envío certificado a México (máx 12 USD y 35 días)")
+            paso(False, "No se puede vender en 3 países: " + (radar.ULTIMO_MX[0] or "CJ no tiene envío certificado") + ".")
+            res.update(estado="rechazado", motivo=f"Está en CJ ({elegido['fuente']}) pero se puede vender en menos de 3 países "
+                                                   "(envío ≤12 USD y ≤35 días)")
+            log("  ✗ está en CJ pero se vende en menos de 3 países")
             return res, None
         vid_id = (re.search(r"/video/(\d+)", url) or [None, url[-30:]])[1]
         if MANUAL:  # validación manual: sin escucha ni puntaje (no gasta IA en eso); Luis decide con el presupuesto
@@ -375,6 +377,7 @@ def procesar(tok, fx, url, ya_videos):
         p["instagram"] = {"videos_en_instagram": 0, "videos_libres": 1, "ejemplos": [],
                           "capturas": rv_ig.get("capturas", 0), "revisados": (rv_ig.get("revisados") or [])[:10]}
         pz, fila, pasa, inten = radar.puntuar(p, v, [v], cs, gm if isinstance(gm, dict) else {})
+        fin = None
         try:  # Mejora 8: puntaje final único (tendencia · proveedor · video · clientas) — solo en el automático
             if MANUAL:
                 raise StopIteration
@@ -401,13 +404,26 @@ def procesar(tok, fx, url, ya_videos):
             pass
         except Exception as e:
             paso(None, f"No pude calcular el puntaje final ({str(e)[:80]}); queda el de antes.")
+        if not MANUAL and fin is not None:
+            # Automático (Luis, 10-dic): balance. Lo que no llega al mínimo no se le muestra; el manual decide Luis.
+            import fases
+            fp = fases.P()
+            icp = (pq or {}).get("intencion_icp_porcentaje")
+            falta = (f"puntaje {fin['total']}/100 (mínimo {fp['min_puntaje_final']})" if fin["total"] < fp["min_puntaje_final"] else
+                     f"solo {icp}% de mujeres 30+ hispanohablantes quieren comprar (mínimo {fp['min_intencion_icp']}%)"
+                     if isinstance(icp, (int, float)) and icp < fp["min_intencion_icp"] else None)
+            if falta:
+                paso(False, "No llega al mínimo de la búsqueda automática: " + falta + ".")
+                res.update(estado="no pasó", proveedor=p.get("link", ""), motivo="No llega al mínimo: " + falta)
+                log("  ✗ no llega al mínimo: " + falta)
+                return res, None
         fila["motivo_ia"] = f"Video enviado por Luis · proveedor: {elegido['fuente']} · {por_que}"
         rv2 = tiktok.ULTIMA_REVISION_IG or {}
         fila["motivo_ia"] += (f" · Instagram verificado: {rv2.get('capturas', 0)} capturas + portada en Google Lens, "
                               f"{len(rv2.get('revisados') or [])} posts parecidos revisados por IA, ninguno es este video")
         fila["estado"] = "APROBADO" if PUBLICAR else "PENDIENTE"
-        mx = p["paises"].get("MX") or {}
-        paso(True, f"Envío a México: {mx.get('envio', '?')} USD, llega en {mx.get('dias', '?')} días."
+        paso(True, f"Se puede vender en {len(p['paises'])} de 9 países: "
+             + ", ".join(f"{x['nom']} ({x['envio']} USD, {x['dias']} días)" for x in p["paises"].values()) + "."
              + (f" No llega a: {', '.join(radar.PAISES[c][0] for c in p.get('sin_envio') or [])}." if p.get("sin_envio") else ""))
         try:
             dd = json.loads(fila.get("detalle") or "{}")

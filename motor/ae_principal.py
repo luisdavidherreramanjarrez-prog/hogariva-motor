@@ -12,6 +12,7 @@ import radar
 
 MAX_DIAS = 35          # igual que CJ
 MAX_ENVIO = 12         # USD, igual que CJ
+MIN_PAISES = 3         # Luis, 10-dic: vendible en al menos 3 de los 9 países (México ya no es obligatorio)
 COSTO_MAX = 60         # USD: más caro ya es ticket alto (otra línea)
 
 
@@ -61,10 +62,7 @@ def cotizar(pid, fx, img="", nombre=""):
         env, raw = aliexpress.envio(pid, sku, cc)
         time.sleep(0.8)
         if not env or env[0] > MAX_ENVIO or env[1] > MAX_DIAS:
-            if cc == "MX":
-                return None, ("no envía a México" if not env else
-                              f"a México el envío cuesta {env[0]} USD o tarda {env[1]} días (tope {MAX_ENVIO} USD y {MAX_DIAS} días)")
-            p["sin_envio"].append(cc)
+            p["sin_envio"].append(cc)  # México ya no es obligatorio (Luis, 10-dic): cuenta cuántos países sirven
             continue
         tasa = 1 if cur == "USD" else fx.get(cur)
         if not tasa:
@@ -76,6 +74,10 @@ def cotizar(pid, fx, img="", nombre=""):
         v2 = radar.redondear(max((c1 + gan) / 0.96 * 1.5, (c2 + gan) / 0.96) * tasa, cur)
         p["paises"][cc] = {"nom": nom, "cur": cur, "envio": envio, "dias": f"{max(1, dias - 5)}-{dias}", "venta": v1, "venta2": v2,
                            "gana1": round(v1 - c1 * tasa), "gana2": round(v2 - c2 * tasa), "servicio": env[2]}
+    if len(p["paises"]) < MIN_PAISES:
+        return None, (f"solo se puede vender en {len(p['paises'])} país(es) "
+                      f"({', '.join(x['nom'] for x in p['paises'].values()) or 'ninguno'}); el mínimo es {MIN_PAISES} "
+                      f"con envío ≤{MAX_ENVIO} USD y ≤{MAX_DIAS} días")
     return p, None
 
 

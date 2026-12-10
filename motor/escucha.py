@@ -23,8 +23,11 @@ import fases  # noqa: E402
 MIN_COMENTARIOS = fases.P()["min_comentarios_clientas"]  # testeo 15 · escalamiento 50
 
 
+AUTORES = {}  # texto del comentario -> nombre de quien lo escribió (para que la IA mida la intención DEL ICP)
+
+
 def comentarios(url, paginas=3):
-    """Hasta 50 por página de TikWM. Devuelve textos sin repetidos."""
+    """Hasta 50 por página de TikWM. Devuelve textos sin repetidos (y anota quién escribió cada uno en AUTORES)."""
     out, cursor = [], 0
     for _ in range(paginas):
         try:
@@ -35,7 +38,12 @@ def comentarios(url, paginas=3):
             break
         finally:
             time.sleep(1.6)
-        out += [str(c.get("text") or "").strip() for c in d.get("comments") or []]
+        for c in d.get("comments") or []:
+            t = str(c.get("text") or "").strip()
+            out.append(t)
+            u = c.get("user") or {}
+            if t and (u.get("nickname") or u.get("unique_id")):
+                AUTORES[t] = str(u.get("nickname") or u.get("unique_id"))[:40]
         if not d.get("hasMore"):
             break
         cursor = d.get("cursor") or cursor + 50
@@ -58,11 +66,12 @@ Producto: {producto}
 Lo que se ve/dice en el video: {video}
 Ficha del proveedor (lo único que se puede prometer): {ficha}
 
-Estos son {n} comentarios reales del video:
+Estos son {n} comentarios reales del video (entre corchetes, el nombre de quien escribe cuando se conoce):
 {lista}
 
 Responde SOLO JSON con estas claves:
 "intencion_compra_porcentaje": número 0-100 (comentarios que piden precio, link, envío, o dicen que lo quieren),
+"intencion_icp_porcentaje": número 0-100: de TODOS los comentarios, qué % son de una mujer adulta hispanohablante (por su nombre y su forma de escribir) Y quieren comprar. Si no se puede saber de nadie, null,
 "veredicto": "APROBADO" si hay ganas reales de comprar y pocas quejas de calidad, si no "DESCARTADO",
 "top_objeciones": texto corto con las 2 dudas o miedos principales,
 "gancho_instagram": frase de máximo 8 palabras para los primeros 3 segundos que ataque la objeción principal,
@@ -85,7 +94,7 @@ def paquete(cs, producto="", video="", ficha="", ia=None):
     base = {"conteo": contar(cs), "fuente": "comentarios de TikTok"}
     if len(cs) < MIN_COMENTARIOS or ia is None:
         return base | {"nota": f"solo {len(cs)} comentarios: muy pocos para sacar conclusiones"}
-    lista = "\n".join("- " + c[:160] for c in cs[:100])  # 100 bastan para ver el patrón; más solo cuesta
+    lista = "\n".join("- " + (f"[{AUTORES[c]}] " if c in AUTORES else "") + c[:160] for c in cs[:100])  # 100 bastan para ver el patrón; más solo cuesta
     escribir = getattr(ia, "texto_barato", ia.texto)  # Claude Haiku: lee 100 comentarios por menos de 1 centavo
     o = escribir(PROMPT.format(producto=producto or "?", video=(video or "?")[:600], ficha=(ficha or "sin ficha")[:800],
                                n=len(cs), lista=lista))

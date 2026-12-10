@@ -25,11 +25,14 @@ FASES = {
         "e3_min_comentarios": 5,
         "e3_viejo_dias": 60, "e3_viejo_max_vistas": 50000, "e3_viejo_min_comentarios": 3,
         # Clientas (comentarios)
-        "min_comentarios_clientas": 8,
-        "min_intencion": 10,            # % que quiere comprar
-        "max_quejas": 20,               # % de quejas
-        # Puntaje final mínimo para llegar a Revisar
-        "min_puntaje_final": 35,
+        # Balance (Luis, 10-dic): ni tan flojo que pierda el sentido del negocio ni tan exigente que no llegue nada.
+        "min_comentarios_clientas": 20,
+        "min_intencion": 20,            # % que quiere comprar (precio, link, dónde lo compro)
+        "min_intencion_icp": 15,        # % de comentarios de mujeres 30+ hispanohablantes que quieren comprar (lo mide la IA)
+        "max_quejas": 10,               # % de quejas
+        "min_paises": 3,                # se debe poder vender (envío ≤12 USD y ≤35 días) en al menos 3 de los 9 países
+        # Puntaje final mínimo para llegar a Revisar (búsqueda automática)
+        "min_puntaje_final": 50,
     },
     "escalamiento": {
         "productos_dia": None,          # no busca productos nuevos: trabaja los que ya vendieron
@@ -44,7 +47,9 @@ FASES = {
         "e3_viejo_dias": 60, "e3_viejo_max_vistas": 30000, "e3_viejo_min_comentarios": 30,
         "min_comentarios_clientas": 50,
         "min_intencion": 30,
+        "min_intencion_icp": 25,
         "max_quejas": 5,
+        "min_paises": 3,
         "min_puntaje_final": 70,
     },
 }
