@@ -56,10 +56,13 @@ sleep 30
 
 if grep -q '^TELEGRAM_BOT_TOKEN=.' .env; then
   H="docker compose exec -T --user 10000 hermes hermes"
-  $H cron list 2>/dev/null | grep -q "resumen-diario" || \
-    $H cron create "0 12 * * *" "Usa estado_general (24 horas), errores_recientes, revisar_webs, cadena_videos, lo_que_aprendi y candidatos_pendientes (di cuántos productos esperan su decisión y los 3 mejores). Escribe el resumen diario para Luis con el formato de tu SOUL." --deliver telegram --name "resumen-diario" </dev/null || true
-  $H cron list 2>/dev/null | grep -q "alerta-errores" || \
-    $H cron create "every 3h" "Usa errores_recientes (3 horas) y revisar_webs. Si hay errores o una web no responde 200, explica a Luis en 3 líneas qué pasó y qué propones. Si todo está bien, responde solo: Todo en orden." --deliver telegram --name "alerta-errores" </dev/null || true
+  # Se crea UNA sola vez (marca en disco): "cron list" no siempre deja buscar el nombre y cada actualización
+  # duplicaba las tareas (llegó a haber 6 resúmenes y 8 alertas, cada una gastando IA paga).
+  # "alerta-errores" ya no se crea: la vigilancia del servidor revisa todo cada 5 minutos gratis y avisa sola.
+  $H cron list </dev/null 2>&1 | grep -qi "resumen" && touch .hermes_resumen_creado  # ya existe: no crear otro
+  if [ ! -f .hermes_resumen_creado ]; then
+    $H cron create "0 12 * * *" "Usa estado_general (24 horas), errores_recientes, revisar_webs, cadena_videos, lo_que_aprendi y candidatos_pendientes (di cuántos productos esperan su decisión y los 3 mejores). Escribe el resumen diario para Luis con el formato de tu SOUL." --deliver telegram --name "resumen-diario" </dev/null && touch .hermes_resumen_creado || true
+  fi
 fi
 # Cerebro de Hermes: Claude Haiku si hay llave de Anthropic (aprobado por Luis 10-dic). El modelo anterior queda de
 # respaldo (fallback_providers) por si se acaban los créditos: Hermes nunca se queda mudo.
