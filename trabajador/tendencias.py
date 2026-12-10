@@ -137,6 +137,93 @@ def elegir(videos, nombres, vistos, cuantos=6, ahora=None):
     return res[:cuantos], descartes
 
 
+LLAVES_PEDIDOS = ("orders", "lastest_volume", "latest_volume", "volume", "sale_count", "salesCount", "tradeCount", "orderCount")
+
+
+def _entero(x):
+    try:
+        return int(float(str(x).replace(",", "").replace("+", "").split()[0]))
+    except Exception:
+        return None
+
+
+def senal_aliexpress(producto, buscar_texto, pais="MX"):
+    """Mejora 4: ¿el producto ya se vende en AliExpress? Pedidos del más vendido entre los 10 primeros resultados.
+    None si AliExpress no respondió; pedidos None si AliExpress no entrega ese dato (no se inventa)."""
+    try:
+        lista, _ = buscar_texto(producto, pais, 10)
+    except Exception:
+        return None
+    if not isinstance(lista, list):
+        return None
+    pedidos = [n for x in lista if isinstance(x, dict) for k in LLAVES_PEDIDOS if (n := _entero(x.get(k))) is not None]
+    return {"resultados": len(lista), "pedidos": max(pedidos) if pedidos else None}
+
+
+def bono_aliexpress(senal):
+    """Hasta 15 puntos extra: 1.000+ pedidos = se vende de verdad. Sin dato = 0 (ni suma ni resta)."""
+    if not senal or not senal.get("pedidos"):
+        return 0
+    return round(min(15, 15 * senal["pedidos"] / 1000), 1)
+
+
+def con_aliexpress(elegidos, buscar_texto):
+    """Agrega la señal de AliExpress a cada producto elegido y reordena por E1 + E3 + bono."""
+    for x in elegidos:
+        x["aliexpress"] = senal_aliexpress(x["producto"], buscar_texto)
+        x["bono_ae"] = bono_aliexpress(x["aliexpress"])
+    elegidos.sort(key=lambda x: -(x["e1"] + x["e3"] + x.get("bono_ae", 0)))
+    return elegidos
+
+
+_VACIAS = {"de", "la", "el", "los", "las", "para", "con", "y", "en", "del", "un", "una", "por", "sin", "a", "mini", "pro"}
+
+
+def _palabras(t):
+    import unicodedata
+    t = unicodedata.normalize("NFKD", str(t or "").lower())
+    t = "".join(c for c in t if not unicodedata.combining(c))
+    return {w.rstrip("s") for w in re.findall(r"[a-z0-9]+", t) if len(w) > 2 and w not in _VACIAS}
+
+
+def parecido(a, b):
+    """0 a 1: qué tanto se parecen dos nombres de producto (palabras en común). Pista, no prueba."""
+    x, y = _palabras(a), _palabras(b)
+    return round(len(x & y) / len(x | y), 2) if x and y else 0.0
+
+
+def memoria(filas, aprobados, rechazados):
+    """Mejora 7: lo que Luis ya decidió. Cada fila de 'Candidatos supervisor' con su estado."""
+    m = {"aprobados": [], "rechazados": []}
+    for f in filas:
+        nombre = f.get("producto") or f.get("nombre") or f.get("titulo")
+        e = str(f.get("estado") or "").upper()
+        if not nombre:
+            continue
+        if e in aprobados:
+            m["aprobados"].append(str(nombre))
+        elif e in rechazados:
+            m["rechazados"].append((str(nombre), str(f.get("motivo_rechazo") or "")[:80]))
+    return m
+
+
+def aplicar_memoria(elegidos, mem, umbral=0.5):
+    """Parecido a algo que Luis rechazó → fuera (con el porqué). Parecido a algo que aprobó → +10."""
+    quedan, fuera = [], []
+    for x in elegidos:
+        r = max(((parecido(x["producto"], n), n, mot) for n, mot in mem.get("rechazados", [])), default=(0, "", ""))
+        if r[0] >= umbral:
+            fuera.append({"producto": x["producto"], "motivo": f"parecido a uno que rechazaste: {r[1]}"
+                          + (f" ({r[2]})" if r[2] else "")})
+            continue
+        a = max(((parecido(x["producto"], n), n) for n in mem.get("aprobados", [])), default=(0, ""))
+        if a[0] >= umbral:
+            x["bono_memoria"], x["parecido_a"] = 10, a[1]
+        quedan.append(x)
+    quedan.sort(key=lambda x: -(x["e1"] + x["e3"] + x.get("bono_ae", 0) + x.get("bono_memoria", 0)))
+    return quedan, fuera
+
+
 def guardar_fotos(db, elegidos, url_de):
     db.execute(SQL)
     for x in elegidos:
