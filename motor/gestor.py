@@ -439,8 +439,8 @@ def procesar(tok, fx, url, ya_videos):
         fila["estado"] = "APROBADO" if PUBLICAR else "PENDIENTE"
         try:
             ofs = radar.ofertas(p)
-            for o in ofs:
-                paso(None, "💰 " + radar.ofertas_texto(o))
+            if ofs:  # la tabla completa por país está en la página Revisar y en Telegram; aquí solo un resumen corto
+                paso(None, "💰 " + radar.ofertas_resumen(ofs))
         except Exception as e:
             ofs = []
             log(f"  no pude calcular las ofertas por país: {str(e)[:80]}")

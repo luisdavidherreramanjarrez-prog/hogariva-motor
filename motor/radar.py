@@ -453,11 +453,20 @@ def num(n, moneda):
 
 
 def ofertas_texto(o):
-    """Una línea por país, para el panel y Telegram."""
+    """Un bloque corto por país para Telegram: una oferta por línea, fácil de leer en el celular."""
     m = o["moneda"]
-    f = lambda k, nom: f"{nom} {num(o[k]['precio'], m)} (ganas {num(o[k]['ganas'], m)})"
-    return (f"{o['bandera']} {o['pais']} ({m}) · envío {o['envio_usd']} USD, {o['dias']} días · costo 1 unidad {num(o['lleva1']['costo'], m)} · "
-            + " · ".join([f("lleva1", "Lleva 1"), f("lleva2", "Lleva 2"), f("bienvenida", "Bienvenida −8%"), f("lleva3", "Lleva 3")]))
+    f = lambda k, nom: f"  {nom}: {num(o[k]['precio'], m)} → ganas {num(o[k]['ganas'], m)}"
+    return "\n".join([f"{o['bandera']} {o['pais']} ({m}) · envío {o['envio_usd']} USD · {o['dias']} días",
+                      f("lleva1", "Lleva 1"), f("lleva2", "Lleva 2"), f("bienvenida", "Bienvenida −8%"), f("lleva3", "Lleva 3")])
+
+
+def ofertas_resumen(ofs):
+    """Una sola línea corta para el panel: Colombia (o el primer país) con las 4 ofertas y en cuántos países se vende."""
+    o = next((x for x in ofs if x["cc"] == "CO"), ofs[0])
+    m = o["moneda"]
+    g = lambda k: f"{num(o[k]['precio'], m)} (ganas {num(o[k]['ganas'], m)})"
+    return (f"Presupuesto en {len(ofs)} países — {o['bandera']} {o['pais']}: Lleva 1 {g('lleva1')} · Lleva 2 {g('lleva2')} · "
+            f"Bienvenida {g('bienvenida')} · Lleva 3 {g('lleva3')}. La tabla de todos los países está en la página Revisar.")
 
 
 def presupuesto(p):
