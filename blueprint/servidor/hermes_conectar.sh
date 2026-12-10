@@ -49,6 +49,23 @@ if grep -q '^TELEGRAM_BOT_TOKEN=.' .env; then
   $H cron list 2>/dev/null | grep -q "alerta-errores" || \
     $H cron create "every 3h" "Usa errores_recientes (3 horas) y revisar_webs. Si hay errores o una web no responde 200, explica a Luis en 3 líneas qué pasó y qué propones. Si todo está bien, responde solo: Todo en orden." --deliver telegram --name "alerta-errores" </dev/null || true
 fi
+# Cerebro de Hermes: Claude Haiku si hay llave de Anthropic (aprobado por Luis 10-dic). El modelo anterior queda de
+# respaldo (fallback_providers) por si se acaban los créditos: Hermes nunca se queda mudo.
+if grep -q '^ANTHROPIC_KEY=.' .env; then
+  H="docker compose exec -T --user 10000 hermes hermes"
+  ANTES_P=$($H config get model.provider </dev/null 2>/dev/null | tail -1 | tr -d '"\r ')
+  ANTES_M=$($H config get model.default </dev/null 2>/dev/null | tail -1 | tr -d '"\r ')
+  if [ "$ANTES_P" != "anthropic" ]; then
+    $H config set model.provider anthropic </dev/null >/dev/null 2>&1 && \
+    $H config set model.default claude-haiku-5-5 </dev/null >/dev/null 2>&1
+    if [ -n "$ANTES_P" ] && [ -n "$ANTES_M" ] && ! grep -q '^fallback_providers:' hermes/config.yaml; then
+      printf '\nfallback_providers:\n  - provider: %s\n    model: %s\n' "$ANTES_P" "$ANTES_M" >> hermes/config.yaml
+      chown 10000:10000 hermes/config.yaml
+    fi
+    docker compose restart hermes >/dev/null 2>&1; sleep 20
+    echo "Hermes ahora piensa con Claude Haiku (respaldo: ${ANTES_P:-ninguno} ${ANTES_M})."
+  fi
+fi
 echo
 docker compose ps trabajador herramientas hermes --format '{{.Service}}: {{.Status}}'
 echo "HERMES CONECTADO. Prueba en el panel de Hermes o en Telegram: '¿cómo está el sistema?'"
