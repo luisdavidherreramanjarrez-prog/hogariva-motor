@@ -306,6 +306,37 @@ def _serper(ruta, body):
         return {}
 
 
+IG_APP = "936619743392459"
+
+
+def perfil_ig(usuario):
+    """Perfil público de Instagram con ese mismo nombre y sus últimas publicaciones (gratis, directo a Instagram).
+    (existe: True/False/None, [{"link","imgs","texto"}], nota). None = Instagram no respondió (no se sabe)."""
+    try:
+        r = requests.get("https://i.instagram.com/api/v1/users/web_profile_info/", params={"username": usuario}, timeout=30,
+                         headers={"x-ig-app-id": IG_APP, "User-Agent": "Mozilla/5.0 (Linux; Android 13) Instagram 300.0.0.0"})
+    except Exception as e:
+        return None, [], f"Instagram no respondió ({str(e)[:50]})"
+    if r.status_code == 404:
+        return False, [], "no existe esa cuenta en Instagram"
+    if r.status_code != 200:
+        return None, [], f"Instagram respondió {r.status_code}"
+    try:
+        u = ((r.json() or {}).get("data") or {}).get("user")
+    except ValueError:
+        return None, [], "Instagram respondió algo raro"
+    if not u:
+        return False, [], "no existe esa cuenta en Instagram"
+    posts = []
+    for e in ((u.get("edge_owner_to_timeline_media") or {}).get("edges") or [])[:12]:
+        n = e.get("node") or {}
+        cap = ((((n.get("edge_media_to_caption") or {}).get("edges") or [{}])[0]).get("node") or {}).get("text", "")
+        posts.append({"link": f"https://www.instagram.com/p/{n.get('shortcode')}/",
+                      "imgs": [x for x in (n.get("thumbnail_src"), n.get("display_url")) if x], "texto": cap[:200]})
+    privada = u.get("is_private")
+    return True, posts, ("cuenta privada: no se ven sus publicaciones" if privada else f"{len(posts)} publicaciones recientes")
+
+
 def _buscar_ig(q):
     """Buscar en Instagram GRATIS (DuckDuckGo: textos e imágenes, con miniatura para la huella digital).
     Serper solo si DuckDuckGo no trajo nada y hay créditos. Devuelve resultados con el formato de Serper."""
@@ -315,12 +346,15 @@ def _buscar_ig(q):
         d = DDGS()
 
         def _pedir(f, **k):  # "No results found" = buscó y no hay nada (respuesta válida), no una falla
-            try:
-                return f(q, region="co-es", **k) or []
-            except Exception as e:
-                if "no results" in str(e).lower():
-                    return []
-                raise
+            ultimo = None
+            for motor in ("bing, brave, yahoo, mojeek", "auto"):  # DuckDuckGo bloquea algunos servidores: se usan otros
+                try:
+                    return f(q, region="co-es", backend=motor, **k) or []
+                except Exception as e:
+                    if "no results" in str(e).lower():
+                        return []
+                    ultimo = e
+            raise ultimo
         for o in _pedir(d.text, max_results=10):
             out.append({"link": o.get("href", ""), "title": o.get("title", ""), "snippet": o.get("body", "")})
         time.sleep(1.2)
@@ -491,8 +525,19 @@ def video_en_instagram(v, mp4=None):
                 c["imgs"].append(o[k])
         c["img"] = c["imgs"][0] if c["imgs"] else ""
         c["por"].append(por)
-    # 1) Cuenta del creador (si tiene Instagram con el mismo nombre, lo más probable es que lo subió allá)
+    # 1) Cuenta del creador: directo a Instagram (gratis). Si existe, sus últimas publicaciones se comparan con la huella.
     if autor and not re.fullmatch(r"user\d+", autor):
+        existe, posts, nota = perfil_ig(autor)
+        rev["perfil"] = nota
+        if existe is not None:
+            rev["ok"] += 1
+        if existe:
+            rev["cuenta"] = f"https://www.instagram.com/{autor}/"
+            for po in posts:
+                _cand({"link": po["link"], "thumbnailUrl": (po["imgs"] or [""])[0], "imageUrl": (po["imgs"] or ["", ""])[-1]}, "autor")
+            if not posts:  # no se pueden ver sus videos: queda la sospecha de siempre (misma cuenta = probablemente lo subió)
+                pruebas.append(f"el creador @{autor} tiene Instagram con el mismo nombre ({nota}): {rev['cuenta']}")
+    if autor and not re.fullmatch(r"user\d+", autor) and rev.get("cuenta") is None and not rev.get("perfil", "").startswith("no existe"):
         for o in _buscar_ig(f'site:instagram.com "{autor}"'):
             l = str(o.get("link") or "").lower().split("?")[0]
             if re.fullmatch(rf"https?://(www\.)?instagram\.com/{re.escape(autor)}/?", l):
@@ -547,7 +592,7 @@ def video_en_instagram(v, mp4=None):
         caps = [b] if b else []
     orden = sorted(cands.items(), key=lambda kv: (-("texto" in kv[1]["por"]) - ("autor" in kv[1]["por"]), -len(kv[1]["por"])))
     rev["revisados"], rev["dudosos"] = [], []
-    for l, c in orden[:8]:
+    for l, c in orden[:12]:
         img = None
         for u in c.get("imgs") or []:
             img = ia.bajar_imagen(u)

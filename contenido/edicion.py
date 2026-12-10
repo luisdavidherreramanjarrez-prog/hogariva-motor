@@ -204,9 +204,9 @@ def datos_shopify(handle, gql=None, tok=None):
         gql, tok = finanzas.gql, finanzas.token()
     campos = " ".join(f'{cc}: publishedOnPublication(publicationId: "gid://shopify/Publication/{pid}")'
                       for cc, pid in CATALOGOS.items())
-    q = "query($h: String!) { productByHandle(handle: $h) { id title " + campos + \
+    q = "query($h: String!) { productByIdentifier(identifier: {handle: $h}) { id title " + campos + \
         " variants(first: 10) { nodes { title price } } } }"
-    p = (gql(tok, q, {"h": handle}) or {}).get("productByHandle")
+    p = (gql(tok, q, {"h": handle}) or {}).get("productByIdentifier")
     if not p:
         return None
     precios = {}

@@ -99,6 +99,14 @@ def main():
                                                                          "top_objeciones", "gancho_instagram") if pq.get(k)}
                 prod["gancho"] = pq.get("gancho_instagram") or ""
             prod["gancho"] = d.get("gancho") or prod.get("gancho", "")
+            try:  # el social listening también va a la página del producto en la tienda
+                import copy_tienda
+                import edicion
+                h = edicion.handle_de(link)
+                if h and pq:
+                    print("copy de la tienda:", copy_tienda.aplicar(h, pq))
+            except Exception as e:
+                print("no pude poner el copy en la tienda:", str(e)[:120])
             prod["palabra"] = d.get("palabra") or None
             m = preparar.preparar(f, prod, salida)
         if m.get("estado") == "descartado":

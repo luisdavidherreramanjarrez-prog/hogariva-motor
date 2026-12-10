@@ -204,7 +204,8 @@ def procesar(tok, fx, url, ya_videos):
         for x in ig[:5]:
             log("  ✗ ya está en Instagram: " + x)
         return res, None
-    diag_ig = (f"Cómo lo revisé: buscadores gratis {'respondieron' if rv.get('ok') else 'NO respondieron'}"
+    diag_ig = (f"Cómo lo revisé: perfil del creador en Instagram: {rv.get('perfil') or 'sin dato'} · "
+               f"buscadores gratis {'respondieron' if rv.get('ok') else 'NO respondieron'}"
                + (f" ({rv.get('error')})" if rv.get("error") else "")
                + f" · Google Lens: {len(rv.get('lens') or {})} posts de Instagram"
                + (f" (falló: {rv.get('error_serper')})" if rv.get("error_serper") else "" if tiktok.SERPER_KEY else " (sin Serper)")

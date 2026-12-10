@@ -43,3 +43,16 @@ def test_instagram_se_busca_gratis_con_duckduckgo(monkeypatch):
     r = tiktok._buscar_ig('site:instagram.com "algo"')
     assert [x["link"] for x in r] == ["https://www.instagram.com/p/ABC/", "https://www.instagram.com/reel/XYZ/"]
     assert r[1]["thumbnailUrl"] == "https://img/t.jpg" and tiktok.ULTIMA_REVISION_IG["ok"] == 1
+
+
+def test_perfil_de_instagram_directo(monkeypatch):
+    j = {"data": {"user": {"is_private": False, "edge_owner_to_timeline_media": {"edges": [
+        {"node": {"shortcode": "ABC", "thumbnail_src": "https://cdn/t.jpg", "display_url": "https://cdn/d.jpg",
+                  "edge_media_to_caption": {"edges": [{"node": {"text": "mira esto"}}]}}}]}}}}
+    monkeypatch.setattr(tiktok.requests, "get", lambda *a, **k: R(200, j))
+    existe, posts, nota = tiktok.perfil_ig("alguien")
+    assert existe and posts[0]["link"] == "https://www.instagram.com/p/ABC/" and posts[0]["imgs"][0] == "https://cdn/t.jpg"
+    monkeypatch.setattr(tiktok.requests, "get", lambda *a, **k: R(404, {}))
+    assert tiktok.perfil_ig("nadie")[0] is False
+    monkeypatch.setattr(tiktok.requests, "get", lambda *a, **k: R(429, {}))
+    assert tiktok.perfil_ig("x")[0] is None  # Instagram no respondió: no se sabe (nunca "no está")
