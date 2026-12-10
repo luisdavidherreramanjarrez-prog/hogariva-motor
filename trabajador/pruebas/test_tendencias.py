@@ -109,3 +109,18 @@ def test_memoria_visual_si_el_servicio_falla_no_rompe():
     els = [{"producto": "a", "e1": 1, "e3": 1, "video": {"cover": "c"}}]
     quedan, fuera = t.memoria_visual(els, lambda u: 1 / 0)
     assert len(quedan) == 1 and fuera == []
+
+
+def test_testeo_flexible_escalamiento_exigente():
+    v = video("a", "x", 10, 60_000, coment=0.0005)  # 30 comentarios
+    try:
+        t.usar_fase("testeo")
+        assert t.es_candidato_e3(v, AHORA)
+        t.usar_fase("escalamiento")
+        assert not t.es_candidato_e3(v, AHORA)
+        vs = [video(str(i), f"c{i}", 2, 30_000) for i in range(3)]  # 3 creadores, ~15.000 vistas/día
+        assert t.calificar_e1(vs, AHORA)[0] is None  # escalamiento pide 5 creadores
+        t.usar_fase("testeo")
+        assert t.calificar_e1(vs, AHORA)[0] is not None
+    finally:
+        t.usar_fase("testeo")

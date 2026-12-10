@@ -11,18 +11,24 @@ import re
 import statistics
 import time
 
-# Parámetros iniciales (se calibran con resultados reales)
-P = {
-    "e1_min_creadores": 3,        # creadores distintos mostrando el producto en 14 días
-    "e1_min_vel_mediana": 5000,   # vistas por día (mediana de sus videos)
-    "e1_max_saturacion": 0.40,    # máximo % de videos con +1 millón (más = ya quemado)
-    "e3_max_dias": 21,            # video reciente
-    "e3_viejo_dias": 60,          # o viejo con muy poca circulación…
-    "e3_viejo_max_vistas": 30000,
-    "e1_dias": 14,                # ventana de la tendencia
-    "e3_min_comentarios": 50,     # un video ganador tiene conversación (el de 5 comentarios no pasa)
-    "e3_viejo_min_comentarios": 15,
-}
+# Parámetros según la FASE del negocio (motor/fases.py: testeo flexible, escalamiento exigente)
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parent.parent / "motor"))
+import fases  # noqa: E402
+
+P = fases.P()
+
+
+def usar_fase(nombre):
+    """Cambia los parámetros en uso (testeo o escalamiento)."""
+    P.clear()
+    P.update(fases.P(nombre))
+    P["fase"] = nombre
+    return P
+
+
+P["fase"] = fases.fase_actual()
 
 SQL = """
 CREATE TABLE IF NOT EXISTS bm.video_fotos (

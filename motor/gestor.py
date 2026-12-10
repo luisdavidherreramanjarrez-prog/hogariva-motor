@@ -366,7 +366,13 @@ def procesar(tok, fx, url, ya_videos):
             fila["detalle"] = json.dumps(dd, ensure_ascii=False)
             fila["puntaje"] = str(fin["total"])
             pz = fin["total"]
-            paso(None, f"Puntaje final {fin['total']}/100: " + " · ".join(f"{x['n']} {x['p']}/{x['m']}" for x in fin["partes"] if x["m"]))
+            import fases
+            fp, fn = fases.P(), fases.fase_actual()
+            dd["fase"] = fn
+            fila["detalle"] = json.dumps(dd, ensure_ascii=False)
+            nota_fase = (f" · ✅ pasa el mínimo de {fn} ({fp['min_puntaje_final']})" if fin["total"] >= fp["min_puntaje_final"]
+                         else f" · ⚠️ por debajo del mínimo de {fn} ({fp['min_puntaje_final']})")
+            paso(None, f"Puntaje final {fin['total']}/100: " + " · ".join(f"{x['n']} {x['p']}/{x['m']}" for x in fin["partes"] if x["m"]) + nota_fase)
         except Exception as e:
             paso(None, f"No pude calcular el puntaje final ({str(e)[:80]}); queda el de antes.")
         fila["motivo_ia"] = f"Video enviado por Luis · proveedor: {elegido['fuente']} · {por_que}"

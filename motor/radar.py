@@ -319,7 +319,9 @@ def puntuar(p, v, lista, cs, gm):
                                                          "dias": round((AHORA - x["t"]) / 86400) if x.get("t") else None, "autor": x.get("autor", ""),
                                                          "presenta": x.get("presenta", "")} for x in lista], ensure_ascii=False),
             "detalle": json.dumps(detalle, ensure_ascii=False)}
-    pasa = gm.get("veredicto") != "DESCARTADO" and intencion is not None and intencion >= 25 and quejas < 10
+    import fases
+    fp = fases.P()  # testeo: 15% de intención y menos de 15% de quejas · escalamiento: 30% y menos de 5%
+    pasa = gm.get("veredicto") != "DESCARTADO" and intencion is not None and intencion >= fp["min_intencion"] and quejas < fp["max_quejas"]
     return pz, fila, pasa, intencion
 
 
