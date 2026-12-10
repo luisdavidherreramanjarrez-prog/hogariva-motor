@@ -161,6 +161,19 @@ def paquete_venta(producto: str) -> dict:
 
 
 @mcp.tool()
+def gasto_ia() -> dict:
+    """Cuánto se ha gastado en Claude este mes (USD), por modelo, contra el tope mensual. Las IA gratis no aparecen."""
+    with _bm() as db:
+        db.execute("CREATE TABLE IF NOT EXISTS bm.gasto_ia (fecha timestamptz DEFAULT now(), modelo text, "
+                   "tokens_entrada int, tokens_salida int, usd numeric(10,5))")
+        fs = _filas(db, "SELECT modelo, count(*) AS llamadas, sum(usd)::float AS usd FROM bm.gasto_ia "
+                        "WHERE fecha >= date_trunc('month', now()) GROUP BY modelo ORDER BY 3 DESC", ())
+    total = round(sum(f["usd"] or 0 for f in fs), 3)
+    return {"mes_usd": total, "tope_usd": 4, "por_modelo": fs,
+            "nota": "Al llegar al tope el sistema usa solo IA gratis hasta el próximo mes. Hermes (Haiku) se cobra aparte en la consola de Anthropic."}
+
+
+@mcp.tool()
 def candidatos_pendientes(limite: int = 10) -> dict:
     """Productos que esperan la decisión de Luis en el panel (Revisar): nombre, puntaje, precio, vistas y fecha."""
     from trabajador import n8n_tablas

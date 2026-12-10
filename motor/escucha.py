@@ -83,8 +83,8 @@ def paquete(cs, producto="", video="", ficha="", ia=None):
     base = {"conteo": contar(cs), "fuente": "comentarios de TikTok"}
     if len(cs) < MIN_COMENTARIOS or ia is None:
         return base | {"nota": f"solo {len(cs)} comentarios: muy pocos para sacar conclusiones"}
-    lista = "\n".join("- " + c[:200] for c in cs[:150])
-    escribir = getattr(ia, "texto_fino", ia.texto)  # Claude Sonnet si está activado
+    lista = "\n".join("- " + c[:160] for c in cs[:100])  # 100 bastan para ver el patrón; más solo cuesta
+    escribir = getattr(ia, "texto_barato", ia.texto)  # Claude Haiku: lee 100 comentarios por menos de 1 centavo
     o = escribir(PROMPT.format(producto=producto or "?", video=(video or "?")[:600], ficha=(ficha or "sin ficha")[:800],
                                n=len(cs), lista=lista))
     if isinstance(o, str):
