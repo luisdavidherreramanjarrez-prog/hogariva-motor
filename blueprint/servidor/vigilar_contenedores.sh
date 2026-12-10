@@ -3,7 +3,7 @@
 # (incluido el trabajador, que es el que vigila por dentro), lo levanta y avisa por Telegram.
 set -u
 cd /opt/hogariva || exit 1
-esperados="postgres n8n caddy trabajador herramientas memoria hermes"
+esperados="postgres n8n caddy trabajador herramientas memoria lectura hermes"
 corriendo=$(docker compose ps --status running --services 2>/dev/null)
 caidos=""
 for s in $esperados; do
