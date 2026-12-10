@@ -198,6 +198,17 @@ def main():
     revisados = len(todos)
     todos = sorted(recientes, key=lambda v: -int(v.get("play_count") or 0))[:320] + viejos
     print(f"· {revisados} videos en español · {len(recientes)} del último mes → {len(todos)} a la IA", flush=True)
+    fresco = False
+    try:  # Modo fresco: si casi todos los videos buenos ya están en Instagram, solo videos recién publicados
+        with cola.conectar() as db:
+            rs = [r[0] for r in db.execute("SELECT resultado FROM bm.tareas WHERE tipo = 'validar_links' AND resultado IS NOT NULL "
+                                           "AND actualizado > now() - interval '7 days'").fetchall()]
+        tasa, total = tendencias.tasa_instagram(rs)
+        fresco = tendencias.modo_fresco(tasa, total)
+        print(f"· {tasa:.0%} de {total} validaciones recientes ya estaban en Instagram → "
+              + ("MODO FRESCO: solo videos de los últimos 7 días que ya crecen rápido" if fresco else "modo normal"), flush=True)
+    except Exception as e:
+        print("no pude medir cuántos ya estaban en Instagram:", str(e)[:100])
     nombres = tendencias.unificar_nombres(tendencias.nombrar_productos(todos, ia))
     elegidos, descartes = tendencias.elegir(todos, nombres, ya_vistos(), cuantos=20)  # 20: el filtro de clientas descarta varios
     try:  # Mejora 4: ¿ya se vende en AliExpress? (el proveedor principal)
@@ -246,7 +257,7 @@ def main():
     with cola.conectar() as db:
         tendencias.guardar_fotos(db, elegidos, url_de)
     links = [url_de(x["video"]) for x in elegidos if url_de(x["video"])]
-    r = {"nota": f"{revisados} videos revisados · {len(recientes)} del último mes · {len(set(nombres.values()) - {''})} productos · "
+    r = {"nota": ("⚡ modo fresco (los videos buenos viejos ya están en Instagram) · " if fresco else "") + f"{revisados} videos revisados · {len(recientes)} del último mes · {len(set(nombres.values()) - {''})} productos · "
                  f"{len(elegidos)} en tendencia con video nuevo → validación",
          "elegidos": [{"producto": x["producto"], "e1": x["e1"], "e3": x["e3"], "url": url_de(x["video"]),
                        "pedidos_ae": (x.get("aliexpress") or {}).get("pedidos"), "relleno": x.get("relleno"),

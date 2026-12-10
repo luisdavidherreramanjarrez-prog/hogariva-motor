@@ -414,3 +414,20 @@ def filtro_clientas(elegidos, leer_comentarios, contar, objetivo, max_revisar=15
         quedan.append(x)
     quedan.sort(key=lambda x: -(x["e1"] + x["e3"] + x.get("bono_ae", 0) + x.get("bono_memoria", 0)))
     return quedan, fuera
+
+
+def tasa_instagram(resultados):
+    """De las validaciones recientes, qué parte se cayó porque el video YA estaba en Instagram."""
+    g = [x for r in resultados for x in ((r or {}).get("gestor") or []) if not x.get("reintentar")]
+    ig = sum(1 for x in g if "instagram" in str(x.get("motivo") or "").lower())
+    return (ig / len(g)) if g else 0.0, len(g)
+
+
+def modo_fresco(tasa, total, umbral=0.5, minimo=6):
+    """Regla de Luis (10-dic): si la mayoría de los videos buenos ya está en Instagram, hay que llegar ANTES:
+    solo videos recién publicados (7 días) que ya crecen rápido para su edad. Los viejos virales ya están tomados."""
+    if total < minimo or tasa < umbral:
+        return False
+    P["e3_max_dias"] = 7
+    P["e3_viejo_dias"] = 10 ** 6   # sin videos viejos
+    return True

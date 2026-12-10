@@ -204,3 +204,16 @@ def test_filtro_clientas_deja_solo_con_ganas_de_comprar():
     assert [x["producto"] for x in q] == ["escurridor"]
     assert {d["producto"] for d in f} == {"sábanas", "tapas"}
     assert q[0]["e3_algoritmo"] == 60 and q[0]["e3"] == 80.0  # 80% de intención → mitad algoritmo + mitad clientas
+
+
+def test_modo_fresco_cuando_la_mayoria_ya_esta_en_instagram():
+    ig = {"motivo": "Ya está (o muy probablemente está) en Instagram: x"}
+    ok = {"motivo": "AliExpress · 60/100"}
+    tasa, total = t.tasa_instagram([{"gestor": [ig, ig, ig, ig, ok, ok]}, {"gestor": [{"reintentar": True}]}, None])
+    assert round(tasa, 2) == 0.67 and total == 6
+    try:
+        assert not t.modo_fresco(0.4, 10) and t.P["e3_max_dias"] == 45
+        assert t.modo_fresco(tasa, total) and t.P["e3_max_dias"] == 7
+        assert not t.es_candidato_e3(video("c", "x", 90, 8_000, coment=0.002), AHORA)  # viejos fuera
+    finally:
+        t.usar_fase("testeo")
