@@ -87,3 +87,25 @@ def test_memoria_de_decisiones():
     quedan, fuera = t.aplicar_memoria(els, mem)
     assert [x["producto"] for x in quedan] == ["organizador de especias giratorio", "lámpara recargable"]
     assert "fuera del nicho" in fuera[0]["motivo"]
+
+
+def test_memoria_visual_descarta_y_premia():
+    els = [{"producto": "sandalia", "e1": 90, "e3": 90, "video": {"cover": "c1"}},
+           {"producto": "organizador", "e1": 40, "e3": 40, "video": {"cover": "c2"}},
+           {"producto": "lámpara", "e1": 45, "e3": 40, "video": {"cover": "c3"}},
+           {"producto": "sin foto", "e1": 10, "e3": 10, "video": {}}]
+    tabla = {"c1": [{"tipo": "rechazado", "producto": "Sandalias tiburón", "motivo": "fuera del nicho", "parecido": 0.91}],
+             "c2": [{"tipo": "aprobado", "producto": "Organizador especias", "parecido": 0.86},
+                    {"tipo": "rechazado", "producto": "x", "parecido": 0.6}],
+             "c3": [{"tipo": "rechazado", "producto": "algo", "parecido": 0.7}]}
+    quedan, fuera = t.memoria_visual(els, lambda u: tabla[u])
+    assert [x["producto"] for x in quedan] == ["lámpara", "organizador", "sin foto"] or \
+           [x["producto"] for x in quedan][:2] == ["organizador", "lámpara"]
+    assert "91%" in fuera[0]["motivo"] and "fuera del nicho" in fuera[0]["motivo"]
+    assert next(x for x in quedan if x["producto"] == "organizador")["bono_memoria"] == 10
+
+
+def test_memoria_visual_si_el_servicio_falla_no_rompe():
+    els = [{"producto": "a", "e1": 1, "e3": 1, "video": {"cover": "c"}}]
+    quedan, fuera = t.memoria_visual(els, lambda u: 1 / 0)
+    assert len(quedan) == 1 and fuera == []
