@@ -90,6 +90,8 @@ def ficha(f, base=None, clave=None):
     conteo = (pq.get("conteo") or {})
     compra = (f" · 🛒 {conteo['intencion']}% de {conteo.get('total')} comentarios quieren comprar" if conteo.get("total") else
               f" · 🛒 {f['intencion']}% quieren comprar" if f.get("intencion") else "")
+    if conteo.get("total") is not None and int(conteo.get("total") or 0) < 20:
+        compra += f"\n⚠️ Solo {conteo.get('total')} comentarios: ese % no es confiable"
     if isinstance(pq.get("intencion_icp_porcentaje"), (int, float)):
         compra += f" · 👩 {pq['intencion_icp_porcentaje']}% son mujeres 30+ que quieren"
     ls = [f"🆕 Nº {f['id']} · {f['producto']}" + (f"\n{origen}" if origen else ""), f"⭐ Puntaje {f.get('puntaje') or '?'}/100" + compra]

@@ -21,8 +21,11 @@ def test_sin_busqueda_reparte_el_peso():
     assert f["total"] == 100 and f["faltan"] == ["e1"] and "sin dato" in f["partes"][0]["t"]
 
 
-def test_pocos_comentarios_no_califican_y_descartado_baja():
-    assert final.e5_clientas({"conteo": {"total": 5}})[0] is None
+def test_pocos_comentarios_bajan_el_puntaje_y_descartado_baja():
+    assert final.e5_clientas({"conteo": {"total": 0}})[0] is None
+    poco = final.e5_clientas({"conteo": {"total": 5, "intencion": 90, "queja": 0}, "intencion_compra_porcentaje": 90})
+    mucho = final.e5_clientas({"conteo": {"total": 40, "intencion": 90, "queja": 0}, "intencion_compra_porcentaje": 90})
+    assert poco[0] < mucho[0] and "poco confiable" in poco[1]  # 90% de 5 comentarios no vale lo mismo que de 40
     malo = {**PQ, "veredicto": "DESCARTADO"}
     assert final.e5_clientas(malo)[0] < final.e5_clientas(PQ)[0]
 

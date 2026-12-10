@@ -46,10 +46,17 @@ def e5_clientas(pq):
     """0-100 desde el paquete de venta (escucha.py). None si hubo muy pocos comentarios."""
     c = (pq or {}).get("conteo") or {}
     import fases
-    if c.get("total", 0) < fases.P()["min_comentarios_clientas"]:
-        return None, f"solo {c.get('total', 0)} comentarios"
+    minimo = fases.P()["min_comentarios_clientas"]
+    total = int(c.get("total", 0) or 0)
+    if total == 0:
+        return None, "sin comentarios"
     inten = float(pq.get("intencion_compra_porcentaje", c.get("intencion", 0)) or 0)
     s = min(100, inten * 2.5) - 5 * float(c.get("queja", 0))
+    if total < minimo:
+        # Pocos comentarios = la intención no es confiable (90% de 5 son 4 personas). Antes se ignoraba y el puntaje
+        # no bajaba; ahora cuenta en proporción a cuántos comentarios hay frente al mínimo.
+        s *= total / minimo
+        return round(max(0, s)), f"{inten:.0f}% de solo {total} comentarios (mínimo {minimo}): poco confiable"
     if pq.get("veredicto") == "DESCARTADO":
         s *= 0.3
     if pq.get("alerta"):
