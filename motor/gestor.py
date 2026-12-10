@@ -17,6 +17,10 @@ import ae_colombia  # noqa: E402
 from radar import log, mil  # noqa: E402
 
 LINKS = os.environ.get("LINKS", "")
+try:  # lo que la búsqueda nueva ya midió de cada video (tendencia E1 y predicción E3), por id del video
+    BUSQUEDA = json.loads(os.environ.get("BUSQUEDA_INFO") or "{}")
+except ValueError:
+    BUSQUEDA = {}
 PUBLICAR = os.environ.get("PUBLICAR", "si").lower().startswith("s")
 SOURCING_MAX = int(os.environ.get("SOURCING_MAX", "3"))  # pedidos de sourcing a CJ por corrida
 SOURCING_HECHOS = 0
@@ -349,6 +353,22 @@ def procesar(tok, fx, url, ya_videos):
         p["instagram"] = {"videos_en_instagram": 0, "videos_libres": 1, "ejemplos": [],
                           "capturas": rv_ig.get("capturas", 0), "revisados": (rv_ig.get("revisados") or [])[:10]}
         pz, fila, pasa, inten = radar.puntuar(p, v, [v], cs, gm if isinstance(gm, dict) else {})
+        try:  # Mejora 8: puntaje final único (tendencia · proveedor · video · clientas)
+            import final
+            info_b = (BUSQUEDA.get(str(vid_id)) or {})
+            e1 = (info_b["e1"], "producto en tendencia en la búsqueda nueva") if info_b.get("e1") is not None else (None, "no pasó por la búsqueda nueva")
+            fin = final.calcular({"e1": e1, "e2": final.e2_proveedor(p), "e3": final.e3_video(v, info_b.get("e3")),
+                                  "e5": final.e5_clientas(pq)})
+            dd = json.loads(fila.get("detalle") or "{}")
+            dd["partes_detalle"] = dd.get("partes")
+            dd["partes"] = fin["partes"]
+            dd["final"] = fin
+            fila["detalle"] = json.dumps(dd, ensure_ascii=False)
+            fila["puntaje"] = str(fin["total"])
+            pz = fin["total"]
+            paso(None, f"Puntaje final {fin['total']}/100: " + " · ".join(f"{x['n']} {x['p']}/{x['m']}" for x in fin["partes"] if x["m"]))
+        except Exception as e:
+            paso(None, f"No pude calcular el puntaje final ({str(e)[:80]}); queda el de antes.")
         fila["motivo_ia"] = f"Video enviado por Luis · proveedor: {elegido['fuente']} · {por_que}"
         rv2 = tiktok.ULTIMA_REVISION_IG or {}
         fila["motivo_ia"] += (f" · Instagram verificado: {rv2.get('capturas', 0)} capturas + portada en Google Lens, "

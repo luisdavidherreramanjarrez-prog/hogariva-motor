@@ -228,7 +228,9 @@ def main():
          "descartes": descartes[:30], "parametros": tendencias.P}
     if links:
         r["siguientes"] = [{"tipo": "validar_links", "clave": f"descubrir:{hoy}:{','.join(sorted(l[-6:] for l in links))}",
-                            "datos": {"links": " ".join(links), "publicar": "no", "origen": "descubrir"}}]
+                            "datos": {"links": " ".join(links), "publicar": "no", "origen": "descubrir",
+                                      "busqueda_info": json.dumps({str(x["video"]["video_id"]): {"e1": x["e1"], "e3": x["e3"]}
+                                                                   for x in elegidos})}}]
     json.dump(r, open("resultado.json", "w"), ensure_ascii=False, default=str)
 
 

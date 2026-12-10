@@ -21,3 +21,10 @@ def test_sin_aviso_para_tareas_de_rutina_y_sin_token(monkeypatch):
     assert avisar.texto("vigilar_cadena", True, {}) is None
     monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
     assert avisar.tarea("descubrir", True, {"elegidos": []}) is False
+
+
+def test_validacion_con_numero_para_aprobar(monkeypatch):
+    monkeypatch.setattr(avisar, "fichas_pendientes", lambda links: [
+        {"id": "95", "producto": "organizador", "puntaje": "78", "precio_cop": "89900", "video": "v", "imagen": "i"}])
+    t = avisar.texto("validar_links", True, {"gestor": [{"estado": "validado", "motivo": "ok", "link": "https://www.tiktok.com/@a/video/1"}]})
+    assert "Nº 95" in t and "aprobar 95" in t and "89.900" in t

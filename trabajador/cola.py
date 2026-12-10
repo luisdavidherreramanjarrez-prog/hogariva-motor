@@ -13,7 +13,8 @@ WORKER = f"trabajador:{socket.gethostname()}"
 # tipo de tarea -> (script, minutos máximos, campos de "datos" que pasan como variables)
 TIPOS = {
     "validar_links":      ("motor/gestor.py", 90, {"links": "LINKS", "publicar": "PUBLICAR",
-                                                   "reanalizar": "REANALIZAR", "intento": "INTENTO"}),
+                                                   "reanalizar": "REANALIZAR", "intento": "INTENTO",
+                                                   "busqueda_info": "BUSQUEDA_INFO"}),
     "radar":              ("motor/radar.py", 60, {"busqueda": "BUSQUEDA"}),
     "vigilante":          ("motor/vigilante.py", 30, {}),
     "paises":             ("motor/paises.py", 30, {"productos": "PRODUCTOS"}),

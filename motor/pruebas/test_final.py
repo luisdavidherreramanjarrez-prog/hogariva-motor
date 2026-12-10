@@ -1,0 +1,31 @@
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+os.environ.setdefault("HG_CLAVE", "x")
+import final  # noqa: E402
+
+P = {"paises": {"MX": {"venta": 559, "gana1": 300, "envio": 3.0, "dias": "10-14"}}, "tiendas": 2000, "proveedor": "AliExpress"}
+PQ = {"conteo": {"total": 120, "intencion": 30, "queja": 1}, "intencion_compra_porcentaje": 40, "veredicto": "APROBADO"}
+
+
+def test_las_cuatro_etapas_suman_100():
+    f = final.calcular({"e1": (80, "x"), "e2": final.e2_proveedor(P), "e3": (70, "y"), "e5": final.e5_clientas(PQ)})
+    assert sum(x["m"] for x in f["partes"]) == 100 and f["faltan"] == []
+    assert f["total"] == sum(x["p"] for x in f["partes"]) or abs(f["total"] - sum(x["p"] for x in f["partes"])) <= 2
+
+
+def test_sin_busqueda_reparte_el_peso():
+    f = final.calcular({"e1": (None, "no pasó por la búsqueda nueva"), "e2": (100, "a"), "e3": (100, "b"), "e5": (100, "c")})
+    assert f["total"] == 100 and f["faltan"] == ["e1"] and "sin dato" in f["partes"][0]["t"]
+
+
+def test_pocos_comentarios_no_califican_y_descartado_baja():
+    assert final.e5_clientas({"conteo": {"total": 5}})[0] is None
+    malo = {**PQ, "veredicto": "DESCARTADO"}
+    assert final.e5_clientas(malo)[0] < final.e5_clientas(PQ)[0]
+
+
+def test_proveedor_sin_mexico():
+    assert final.e2_proveedor({"paises": {}})[0] is None
