@@ -217,20 +217,21 @@ def texto_fino(prompt, json_mode=True):
 
 
 def texto(prompt, json_mode=True):
-    """Devuelve el JSON (o texto) de la primera IA que responda."""
-    for m in GEMINI_TEXTO:
-        t = _gemini(m, [{"text": prompt}], json_mode)
-        if t:
-            o = limpiar_json(t) if json_mode else t.strip()
-            if o is not None:
-                _anotar("texto", m)
-                return o
+    """Texto simple (clasificar, nombrar, traducir): Groq primero (gratis, rápido, 1.000 al día por modelo) y Gemini
+    solo de respaldo. Así el cupo gratis de Gemini queda para lo único que solo él hace: ver videos e imágenes."""
     for m in GROQ_TEXTO:
         t = _groq(m, prompt, json_mode)
         if t:
             o = limpiar_json(t) if json_mode else t.strip()
             if o is not None:
                 _anotar("texto", "groq:" + m)
+                return o
+    for m in GEMINI_TEXTO:
+        t = _gemini(m, [{"text": prompt}], json_mode)
+        if t:
+            o = limpiar_json(t) if json_mode else t.strip()
+            if o is not None:
+                _anotar("texto", m)
                 return o
     _anotar("texto", "ninguna")
     return None

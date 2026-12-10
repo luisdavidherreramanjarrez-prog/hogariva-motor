@@ -178,10 +178,26 @@ def encolar_siguientes(db, siguientes):
         encolar(db, tipo, x.get("datos") or {}, x.get("clave"), en)
 
 
+def recuperar_huerfanas(db):
+    """Al arrancar: las tareas que un trabajador anterior dejó "en curso" (se reinició el contenedor, por ejemplo
+    al actualizar) vuelven a la cola de una vez, sin esperar a que venza su plazo y sin contar como intento fallido.
+    Hay un solo trabajador, así que todo lo "en curso" de otro nombre está huérfano."""
+    r = db.execute("UPDATE tareas SET estado = 'pendiente', proximo_intento = now(), intentos = greatest(intentos - 1, 0), "
+                   "tomada_por = NULL, tomada_hasta = NULL WHERE estado = 'en_curso' AND coalesce(tomada_por, '') <> %s "
+                   "RETURNING id, tipo", (WORKER,)).fetchall()
+    for tid, tipo in r:
+        print(f"tarea {tid} {tipo}: retomada después de un reinicio", flush=True)
+    return len(r)
+
+
 def bucle():
+    recuperadas = False
     while True:
         try:
             with conectar() as db:
+                if not recuperadas:
+                    recuperar_huerfanas(db)
+                    recuperadas = True
                 while True:
                     programar(db)
                     if not una_vuelta(db):
