@@ -657,10 +657,10 @@ def video_en_instagram(v, mp4=None):
     for b in ([portada_b] if portada_b else []) + list(caps[1:3]):
         for o in lens_gratis(b):
             _cand(o, "lens")
-    # 3b) Google Lens exacto con SerpApi (250 gratis al mes) con la portada
+    # 3b) Google Lens exacto: SerpApi → SearchApi (planes gratis), uno de respaldo del otro
     try:
         import ig_busqueda
-        lens2 = ig_busqueda.serpapi_lens(urls[0]) if urls else []
+        lens2 = [o for u in urls[:2] for o in ig_busqueda.lens_exacto(u)]  # portada y 1.ª captura
         if lens2:
             rev["ok"] += 1
         for o in lens2:

@@ -63,10 +63,14 @@ def _medios(obj, out):
 
 
 def buscar(consultas, hashtags=(), por_consulta=30):
-    """[{"link","thumbnailUrl","title"}] de reels de Instagram para esas palabras y hashtags."""
+    """[{"link","thumbnailUrl","title"}] de reels de Instagram para esas palabras y hashtags.
+    1.º la cuenta de búsqueda (gratis). Respaldo: Apify (scraper oficial de hashtags, crédito gratis mensual)."""
     c = cliente()
     if c is None:
-        return []
+        r = apify_hashtags(hashtags or [x.replace(" ", "") for x in consultas if x][:1], por_consulta)
+        if r:
+            ESTADO["nota"] = f"{len(r)} reels revisados dentro de Instagram (respaldo Apify)"
+        return r
     out, vistos = [], set()
     for q in [x for x in consultas if x][:3]:
         try:
@@ -89,6 +93,49 @@ def buscar(consultas, hashtags=(), por_consulta=30):
         time.sleep(2)
     ESTADO["nota"] = ESTADO["nota"] or f"{len(out)} reels revisados dentro de Instagram"
     return out
+
+
+def apify_hashtags(hashtags, n=30):
+    """Respaldo sin cuenta: scraper oficial de hashtags de Apify (usa el crédito gratis de Apify)."""
+    import requests
+    tok = os.environ.get("APIFY_TOKEN", "").strip()
+    hs = [h.lstrip("#") for h in hashtags if h][:2]
+    if not (tok and hs):
+        return []
+    try:
+        r = requests.post("https://api.apify.com/v2/acts/apify~instagram-hashtag-scraper/run-sync-get-dataset-items",
+                          params={"timeout": 150}, headers={"Authorization": "Bearer " + tok},
+                          json={"hashtags": hs, "resultsLimit": n}, timeout=180)
+        items = r.json() if r.status_code in (200, 201) else []
+    except Exception:
+        return []
+    return [{"link": x.get("url", ""), "thumbnailUrl": x.get("displayUrl", ""), "title": str(x.get("caption") or "")[:160]}
+            for x in items if isinstance(x, dict) and x.get("url")]
+
+
+def lens_exacto(url_imagen):
+    """Google Lens 'coincidencias exactas' con varios proveedores, uno detrás del otro (si uno se cae o se
+    queda sin búsquedas, sigue el siguiente): SerpApi (250 gratis/mes) → SearchApi (100 gratis/mes)."""
+    for f in (serpapi_lens, searchapi_lens):
+        r = f(url_imagen)
+        if r:
+            return r
+    return []
+
+
+def searchapi_lens(url_imagen):
+    import requests
+    llave = os.environ.get("SEARCHAPI_KEY", "").strip()
+    if not (llave and url_imagen):
+        return []
+    try:
+        r = requests.get("https://www.searchapi.io/api/v1/search", timeout=60,
+                         params={"engine": "google_lens", "url": url_imagen, "api_key": llave})
+        d = r.json() if r.status_code == 200 else {}
+    except Exception:
+        return []
+    return [{"link": x.get("link", ""), "title": x.get("title", ""), "thumbnailUrl": x.get("thumbnail", "")}
+            for x in (d.get("exact_matches") or []) + (d.get("visual_matches") or [])]
 
 
 def serpapi_lens(url_imagen):

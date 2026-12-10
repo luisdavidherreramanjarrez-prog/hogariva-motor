@@ -44,3 +44,22 @@ def test_serpapi_lens(monkeypatch):
     monkeypatch.setenv("SERPAPI_KEY", "k")
     monkeypatch.setattr(requests, "get", lambda *a, **k: R())
     assert ig.serpapi_lens("https://img") == [{"link": "https://www.instagram.com/p/X/", "title": "t", "thumbnailUrl": "https://t"}]
+
+
+def test_respaldos(monkeypatch):
+    import requests
+    monkeypatch.setattr(ig, "serpapi_lens", lambda u: [])
+    monkeypatch.setattr(ig, "searchapi_lens", lambda u: [{"link": "https://www.instagram.com/p/Y/", "title": "", "thumbnailUrl": ""}])
+    assert ig.lens_exacto("https://img")[0]["link"].endswith("/p/Y/")  # SerpApi caído → SearchApi
+
+    class R:
+        status_code = 201
+
+        def json(self):
+            return [{"url": "https://www.instagram.com/reel/H/", "displayUrl": "https://cdn/h.jpg", "caption": "c"}]
+    monkeypatch.setattr(ig, "USUARIO", "")
+    ig._CLIENTE[0] = None
+    monkeypatch.setenv("APIFY_TOKEN", "t")
+    monkeypatch.setattr(requests, "post", lambda *a, **k: R())
+    r = ig.buscar(["bolsas vacio"], ["organizacion"])
+    assert r[0]["link"].endswith("/reel/H/") and "respaldo Apify" in ig.ESTADO["nota"]
