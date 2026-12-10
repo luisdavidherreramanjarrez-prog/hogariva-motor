@@ -235,7 +235,7 @@ def candidatos_pendientes(limite: int = 10) -> dict:
     from trabajador import n8n_tablas
     with n8n_tablas.conectar() as db:
         fs = n8n_tablas.filas(db, "Candidatos supervisor", "upper(coalesce(estado, '')) = 'PENDIENTE'", limite=max(1, min(int(limite), 30)))
-    return {"pendientes": len(fs), "lista": [{k: str(f.get(k) or "")[:80] for k in ("id", "producto", "puntaje", "precio_cop", "vistas", "fecha", "video")}
+    return {"pendientes": len(fs), "lista": [{k: str(f.get(k) or "")[:(300 if k == "video" else 80)] for k in ("id", "producto", "puntaje", "precio_cop", "vistas", "fecha", "video")}
                                              for f in fs]}
 
 
