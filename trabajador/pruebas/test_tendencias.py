@@ -32,10 +32,15 @@ def test_e3_no_acepta_video_sin_conversacion():
     assert not t.es_candidato_e3(video("c", "x", 90, 8_000), AHORA)
 
 
-def test_e1_solo_cuenta_el_ultimo_mes_en_testeo():
+def test_e1_sin_ventana_en_testeo_y_con_ventana_al_escalar():
     vs = [video(str(i), f"c{i}", 40 + i, 200_000) for i in range(5)]
-    s, motivo, _ = t.calificar_e1(vs, AHORA)
-    assert s is None and "últimos" in motivo
+    assert t.calificar_e1(vs, AHORA)[0] is not None  # testeo: los videos viejos también cuentan
+    t.usar_fase("escalamiento")
+    try:
+        s, motivo, _ = t.calificar_e1(vs, AHORA)
+        assert s is None and "últimos 14 días" in motivo
+    finally:
+        t.usar_fase("testeo")
 
 
 def test_e1_pide_varios_creadores_salvo_video_fuerte():

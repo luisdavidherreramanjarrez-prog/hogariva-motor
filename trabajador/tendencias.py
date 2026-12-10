@@ -94,7 +94,7 @@ def agrupar(videos, nombres, ahora=None):
     grupos = {}
     for v in videos:
         prod = nombres.get(str(v["video_id"]), "")
-        if not prod or horas(v, ahora) / 24 > P["e1_dias"]:
+        if not prod or (P.get("e1_dias") and horas(v, ahora) / 24 > P["e1_dias"]):
             continue
         grupos.setdefault(prod, []).append(v)
     return grupos
@@ -104,7 +104,7 @@ def calificar_e1(vs, ahora=None):
     """(puntaje 0-100, detalle) o (None, motivo) si no pasa los parámetros."""
     ahora = ahora or time.time()
     todos = vs
-    vs = [v for v in todos if horas(v, ahora) <= P["e1_dias"] * 24]  # la tendencia se mide en los últimos 14 días
+    vs = [v for v in todos if not P.get("e1_dias") or horas(v, ahora) <= P["e1_dias"] * 24]  # sin ventana en testeo
     if not vs:
         return None, f"sin videos de los últimos {P['e1_dias']} días", {"videos": len(todos)}
     creadores = {((v.get("author") or {}).get("unique_id") or "") for v in vs} - {""}

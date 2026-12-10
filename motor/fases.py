@@ -14,10 +14,10 @@ FASES = {
         # (mismo producto en el proveedor + margen en 9 países) y la venta real; aquí no se descarta por poco.
         "productos_dia": 4,            # meta del Blueprint (2.1)
         # Tendencia del producto
-        "e1_dias": 30,                  # se mira el último mes (antes 14 días)
+        "e1_dias": None,                # sin ventana: en testeo cuentan todos los videos del producto (Luis, 10-dic)
         "e1_min_creadores": 2,
         "e1_un_creador_vel": 15000,     # 1 solo creador sirve si su video crece fuerte (vistas/día)
-        "e1_min_vel_mediana": 1000,     # vistas por día (mediana)
+        "e1_min_vel_mediana": 300,      # vistas por día (mediana de todos sus videos, viejos incluidos)
         "e1_max_saturacion": 0.70,      # % de videos con +1 millón
         "relleno": True,                # si no llegan 6, completa con los mejores que quedaron cerca
         # Video ganador
