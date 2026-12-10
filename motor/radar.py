@@ -426,6 +426,40 @@ META = int(os.environ.get("META") or 4)
 TOPE_MIN = float(os.environ.get("TOPE_MIN") or 50)
 
 
+BANDERA = {"MX": "🇲🇽", "CO": "🇨🇴", "CL": "🇨🇱", "EC": "🇪🇨", "PE": "🇵🇪", "US": "🇺🇸", "AR": "🇦🇷", "ES": "🇪🇸", "VE": "🇻🇪"}
+DESC_BIENVENIDA = 0.08   # código BIENVENIDA8: 8% extra en el Lleva 2 (30 min al entrar)
+COMISION = 0.04          # pasarela de pago
+
+
+def ofertas(p):
+    """Las 4 ofertas de la tienda por país, con su costo y lo que de verdad queda (después del 4% de pago):
+    Lleva 1, Lleva 2, Lleva 2 con precio de bienvenida (−8%) y Lleva 3 (= 3 × Lleva 1, regla del vigilante)."""
+    out = []
+    for cc, x in (p.get("paises") or {}).items():
+        c1 = x["venta"] - x["gana1"]          # costo de 1 unidad puesta en la casa (producto + envío), moneda local
+        c2 = x["venta2"] - x["gana2"]
+        v3 = 3 * x["venta"]
+        vb = x["venta2"] * (1 - DESC_BIENVENIDA)
+        fila = lambda precio, costo: {"precio": round(precio), "costo": round(costo), "ganas": round(precio * (1 - COMISION) - costo)}
+        out.append({"cc": cc, "pais": x["nom"], "bandera": BANDERA.get(cc, ""), "moneda": x["cur"], "envio_usd": x["envio"],
+                    "dias": x["dias"], "lleva1": fila(x["venta"], c1), "lleva2": fila(x["venta2"], c2),
+                    "bienvenida": fila(vb, c2), "lleva3": fila(v3, 3 * c1)})
+    return out
+
+
+def num(n, moneda):
+    t = f"{n:,.0f}".replace(",", ".") if moneda not in ("USD", "EUR") else f"{n:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    return ("$" if moneda in ("COP", "MXN", "CLP", "ARS", "USD") else "") + t + (" €" if moneda == "EUR" else "")
+
+
+def ofertas_texto(o):
+    """Una línea por país, para el panel y Telegram."""
+    m = o["moneda"]
+    f = lambda k, nom: f"{nom} {num(o[k]['precio'], m)} (ganas {num(o[k]['ganas'], m)})"
+    return (f"{o['bandera']} {o['pais']} ({m}) · envío {o['envio_usd']} USD, {o['dias']} días · costo 1 unidad {num(o['lleva1']['costo'], m)} · "
+            + " · ".join([f("lleva1", "Lleva 1"), f("lleva2", "Lleva 2"), f("bienvenida", "Bienvenida −8%"), f("lleva3", "Lleva 3")]))
+
+
 def presupuesto(p):
     """Para cada país: precio, costo, ganancia y cuánto se puede pagar en anuncios por venta sin perder."""
     out = []

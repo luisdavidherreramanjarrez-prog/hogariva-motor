@@ -41,3 +41,21 @@ def test_validacion_manda_tarjeta_como_el_panel(monkeypatch):
     assert any("a=rechazar&m=precio+alto" in u for u in urls)
     _, _, sin_clave = avisar.ficha(f, None, None)  # sin clave: solo video y proveedor, nunca botones rotos
     assert all("decidir" not in b["url"] for fila in sin_clave for b in fila)
+
+
+def test_ofertas_por_pais_y_segundo_mensaje():
+    import json, sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "motor"))
+    import radar
+    p = {"paises": {"CO": {"nom": "Colombia", "cur": "COP", "envio": 2.0, "dias": "14-19", "venta": 101900, "venta2": 169900,
+                           "gana1": 60000, "gana2": 86000}}}
+    o = radar.ofertas(p)[0]
+    assert o["lleva1"] == {"precio": 101900, "costo": 41900, "ganas": round(101900 * 0.96 - 41900)}
+    assert o["bienvenida"]["precio"] == round(169900 * 0.92) and o["lleva3"]["precio"] == 3 * 101900
+    t = radar.ofertas_texto(o)
+    assert "🇨🇴 Colombia" in t and "Lleva 2 $169.900" in t and "Bienvenida −8%" in t and "Lleva 3 $305.700" in t
+    f = {"id": "108", "producto": "bolsas", "detalle": json.dumps({"ofertas": [o], "origen": "manual"}), "video": "", "proveedor_link": ""}
+    assert "Nº 108" in avisar.ofertas_mensaje(f) and "Colombia" in avisar.ofertas_mensaje(f)
+    _, txt, _ = avisar.ficha(f)
+    assert "Manual" in txt and "1 países" in txt
