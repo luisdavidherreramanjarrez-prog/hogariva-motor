@@ -224,6 +224,34 @@ def aplicar_memoria(elegidos, mem, umbral=0.5):
     return quedan, fuera
 
 
+UMBRAL_RECHAZO_VISUAL = 0.85   # se ve casi igual a algo que Luis rechazó
+UMBRAL_APROBADO_VISUAL = 0.82
+
+
+def memoria_visual(elegidos, parecidos):
+    """Mejora 7 (por imagen, CLIP): parecidos(url) → [{"tipo","producto","motivo","parecido"}].
+    Un % de parecido es pista, no prueba: solo se descarta con un parecido muy alto."""
+    quedan, fuera = [], []
+    for x in elegidos:
+        cover = (x.get("video") or {}).get("cover") or (x.get("video") or {}).get("origin_cover")
+        try:
+            ps = parecidos(cover) if cover else []
+        except Exception:
+            ps = []
+        rech = max((p for p in ps if p.get("tipo") == "rechazado"), key=lambda p: p["parecido"], default=None)
+        apro = max((p for p in ps if p.get("tipo") == "aprobado"), key=lambda p: p["parecido"], default=None)
+        if rech and rech["parecido"] >= UMBRAL_RECHAZO_VISUAL:
+            fuera.append({"producto": x["producto"], "motivo": f"se ve como uno que rechazaste: {rech.get('producto', '')[:60]} "
+                          f"({rech['parecido']:.0%} parecido)" + (f" · {rech['motivo']}" if rech.get("motivo") else "")})
+            continue
+        if apro and apro["parecido"] >= UMBRAL_APROBADO_VISUAL:
+            x["bono_memoria"] = max(x.get("bono_memoria", 0), 10)
+            x["parecido_a"] = f"{apro.get('producto', '')[:60]} ({apro['parecido']:.0%})"
+        quedan.append(x)
+    quedan.sort(key=lambda x: -(x["e1"] + x["e3"] + x.get("bono_ae", 0) + x.get("bono_memoria", 0)))
+    return quedan, fuera
+
+
 def guardar_fotos(db, elegidos, url_de):
     db.execute(SQL)
     for x in elegidos:

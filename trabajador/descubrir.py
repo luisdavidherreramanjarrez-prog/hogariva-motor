@@ -215,6 +215,15 @@ def main():
         descartes = fuera + descartes
     except Exception as e:
         print("no pude usar la memoria de decisiones:", str(e)[:100])
+    try:  # Mejora 7 por imagen: memoria visual CLIP (servicio "memoria" en el servidor)
+        url_mem = os.environ.get("MEMORIA_URL", "http://memoria:8400")
+        def parecidos(url):
+            r = requests.post(url_mem + "/parecidos", json={"url": url, "k": 5}, timeout=60)
+            return r.json().get("parecidos", []) if r.status_code == 200 else []
+        elegidos, fuera = tendencias.memoria_visual(elegidos, parecidos)
+        descartes = fuera + descartes
+    except Exception as e:
+        print("no pude usar la memoria visual:", str(e)[:100])
     elegidos = elegidos[:6]
     for x in elegidos:
         print(f"  ✓ {x['producto']}: E1 {x['e1']} · E3 {x['e3']} · {x['detalle']} · {url_de(x['video'])}")

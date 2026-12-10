@@ -148,6 +148,24 @@ services:
         limits:
           memory: 256m
 
+  memoria:
+    build:
+      context: ./.repo
+      dockerfile: memoria/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PG_CLAVE: ${PG_CLAVE}
+    volumes:
+      - ./modelos:/cache
+    deploy:
+      resources:
+        limits:
+          memory: 1500m
+          cpus: "2.0"
+
   hermes:
     image: nousresearch/hermes-agent:${HERMES_VERSION:-stable}
     restart: unless-stopped
