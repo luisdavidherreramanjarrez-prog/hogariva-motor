@@ -1,0 +1,80 @@
+"""Pedidos de AliExpress: cuando se vende un producto cuyo proveedor es AliExpress, avisa a Luis por Telegram
+con todo lo necesario para hacer el pedido (Blueprint 2.2: en la primera etapa el pedido al proveedor lo hace
+Luis a mano; el sistema no dice que lo hace solo mientras esa integración no exista y esté probada).
+La dirección de la clienta no se copia al mensaje: está en el pedido de Shopify (link incluido)."""
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from trabajador import finanzas  # noqa: E402
+
+CONSULTA = """query($desde: String!, $after: String) {
+  orders(first: 50, after: $after, query: $desde, sortKey: CREATED_AT) {
+    nodes { id name createdAt displayFinancialStatus cancelledAt shippingAddress { countryCodeV2 }
+      lineItems(first: 30) { nodes { quantity variantTitle product { id title
+        link: metafield(namespace: "hogariva", key: "proveedor_link") { value } } } } }
+    pageInfo { hasNextPage endCursor } } }"""
+SQL = "CREATE TABLE IF NOT EXISTS bm.pedidos_avisados (ref text PRIMARY KEY, avisado timestamptz DEFAULT now())"
+
+
+def proveedor_de(link):
+    l = str(link or "").lower()
+    return "AliExpress" if "aliexpress" in l else "CJ" if "cjdropshipping" in l else "Otro"
+
+
+def ventas_ae(pedidos):
+    """Líneas pagadas y no canceladas cuyo proveedor es AliExpress."""
+    out = []
+    for p in pedidos:
+        if p.get("cancelledAt") or p.get("displayFinancialStatus") not in ("PAID", "PARTIALLY_REFUNDED"):
+            continue
+        for i, li in enumerate((p.get("lineItems") or {}).get("nodes") or []):
+            prod = li.get("product") or {}
+            link = (prod.get("link") or {}).get("value")
+            if proveedor_de(link) == "AliExpress":
+                out.append({"ref": f"{p['id']}:{i}", "pedido": p["name"], "pedido_id": p["id"].rsplit("/", 1)[-1],
+                            "producto": prod.get("title"), "variante": li.get("variantTitle") or "", "cantidad": li.get("quantity"),
+                            "pais": (p.get("shippingAddress") or {}).get("countryCodeV2") or "?", "link": link})
+    return out
+
+
+def mensaje(v, tienda_admin="https://admin.shopify.com/store/c4pttu-n2"):
+    return (f"🛒 Venta con proveedor AliExpress · pedido {v['pedido']}\n"
+            f"• {v['producto']}" + (f" ({v['variante']})" if v["variante"] else "") + f" × {v['cantidad']} · envío a {v['pais']}\n"
+            f"• Comprar en AliExpress: {v['link']}\n"
+            f"• Dirección y datos de la clienta: {tienda_admin}/orders/{v['pedido_id']}\n"
+            "El pedido a AliExpress todavía se hace a mano (con tu cuenta). Cuando lo hagas, márcalo como preparado en Shopify.")
+
+
+def main():
+    from trabajador import avisar, cola
+    if not (os.environ.get("SHOPIFY_CLIENT_ID") and os.environ.get("SHOPIFY_CLIENT_SECRET")):
+        json.dump({"nota": "esperando el acceso a Shopify (claves.sh)"}, open("resultado.json", "w"))
+        sys.exit(75)
+    tok = finanzas.token()
+    import datetime as dt
+    desde = (dt.datetime.utcnow() - dt.timedelta(days=14)).strftime("%Y-%m-%d")
+    pedidos, after = [], None
+    while True:
+        d = finanzas.gql(tok, CONSULTA, {"desde": f"created_at:>={desde}", "after": after})["orders"]
+        pedidos += d["nodes"]
+        if not d["pageInfo"]["hasNextPage"]:
+            break
+        after = d["pageInfo"]["endCursor"]
+    nuevos = 0
+    with cola.conectar() as db:
+        db.execute(SQL)
+        for v in ventas_ae(pedidos):
+            if db.execute("SELECT 1 FROM bm.pedidos_avisados WHERE ref = %s", (v["ref"],)).fetchone():
+                continue
+            if avisar.enviar(mensaje(v)):  # solo se marca como avisado si el mensaje salió
+                db.execute("INSERT INTO bm.pedidos_avisados (ref) VALUES (%s) ON CONFLICT DO NOTHING", (v["ref"],))
+                nuevos += 1
+    json.dump({"nota": f"{len(pedidos)} pedidos revisados · {nuevos} ventas de AliExpress avisadas"}, open("resultado.json", "w"))
+
+
+if __name__ == "__main__":
+    main()

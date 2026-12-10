@@ -31,6 +31,8 @@ TIPOS = {
     "medir_videos":       ("trabajador/medir_videos.py", 15, {}),
     "memoria_visual":     ("trabajador/memoria_visual.py", 30, {}),
     "finanzas":           ("trabajador/finanzas.py", 15, {}),
+    "pedidos_ae":         ("trabajador/pedidos_ae.py", 10, {}),
+    "vigilancia":         ("trabajador/vigilancia.py", 4, {}),
 }
 ESPERAR = 75  # código de salida "todavía no se puede (falta un permiso o un dato)": se espera sin contar como error
 
@@ -42,7 +44,7 @@ MAX_REINTENTOS_GOOGLE = 3
 # 10:00 UTC (5 a. m. Colombia): la búsqueda automática nueva (descubrir.py, por velocidad) deja candidatos listos antes del resumen de las 7 a. m. (decisión del 7-dic: las dos vías)
 PROGRAMADAS = [("vigilante", 11, 7), ("aprender", 10, 30), ("descubrir", 10, 0)]
 # Trabajos cada N minutos
-PERIODICAS = [("vigilar_cadena", 10), ("medir_videos", 360), ("memoria_visual", 360), ("finanzas", 60)]
+PERIODICAS = [("vigilar_cadena", 10), ("medir_videos", 360), ("memoria_visual", 360), ("finanzas", 60), ("pedidos_ae", 15), ("vigilancia", 5)]
 
 
 def conectar():

@@ -80,4 +80,7 @@ install -m 755 .repo/blueprint/servidor/actualizar_solo.sh /opt/hogariva/actuali
 printf '*/10 * * * * root /opt/hogariva/actualizar_solo.sh >> /opt/hogariva/actualizar.log 2>&1\n' > /etc/cron.d/hogariva-actualizar
 chmod 644 /etc/cron.d/hogariva-actualizar
 command -v cron >/dev/null || command -v crond >/dev/null || echo "AVISO: este servidor no tiene cron; la actualización automática no va a correr"
+install -m 755 .repo/blueprint/servidor/vigilar_contenedores.sh /opt/hogariva/vigilar_contenedores.sh
+printf '*/5 * * * * root /opt/hogariva/vigilar_contenedores.sh >> /opt/hogariva/vigilancia.log 2>&1\n' > /etc/cron.d/hogariva-vigilar
+chmod 644 /etc/cron.d/hogariva-vigilar
 echo "ACTUALIZACIÓN AUTOMÁTICA ACTIVADA: después de cada merge el servidor se actualiza solo en 10 minutos."
