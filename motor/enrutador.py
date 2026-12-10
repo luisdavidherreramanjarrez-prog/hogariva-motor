@@ -17,11 +17,11 @@ TAREAS = {
     # Proteger a Atención al Cliente de mensajes que intentan manipular al bot.
     "vigilar_mensajes":     {"ia": ["groq_prompt_guard"], "por_que": "modelo especial para detectar trampas, 14.400 al día"},
     # Textos de venta, ofertas, objeciones (Blueprint 10.3 pide Claude Sonnet: se activa cuando Luis elija IA de pago).
-    "redactar_venta":       {"ia": ["gemini", "groq"], "por_que": "gratis hoy; Claude Sonnet cuando haya presupuesto"},
+    "redactar_venta":       {"ia": ["claude_sonnet", "gemini", "groq"], "por_que": "mejor español y criterio; las gratis de respaldo (aprobado por Luis 10-dic)"},
     # Razonar sobre resultados, diagnósticos, decisiones.
-    "razonar":              {"ia": ["gemini", "groq"], "por_que": "gratis hoy; Claude Sonnet cuando haya presupuesto"},
+    "razonar":              {"ia": ["claude_sonnet", "gemini", "groq"], "por_que": "razonar con matices: paquete de venta, auditar promesas"},
     # Coordinar, vigilar, avisar a Luis.
-    "coordinar":            {"ia": ["hermes"], "por_que": "agente que vive en el servidor y tiene memoria"},
+    "coordinar":            {"ia": ["hermes_claude_haiku"], "por_que": "agente 24/7; Haiku entiende bien órdenes y herramientas por centavos"},
     # Cuentas de dinero: nunca una IA.
     "finanzas":             {"ia": ["codigo"], "por_que": "fórmulas verificables (Blueprint 7.2)"},
 }

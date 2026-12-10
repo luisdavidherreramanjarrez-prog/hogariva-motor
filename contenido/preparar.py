@@ -353,7 +353,7 @@ Devuelve JSON: {{"portada": "frase de máximo 5 palabras que despierte curiosida
 "descripcion": "2 a 3 frases cortas, cálidas, en tuteo, que expliquen para qué sirve",
 "hashtags": ["máximo 5, relevantes, en español"]}}"""
     for _ in range(2):
-        r = ia.texto(prompt, json_mode=True)
+        r = getattr(ia, "texto_fino", ia.texto)(prompt, json_mode=True)  # Claude Sonnet si está activado
         r = ia.limpiar_json(r) if isinstance(r, str) else r
         if not isinstance(r, dict):
             continue

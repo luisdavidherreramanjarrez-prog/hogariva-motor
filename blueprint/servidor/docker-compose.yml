@@ -122,6 +122,7 @@ services:
       FB_PAGE_ID: ${FB_PAGE_ID:-}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_HOME_CHANNEL: ${TELEGRAM_HOME_CHANNEL:-}
+      ANTHROPIC_KEY: ${ANTHROPIC_KEY:-}
     volumes:
       - ./medios:/medios
     deploy:
