@@ -217,6 +217,18 @@ def mandar_fichas_nuevas():
     return n
 
 
+def enviar(msg):
+    """Mensaje de texto a Luis por Telegram. Lo usan el resumen de tareas, la vigilancia, los pedidos y los videos."""
+    token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_HOME_CHANNEL")
+    if not (msg and token and chat):
+        return False
+    try:
+        return requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
+                             json={"chat_id": chat, "text": msg[:4000], "disable_web_page_preview": True}, timeout=20).ok
+    except Exception:
+        return False
+
+
 def tarea(tipo, ok, r, mensaje=""):
     try:
         return enviar(texto(tipo, ok, r, mensaje))
