@@ -198,8 +198,20 @@ def main():
     revisados = len(todos)
     todos = sorted(recientes, key=lambda v: -int(v.get("play_count") or 0))[:320] + viejos
     print(f"· {revisados} videos en español · {len(recientes)} del último mes → {len(todos)} a la IA", flush=True)
+    fresco = False
+    try:  # Modo fresco: si casi todos los videos buenos ya están en Instagram, solo videos recién publicados
+        with cola.conectar() as db:
+            rs = [r[0] for r in db.execute("SELECT resultado FROM bm.tareas WHERE tipo = 'validar_links' AND resultado IS NOT NULL "
+                                           "AND actualizado > now() - interval '7 days'").fetchall()]
+        tendencias.cargar_pesos(db)  # predicción de viralidad con lo aprendido
+        tasa, total = tendencias.tasa_instagram(rs)
+        fresco = tendencias.modo_fresco(tasa, total)
+        print(f"· {tasa:.0%} de {total} validaciones recientes ya estaban en Instagram → "
+              + ("MODO FRESCO: solo videos de los últimos 7 días que ya crecen rápido" if fresco else "modo normal"), flush=True)
+    except Exception as e:
+        print("no pude medir cuántos ya estaban en Instagram:", str(e)[:100])
     nombres = tendencias.unificar_nombres(tendencias.nombrar_productos(todos, ia))
-    elegidos, descartes = tendencias.elegir(todos, nombres, ya_vistos(), cuantos=10)
+    elegidos, descartes = tendencias.elegir(todos, nombres, ya_vistos(), cuantos=20)  # 20: el filtro de clientas descarta varios
     try:  # Mejora 4: ¿ya se vende en AliExpress? (el proveedor principal)
         import aliexpress
         if aliexpress.APP_KEY and aliexpress.APP_SECRET:
@@ -211,6 +223,12 @@ def main():
         with n8n_tablas.conectar() as n8n:
             mem = tendencias.memoria(n8n_tablas.filas(n8n, "Candidatos supervisor", limite=3000),
                                      aprender.APROBADOS, aprender.RECHAZADOS)
+        try:  # lecciones que Luis le enseñó a Hermes: "no busques X porque Y"
+            with cola.conectar() as db:
+                mem["rechazados"] += [(p, "lección de Luis: " + m) for p, m in db.execute(
+                    "SELECT producto, motivo FROM bm.lecciones_busqueda WHERE activa").fetchall()]
+        except Exception as e:
+            print("no pude leer las lecciones:", str(e)[:100])
         elegidos, fuera = tendencias.aplicar_memoria(elegidos, mem)
         descartes = fuera + descartes
     except Exception as e:
@@ -224,16 +242,27 @@ def main():
         descartes = fuera + descartes
     except Exception as e:
         print("no pude usar la memoria visual:", str(e)[:100])
-    elegidos = elegidos[:(tendencias.P.get("productos_dia") or 4) + 2]  # meta 4 al día: van 6 a validación porque algunos caen
+    objetivo = (tendencias.P.get("productos_dia") or 4) + 2  # meta 4 al día: van 6 a validación porque algunos caen
+    try:  # E5 en la búsqueda: solo pasan videos con gente queriendo comprar (comentarios, gratis, sin IA)
+        import escucha
+        for x in elegidos:
+            x["url_video"] = url_de(x["video"])
+        elegidos, fuera = tendencias.filtro_clientas(elegidos, lambda u: escucha.comentarios(u, paginas=2),
+                                                     escucha.contar, objetivo)
+        descartes = fuera + descartes
+    except Exception as e:
+        print("no pude leer los comentarios en la búsqueda:", str(e)[:100])
+    elegidos = elegidos[:objetivo]
     for x in elegidos:
         print(f"  ✓ {x['producto']}: E1 {x['e1']} · E3 {x['e3']} · {x['detalle']} · {url_de(x['video'])}")
     with cola.conectar() as db:
         tendencias.guardar_fotos(db, elegidos, url_de)
     links = [url_de(x["video"]) for x in elegidos if url_de(x["video"])]
-    r = {"nota": f"{revisados} videos revisados · {len(recientes)} del último mes · {len(set(nombres.values()) - {''})} productos · "
+    r = {"nota": ("⚡ modo fresco (los videos buenos viejos ya están en Instagram) · " if fresco else "") + f"{revisados} videos revisados · {len(recientes)} del último mes · {len(set(nombres.values()) - {''})} productos · "
                  f"{len(elegidos)} en tendencia con video nuevo → validación",
          "elegidos": [{"producto": x["producto"], "e1": x["e1"], "e3": x["e3"], "url": url_de(x["video"]),
                        "pedidos_ae": (x.get("aliexpress") or {}).get("pedidos"), "relleno": x.get("relleno"),
+                       "intencion": (x.get("clientas") or {}).get("intencion"), "comentarios": (x.get("clientas") or {}).get("total"),
                        **x["detalle"]} for x in elegidos],
          "descartes": descartes[:30], "motivos": dict(__import__("collections").Counter(
              re.sub(r"\s*\(.*", "", str(d.get("motivo") or "")) for d in descartes if d.get("motivo"))), "fase": tendencias.P.get("fase"), "parametros": tendencias.P}

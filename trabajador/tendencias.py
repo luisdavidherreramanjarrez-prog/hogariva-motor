@@ -47,22 +47,31 @@ def horas(v, ahora):
     return max(1.0, (ahora - int(v.get("create_time") or ahora)) / 3600)
 
 
+PESOS = {"vph": 40, "comp": 25, "guard": 20, "coment": 15}  # los ajusta retro.py con lo que de verdad creció
+REF = {"vph": 3000, "comp": 0.01, "guard": 0.01, "coment": 0.005}  # valor que da el puntaje completo de cada señal
+
+
+def cargar_pesos(db):
+    """Usa los pesos aprendidos (bm.pesos_prediccion) si existen; si no, los de fábrica."""
+    try:
+        f = db.execute("SELECT pesos FROM bm.pesos_prediccion ORDER BY fecha DESC LIMIT 1").fetchone()
+        if f and set(f[0]) == set(PESOS):
+            PESOS.update({k: float(w) for k, w in f[0].items()})
+    except Exception:
+        pass
+    return PESOS
+
+
 def prediccion(v, ahora=None):
-    """0-100. Señales tempranas de que un video va a crecer: vistas por hora, compartidos, guardados y comentarios por vista."""
+    """0-100. Señales tempranas de que un video va a crecer para el tiempo que lleva publicado: vistas por hora,
+    compartidos, guardados y comentarios por vista. Los pesos se aprenden (retro.py)."""
     ahora = ahora or time.time()
     vistas = int(v.get("play_count") or 0)
     if vistas <= 0:
         return 0
-    h = horas(v, ahora)
-    vph = vistas / h
-    comp = int(v.get("share_count") or 0) / vistas
-    guard = int(v.get("collect_count") or 0) / vistas
-    coment = int(v.get("comment_count") or 0) / vistas
-    s = (min(40, 40 * vph / 3000)            # 40 pts = 3.000 vistas por hora
-         + min(25, 25 * comp / 0.01)         # 25 pts = 1% lo comparte
-         + min(20, 20 * guard / 0.01)        # 20 pts = 1% lo guarda (quiere volver a verlo / comprar)
-         + min(15, 15 * coment / 0.005))     # 15 pts = 0,5% comenta
-    return round(s, 1)
+    x = {"vph": vistas / horas(v, ahora), "comp": int(v.get("share_count") or 0) / vistas,
+         "guard": int(v.get("collect_count") or 0) / vistas, "coment": int(v.get("comment_count") or 0) / vistas}
+    return round(sum(min(PESOS[k], PESOS[k] * x[k] / REF[k]) for k in PESOS), 1)
 
 
 def es_candidato_e3(v, ahora=None):
@@ -75,18 +84,60 @@ def es_candidato_e3(v, ahora=None):
     return dias >= P["e3_viejo_dias"] and vistas <= P["e3_viejo_max_vistas"] and coment >= P["e3_viejo_min_comentarios"]  # viejo casi sin distribución: nadie lo resubió
 
 
+TIENDA_FISICA = ("mueble", "decoracion", "almacen", "ferreteria", "boutique", "bazar", "distribuidora", "mayorista",
+                 "showroom", "sucursal", "shopt", "importadora", "comercial ")
+
+
+def es_tienda_o_marca(v):
+    """Videos de tiendas físicas o marcas con local: Luis no quiere problemas con ellas (10-dic)."""
+    if v.get("is_ad") or v.get("_tipo") in ("tienda_fisica", "hecho_en_casa"):
+        return True
+    a = v.get("author") or {}
+    quien = " ".join(str(x or "") for x in (a.get("nickname"), a.get("unique_id"))).lower()
+    import unicodedata
+    quien = "".join(c for c in unicodedata.normalize("NFKD", quien) if not unicodedata.combining(c))
+    return any(w.strip() in quien for w in TIENDA_FISICA)
+
+
 def nombrar_productos(videos, ia):
-    """La IA (modelo rápido) dice qué producto del hogar muestra cada video por su texto. Agrupa sin inventar."""
+    """La IA (modelo rápido, gratis) dice qué producto del hogar muestra cada video y QUIÉN lo publica
+    (vendedor online, tienda física o marca con local, hecho en casa, consejo). Agrupa sin inventar."""
     out = {}
+    por_id = {str(v["video_id"]): v for v in videos}
     for i in range(0, len(videos), 40):
         lote = videos[i:i + 40]
-        lista = "\n".join(f'{v["video_id"]}: {str(v.get("title") or "")[:160]}' for v in lote)
-        o = ia.texto("Cada línea es un video de TikTok (id: texto). Di qué PRODUCTO físico para el hogar se vende en cada uno, "
-                     "con un nombre corto y genérico en español (máx 5 palabras, sin marcas, el mismo nombre para el mismo producto). "
-                     'Si no se vende un producto del hogar, usa "". Responde SOLO JSON {"id":"producto"}.\n' + lista)
+        lista = "\n".join(f'{v["video_id"]}: @{(v.get("author") or {}).get("unique_id", "")} '
+                          f'({(v.get("author") or {}).get("nickname", "")}): {str(v.get("title") or "")[:160]}' for v in lote)
+        o = ia.texto("Cada línea es un video de TikTok (id: @cuenta (nombre): texto). Para cada uno di:\n"
+                     '"p": qué PRODUCTO físico para el hogar se vende, con un nombre corto y genérico en español (máx 5 palabras, '
+                     "sin marcas, el mismo nombre para el mismo producto). Solo cuentan artículos que se compran a un proveedor y "
+                     "se envían por paquetería (aparatos, organizadores, textiles, utensilios). NO cuentan ingredientes, comida, "
+                     "bebidas, productos de limpieza o químicos de supermercado (vinagre, bicarbonato, detergente, cloro), plantas, "
+                     'mascotas ni servicios: en esos casos usa "".\n'
+                     '"t": quién lo publica: "online" (vendedor por internet o creador que recomienda), "tienda_fisica" (almacén, '
+                     'mueblería o marca con local que muestra su tienda o sus muebles), "hecho_en_casa" (lo fabricó o cosió la persona, '
+                     'tutorial DIY) u "otro".\n'
+                     'Responde SOLO JSON {"id": {"p": "producto", "t": "online"}}.\n' + lista)
         if isinstance(o, dict):
-            out.update({str(k): str(val or "").strip().lower() for k, val in o.items()})
+            for k, val in o.items():
+                if isinstance(val, dict):
+                    out[str(k)] = str(val.get("p") or "").strip().lower()
+                    if str(k) in por_id:
+                        por_id[str(k)]["_tipo"] = str(val.get("t") or "").strip().lower()
+                else:
+                    out[str(k)] = str(val or "").strip().lower()
     return out
+
+
+NO_SE_VENDE = ("vinagre", "bicarbonato", "detergente", "cloro", "jabon liquido", "limon", "sal ", "aceite de cocina",
+               "alcohol", "agua oxigenada", "suavizante")
+
+
+def se_puede_vender(nombre):
+    """Respaldo por si la IA igual nombra un ingrediente o producto de supermercado (ej. "vinagre blanco")."""
+    n = " " + " ".join(sorted(_palabras(nombre))) + " "
+    return bool(nombre) and not any((" " + w.rstrip("s").strip() + " ") in n or w.strip() == nombre.strip()
+                                    for w in NO_SE_VENDE)
 
 
 def agrupar(videos, nombres, ahora=None):
@@ -94,7 +145,7 @@ def agrupar(videos, nombres, ahora=None):
     grupos = {}
     for v in videos:
         prod = nombres.get(str(v["video_id"]), "")
-        if not prod or (P.get("e1_dias") and horas(v, ahora) / 24 > P["e1_dias"]):
+        if not se_puede_vender(prod) or es_tienda_o_marca(v) or (P.get("e1_dias") and horas(v, ahora) / 24 > P["e1_dias"]):
             continue
         grupos.setdefault(prod, []).append(v)
     return grupos
@@ -297,11 +348,13 @@ def guardar_fotos(db, elegidos, url_de):
     db.execute(SQL)
     for x in elegidos:
         v = x["video"]
+        db.execute("ALTER TABLE bm.video_fotos ADD COLUMN IF NOT EXISTS intencion numeric")
         db.execute("INSERT INTO bm.video_fotos (video_id, url, autor, titulo, producto, creado, vistas, compartidos, comentarios, likes, "
-                   "guardados, prediccion, e1) VALUES (%s,%s,%s,%s,%s,to_timestamp(%s),%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                   "guardados, prediccion, e1, intencion) VALUES (%s,%s,%s,%s,%s,to_timestamp(%s),%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
                    (str(v["video_id"]), url_de(v), (v.get("author") or {}).get("unique_id"), str(v.get("title") or "")[:200],
                     x["producto"], int(v.get("create_time") or 0), v.get("play_count"), v.get("share_count"),
-                    v.get("comment_count"), v.get("digg_count"), v.get("collect_count"), x["e3"], x["e1"]))
+                    v.get("comment_count"), v.get("digg_count"), v.get("collect_count"), x.get("e3_algoritmo", x["e3"]), x["e1"],
+                    (x.get("clientas") or {}).get("intencion")))
 
 
 def para_medir(db):
@@ -338,3 +391,54 @@ def acierto(db):
         r = None
     return {"videos_medidos": len(pares), "correlacion": None if r is None else round(r, 2),
             "nota": "la predicción ayuda" if r and r >= 0.3 else "la predicción todavía no acierta: hay que ajustar los pesos"}
+
+
+def filtro_clientas(elegidos, leer_comentarios, contar, objetivo, max_revisar=15, log=print):
+    """E5 en la BÚSQUEDA (gratis, sin IA): lee los comentarios del video elegido y deja solo los que tienen gente
+    queriendo comprar (precio, link, dónde lo compro...). La intención también sube o baja el puntaje del video:
+    viralidad = mitad rendimiento del algoritmo (vistas, compartidos, guardados) + mitad intención de compra."""
+    quedan, fuera = [], []
+    for x in elegidos[:max_revisar]:
+        if len(quedan) >= objetivo:
+            break
+        url = x.get("url_video")
+        try:
+            cs = leer_comentarios(url) if url else []
+        except Exception:
+            cs = []
+        c = contar(cs)
+        x["clientas"] = c
+        motivo = None
+        if c["total"] < P["min_comentarios_clientas"]:
+            motivo = f"pocos comentarios para medir ganas de comprar ({c['total']})"
+        elif c["intencion"] < P["min_intencion"]:
+            motivo = f"sin intención de compra en los comentarios ({c['intencion']}%)"
+        elif c["queja"] >= P["max_quejas"]:
+            motivo = f"muchas quejas en los comentarios ({c['queja']}%)"
+        log(f"  clientas · {x['producto']}: {c['total']} comentarios · {c['intencion']}% quieren comprar · {c['queja']}% quejas"
+            + (f" → fuera: {motivo}" if motivo else " → sigue"))
+        if motivo:
+            fuera.append({"producto": x["producto"], "motivo": motivo})
+            continue
+        x["e3_algoritmo"] = x["e3"]
+        x["e3"] = round(0.5 * x["e3"] + 0.5 * min(100, c["intencion"] * 3), 1)  # 33%+ de intención = 100
+        quedan.append(x)
+    quedan.sort(key=lambda x: -(x["e1"] + x["e3"] + x.get("bono_ae", 0) + x.get("bono_memoria", 0)))
+    return quedan, fuera
+
+
+def tasa_instagram(resultados):
+    """De las validaciones recientes, qué parte se cayó porque el video YA estaba en Instagram."""
+    g = [x for r in resultados for x in ((r or {}).get("gestor") or []) if not x.get("reintentar")]
+    ig = sum(1 for x in g if "instagram" in str(x.get("motivo") or "").lower())
+    return (ig / len(g)) if g else 0.0, len(g)
+
+
+def modo_fresco(tasa, total, umbral=0.5, minimo=6):
+    """Regla de Luis (10-dic): si la mayoría de los videos buenos ya está en Instagram, hay que llegar ANTES:
+    solo videos recién publicados (7 días) que ya crecen rápido para su edad. Los viejos virales ya están tomados."""
+    if total < minimo or tasa < umbral:
+        return False
+    P["e3_max_dias"] = 7
+    P["e3_viejo_dias"] = 10 ** 6   # sin videos viejos
+    return True

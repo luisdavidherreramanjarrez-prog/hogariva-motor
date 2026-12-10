@@ -334,6 +334,15 @@ def procesar(tok, fx, url, ya_videos):
         radar.ULTIMO_MX[0] = ""
         p = ae_p if ae_p else radar.cotizar(tok, {**elegido, "es": info.get("es"), "funcion_es": info.get("funcion_es"), "kw": (info.get("en") or [""])[0],
                                 "porque": "Video validado por Luis", "gancho": ""}, fx)
+        if p:  # la cotización de AliExpress no trae el nombre del producto: sin esto todo producto de AliExpress fallaba con 'es'
+            p = {**p}
+            p.setdefault("es", info.get("es") or elegido.get("nombre", ""))
+            p.setdefault("funcion_es", info.get("funcion_es") or "")
+            p.setdefault("kw", (info.get("en") or [""])[0])
+            p.setdefault("porque", "Video validado por Luis" if MANUAL else "Encontrado por la búsqueda nueva")
+            p.setdefault("gancho", "")
+            if ae_p:
+                ae_p = p
         if not p or not p["paises"]:
             paso(False, "No sirve para México: " + (radar.ULTIMO_MX[0] or "CJ no envía ese producto a México") + ".")
             res.update(estado="rechazado", motivo=f"Está en CJ ({elegido['fuente']}) pero sin envío certificado a México (máx 12 USD y 35 días)")
@@ -519,8 +528,13 @@ def main():
             continue
         try:
             r, f = procesar(tok, fx, url, ya_videos)
-        except Exception as e:
-            r, f = {"link": url, "estado": "error", "motivo": str(e)[:200]}, None
+        except Exception as e:  # error del sistema (no del producto): se dice claro y queda en errores para la retro
+            import traceback
+            donde = traceback.extract_tb(e.__traceback__)[-1]
+            r, f = {"link": url, "estado": "error",
+                    "motivo": f"Error del sistema (no del producto): {type(e).__name__} {str(e)[:120]} en "
+                              f"{os.path.basename(donde.filename)}:{donde.lineno}. Se puede reenviar."}, None
+            log("  ✗ " + r["motivo"])
         resultados.append(r)
         if f:
             filas.append(f)

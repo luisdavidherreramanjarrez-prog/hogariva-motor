@@ -99,9 +99,10 @@ def tarea(id: int) -> dict:
 @mcp.tool()
 def encolar_tarea(tipo: str, links: str = "", motivo: str = "") -> dict:
     """Crea una tarea en la cola. Tipos permitidos: validar_links (links de TikTok separados por espacio), descubrir
-    (búsqueda nueva: tendencia del producto + video ganador + comentarios) o vigilante. La búsqueda vieja (radar) está apagada: no la ofrezcas.
+    (búsqueda nueva: tendencia del producto + video ganador + comentarios), retro (qué aprendió el sistema esta semana;
+    se le manda a Luis) o vigilante. La búsqueda vieja (radar) está apagada: no la ofrezcas.
     No publica en Shopify (publicar=no): lo publicado lo decide Luis. Explica el motivo."""
-    permitidos = {"validar_links", "descubrir", "vigilante"}
+    permitidos = {"validar_links", "descubrir", "vigilante", "retro"}
     if tipo not in permitidos:
         return {"error": f"tipo no permitido; usa uno de {sorted(permitidos)}"}
     datos = {"motivo": motivo[:200], "pedido_por": "hermes"}
@@ -110,6 +111,8 @@ def encolar_tarea(tipo: str, links: str = "", motivo: str = "") -> dict:
         if not ls:
             return {"error": "faltan links de TikTok"}
         datos.update(links=" ".join(ls), publicar="no")
+    if tipo == "retro":
+        datos["avisar"] = "si"
     with _bm() as db:
         tid = cola.encolar(db, tipo, datos)
     return {"id": tid, "tipo": tipo}
@@ -117,11 +120,15 @@ def encolar_tarea(tipo: str, links: str = "", motivo: str = "") -> dict:
 
 @mcp.tool()
 def lo_que_aprendi() -> dict:
-    """Lo que el sistema ha aprendido de las decisiones de Luis (qué aprueba y qué rechaza), con su evidencia.
-    Son observaciones, no reglas: dilo así."""
+    """Lo que el sistema ha aprendido: de las decisiones de Luis (qué aprueba y qué rechaza) y de lo que pasó
+    (retro_semana: qué videos crecieron y por qué, dónde se caen los productos, errores que se repiten, y cómo se
+    ajustó la predicción de viralidad). Son observaciones con evidencia, no reglas: dilo así."""
     with _bm() as db:
         return {"observaciones": _filas(db, "SELECT enunciado, actualizado FROM conocimiento WHERE ambito = 'decisiones_luis' "
-                                            "ORDER BY id")}
+                                            "ORDER BY id"),
+                "retro_semana": _filas(db, "SELECT enunciado, actualizado FROM conocimiento WHERE ambito = 'retro' ORDER BY id DESC LIMIT 1"),
+                "pesos_prediccion": _filas(db, "SELECT pesos, fecha FROM bm.pesos_prediccion ORDER BY fecha DESC LIMIT 3")
+                if db.execute("SELECT to_regclass('bm.pesos_prediccion')").fetchone()[0] else []}
 
 
 @mcp.tool()
@@ -171,6 +178,29 @@ def gasto_ia() -> dict:
     total = round(sum(f["usd"] or 0 for f in fs), 3)
     return {"mes_usd": total, "tope_usd": 4, "por_modelo": fs,
             "nota": "Al llegar al tope el sistema usa solo IA gratis hasta el próximo mes. Hermes (Haiku) se cobra aparte en la consola de Anthropic."}
+
+
+@mcp.tool()
+def ensenar_busqueda(producto: str, motivo: str, quitar: bool = False) -> dict:
+    """Enseñarle a la búsqueda nueva qué NO traer más. SOLO cuando Luis lo pide ("no busques X porque Y" o
+    "eso estuvo mal: ..."). Desde la próxima búsqueda se descarta ese producto y los de nombre parecido.
+    quitar=True borra la lección (vuelve a buscarlo). Sin lista de lecciones: llama con producto="" para verlas."""
+    producto = " ".join(str(producto or "").lower().split())[:80]
+    with _bm() as db:
+        db.execute("CREATE TABLE IF NOT EXISTS bm.lecciones_busqueda (id bigserial PRIMARY KEY, producto text NOT NULL, "
+                   "motivo text NOT NULL DEFAULT '', fecha timestamptz NOT NULL DEFAULT now(), activa boolean NOT NULL DEFAULT true)")
+        if producto and quitar:
+            n = db.execute("UPDATE bm.lecciones_busqueda SET activa = false WHERE activa AND producto = %s", (producto,)).rowcount
+            hecho = f"quité {n} lección(es) sobre '{producto}'"
+        elif producto:
+            if not str(motivo or "").strip():
+                return {"error": "falta el motivo: pregúntale a Luis por qué no sirve"}
+            db.execute("INSERT INTO bm.lecciones_busqueda (producto, motivo) VALUES (%s, %s)", (producto, str(motivo)[:200]))
+            hecho = f"aprendido: no traer más '{producto}' ni parecidos"
+        else:
+            hecho = "lista de lecciones"
+        fs = _filas(db, "SELECT producto, motivo, fecha FROM bm.lecciones_busqueda WHERE activa ORDER BY fecha DESC LIMIT 50", ())
+    return {"hecho": hecho, "lecciones": fs}
 
 
 @mcp.tool()

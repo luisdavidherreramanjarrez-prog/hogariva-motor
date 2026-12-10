@@ -26,7 +26,7 @@ python3 - "$CLAVE" <<'PY'
 import re, sys
 p = "hermes/config.yaml"; s = open(p).read(); clave = sys.argv[1]
 bloque = ("  hogariva:\n    url: \"http://herramientas:8300/mcp\"\n    headers:\n      Authorization: \"Bearer " + clave + "\"\n"
-          "    tools:\n      include: [estado_general, errores_recientes, tarea, encolar_tarea, revisar_webs, lo_que_aprendi, cadena_videos, candidatos_pendientes, busqueda_nueva, paquete_venta, decidir_producto, gasto_ia, finanzas_productos]\n")
+          "    tools:\n      include: [estado_general, errores_recientes, tarea, encolar_tarea, revisar_webs, lo_que_aprendi, cadena_videos, candidatos_pendientes, busqueda_nueva, paquete_venta, decidir_producto, gasto_ia, finanzas_productos, ensenar_busqueda]\n")
 s = re.sub(r"(?m)^  hogariva:\n(    .*\n|      .*\n)*", "", s)  # quitar versión anterior
 if re.search(r"(?m)^mcp_servers:[ \t]*\{\}[ \t]*$", s):
     s = re.sub(r"(?m)^mcp_servers:[ \t]*\{\}[ \t]*$", "mcp_servers:\n" + bloque.rstrip("\n"), s)
@@ -38,7 +38,7 @@ open(p, "w").write(s)
 PY
 chown -R 10000:10000 hermes 2>/dev/null || true  # Hermes corre como el usuario 10000 dentro del contenedor
 # Cambios de la base de datos (idempotentes: se pueden correr muchas veces)
-for f in .repo/blueprint/db/003_*.sql; do
+for f in .repo/blueprint/db/00[3-9]_*.sql; do
   [ -f "$f" ] && docker compose exec -T postgres psql -q -U hogariva -d hogariva -v ON_ERROR_STOP=1 < "$f" >/dev/null 2>&1 \
     || echo "AVISO: no se pudo aplicar $(basename "$f")"
 done
@@ -56,10 +56,13 @@ sleep 30
 
 if grep -q '^TELEGRAM_BOT_TOKEN=.' .env; then
   H="docker compose exec -T --user 10000 hermes hermes"
-  $H cron list 2>/dev/null | grep -q "resumen-diario" || \
-    $H cron create "0 12 * * *" "Usa estado_general (24 horas), errores_recientes, revisar_webs, cadena_videos, lo_que_aprendi y candidatos_pendientes (di cuántos productos esperan su decisión y los 3 mejores). Escribe el resumen diario para Luis con el formato de tu SOUL." --deliver telegram --name "resumen-diario" </dev/null || true
-  $H cron list 2>/dev/null | grep -q "alerta-errores" || \
-    $H cron create "every 3h" "Usa errores_recientes (3 horas) y revisar_webs. Si hay errores o una web no responde 200, explica a Luis en 3 líneas qué pasó y qué propones. Si todo está bien, responde solo: Todo en orden." --deliver telegram --name "alerta-errores" </dev/null || true
+  # Se crea UNA sola vez (marca en disco): "cron list" no siempre deja buscar el nombre y cada actualización
+  # duplicaba las tareas (llegó a haber 6 resúmenes y 8 alertas, cada una gastando IA paga).
+  # "alerta-errores" ya no se crea: la vigilancia del servidor revisa todo cada 5 minutos gratis y avisa sola.
+  $H cron list </dev/null 2>&1 | grep -qi "resumen" && touch .hermes_resumen_creado  # ya existe: no crear otro
+  if [ ! -f .hermes_resumen_creado ]; then
+    $H cron create "0 12 * * *" "Usa estado_general (24 horas), errores_recientes, revisar_webs, cadena_videos, lo_que_aprendi y candidatos_pendientes (di cuántos productos esperan su decisión y los 3 mejores). Escribe el resumen diario para Luis con el formato de tu SOUL." --deliver telegram --name "resumen-diario" </dev/null && touch .hermes_resumen_creado || true
+  fi
 fi
 # Cerebro de Hermes: Claude Haiku si hay llave de Anthropic (aprobado por Luis 10-dic). El modelo anterior queda de
 # respaldo (fallback_providers) por si se acaban los créditos: Hermes nunca se queda mudo.

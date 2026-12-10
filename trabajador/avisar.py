@@ -14,6 +14,8 @@ PAISES_OK = {"validado": "✅", "sourcing pedido": "⏳"}
 def texto(tipo, ok, r, mensaje=""):
     """El mensaje para Luis, o None si esa tarea no merece aviso."""
     r = r or {}
+    if tipo == "retro":
+        return r.get("texto") if ok and r.get("avisar") else None
     if tipo == "descubrir":
         if not ok:
             return f"🔎 La búsqueda nueva falló: {(mensaje or r.get('nota') or '')[:200]}. Se reintenta sola."
@@ -29,6 +31,8 @@ def texto(tipo, ok, r, mensaje=""):
         for x in els[:6]:
             ae = f" · {x['pedidos_ae']:,} pedidos en AliExpress".replace(",", ".") if x.get("pedidos_ae") else ""
             rel = " · (relleno de testeo: quedó cerca)" if x.get("relleno") else ""
+            if x.get("intencion") is not None:
+                rel = f" · {x['intencion']}% de {x.get('comentarios')} comentarios quieren comprar" + rel
             lineas.append(f"• {x.get('producto')} · tendencia {x.get('e1')} · viralidad {x.get('e3')}{ae}{rel}\n  {x.get('url')}")
         return "\n".join(lineas)
     if tipo == "validar_links" and ok:

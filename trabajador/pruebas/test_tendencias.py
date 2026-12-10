@@ -159,3 +159,61 @@ def test_relleno_completa_el_dia_en_testeo():
         assert [x["producto"] for x in t.elegir(vs, nombres, vistos=set(), cuantos=6, ahora=AHORA)[0]] == []
     finally:
         t.usar_fase("testeo")
+
+
+def test_no_cuenta_ingredientes_de_supermercado():
+    assert not t.se_puede_vender("vinagre blanco")
+    assert not t.se_puede_vender("bicarbonato de sodio")
+    assert t.se_puede_vender("escurridor de platos")
+    assert t.se_puede_vender("salero de cerámica")
+    assert not t.se_puede_vender("")
+
+
+def test_fuera_tiendas_fisicas_y_hecho_en_casa():
+    assert t.es_tienda_o_marca({"author": {"nickname": "MÖBLIS | Muebles & Decoración", "unique_id": "moblis.ec"}})
+    assert t.es_tienda_o_marca({"author": {"nickname": "AVILA SHOPT 1", "unique_id": "avila.shopt.1"}})
+    assert t.es_tienda_o_marca({"author": {"unique_id": "x"}, "is_ad": True})
+    assert t.es_tienda_o_marca({"author": {"unique_id": "wandasolerr"}, "_tipo": "hecho_en_casa"})
+    assert not t.es_tienda_o_marca({"author": {"nickname": "Caro en casa", "unique_id": "carohogar"}, "_tipo": "online"})
+
+
+def test_nombrar_lee_producto_y_quien_publica():
+    vs = [{"video_id": "1", "title": "secadora", "author": {"unique_id": "a"}},
+          {"video_id": "2", "title": "almohadones", "author": {"unique_id": "b"}}]
+
+    class IA:
+        def texto(self, prompt):
+            return {"1": {"p": "Secadora portátil", "t": "tienda_fisica"}, "2": "almohadones"}
+    n = t.nombrar_productos(vs, IA())
+    assert n == {"1": "secadora portátil", "2": "almohadones"} and vs[0]["_tipo"] == "tienda_fisica"
+
+
+def test_filtro_clientas_deja_solo_con_ganas_de_comprar():
+    import sys as _s
+    from pathlib import Path as _P
+    _s.path.insert(0, str(_P(__file__).resolve().parents[2] / "motor"))
+    import escucha
+    bromas = ["sabana de lesbianas", "cobijas jaja", "Por qué anuncian una cosa y es otra jajaja", "qué lindo"] * 5
+    compran = ["precio?", "dónde lo compro", "lo quiero 😍", "envían a Colombia?", "info porfa", "qué bonito", "wow",
+               "me interesa", "cuánto cuesta", "link"]
+    els = [{"producto": "sábanas", "e1": 50, "e3": 60, "url_video": "u1"},
+           {"producto": "escurridor", "e1": 45, "e3": 60, "url_video": "u2"},
+           {"producto": "tapas", "e1": 40, "e3": 50, "url_video": "u3"}]
+    cms = {"u1": bromas, "u2": compran, "u3": ["aún así se pierden", "tupper"]}
+    q, f = t.filtro_clientas(els, cms.get, escucha.contar, objetivo=6, log=lambda *_: None)
+    assert [x["producto"] for x in q] == ["escurridor"]
+    assert {d["producto"] for d in f} == {"sábanas", "tapas"}
+    assert q[0]["e3_algoritmo"] == 60 and q[0]["e3"] == 80.0  # 80% de intención → mitad algoritmo + mitad clientas
+
+
+def test_modo_fresco_cuando_la_mayoria_ya_esta_en_instagram():
+    ig = {"motivo": "Ya está (o muy probablemente está) en Instagram: x"}
+    ok = {"motivo": "AliExpress · 60/100"}
+    tasa, total = t.tasa_instagram([{"gestor": [ig, ig, ig, ig, ok, ok]}, {"gestor": [{"reintentar": True}]}, None])
+    assert round(tasa, 2) == 0.67 and total == 6
+    try:
+        assert not t.modo_fresco(0.4, 10) and t.P["e3_max_dias"] == 45
+        assert t.modo_fresco(tasa, total) and t.P["e3_max_dias"] == 7
+        assert not t.es_candidato_e3(video("c", "x", 90, 8_000, coment=0.002), AHORA)  # viejos fuera
+    finally:
+        t.usar_fase("testeo")
