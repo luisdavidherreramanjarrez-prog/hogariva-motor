@@ -94,7 +94,7 @@ def agrupar(videos, nombres, ahora=None):
     grupos = {}
     for v in videos:
         prod = nombres.get(str(v["video_id"]), "")
-        if not prod or horas(v, ahora) / 24 > 14:
+        if not prod or (P.get("e1_dias") and horas(v, ahora) / 24 > P["e1_dias"]):
             continue
         grupos.setdefault(prod, []).append(v)
     return grupos
@@ -104,24 +104,41 @@ def calificar_e1(vs, ahora=None):
     """(puntaje 0-100, detalle) o (None, motivo) si no pasa los parámetros."""
     ahora = ahora or time.time()
     todos = vs
-    vs = [v for v in todos if horas(v, ahora) <= P["e1_dias"] * 24]  # la tendencia se mide en los últimos 14 días
+    vs = [v for v in todos if not P.get("e1_dias") or horas(v, ahora) <= P["e1_dias"] * 24]  # sin ventana en testeo
     if not vs:
-        return None, "sin videos de los últimos 14 días", {"videos": len(todos)}
+        return None, f"sin videos de los últimos {P['e1_dias']} días", {"videos": len(todos)}
     creadores = {((v.get("author") or {}).get("unique_id") or "") for v in vs} - {""}
     vel = [int(v.get("play_count") or 0) / max(1.0, horas(v, ahora) / 24) for v in vs]
     med = statistics.median(vel) if vel else 0
     sat = sum(1 for v in todos if int(v.get("play_count") or 0) >= 1_000_000) / len(todos)  # quemado = también lo viejo
     comp = statistics.median([int(v.get("share_count") or 0) / max(1, int(v.get("play_count") or 0)) for v in vs])
     det = {"creadores": len(creadores), "videos": len(vs), "videos_total": len(todos), "vel_mediana": round(med), "saturacion": round(sat, 2), "comparte": round(comp, 4)}
-    if len(creadores) < P["e1_min_creadores"]:
+    fuerte = P.get("e1_un_creador_vel") and len(creadores) == 1 and med >= P["e1_un_creador_vel"]
+    if len(creadores) < P["e1_min_creadores"] and not fuerte:
         return None, f"pocos creadores ({len(creadores)})", det
     if med < P["e1_min_vel_mediana"]:
         return None, f"crece lento ({round(med)} vistas/día)", det
     if sat > P["e1_max_saturacion"]:
         return None, f"ya saturado ({sat:.0%} de videos con +1 millón)", det
-    s = (min(40, 40 * len(creadores) / 8) + min(30, 30 * med / 50000) + min(20, 20 * comp / 0.01)
-         + 10 * (1 - sat))
-    return round(s, 1), "en tendencia", det
+    return puntaje_e1(det), ("en tendencia (1 creador, video fuerte)" if fuerte else "en tendencia"), det
+
+
+def puntaje_e1(det):
+    return round(min(40, 40 * det["creadores"] / 8) + min(30, 30 * det["vel_mediana"] / 50000)
+                 + min(20, 20 * det["comparte"] / 0.01) + 10 * (1 - det["saturacion"]), 1)
+
+
+def unificar_nombres(nombres, umbral=0.5):
+    """La IA nombra cada video por separado y el mismo producto sale con nombres distintos ("cepillo eléctrico de
+    limpieza" / "cepillo de limpieza eléctrico"): eso partía un producto en varios de 1 creador. Se juntan los
+    nombres parecidos bajo el más usado."""
+    from collections import Counter
+    cuenta = Counter(n for n in nombres.values() if n)
+    canon = {}
+    for n, _ in cuenta.most_common():
+        destino = next((c for c in dict.fromkeys(canon.values()) if parecido(n, c) >= umbral), n)
+        canon[n] = destino
+    return {k: canon.get(v, v) for k, v in nombres.items()}
 
 
 def elegir(videos, nombres, vistos, cuantos=6, ahora=None):
@@ -140,6 +157,24 @@ def elegir(videos, nombres, vistos, cuantos=6, ahora=None):
         mejor = max(cand, key=lambda v: prediccion(v, ahora))
         res.append({"producto": prod, "e1": e1, "e3": prediccion(mejor, ahora), "video": mejor, "detalle": det})
     res.sort(key=lambda x: -(x["e1"] + x["e3"]))
+    # Testeo: si no llegan los que se piden, se completa con los que quedaron cerca (no saturados, con video nuevo),
+    # marcados como "relleno". La validación decide si sirven; así nunca se queda el día en cero.
+    if P.get("relleno") and len(res) < cuantos:
+        cerca = []
+        for d in descartes:
+            if not str(d.get("motivo", "")).startswith(("pocos creadores", "crece lento")):
+                continue
+            vs = [v for v in agrupar(videos, nombres, ahora).get(d["producto"], [])
+                  if str(v["video_id"]) not in vistos and es_candidato_e3(v, ahora)]
+            if vs:
+                mejor = max(vs, key=lambda v: prediccion(v, ahora))
+                det = {k: d[k] for k in ("creadores", "videos", "videos_total", "vel_mediana", "saturacion", "comparte") if k in d}
+                cerca.append({"producto": d["producto"], "e1": puntaje_e1(det) if len(det) == 6 else 0,
+                              "e3": prediccion(mejor, ahora), "video": mejor, "detalle": det, "relleno": d["motivo"]})
+        cerca.sort(key=lambda x: -(x["e1"] + x["e3"]))
+        tomados = {x["producto"] for x in cerca[:cuantos - len(res)]}
+        res += cerca[:cuantos - len(res)]
+        descartes = [d for d in descartes if d["producto"] not in tomados]
     return res[:cuantos], descartes
 
 

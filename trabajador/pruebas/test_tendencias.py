@@ -23,25 +23,38 @@ def test_prediccion_premia_velocidad_y_compartidos():
 
 def test_e3_acepta_reciente_y_viejo_sin_distribucion():
     assert t.es_candidato_e3(video("a", "x", 5, 100_000, coment=0.001), AHORA)
-    assert not t.es_candidato_e3(video("b", "x", 40, 900_000, coment=0.001), AHORA)
+    assert not t.es_candidato_e3(video("b", "x", 50, 900_000, coment=0.001), AHORA)
     assert t.es_candidato_e3(video("c", "x", 90, 8_000, coment=0.002), AHORA)
 
 
 def test_e3_no_acepta_video_sin_conversacion():
-    assert not t.es_candidato_e3(video("a", "x", 5, 579_000, coment=0.00001), AHORA)  # 5 comentarios
+    assert not t.es_candidato_e3(video("a", "x", 5, 579_000, coment=0.000005), AHORA)  # 2 comentarios
     assert not t.es_candidato_e3(video("c", "x", 90, 8_000), AHORA)
 
 
-def test_e1_solo_cuenta_los_ultimos_14_dias():
+def test_e1_sin_ventana_en_testeo_y_con_ventana_al_escalar():
     vs = [video(str(i), f"c{i}", 40 + i, 200_000) for i in range(5)]
-    s, motivo, _ = t.calificar_e1(vs, AHORA)
-    assert s is None and "14 días" in motivo
+    assert t.calificar_e1(vs, AHORA)[0] is not None  # testeo: los videos viejos también cuentan
+    t.usar_fase("escalamiento")
+    try:
+        s, motivo, _ = t.calificar_e1(vs, AHORA)
+        assert s is None and "últimos 14 días" in motivo
+    finally:
+        t.usar_fase("testeo")
 
 
-def test_e1_pide_varios_creadores():
-    vs = [video(str(i), "mismo", 2, 200_000) for i in range(5)]
+def test_e1_pide_varios_creadores_salvo_video_fuerte():
+    vs = [video(str(i), "mismo", 2, 20_000) for i in range(5)]  # 10.000 vistas/día: no basta con 1 creador
     s, motivo, _ = t.calificar_e1(vs, AHORA)
     assert s is None and "creadores" in motivo
+    vs = [video(str(i), "mismo", 2, 200_000) for i in range(5)]  # 100.000 vistas/día: 1 creador sirve en testeo
+    s, motivo, _ = t.calificar_e1(vs, AHORA)
+    assert s is not None and "video fuerte" in motivo
+    t.usar_fase("escalamiento")
+    try:
+        assert t.calificar_e1(vs, AHORA)[0] is None
+    finally:
+        t.usar_fase("testeo")
 
 
 def test_e1_descarta_saturado():
@@ -122,5 +135,27 @@ def test_testeo_flexible_escalamiento_exigente():
         assert t.calificar_e1(vs, AHORA)[0] is None  # escalamiento pide 5 creadores
         t.usar_fase("testeo")
         assert t.calificar_e1(vs, AHORA)[0] is not None
+    finally:
+        t.usar_fase("testeo")
+
+
+def test_unificar_nombres_junta_el_mismo_producto():
+    n = t.unificar_nombres({"a": "cepillo eléctrico de limpieza", "b": "cepillo de limpieza eléctrico",
+                            "c": "cepillo electrico limpieza", "d": "lámpara de mesa", "e": ""})
+    assert n["a"] == n["b"] == n["c"] and n["d"] == "lámpara de mesa" and n["e"] == ""
+
+
+def test_relleno_completa_el_dia_en_testeo():
+    vs = [video(f"v{i}", f"c{i}", 1 + i, 120_000, comp=0.004, coment=0.001) for i in range(4)]
+    vs += [video("z1", "solo", 2, 8_000, coment=0.002)]  # 1 creador y lento: queda cerca
+    nombres = {f"v{i}": "organizador de cocina" for i in range(4)}
+    nombres["z1"] = "lámpara"
+    elegidos, descartes = t.elegir(vs, nombres, vistos=set(), cuantos=6, ahora=AHORA)
+    assert [x["producto"] for x in elegidos] == ["organizador de cocina", "lámpara"]
+    assert elegidos[1]["relleno"] and not elegidos[0].get("relleno")
+    assert all(d["producto"] != "lámpara" for d in descartes)
+    t.usar_fase("escalamiento")
+    try:
+        assert [x["producto"] for x in t.elegir(vs, nombres, vistos=set(), cuantos=6, ahora=AHORA)[0]] == []
     finally:
         t.usar_fase("testeo")

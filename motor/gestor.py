@@ -21,6 +21,9 @@ try:  # lo que la búsqueda nueva ya midió de cada video (tendencia E1 y predic
     BUSQUEDA = json.loads(os.environ.get("BUSQUEDA_INFO") or "{}")
 except ValueError:
     BUSQUEDA = {}
+# Regla de Luis (10-dic): MANUAL (link que manda Luis) = solo buscar el producto y sacar presupuestos; él decide si el
+# precio es razonable. AUTOMÁTICO (búsqueda nueva) = además escucha comentarios y puntaje final, para ver si valida solo.
+MANUAL = os.environ.get("ORIGEN", "manual").strip().lower() != "descubrir"
 PUBLICAR = os.environ.get("PUBLICAR", "si").lower().startswith("s")
 SOURCING_MAX = int(os.environ.get("SOURCING_MAX", "3"))  # pedidos de sourcing a CJ por corrida
 SOURCING_HECHOS = 0
@@ -336,24 +339,29 @@ def procesar(tok, fx, url, ya_videos):
             res.update(estado="rechazado", motivo=f"Está en CJ ({elegido['fuente']}) pero sin envío certificado a México (máx 12 USD y 35 días)")
             log("  ✗ está en CJ pero sin envío certificado a México (máx 12 USD y 35 días)")
             return res, None
-        import escucha
-        cs = escucha.comentarios(url)
-        pq = escucha.paquete(cs, producto=info.get("es") or elegido.get("nombre", ""),
-                             video=" · ".join(str(x) for x in (v.get("title"), info.get("funcion_es")) if x),
-                             ficha=str(elegido.get("nombre", "")) + " · " + str(p.get("descripcion") or "")[:600], ia=ia)
-        gm = escucha.para_radar(pq)
         vid_id = (re.search(r"/video/(\d+)", url) or [None, url[-30:]])[1]
-        escucha.guardar(vid_id, url, info.get("es") or "", pq)
-        c = pq["conteo"]
-        paso(None, f"Escuché {c['total']} comentarios: {c['intencion']}% piden precio o lo quieren"
-             + (f" · ángulo: {pq['angulo']}" if pq.get("angulo") else "")
-             + (f" · ⚠ {pq['alerta']}" if pq.get("alerta") else ""))
+        if MANUAL:  # validación manual: sin escucha ni puntaje (no gasta IA en eso); Luis decide con el presupuesto
+            cs, pq, gm = [], None, {}
+        else:
+            import escucha
+            cs = escucha.comentarios(url)
+            pq = escucha.paquete(cs, producto=info.get("es") or elegido.get("nombre", ""),
+                                 video=" · ".join(str(x) for x in (v.get("title"), info.get("funcion_es")) if x),
+                                 ficha=str(elegido.get("nombre", "")) + " · " + str(p.get("descripcion") or "")[:600], ia=ia)
+            gm = escucha.para_radar(pq)
+            escucha.guardar(vid_id, url, info.get("es") or "", pq)
+            c = pq["conteo"]
+            paso(None, f"Escuché {c['total']} comentarios: {c['intencion']}% piden precio o lo quieren"
+                 + (f" · ángulo: {pq['angulo']}" if pq.get("angulo") else "")
+                 + (f" · ⚠ {pq['alerta']}" if pq.get("alerta") else ""))
         v.update(presenta="", casa=None, motor="video")
         rv_ig = tiktok.ULTIMA_REVISION_IG or {}
         p["instagram"] = {"videos_en_instagram": 0, "videos_libres": 1, "ejemplos": [],
                           "capturas": rv_ig.get("capturas", 0), "revisados": (rv_ig.get("revisados") or [])[:10]}
         pz, fila, pasa, inten = radar.puntuar(p, v, [v], cs, gm if isinstance(gm, dict) else {})
-        try:  # Mejora 8: puntaje final único (tendencia · proveedor · video · clientas)
+        try:  # Mejora 8: puntaje final único (tendencia · proveedor · video · clientas) — solo en el automático
+            if MANUAL:
+                raise StopIteration
             import final
             info_b = (BUSQUEDA.get(str(vid_id)) or {})
             e1 = (info_b["e1"], "producto en tendencia en la búsqueda nueva") if info_b.get("e1") is not None else (None, "no pasó por la búsqueda nueva")
@@ -373,6 +381,8 @@ def procesar(tok, fx, url, ya_videos):
             nota_fase = (f" · ✅ pasa el mínimo de {fn} ({fp['min_puntaje_final']})" if fin["total"] >= fp["min_puntaje_final"]
                          else f" · ⚠️ por debajo del mínimo de {fn} ({fp['min_puntaje_final']})")
             paso(None, f"Puntaje final {fin['total']}/100: " + " · ".join(f"{x['n']} {x['p']}/{x['m']}" for x in fin["partes"] if x["m"]) + nota_fase)
+        except StopIteration:
+            pass
         except Exception as e:
             paso(None, f"No pude calcular el puntaje final ({str(e)[:80]}); queda el de antes.")
         fila["motivo_ia"] = f"Video enviado por Luis · proveedor: {elegido['fuente']} · {por_que}"
@@ -395,7 +405,10 @@ def procesar(tok, fx, url, ya_videos):
             max_usd = p["costo"] + max(x["envio"] for x in p["paises"].values())
             precio_todos = int(-(-((max_usd * fx["COP"] + 50000) / 0.96) // 1000) * 1000 - 100)
             fila["precio_cop"] = str(precio_todos)
-            paso(True, f"Precio en la tienda: ${precio_todos:,.0f} COP".replace(",", ".") + " (alcanza para ganar en todos los países).")
+            costo_cop = round(max_usd * fx["COP"])
+            paso(True, (f"Presupuesto: producto + envío más caro ${costo_cop:,.0f} COP · ganancia bruta $50.000 por venta · "
+                        f"comisión de pago 4% → precio en la tienda ${precio_todos:,.0f} COP. "
+                        "Tú decides si ese precio es razonable para el producto.").replace(",", "."))
             dd = json.loads(fila.get("detalle") or "{}")
             dd["pasos"] = ULTIMO["pasos"]
             dd["precio_todos_cop"] = precio_todos

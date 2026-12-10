@@ -10,29 +10,35 @@ import os
 
 FASES = {
     "testeo": {
+        # Reforma 10-dic (Luis): testeo FÁCIL para llegar a 4 al día. El filtro fino es la validación
+        # (mismo producto en el proveedor + margen en 9 países) y la venta real; aquí no se descarta por poco.
         "productos_dia": 4,            # meta del Blueprint (2.1)
-        # Tendencia del producto (14 días)
-        "e1_dias": 14,
+        # Tendencia del producto
+        "e1_dias": None,                # sin ventana: en testeo cuentan todos los videos del producto (Luis, 10-dic)
         "e1_min_creadores": 2,
-        "e1_min_vel_mediana": 2000,     # vistas por día (mediana)
-        "e1_max_saturacion": 0.60,      # % de videos con +1 millón
+        "e1_un_creador_vel": 15000,     # 1 solo creador sirve si su video crece fuerte (vistas/día)
+        "e1_min_vel_mediana": 300,      # vistas por día (mediana de todos sus videos, viejos incluidos)
+        "e1_max_saturacion": 0.70,      # % de videos con +1 millón
+        "relleno": True,                # si no llegan 6, completa con los mejores que quedaron cerca
         # Video ganador
-        "e3_max_dias": 30,
-        "e3_min_comentarios": 15,
-        "e3_viejo_dias": 60, "e3_viejo_max_vistas": 50000, "e3_viejo_min_comentarios": 5,
+        "e3_max_dias": 45,
+        "e3_min_comentarios": 5,
+        "e3_viejo_dias": 60, "e3_viejo_max_vistas": 50000, "e3_viejo_min_comentarios": 3,
         # Clientas (comentarios)
-        "min_comentarios_clientas": 15,
-        "min_intencion": 15,            # % que quiere comprar
-        "max_quejas": 15,               # % de quejas
+        "min_comentarios_clientas": 8,
+        "min_intencion": 10,            # % que quiere comprar
+        "max_quejas": 20,               # % de quejas
         # Puntaje final mínimo para llegar a Revisar
-        "min_puntaje_final": 40,
+        "min_puntaje_final": 35,
     },
     "escalamiento": {
         "productos_dia": None,          # no busca productos nuevos: trabaja los que ya vendieron
         "e1_dias": 14,
         "e1_min_creadores": 5,
+        "e1_un_creador_vel": None,
         "e1_min_vel_mediana": 10000,
         "e1_max_saturacion": 0.30,
+        "relleno": False,
         "e3_max_dias": 21,
         "e3_min_comentarios": 100,
         "e3_viejo_dias": 60, "e3_viejo_max_vistas": 30000, "e3_viejo_min_comentarios": 30,

@@ -14,7 +14,7 @@ WORKER = f"trabajador:{socket.gethostname()}"
 TIPOS = {
     "validar_links":      ("motor/gestor.py", 90, {"links": "LINKS", "publicar": "PUBLICAR",
                                                    "reanalizar": "REANALIZAR", "intento": "INTENTO",
-                                                   "busqueda_info": "BUSQUEDA_INFO"}),
+                                                   "busqueda_info": "BUSQUEDA_INFO", "origen": "ORIGEN"}),
     "radar":              ("motor/radar.py", 60, {"busqueda": "BUSQUEDA"}),
     "vigilante":          ("motor/vigilante.py", 30, {}),
     "paises":             ("motor/paises.py", 30, {"productos": "PRODUCTOS"}),

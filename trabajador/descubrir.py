@@ -198,7 +198,7 @@ def main():
     revisados = len(todos)
     todos = sorted(recientes, key=lambda v: -int(v.get("play_count") or 0))[:320] + viejos
     print(f"· {revisados} videos en español · {len(recientes)} del último mes → {len(todos)} a la IA", flush=True)
-    nombres = tendencias.nombrar_productos(todos, ia)
+    nombres = tendencias.unificar_nombres(tendencias.nombrar_productos(todos, ia))
     elegidos, descartes = tendencias.elegir(todos, nombres, ya_vistos(), cuantos=10)
     try:  # Mejora 4: ¿ya se vende en AliExpress? (el proveedor principal)
         import aliexpress
@@ -233,8 +233,10 @@ def main():
     r = {"nota": f"{revisados} videos revisados · {len(recientes)} del último mes · {len(set(nombres.values()) - {''})} productos · "
                  f"{len(elegidos)} en tendencia con video nuevo → validación",
          "elegidos": [{"producto": x["producto"], "e1": x["e1"], "e3": x["e3"], "url": url_de(x["video"]),
-                       "pedidos_ae": (x.get("aliexpress") or {}).get("pedidos"), **x["detalle"]} for x in elegidos],
-         "descartes": descartes[:30], "fase": tendencias.P.get("fase"), "parametros": tendencias.P}
+                       "pedidos_ae": (x.get("aliexpress") or {}).get("pedidos"), "relleno": x.get("relleno"),
+                       **x["detalle"]} for x in elegidos],
+         "descartes": descartes[:30], "motivos": dict(__import__("collections").Counter(
+             re.sub(r"\s*\(.*", "", str(d.get("motivo") or "")) for d in descartes if d.get("motivo"))), "fase": tendencias.P.get("fase"), "parametros": tendencias.P}
     if links:
         r["siguientes"] = [{"tipo": "validar_links", "clave": f"descubrir:{hoy}:{','.join(sorted(l[-6:] for l in links))}",
                             "datos": {"links": " ".join(links), "publicar": "no", "origen": "descubrir",
