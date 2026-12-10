@@ -83,10 +83,24 @@ def nombrar_productos(videos, ia):
         lista = "\n".join(f'{v["video_id"]}: {str(v.get("title") or "")[:160]}' for v in lote)
         o = ia.texto("Cada línea es un video de TikTok (id: texto). Di qué PRODUCTO físico para el hogar se vende en cada uno, "
                      "con un nombre corto y genérico en español (máx 5 palabras, sin marcas, el mismo nombre para el mismo producto). "
-                     'Si no se vende un producto del hogar, usa "". Responde SOLO JSON {"id":"producto"}.\n' + lista)
+                     "Solo cuentan artículos que se compran a un proveedor y se envían por paquetería (aparatos, organizadores, "
+                     "textiles, utensilios). NO cuentan ingredientes, comida, bebidas, productos de limpieza o químicos que se "
+                     "consiguen en el supermercado (vinagre, bicarbonato, detergente, cloro), plantas, mascotas ni servicios: "
+                     'en esos casos, y si no se vende un producto del hogar, usa "". Responde SOLO JSON {"id":"producto"}.\n' + lista)
         if isinstance(o, dict):
             out.update({str(k): str(val or "").strip().lower() for k, val in o.items()})
     return out
+
+
+NO_SE_VENDE = ("vinagre", "bicarbonato", "detergente", "cloro", "jabon liquido", "limon", "sal ", "aceite de cocina",
+               "alcohol", "agua oxigenada", "suavizante")
+
+
+def se_puede_vender(nombre):
+    """Respaldo por si la IA igual nombra un ingrediente o producto de supermercado (ej. "vinagre blanco")."""
+    n = " " + " ".join(sorted(_palabras(nombre))) + " "
+    return bool(nombre) and not any((" " + w.rstrip("s").strip() + " ") in n or w.strip() == nombre.strip()
+                                    for w in NO_SE_VENDE)
 
 
 def agrupar(videos, nombres, ahora=None):
@@ -94,7 +108,7 @@ def agrupar(videos, nombres, ahora=None):
     grupos = {}
     for v in videos:
         prod = nombres.get(str(v["video_id"]), "")
-        if not prod or (P.get("e1_dias") and horas(v, ahora) / 24 > P["e1_dias"]):
+        if not se_puede_vender(prod) or (P.get("e1_dias") and horas(v, ahora) / 24 > P["e1_dias"]):
             continue
         grupos.setdefault(prod, []).append(v)
     return grupos

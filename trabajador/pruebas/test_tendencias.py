@@ -159,3 +159,11 @@ def test_relleno_completa_el_dia_en_testeo():
         assert [x["producto"] for x in t.elegir(vs, nombres, vistos=set(), cuantos=6, ahora=AHORA)[0]] == []
     finally:
         t.usar_fase("testeo")
+
+
+def test_no_cuenta_ingredientes_de_supermercado():
+    assert not t.se_puede_vender("vinagre blanco")
+    assert not t.se_puede_vender("bicarbonato de sodio")
+    assert t.se_puede_vender("escurridor de platos")
+    assert t.se_puede_vender("salero de cerámica")
+    assert not t.se_puede_vender("")
