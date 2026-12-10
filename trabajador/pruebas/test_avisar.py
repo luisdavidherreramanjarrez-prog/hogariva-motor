@@ -61,3 +61,19 @@ def test_ofertas_por_pais_y_segundo_mensaje():
     assert "Nº 108" in avisar.ofertas_mensaje(f) and "Colombia" in avisar.ofertas_mensaje(f)
     _, txt, _ = avisar.ficha(f)
     assert "Manual" in txt and "1 países" in txt
+
+
+def test_tarjeta_no_se_repite_si_telegram_tarda(monkeypatch):
+    import requests
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
+    monkeypatch.setenv("TELEGRAM_HOME_CHANNEL", "c")
+
+    def lenta(*a, **k):
+        raise requests.exceptions.Timeout()
+    monkeypatch.setattr(avisar.requests, "post", lenta)
+    assert avisar.enviar_ficha("https://ae/foto.jpg", "txt", []) is True  # se cortó esperando: puede que sí llegó, no se reenvía
+
+    class No:
+        ok = False
+    monkeypatch.setattr(avisar.requests, "post", lambda *a, **k: No())
+    assert avisar.enviar_ficha("https://ae/foto.jpg", "txt", []) is False  # Telegram dijo que no: se reintenta (máx 3)
