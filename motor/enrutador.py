@@ -13,7 +13,7 @@ TAREAS = {
     # Voz a texto (subtítulos del CM): Groq Whisper es rápido y gratis (8 h de audio al día); faster-whisper local de respaldo.
     "transcribir":          {"ia": ["groq_whisper", "whisper_local"], "por_que": "rápido, gratis, no gasta la CPU del servidor"},
     # Texto rápido y en volumen: clasificar comentarios, intención de mensajes, filtros.
-    "clasificar":           {"ia": ["groq", "gemini_flash"], "por_que": "respuestas en menos de 1 s y 1.000 al día por modelo"},
+    "clasificar":           {"ia": ["groq", "gemini_flash"], "por_que": "respuestas en menos de 1 s y 1.000 al día por modelo; Gemini solo de respaldo para cuidar su cupo de visión"},
     # Proteger a Atención al Cliente de mensajes que intentan manipular al bot.
     "vigilar_mensajes":     {"ia": ["groq_prompt_guard"], "por_que": "modelo especial para detectar trampas, 14.400 al día"},
     # Textos de venta, ofertas, objeciones (Blueprint 10.3 pide Claude Sonnet: se activa cuando Luis elija IA de pago).

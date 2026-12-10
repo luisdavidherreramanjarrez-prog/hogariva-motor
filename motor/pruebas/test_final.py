@@ -40,3 +40,11 @@ def test_tope_de_gasto_corta_claude(monkeypatch):
     assert ia._claude("claude-haiku-5-5", "hola") is None and llamado == []
     monkeypatch.setattr(ia, "gasto_mes", lambda: None)  # sin forma de medir: no gasta
     assert ia._claude("claude-haiku-5-5", "hola") is None and llamado == []
+
+
+def test_texto_usa_groq_antes_que_gemini(monkeypatch):
+    import ia
+    orden = []
+    monkeypatch.setattr(ia, "_groq", lambda m, p, j=True, **k: orden.append("groq") or '{"ok": 1}')
+    monkeypatch.setattr(ia, "_gemini", lambda m, partes, j=True, **k: orden.append("gemini") or '{"ok": 2}')
+    assert ia.texto("x") == {"ok": 1} and orden == ["groq"]
