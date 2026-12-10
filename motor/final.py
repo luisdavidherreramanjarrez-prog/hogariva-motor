@@ -10,10 +10,11 @@ NOMBRES = {"e1": "Tendencia del producto", "e2": "Proveedor y ganancia", "e3": "
 
 
 def e2_proveedor(p):
-    """0-100: margen en México, envío, días y ventas del proveedor."""
-    mx = (p.get("paises") or {}).get("MX")
+    """0-100: margen, envío y días (México si se vende allá; si no, el país con mejor margen), países y ventas."""
+    ps = p.get("paises") or {}
+    mx = ps.get("MX") or max(ps.values(), key=lambda x: (x["gana1"] / x["venta"]) if x.get("venta") else 0, default=None)
     if not mx:
-        return None, "sin cotización a México"
+        return None, "sin cotización en ningún país"
     margen = mx["gana1"] / mx["venta"] if mx.get("venta") else 0
     env = float(mx.get("envio") or 99)
     try:
@@ -24,7 +25,8 @@ def e2_proveedor(p):
     s = (40 * min(1, margen / 0.5) + 25 * (1 if env <= 8 else 0.6 if env <= 12 else 0.2)
          + 20 * (1 if dias <= 15 else 0.6 if dias <= 25 else 0.3) + 15 * min(1, ventas / 1000))
     quien = "pedidos en AliExpress" if p.get("proveedor") == "AliExpress" else "tiendas en CJ"
-    return round(s), f"margen {margen:.0%} en México · envío {env} USD · {dias} días · {ventas} {quien}"
+    donde = mx.get("nom") or "México"
+    return round(s), f"margen {margen:.0%} en {donde} · envío {env} USD · {dias} días · {len(ps)} países · {ventas} {quien}"
 
 
 def e3_video(v, prediccion=None):

@@ -291,12 +291,52 @@ def _subir_fotograma(b, nombre):
 
 
 def _serper(ruta, body):
+    """Google (Serper). Si falla (sin créditos, clave mala, caído) lo anota: un 'no encontré nada' por falla NO es
+    lo mismo que 'no está en Instagram'."""
     try:
         r = requests.post("https://google.serper.dev/" + ruta, headers={"X-API-KEY": SERPER_KEY}, json=body, timeout=60)
         REGISTRO[ruta] = REGISTRO.get(ruta, 0) + 1
-        return r.json() or {}
-    except Exception:
+        d = r.json() or {}
+        if r.status_code != 200 or (d.get("message") and not d.get("organic")):
+            raise RuntimeError(f"{r.status_code} {str(d.get('message') or '')[:60]}")
+        return d
+    except Exception as e:
+        ULTIMA_REVISION_IG["fallos_serper"] = ULTIMA_REVISION_IG.get("fallos_serper", 0) + 1
+        ULTIMA_REVISION_IG["error_serper"] = str(e)[:80]
         return {}
+
+
+def _buscar_ig(q):
+    """Buscar en Instagram GRATIS (DuckDuckGo: textos e imágenes, con miniatura para la huella digital).
+    Serper solo si DuckDuckGo no trajo nada y hay créditos. Devuelve resultados con el formato de Serper."""
+    out = []
+    try:
+        from ddgs import DDGS
+        d = DDGS()
+
+        def _pedir(f, **k):  # "No results found" = buscó y no hay nada (respuesta válida), no una falla
+            try:
+                return f(q, region="co-es", **k) or []
+            except Exception as e:
+                if "no results" in str(e).lower():
+                    return []
+                raise
+        for o in _pedir(d.text, max_results=10):
+            out.append({"link": o.get("href", ""), "title": o.get("title", ""), "snippet": o.get("body", "")})
+        time.sleep(1.2)
+        for o in _pedir(d.images, max_results=15):
+            out.append({"link": o.get("url", ""), "title": o.get("title", ""), "imageUrl": o.get("image", ""),
+                        "thumbnailUrl": o.get("thumbnail", "")})
+        ULTIMA_REVISION_IG["ok"] = ULTIMA_REVISION_IG.get("ok", 0) + 1
+    except Exception as e:
+        ULTIMA_REVISION_IG["fallos"] = ULTIMA_REVISION_IG.get("fallos", 0) + 1
+        ULTIMA_REVISION_IG["error"] = "DuckDuckGo: " + str(e)[:60]
+    if not out and SERPER_KEY:
+        res = _serper("search", {"q": q, "gl": "co", "hl": "es", "num": 10}).get("organic") or []
+        if res:
+            ULTIMA_REVISION_IG["ok"] = ULTIMA_REVISION_IG.get("ok", 0) + 1
+        out += res
+    return out
 
 
 def _es_post_ig(l):
@@ -434,10 +474,8 @@ def video_en_instagram(v, mp4=None):
     3) Imagen: Google Lens con la portada + 4 capturas del video; un post de Instagram cuenta si sale en 2+ capturas
        o si coincide con el autor o con el texto."""
     global ULTIMA_REVISION_IG
-    rev = {"cuenta": None, "texto": [], "lens": {}, "capturas": 0}
+    rev = {"cuenta": None, "texto": [], "lens": {}, "capturas": 0, "fallos": 0, "ok": 0}
     ULTIMA_REVISION_IG = rev
-    if not SERPER_KEY:
-        return []
     autor = (v.get("autor") or "").lower().strip()
     titulo = re.sub(r"[#@]\S+", " ", v.get("titulo") or "")
     palabras = {w for w in re.findall(r"[a-záéíóúñ]{5,}", titulo.lower())}
@@ -455,7 +493,7 @@ def video_en_instagram(v, mp4=None):
         c["por"].append(por)
     # 1) Cuenta del creador (si tiene Instagram con el mismo nombre, lo más probable es que lo subió allá)
     if autor and not re.fullmatch(r"user\d+", autor):
-        for o in _serper("search", {"q": f'site:instagram.com "{autor}"', "gl": "co", "hl": "es", "num": 10}).get("organic") or []:
+        for o in _buscar_ig(f'site:instagram.com "{autor}"'):
             l = str(o.get("link") or "").lower().split("?")[0]
             if re.fullmatch(rf"https?://(www\.)?instagram\.com/{re.escape(autor)}/?", l):
                 rev["cuenta"] = l
@@ -465,7 +503,7 @@ def video_en_instagram(v, mp4=None):
     # 2) Texto del video
     frase = " ".join(re.findall(r"[\wáéíóúñÁÉÍÓÚÑ]+", titulo)[:8])
     if len(frase.split()) >= 4:
-        for o in _serper("search", {"q": f'site:instagram.com "{frase}"', "gl": "co", "hl": "es", "num": 10}).get("organic") or []:
+        for o in _buscar_ig(f'site:instagram.com "{frase}"'):
             _cand(o, "texto")
             if _es_post_ig(str(o.get("link") or "")):
                 rev["texto"].append(str(o.get("link")).split("?")[0])
@@ -478,8 +516,15 @@ def video_en_instagram(v, mp4=None):
         if u:
             urls.append(u)
             rev["capturas"] += 1
-    for u in urls:
-        for o in _serper("lens", {"url": u, "gl": "co", "hl": "es"}).get("organic") or []:
+    # Google Lens no tiene versión gratis: se usa solo si quedan créditos de Serper (es un extra, no lo único)
+    if not (autor or len(frase.split()) >= 4):  # sin autor ni texto, la búsqueda por imagen es lo único que queda
+        for o in _buscar_ig(f'site:instagram.com {" ".join(re.findall(r"[a-záéíóúñ]{4,}", titulo.lower())[:5])}'):
+            _cand(o, "texto")
+    for u in urls if SERPER_KEY else []:
+        lens = _serper("lens", {"url": u, "gl": "co", "hl": "es"}).get("organic") or []
+        if lens:
+            rev["ok"] += 1
+        for o in lens:
             _cand(o, "lens")
     rev["lens"] = {l: c["por"].count("lens") for l, c in cands.items() if "lens" in c["por"]}
     # 4) Huella digital (cálculo, sin IA): miniatura de IG contra 1 cuadro por segundo del video.

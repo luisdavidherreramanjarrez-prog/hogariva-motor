@@ -45,24 +45,19 @@ def texto(tipo, ok, r, mensaje=""):
             icono = PAISES_OK.get(x.get("estado"), "✗")
             lineas.append(f"{icono} {str(x.get('motivo') or x.get('estado'))[:140]}")
         if buenos:
-            fichas = fichas_pendientes([x.get("link") for x in buenos])
-            for f in fichas:
-                lineas.append(f"\n🆕 Nº {f['id']} · {f['producto']} · puntaje {f['puntaje']}/100"
-                              + (f" · ${int(float(f['precio_cop'])):,} COP".replace(",", ".") if f.get("precio_cop") else "")
-                              + f"\n  video: {f['video']}\n  foto: {f['imagen']}")
-            if fichas:
-                n = fichas[0]["id"]
-                lineas.append(f"\nPara decidir escríbele a Hermes: \"aprobar {n}\" o \"rechazar {n} motivo\". También puedes usar el panel → Revisar.")
-            else:
-                lineas.append("Los que pasaron te esperan en el panel → Revisar.")
+            lineas.append("Abajo te mando cada producto con su foto, proveedor, presupuesto y botones para decidir. También están en el panel → Revisar.")
         return "\n".join(lineas)
     if tipo == "publicar_video" and ok:
         return "📲 Video publicado: " + str(r.get("nota") or "")[:200]
     return None
 
 
+CAMPOS = ("id", "producto", "puntaje", "precio_cop", "video", "imagen", "foto_producto", "proveedor_link", "costo_usd",
+          "envio_usd", "intencion", "detalle")
+
+
 def fichas_pendientes(links):
-    """Número, nombre, puntaje y foto de los productos recién validados que esperan decisión (tabla de n8n)."""
+    """Los productos recién validados que esperan decisión (tabla de n8n), con todo lo que muestra el panel."""
     try:
         from trabajador import n8n_tablas
         ids = [m.group(1) for l in links for m in [re.search(r"/video/(\d+)", str(l or ""))] if m]
@@ -70,10 +65,85 @@ def fichas_pendientes(links):
             return []
         with n8n_tablas.conectar() as db:
             fs = n8n_tablas.filas(db, "Candidatos supervisor", "upper(coalesce(estado, '')) = 'PENDIENTE'", limite=200)
-        return [{k: str(f.get(k) or "") for k in ("id", "producto", "puntaje", "precio_cop", "video", "imagen")}
-                for f in fs if any(i in str(f.get("video") or "") for i in ids)][:6]
+        return [{k: str(f.get(k) or "") for k in CAMPOS} for f in fs if any(i in str(f.get("video") or "") for i in ids)][:6]
     except Exception:
         return []
+
+
+def _cop(x):
+    try:
+        return "$" + f"{int(float(x)):,}".replace(",", ".")
+    except (TypeError, ValueError):
+        return ""
+
+
+def ficha(f, base=None, clave=None):
+    """(foto, texto, botones) de un producto, como la tarjeta del panel: proveedor, presupuesto y decidir ahí mismo."""
+    import json
+    try:
+        d = json.loads(f.get("detalle") or "{}")
+    except ValueError:
+        d = {}
+    precio = d.get("precio_todos_cop") or f.get("precio_cop")
+    ls = [f"🆕 Nº {f['id']} · {f['producto']}", f"⭐ Puntaje {f.get('puntaje') or '?'}/100"
+          + (f" · 🛒 {f['intencion']}% quieren comprar" if f.get("intencion") else "")]
+    pres = []
+    if f.get("costo_usd"):
+        pres.append(f"producto {f['costo_usd']} USD")
+    if f.get("envio_usd"):
+        pres.append(f"envío a México {f['envio_usd']} USD")
+    if pres or precio:
+        ls.append("💰 Presupuesto: " + " + ".join(pres) + (" + ganancia $50.000 + 4% de pago" if pres else "")
+                  + (f" → precio en la tienda {_cop(precio)} COP" if precio else ""))
+    co = d.get("colombia") or {}
+    if co.get("precio_cop"):
+        ls.append(f"🇨🇴 Colombia: {_cop(co['precio_cop'])} COP · llega en {co.get('dias', '?')} días")
+    if d.get("envios"):
+        ls.append("🌎 " + str(d["envios"])[:300])
+    if d.get("alerta_costo"):
+        ls.append("⚠️ " + str(d["alerta_costo"])[:150])
+    ls.append("Tú decides si el precio es razonable.")
+    botones = [[{"text": "🎬 Video", "url": f["video"]}] if f.get("video", "").startswith("http") else []]
+    if f.get("proveedor_link", "").startswith("http"):
+        botones[0].append({"text": "📦 Proveedor", "url": f["proveedor_link"]})
+    if base and clave and f.get("id"):
+        u = f"{base}/webhook/hogariva-decidir-{clave}?id={f['id']}"
+        botones.append([{"text": "✅ Aprobar y publicar", "url": u + "&a=aprobar&v=0"}])
+        botones.append([{"text": "❌ Precio alto", "url": u + "&a=rechazar&m=precio+alto"},
+                        {"text": "❌ Fuera del nicho", "url": u + "&a=rechazar&m=fuera+del+nicho"}])
+        botones.append([{"text": "❌ Video malo", "url": u + "&a=rechazar&m=video+malo"},
+                        {"text": "❌ No me convence", "url": u + "&a=rechazar&m=no+me+convence"}])
+    foto = f.get("foto_producto") if f.get("foto_producto", "").startswith("http") else f.get("imagen", "")
+    return (foto if foto.startswith("http") else None), "\n".join(ls)[:1000], [b for b in botones if b]
+
+
+def enviar_ficha(foto, txt, botones):
+    token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_HOME_CHANNEL")
+    if not (token and chat):
+        return False
+    marca = {"inline_keyboard": botones} if botones else None
+    try:
+        if foto:
+            r = requests.post(f"https://api.telegram.org/bot{token}/sendPhoto",
+                              json={"chat_id": chat, "photo": foto, "caption": txt, **({"reply_markup": marca} if marca else {})},
+                              timeout=30)
+            if r.ok:
+                return True
+        return requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
+                             json={"chat_id": chat, "text": txt, "disable_web_page_preview": True,
+                                   **({"reply_markup": marca} if marca else {})}, timeout=20).ok
+    except Exception:
+        return False
+
+
+def mandar_fichas(r):
+    """Después del resumen de la validación: una tarjeta por cada producto que pasó."""
+    buenos = [x.get("link") for x in (r or {}).get("gestor") or [] if x.get("estado") in PAISES_OK]
+    if not buenos:
+        return 0
+    base = os.environ.get("PANEL_BASE") or (os.environ.get("MEDIOS_URL") or "").rsplit("/medios", 1)[0]
+    clave = os.environ.get("HG_CLAVE")
+    return sum(1 for f in fichas_pendientes(buenos) if enviar_ficha(*ficha(f, base or None, clave)))
 
 
 def enviar(msg):
@@ -89,6 +159,9 @@ def enviar(msg):
 
 def tarea(tipo, ok, r, mensaje=""):
     try:
-        return enviar(texto(tipo, ok, r, mensaje))
+        listo = enviar(texto(tipo, ok, r, mensaje))
+        if tipo == "validar_links" and ok:
+            mandar_fichas(r)
+        return listo
     except Exception:
         return False
