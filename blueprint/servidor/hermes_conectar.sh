@@ -52,3 +52,9 @@ fi
 echo
 docker compose ps trabajador herramientas hermes --format '{{.Service}}: {{.Status}}'
 echo "HERMES CONECTADO. Prueba en el panel de Hermes o en Telegram: '¿cómo está el sistema?'"
+# Desde ahora el sistema se actualiza solo cada 10 minutos después de cada merge (y avisa por Telegram)
+install -m 755 .repo/blueprint/servidor/actualizar_solo.sh /opt/hogariva/actualizar_solo.sh
+printf '*/10 * * * * root /opt/hogariva/actualizar_solo.sh >> /opt/hogariva/actualizar.log 2>&1\n' > /etc/cron.d/hogariva-actualizar
+chmod 644 /etc/cron.d/hogariva-actualizar
+command -v cron >/dev/null || command -v crond >/dev/null || echo "AVISO: este servidor no tiene cron; la actualización automática no va a correr"
+echo "ACTUALIZACIÓN AUTOMÁTICA ACTIVADA: después de cada merge el servidor se actualiza solo en 10 minutos."
