@@ -174,6 +174,29 @@ def gasto_ia() -> dict:
 
 
 @mcp.tool()
+def ensenar_busqueda(producto: str, motivo: str, quitar: bool = False) -> dict:
+    """Enseñarle a la búsqueda nueva qué NO traer más. SOLO cuando Luis lo pide ("no busques X porque Y" o
+    "eso estuvo mal: ..."). Desde la próxima búsqueda se descarta ese producto y los de nombre parecido.
+    quitar=True borra la lección (vuelve a buscarlo). Sin lista de lecciones: llama con producto="" para verlas."""
+    producto = " ".join(str(producto or "").lower().split())[:80]
+    with _bm() as db:
+        db.execute("CREATE TABLE IF NOT EXISTS bm.lecciones_busqueda (id bigserial PRIMARY KEY, producto text NOT NULL, "
+                   "motivo text NOT NULL DEFAULT '', fecha timestamptz NOT NULL DEFAULT now(), activa boolean NOT NULL DEFAULT true)")
+        if producto and quitar:
+            n = db.execute("UPDATE bm.lecciones_busqueda SET activa = false WHERE activa AND producto = %s", (producto,)).rowcount
+            hecho = f"quité {n} lección(es) sobre '{producto}'"
+        elif producto:
+            if not str(motivo or "").strip():
+                return {"error": "falta el motivo: pregúntale a Luis por qué no sirve"}
+            db.execute("INSERT INTO bm.lecciones_busqueda (producto, motivo) VALUES (%s, %s)", (producto, str(motivo)[:200]))
+            hecho = f"aprendido: no traer más '{producto}' ni parecidos"
+        else:
+            hecho = "lista de lecciones"
+        fs = _filas(db, "SELECT producto, motivo, fecha FROM bm.lecciones_busqueda WHERE activa ORDER BY fecha DESC LIMIT 50", ())
+    return {"hecho": hecho, "lecciones": fs}
+
+
+@mcp.tool()
 def finanzas_productos() -> dict:
     """Cuánto ganó cada producto, cuánto reinvirtió (videos con IA o pauta) y cuánto tiene disponible para reinvertir
     (interés compuesto: lo de cada producto solo se invierte en ese producto). Si hay costos sin convertir, dilo."""

@@ -211,6 +211,12 @@ def main():
         with n8n_tablas.conectar() as n8n:
             mem = tendencias.memoria(n8n_tablas.filas(n8n, "Candidatos supervisor", limite=3000),
                                      aprender.APROBADOS, aprender.RECHAZADOS)
+        try:  # lecciones que Luis le enseñó a Hermes: "no busques X porque Y"
+            with cola.conectar() as db:
+                mem["rechazados"] += [(p, "lección de Luis: " + m) for p, m in db.execute(
+                    "SELECT producto, motivo FROM bm.lecciones_busqueda WHERE activa").fetchall()]
+        except Exception as e:
+            print("no pude leer las lecciones:", str(e)[:100])
         elegidos, fuera = tendencias.aplicar_memoria(elegidos, mem)
         descartes = fuera + descartes
     except Exception as e:

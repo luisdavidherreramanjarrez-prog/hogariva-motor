@@ -26,7 +26,7 @@ python3 - "$CLAVE" <<'PY'
 import re, sys
 p = "hermes/config.yaml"; s = open(p).read(); clave = sys.argv[1]
 bloque = ("  hogariva:\n    url: \"http://herramientas:8300/mcp\"\n    headers:\n      Authorization: \"Bearer " + clave + "\"\n"
-          "    tools:\n      include: [estado_general, errores_recientes, tarea, encolar_tarea, revisar_webs, lo_que_aprendi, cadena_videos, candidatos_pendientes, busqueda_nueva, paquete_venta, decidir_producto, gasto_ia, finanzas_productos]\n")
+          "    tools:\n      include: [estado_general, errores_recientes, tarea, encolar_tarea, revisar_webs, lo_que_aprendi, cadena_videos, candidatos_pendientes, busqueda_nueva, paquete_venta, decidir_producto, gasto_ia, finanzas_productos, ensenar_busqueda]\n")
 s = re.sub(r"(?m)^  hogariva:\n(    .*\n|      .*\n)*", "", s)  # quitar versión anterior
 if re.search(r"(?m)^mcp_servers:[ \t]*\{\}[ \t]*$", s):
     s = re.sub(r"(?m)^mcp_servers:[ \t]*\{\}[ \t]*$", "mcp_servers:\n" + bloque.rstrip("\n"), s)
@@ -38,7 +38,7 @@ open(p, "w").write(s)
 PY
 chown -R 10000:10000 hermes 2>/dev/null || true  # Hermes corre como el usuario 10000 dentro del contenedor
 # Cambios de la base de datos (idempotentes: se pueden correr muchas veces)
-for f in .repo/blueprint/db/003_*.sql; do
+for f in .repo/blueprint/db/00[3-9]_*.sql; do
   [ -f "$f" ] && docker compose exec -T postgres psql -q -U hogariva -d hogariva -v ON_ERROR_STOP=1 < "$f" >/dev/null 2>&1 \
     || echo "AVISO: no se pudo aplicar $(basename "$f")"
 done
