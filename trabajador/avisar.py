@@ -4,6 +4,7 @@ Usa el mismo bot de Hermes solo para ENVIAR (sendMessage); no lee mensajes, así
 Si no hay token configurado, no hace nada.
 """
 import os
+import re
 
 import requests
 
@@ -18,7 +19,11 @@ def texto(tipo, ok, r, mensaje=""):
             return f"🔎 La búsqueda nueva falló: {(mensaje or r.get('nota') or '')[:200]}. Se reintenta sola."
         els = r.get("elegidos") or []
         if not els:
-            return "🔎 Búsqueda nueva terminada: hoy ningún producto pasó la tendencia (" + str(r.get("nota") or "")[:200] + ")."
+            from collections import Counter
+            motivos = Counter(re.sub(r"\s*\(.*", "", str(d.get("motivo") or "")) for d in r.get("descartes") or [] if d.get("motivo"))
+            top = " · ".join(f"{m}: {n}" for m, n in motivos.most_common(3))
+            return ("🔎 Búsqueda nueva terminada: hoy ningún producto pasó (" + str(r.get("nota") or "")[:200] + ")."
+                    + (f"\nPor qué no pasaron: {top}" if top else ""))
         lineas = [f"🔎 Búsqueda nueva: {len(els)} productos en tendencia con video nuevo. Van a validación estricta (no se publica nada solo):"]
         for x in els[:6]:
             lineas.append(f"• {x.get('producto')} · tendencia {x.get('e1')} · viralidad {x.get('e3')}\n  {x.get('url')}")

@@ -18,7 +18,7 @@ SENALES = {
     "duda_calidad": r"\b(sirve|funciona|dura|aguanta|se rompe|calidad|de verdad|es real|estafa|fake)\b",
     "queja": r"\b(no sirve|no funciona|se da[ñn]|me lleg[oó] (mal|roto)|estafa|no me lleg[oó]|basura|p[eé]sim)\b",
 }
-MIN_COMENTARIOS = 8
+MIN_COMENTARIOS = 30
 
 
 def comentarios(url, paginas=3):

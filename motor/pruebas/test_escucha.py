@@ -19,20 +19,20 @@ def test_conteo_sin_ia():
 
 
 def test_pocos_comentarios_no_inventa():
-    p = escucha.paquete(CS[:3], ia=IA({"angulo": "x"}))
+    p = escucha.paquete(CS, ia=IA({"angulo": "x"}))  # 12 comentarios: muy pocos
     assert "angulo" not in p and "pocos" in p["nota"]
 
 
 def test_paquete_con_ia_y_compatibilidad_radar():
     ia = IA({"intencion_compra_porcentaje": 60, "veredicto": "APROBADO", "angulo": "cocinar sin ensuciar",
              "objeciones": [{"objecion": "se rompe", "respuesta": "averiguar material"}], "alerta": ""})
-    p = escucha.paquete(CS, producto="organizador", ficha="plástico ABS", ia=ia)
-    assert p["angulo"] == "cocinar sin ensuciar" and "alerta" not in p and p["conteo"]["total"] == 12
+    p = escucha.paquete(CS * 3, producto="organizador", ficha="plástico ABS", ia=ia)
+    assert p["angulo"] == "cocinar sin ensuciar" and "alerta" not in p and p["conteo"]["total"] == 36
     assert "plástico ABS" in ia.prompts[0] and "30+" in ia.prompts[0]
     assert escucha.para_radar(p) == {"intencion_compra_porcentaje": 60, "veredicto": "APROBADO"}
 
 
 def test_ia_caida_deja_conteo_para_radar():
-    p = escucha.paquete(CS, ia=IA(None))
+    p = escucha.paquete(CS * 3, ia=IA(None))
     assert "IA no respondió" in p["nota"]
     assert escucha.para_radar(p)["intencion_compra_porcentaje"] == p["conteo"]["intencion"]

@@ -88,12 +88,37 @@ def tikwm_video(url):
         except Exception as e:
             TIKWM_ERROR[0] = str(e)[:120]
         time.sleep(espera)
+    d = ytdlp_video(url)
+    if d:
+        print(f"  (tikwm falló: {TIKWM_ERROR[0]} → leído con yt-dlp)", flush=True)
+        TIKWM_ERROR[0] = ""
+        return d
     d = tiktok_pagina(url)
     if d:
         print(f"  (tikwm falló: {TIKWM_ERROR[0]} → leído directo de la página de TikTok)", flush=True)
         TIKWM_ERROR[0] = ""
         return d
     return {}
+
+
+def ytdlp_video(url):
+    """Lee los números del video con yt-dlp (gratis, código abierto, se actualiza seguido). Mismo formato que tikwm."""
+    try:
+        import yt_dlp
+        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True, "socket_timeout": 30}) as y:
+            i = y.extract_info(url, download=False) or {}
+    except Exception as e:
+        TIKWM_ERROR[0] += f" · yt-dlp: {str(e)[:80]}"
+        return {}
+    if not i.get("id"):
+        return {}
+    fmt = [f for f in i.get("formats") or [] if f.get("vcodec") not in (None, "none") and f.get("url")]
+    return {"id": str(i["id"]), "video_id": str(i["id"]), "title": i.get("title") or i.get("description") or "",
+            "create_time": int(i.get("timestamp") or 0), "duration": i.get("duration"),
+            "play_count": i.get("view_count"), "digg_count": i.get("like_count"), "comment_count": i.get("comment_count"),
+            "share_count": i.get("repost_count"), "collect_count": i.get("save_count"),
+            "cover": i.get("thumbnail"), "play": fmt[-1]["url"] if fmt else None,
+            "author": {"unique_id": i.get("uploader") or "", "nickname": i.get("channel") or ""}, "fuente": "yt-dlp"}
 
 
 _UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"

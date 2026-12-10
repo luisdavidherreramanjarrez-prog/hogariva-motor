@@ -43,9 +43,30 @@ def test_si_tikwm_esta_bloqueado_usa_google(monkeypatch):
         return R({"organic": [{"link": "https://www.tiktok.com/@ana/video/111"}, {"link": "https://www.tiktok.com/@bea/video/222?x=1"}]})
 
     monkeypatch.setattr(descubrir.requests, "post", post)
+    monkeypatch.setattr(descubrir.requests, "get", lambda *a, **k: (_ for _ in ()).throw(ValueError("bloqueado")))
     falso = types.SimpleNamespace(tikwm_video=lambda u: {"id": u.rsplit("/", 1)[-1], "play_count": 1000,
                                                          "author": {"unique_id": u.split("@")[1].split("/")[0]}})
     monkeypatch.setitem(sys.modules, "tiktok", falso)
     vs = descubrir.buscar("organizador cocina")
     assert [v["video_id"] for v in vs] == ["111", "222"]
     assert descubrir.url_de(vs[1]) == "https://www.tiktok.com/@bea/video/222"
+
+
+def test_hashtags_traen_volumen(monkeypatch):
+    class R:
+        def __init__(self, j): self._j = j
+        def json(self): return self._j
+
+    paginas = {0: {"videos": [{"video_id": str(i)} for i in range(30)], "hasMore": True, "cursor": 30},
+               30: {"videos": [{"video_id": str(i)} for i in range(30, 45)], "hasMore": False}}
+
+    def get(url, params=None, **kw):
+        if url.endswith("challenge/search"):
+            return R({"data": {"challenge_list": [{"id": "1", "user_count": 500}, {"id": "2", "user_count": 90000},
+                                                  {"id": "3", "user_count": 40000}, {"id": "4", "user_count": 9000}]}})
+        return R({"data": paginas[params["cursor"]]})
+
+    monkeypatch.setattr(descubrir.requests, "get", get)
+    monkeypatch.setattr(descubrir.time, "sleep", lambda s: None)
+    assert [h["id"] for h in descubrir.hashtags("organizador")] == ["2", "3"]
+    assert len(descubrir.videos_hashtag("2")) == 45
