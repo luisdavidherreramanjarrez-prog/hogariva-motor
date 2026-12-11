@@ -175,14 +175,19 @@ def elegir(videos, vistos, cuantos=CUANTOS, ahora=None):
 
 
 def validados_hoy():
-    """Productos de la búsqueda que llegaron hoy (hora de Colombia) a Revisar o ya se aprobaron."""
+    """Productos de la BÚSQUEDA AUTOMÁTICA que llegaron hoy (hora de Colombia) a Revisar o ya se aprobaron."""
     import datetime as dt
     try:
         from trabajador import n8n_tablas
         hoy = (dt.datetime.utcnow() - dt.timedelta(hours=5)).strftime("%Y-%m-%d")
         with n8n_tablas.conectar() as db:
             fs = n8n_tablas.filas(db, "Candidatos supervisor", "fecha = %s", (hoy,), limite=100)
-        return sum(1 for f in fs if str(f.get("estado") or "").upper() in ("PENDIENTE", "APROBADO", "PUBLICADO"))
+        def automatico(f):  # la meta es de la búsqueda: lo que manda Luis y las revalidaciones no la llenan (11-dic)
+            try:
+                return json.loads(f.get("detalle") or "{}").get("origen") == "automatico"
+            except Exception:
+                return False
+        return sum(1 for f in fs if str(f.get("estado") or "").upper() in ("PENDIENTE", "APROBADO", "PUBLICADO") and automatico(f))
     except Exception as e:
         print("no pude contar los validados de hoy:", str(e)[:100])
         return 0

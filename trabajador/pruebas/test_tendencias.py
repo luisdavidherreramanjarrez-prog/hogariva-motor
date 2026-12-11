@@ -236,3 +236,21 @@ def test_con_proveedor_ordena_lo_que_se_consigue_primero():
     comparar = lambda fotos, imgs: [0.2] if imgs == ["a"] else [0.95]
     t.con_proveedor(xs, buscar, comparar, lambda y: y, lambda u: b"x")
     assert [x["producto"] for x in xs] == ["b", "a"] and xs[0]["parecido_proveedor"] == 0.95
+
+
+def test_meta_del_dia_cuenta_solo_la_busqueda(monkeypatch):
+    import json, types, sys
+    from trabajador import descubrir
+    filas = [{"estado": "PENDIENTE", "detalle": json.dumps({"origen": "automatico"})},
+             {"estado": "PENDIENTE", "detalle": json.dumps({"origen": "manual"})},
+             {"estado": "PENDIENTE", "detalle": "{}"},
+             {"estado": "NO PASÓ", "detalle": json.dumps({"origen": "automatico"})}]
+
+    class C:
+        def __enter__(s): return s
+        def __exit__(s, *a): return False
+    fake = types.SimpleNamespace(conectar=lambda: C(), filas=lambda db, t, w, p, limite=100: filas)
+    monkeypatch.setitem(sys.modules, "trabajador.n8n_tablas", fake)
+    import trabajador
+    monkeypatch.setattr(trabajador, "n8n_tablas", fake, raising=False)
+    assert descubrir.validados_hoy() == 1
