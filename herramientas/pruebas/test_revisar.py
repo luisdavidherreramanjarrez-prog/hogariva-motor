@@ -17,7 +17,7 @@ def test_pagina_separa_manual_y_automatico():
           {"id": "2", "producto": "Masilla", "detalle": json.dumps({"origen": "manual"})},
           {"id": "3", "producto": "Viejo", "detalle": "{}", "motivo_ia": "Video enviado por Luis"}]
     h = revisar.pagina(fs, "automatico", decidir="/revisar/K/decidir", base="/revisar/K/")
-    assert "Bolsas" in h and "Masilla" not in h and "🖐 Manual <b>2</b>" in h and "🤖 Automático <b>1</b>" in h
+    assert "Bolsas" in h and "Masilla" not in h and "<span>Manual</span> <b>2</b>" in h and "<span>Automático</span> <b>1</b>" in h
     assert "/revisar/K/decidir?id=1&a=aprobar&v=0" in h and "m=precio+alto" in h
     assert "Colombia" in h and "$101.900" in h and "ganas $55.900" in h
     assert "Masilla" in revisar.pagina(fs, "manual")
@@ -61,7 +61,7 @@ def test_videos_listos(tmp_path):
     vs = revisar.videos_listos(tmp_path)
     assert [v["carpeta"] for v in vs] == ["bolsas-123"]
     html = revisar.pagina([], "videos", videos=vs)
-    assert "/medios/bolsas-123/reel.mp4" in html and "Comenta BOLSAS" in html and "Hola!" in html and "Videos listos <b>1</b>" in html
+    assert "/medios/bolsas-123/reel.mp4" in html and "Comenta BOLSAS" in html and "Hola!" in html and "<span>Videos listos</span> <b>1</b>" in html
     assert "Todavía no hay videos" in revisar.pagina([], "videos", videos=[])
 
 
@@ -73,8 +73,30 @@ def test_panel_con_pestanas_y_buscador():
           {"id": "92", "producto": "Termo", "estado": "NO PASÓ", "motivo_rechazo": "sin proveedor"},
           {"id": "93", "producto": "Masilla", "estado": "PENDIENTE", "detalle": "{}"}]
     h = revisar.pagina(fs, "rechazados", base="/r/")
-    assert "Luz bici" in h and "ya está en Instagram" in h and "Bolsas" not in h and "❌ Rechazados <b>1</b>" in h
-    assert "🛍️ Publicados <b>1</b>" in h and "🚫 No pasaron <b>1</b>" in h and "🖐 Manual <b>1</b>" in h
+    assert "Luz bici" in h and "ya está en Instagram" in h and "Bolsas" not in h and "<span>Rechazados</span> <b>1</b>" in h
+    assert "<span>En la tienda</span> <b>1</b>" in h and "<span>No pasaron</span> <b>1</b>" in h and "<span>Manual</span> <b>1</b>" in h
     b = revisar.pagina(fs, base="/r/", q="video/111")
     assert "Luz bici" in b and "1 resultado" in b and "Masilla" not in b
     assert "Nº 92" in revisar.pagina(fs, base="/r/", q="nº 92")
+
+
+def test_tablero_y_tienda_con_precios_y_ventas():
+    from herramientas import revisar
+    hoy = __import__("datetime").date.today().isoformat()
+    fs = [{"id": "1", "producto": "Bolsas", "estado": "PUBLICADO", "createdAt": hoy},
+          {"id": "2", "producto": "Termo", "estado": "NO PASÓ", "motivo_rechazo": "sin proveedor", "createdAt": hoy},
+          {"id": "3", "producto": "Viejo aprobado", "estado": "APROBADO", "createdAt": hoy},
+          {"id": "4", "producto": "Masilla", "estado": "PENDIENTE", "detalle": json.dumps({"pasos": [{"ok": True, "t": "Paso uno"}]})}]
+    tienda = [{"shopify_id": "gid://shopify/Product/9", "titulo": "Bolsas", "handle": "bolsas", "imagen": "", "proveedor": "AliExpress",
+               "costo_usd": 3.0, "precios": {"lleva1": 106900, "lleva2": 159900, "lleva3": 320700},
+               "paises": [{"cc": "MX", "pais": "México", "moneda": "MXN", "envio_usd": 2.5, "lleva1_local": 520.0,
+                           "lleva2_local": 780.0, "gana1": 55000, "gana2": 41000}],
+               "stock": "parcial", "accion": "ok", "nota": "", "revisado": "2026-12-11T10:00:00+00:00"}]
+    ventas = {"gid://shopify/Product/9": {"titulo": "Bolsas", "ventas": 3, "ingresos": 320700.0, "ganancia": 150000.0}}
+    h = revisar.pagina(fs, "inicio", base="/r/", tienda=tienda, ventas=ventas, extra={"gasto_ia": 0.32})
+    assert "Por revisar" in h and "$320.700" in h and "Sin proveedor" in h and "0,32 USD" in h and "<svg" in h
+    t = revisar.pagina(fs, "publicados", base="/r/", tienda=tienda, ventas=ventas)
+    assert "$106.900" in t and "México" in t and "$520" in t and 'class="ok">$55.000' in t and 'class="bad">$41.000' in t
+    assert "Un color agotado" in t and "hogariva.shop/products/bolsas" in t and "Viejo aprobado" in t and ">3</b><span>ventas" in t
+    m = revisar.pagina(fs, "manual", base="/r/")
+    assert "Ver análisis completo (1 pasos)" in m and "Paso uno" in m

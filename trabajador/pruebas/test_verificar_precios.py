@@ -91,3 +91,16 @@ def test_precio_con_colores_cambia_todas_las_variantes():
                                 _var("r2", "Rojo / Lleva 2", "z", precio="150")]}}
     assert len(vp.todas_por_cantidad(n)[1]) == 2
     assert vp.variantes(n)[1]["id"] == "n1"  # se revisa el precio más bajo (peor caso)
+
+
+def test_foto_para_el_panel():
+    n = {"id": "gid://shopify/Product/9", "title": "Bolsas", "handle": "bolsas", "CO": True, "MX": True,
+         "featuredMedia": {"preview": {"image": {"url": "https://cdn/x.jpg"}}},
+         "variants": {"nodes": [{"id": "a", "title": "Lleva 1", "price": "60000"}, {"id": "b", "title": "Lleva 2", "price": "90000"}]}}
+    r = vp.revisar(n, 3.0, {"CO": 2.0, "MX": 3.0}, COP)
+    f = vp.foto_producto(n, "ae", 3.0, {"CO": 2.0, "MX": 3.0}, r, COP, {"COP": COP, "MXN": 18.0}, "ok")
+    assert f["imagen"] == "https://cdn/x.jpg" and f["proveedor"] == "AliExpress"
+    if r["accion"] == "subir":  # el panel muestra el precio nuevo, no el viejo
+        assert f["precios"]["lleva1"] == r["necesario"][0]
+    mx = next(p for p in f["paises"] if p["cc"] == "MX")
+    assert mx["moneda"] == "MXN" and mx["lleva1_local"] == round(f["precios"]["lleva1"] * 18.0 / COP, 2) and mx["gana1"] >= 48500

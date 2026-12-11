@@ -29,7 +29,7 @@ SOBRA = 0.15  # si el precio está 15 % por encima de lo necesario, se sugiere b
 
 CONSULTA = """query($n: Int!, $c: String) { products(first: $n, after: $c, query: "status:active") {
   pageInfo { hasNextPage endCursor }
-  nodes { id title handle
+  nodes { id title handle featuredMedia { preview { image { url } } }
     ae: metafield(namespace: "hogariva", key: "ae_pid") { value }
     cj: metafield(namespace: "hogariva", key: "cj_pid") { value }
     link: metafield(namespace: "hogariva", key: "proveedor_link") { value }
@@ -206,6 +206,50 @@ def revisar(n, costo_usd, envios_usd, cop_usd):
 
 
 DETALLES = {}
+MONEDA = {"CO": "COP", "MX": "MXN", "CL": "CLP", "PE": "PEN", "AR": "ARS", "US": "USD", "EC": "USD", "VE": "USD", "ES": "EUR"}
+SQL_FOTO = """CREATE TABLE IF NOT EXISTS bm.precios_tienda (shopify_id text PRIMARY KEY, titulo text, handle text, imagen text,
+  proveedor text, costo_usd numeric, precios jsonb, paises jsonb, stock text, accion text, nota text,
+  revisado timestamptz NOT NULL DEFAULT now())"""
+
+
+def foto_producto(n, tipo, costo, envs, r, cop, fx, stock="", nota=""):
+    """Lo que ve el panel en Publicados: precios reales de la tienda y ganancia verificada por país y oferta."""
+    r = r or {}
+    act = r.get("actual") or ()
+    g = r.get("ganancias") or {}
+    if r.get("accion") == "subir" and r.get("necesario"):  # el precio se sube en esta misma revisión
+        act = tuple(r["necesario"])
+        g = ganancias(act[0], act[1], costo, envs, cop)
+    paises = []
+    for cc in paises_publicados(n):
+        m = MONEDA.get(cc, "USD")
+        tasa = (fx.get(m) or 0) / cop if cop else 0
+        paises.append({"cc": cc, "pais": NOMBRE.get(cc, cc), "moneda": m, "envio_usd": envs.get(cc),
+                       "lleva1_local": round(act[0] * tasa, 2) if act and act[0] and tasa else None,
+                       "lleva2_local": round(act[1] * tasa, 2) if len(act) > 1 and act[1] and tasa else None,
+                       "gana1": (g.get(cc) or (None, None))[0], "gana2": (g.get(cc) or (None, None))[1]})
+    img = ((((n.get("featuredMedia") or {}).get("preview") or {}).get("image") or {}).get("url")) or ""
+    return {"shopify_id": n["id"], "titulo": n.get("title"), "handle": n.get("handle"), "imagen": img,
+            "proveedor": {"ae": "AliExpress", "cj": "CJ"}.get(tipo, "?"), "costo_usd": costo,
+            "precios": {"lleva1": act[0] if act else None, "lleva2": act[1] if len(act) > 1 else None,
+                        "lleva3": act[2] if len(act) > 2 else None, "necesario": list(r.get("necesario") or [])},
+            "paises": paises, "stock": stock, "accion": r.get("accion") or "", "nota": nota}
+
+
+def guardar_fotos(fotos):
+    from trabajador import cola
+    with cola.conectar() as db:
+        db.execute(SQL_FOTO)
+        for f in fotos:
+            db.execute("INSERT INTO bm.precios_tienda (shopify_id, titulo, handle, imagen, proveedor, costo_usd, precios, paises, "
+                       "stock, accion, nota, revisado) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now()) ON CONFLICT (shopify_id) DO "
+                       "UPDATE SET titulo=EXCLUDED.titulo, handle=EXCLUDED.handle, imagen=EXCLUDED.imagen, proveedor=EXCLUDED.proveedor, "
+                       "costo_usd=EXCLUDED.costo_usd, precios=EXCLUDED.precios, paises=EXCLUDED.paises, stock=EXCLUDED.stock, "
+                       "accion=EXCLUDED.accion, nota=EXCLUDED.nota, revisado=now()",
+                       (f["shopify_id"], f["titulo"], f["handle"], f["imagen"], f["proveedor"], f["costo_usd"],
+                        json.dumps(f["precios"]), json.dumps(f["paises"], ensure_ascii=False), f["stock"], f["accion"], f["nota"]))
+        if fotos:  # lo que ya no está activo en la tienda sale del panel
+            db.execute("DELETE FROM bm.precios_tienda WHERE NOT (shopify_id = ANY(%s))", ([f["shopify_id"] for f in fotos],))
 
 
 def costo_y_envios(tipo, pid, paises, tok_cj, fx):
@@ -262,7 +306,9 @@ def main():
     except Exception:
         tablero = []
     subidos, sugeridos, avisos, bien, cambiados, agotados, repuestos = [], [], [], 0, [], [], []
+    fotos = []
     for n in nodos:
+        estado_stock = ""
         tipo, pid = proveedor(n)
         paises = paises_publicados(n)
         if not tipo:
@@ -274,9 +320,11 @@ def main():
                                      "type": "single_line_text_field", "value": link}]})  # queda guardado para la próxima
         if not tipo:
             avisos.append(f"• {n['title']}: no encontré su proveedor (ni en Shopify ni en el tablero): revísalo a mano")
+            fotos.append(foto_producto(n, None, None, {}, None, cop, fx, nota="sin proveedor conocido"))
             continue
         if not paises:
             avisos.append(f"• {n['title']}: no está habilitado en ningún país (no lo ve nadie en la tienda)")
+            fotos.append(foto_producto(n, tipo, None, {}, None, cop, fx, nota="no está habilitado en ningún país"))
             continue
         try:
             costo, envs, nota = costo_y_envios(tipo, pid, paises, tok_cj, fx)
@@ -285,6 +333,9 @@ def main():
         if tipo == "ae" and pid in DETALLES:
             try:
                 ag, rp, hay = decidir_stock(n, pid, stock_ae(DETALLES[pid]))
+                estado_stock = "agotado" if not hay else ("parcial" if ag or any(
+                    v.get("inventoryPolicy") == "DENY" and (v.get("inventoryItem") or {}).get("tracked") and v["id"] not in rp
+                    for v in (n.get("variants") or {}).get("nodes") or []) else "ok")
                 err = aplicar_stock(finanzas.gql, tok, n["id"], ag, rp)
                 if err:
                     avisos.append(f"• {n['title']}: quise marcar el stock y Shopify dijo: {err}")
@@ -298,6 +349,7 @@ def main():
                 avisos.append(f"• {n['title']}: no pude revisar el stock ({str(e)[:60]})")
         if costo is None:
             avisos.append(f"• {n['title']}: {nota}")
+            fotos.append(foto_producto(n, tipo, None, {}, None, cop, fx, estado_stock, nota))
             continue
         sin = [NOMBRE[c] for c in paises if c not in envs]
         cam, hist = cambios((n.get("hist") or {}).get("value"), costo, envs)
@@ -307,6 +359,10 @@ def main():
         if cam:
             cambiados.append(f"• {n['title']}: " + " · ".join(cam))
         r = revisar(n, costo, envs, cop)
+        try:
+            fotos.append(foto_producto(n, tipo, costo, envs, r, cop, fx, estado_stock))
+        except Exception:
+            pass
         if sin:
             avisos.append(f"• {n['title']}: sin envío hoy a {', '.join(sin)} (sigue publicado ahí)")
         if r["accion"] == "avisar":
@@ -332,6 +388,10 @@ def main():
                              f"ya ganas $50.000".replace(",", "."))
         else:
             bien += 1
+    try:
+        guardar_fotos(fotos)
+    except Exception as e:
+        avisos.append(f"• No pude guardar la foto de precios para el panel ({str(e)[:80]})")
     partes = [f"💲 Revisión de precios: {len(nodos)} productos · {bien} bien"]
     if subidos:
         partes.append("⬆️ Subí el precio (ganaban menos de $50.000):\n" + "\n".join(subidos))
