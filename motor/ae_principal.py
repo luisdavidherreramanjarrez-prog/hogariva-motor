@@ -124,13 +124,54 @@ def recortes(caps, info, ia_mod=None):
     return out
 
 
-def candidatos(caps, url_portada, info, n=40):
+def por_imagen_web(img):
+    """Búsqueda inversa por imagen GRATIS (Yandex, vía PicImageSearch) con el producto recortado. De lo que encuentra
+    se quedan solo las páginas de producto de AliExpress (y de CJ): Yandex indexa millones de fichas de AliExpress con
+    su foto, y encuentra el mismo producto aunque la búsqueda por imagen de la API de AliExpress no lo devuelva."""
+    import asyncio
+    import re
+
+    async def _todo():
+        from PicImageSearch import Network, Yandex
+        async with Network(timeout=40) as c:
+            r = await Yandex(client=c).search(file=img)
+        return list(getattr(r, "raw", []) or [])
+    try:
+        items = asyncio.run(_todo())
+    except Exception:
+        return []
+    out, vistos = [], set()
+    for it in items:
+        url = str(getattr(it, "url", "") or "")
+        m = re.search(r"aliexpress\.[a-z.]+/item/(?:[^/]*?)(\d{10,})", url)
+        if not m or m.group(1) in vistos:
+            continue
+        vistos.add(m.group(1))
+        img_u = str(getattr(it, "thumbnail", "") or "")
+        img_u = ("https:" + img_u) if img_u.startswith("//") else img_u
+        if img_u.startswith("http"):
+            out.append({"itemId": m.group(1), "itemMainPic": img_u, "title": str(getattr(it, "title", "") or "")})
+    return out[:15]
+
+
+def candidatos(caps, url_portada, info, n=60):
     """Hasta 40 productos de AliExpress: por los fotogramas del video donde se ve el producto (no la portada, que
     trae personas y textos) y por varias búsquedas de texto. Cada uno anota de dónde salió."""
     out, vistos = [], set()
     listas = []
-    for k, img in enumerate(recortes(caps, info)):  # primero el producto SOLO, sin manos ni fondo: es lo que más encuentra
+    rec = recortes(caps, info)
+    for k, img in enumerate(rec):  # primero el producto SOLO, sin manos ni fondo: es lo que más encuentra
         listas.append((f"producto recortado {k + 1}", aliexpress.buscar_imagen(None, "MX", 20, imagen_bytes=img)[0]))
+    if rec:  # Yandex (gratis) con el recorte: fichas de AliExpress que la API no devolvió
+        listas.append(("Yandex por imagen", por_imagen_web(rec[0])))
+        if "busquedas_foto" not in info:
+            try:
+                import ia as _ia
+                info["busquedas_foto"] = _ia.busquedas_desde_foto(rec[0], info.get("es") or "")
+            except Exception:
+                info["busquedas_foto"] = []
+        for q in info.get("busquedas_foto") or []:  # títulos al estilo AliExpress escritos mirando el producto
+            listas.append((f"texto (foto) '{q}'", aliexpress.buscar_texto(q, "MX", 20)[0]))
     for k, img in enumerate((caps or [])[1:3]):  # fotogramas del 35% y 55%: suele verse el producto en uso
         listas.append((f"fotograma {k + 1}", aliexpress.buscar_imagen(None, "MX", 20, imagen_bytes=img)[0]))
     if not caps and url_portada:
@@ -181,7 +222,7 @@ def buscar(mp4, caps, url_portada, info, fx, ia, log=print):
     if not cands:
         return None, f"AliExpress no devolvió productos para {', '.join(consultas_texto(info))} ni para los fotogramas del video"
     sin_ia, motivo = False, ""
-    for i in range(0, min(len(cands), 12), 6):  # Gemini compara solo los 12 más parecidos (cuida su cupo)
+    for i in range(0, min(len(cands), 18), 6):  # Gemini compara los 18 más parecidos (gratis; antes 12)
         grupo, imgs = [], []
         for c in cands[i:i + 6]:
             b = ia.bajar_imagen(c["img"])

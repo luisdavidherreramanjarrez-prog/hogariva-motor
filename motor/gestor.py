@@ -282,7 +282,7 @@ def procesar(tok, fx, url, ya_videos):
         log(f"  CJ por imagen: {'sin permiso (cuenta nivel <3)' if sin_permiso else str(len(ci_total)) + ' resultados'}"
             f" ({len(urls_img) - (1 if v.get('cover') else 0)} recortes)")
         cands += [{**c, "fuente": "CJ por imagen"} for c in ci_total[:12]]
-        for q in list(dict.fromkeys([*(info.get("en") or [])[:3], info.get("es") or ""]))[:4]:
+        for q in list(dict.fromkeys([*(info.get("busquedas_foto") or [])[:3], *(info.get("en") or [])[:2], info.get("es") or ""]))[:5]:
             if q:
                 cands += [{**c, "fuente": "CJ por nombre"} for c in cj_por_nombre(tok, q)[:8]]
     otros = otros_por_imagen(v["cover"]) if v.get("cover") and not ae_p else []

@@ -161,6 +161,40 @@ def reintentar_videos(dias: int = 7, producto: str = "") -> dict:
 
 
 @mcp.tool()
+def revalidar_sin_proveedor(dias: int = 14, maximo: int = 15) -> dict:
+    """Vuelve a validar los videos que NO pasaron por "sin proveedor igual al video" en los últimos días, con la
+    búsqueda de proveedor nueva (producto recortado, Yandex, CJ con recorte). El producto existía; el sistema no lo
+    encontró. Llegan a Revisar como validación manual: Luis decide. No publica nada."""
+    import json as _json
+    from trabajador import n8n_tablas
+    dias, maximo = max(1, min(int(dias), 30)), max(1, min(int(maximo), 30))
+    with n8n_tablas.conectar() as db:
+        fs = n8n_tablas.filas(db, "Candidatos supervisor", "upper(estado) = 'NO PASÓ' AND \"createdAt\" > now() - make_interval(days => %s)",
+                              (dias,), limite=500)
+    links = []
+    for f in fs:
+        try:
+            eg = _json.loads(f.get("detalle") or "{}").get("estado_gestor")
+        except Exception:
+            eg = None
+        v = str(f.get("video") or "").strip()
+        if (eg == "sin proveedor" or "sin proveedor" in str(f.get("motivo_rechazo") or "").lower()
+                or "ningún proveedor" in str(f.get("motivo_rechazo") or "").lower()) and "tiktok.com" in v and v not in links:
+            links.append(v)
+    links = links[:maximo]
+    if not links:
+        return {"encolados": 0, "nota": f"no hay videos sin proveedor en {dias} días"}
+    import hashlib
+    from trabajador import cola
+    with _bm() as db:
+        tid = cola.encolar(db, "validar_links", {"links": " ".join(links), "publicar": "no", "reanalizar": "si",
+                                                 "origen": "revalidacion"},
+                           clave="revalidar_sp:" + hashlib.sha1(" ".join(links).encode()).hexdigest()[:16])
+    return {"encolados": len(links), "tarea": tid,
+            "nota": "Se validan otra vez con la búsqueda de proveedor nueva; los que pasen llegan a Revisar."}
+
+
+@mcp.tool()
 def busqueda_nueva(dias: int = 3) -> dict:
     """Lo que encontró la búsqueda v2: productos en tendencia (E1) con su video ganador y la predicción de viralidad (E3),
     y cuánto ha acertado esa predicción midiendo los videos cada 24 h (si hay pocos medidos, dilo)."""

@@ -297,6 +297,27 @@ Devuelve SOLO JSON {{"x": 0-1, "y": 0-1, "ancho": 0-1, "alto": 0-1}} con el recu
 (sin manos, personas, letreros ni fondo). Si el producto no se ve, {{"x": null}}."""
 
 
+PROMPT_TITULOS = """Esta foto muestra un producto que se vende en AliExpress ({nombre}).
+Escribe 4 búsquedas en INGLÉS como las escribiría un comprador experto de AliExpress para encontrar EXACTAMENTE este
+producto: material, forma, uso, rasgos visibles (ej. "foldable silicone dish drying rack with drain"). Cortas, 3 a 7
+palabras, sin marcas. Responde SOLO JSON {{"busquedas": ["...", "...", "...", "..."]}}."""
+
+
+def busquedas_desde_foto(img, nombre=""):
+    """Búsquedas de texto escritas mirando el PRODUCTO (no el video): AliExpress indexa títulos en inglés llenos de
+    rasgos, y una búsqueda con esos rasgos encuentra el mismo producto mucho mejor que el nombre en español."""
+    partes = [{"text": PROMPT_TITULOS.format(nombre=str(nombre or "")[:80])},
+              {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(img).decode()}}]
+    for m in GEMINI_VISION:
+        o = limpiar_json(_gemini(m, partes))
+        if isinstance(o, dict) and isinstance(o.get("busquedas"), list):
+            qs = [str(q).strip()[:80] for q in o["busquedas"] if str(q).strip()]
+            if qs:
+                _anotar("busquedas_foto", m)
+                return qs[:4]
+    return []
+
+
 def recortar_producto(img, nombre):
     """Recorta el producto del fotograma (sin manos ni fondo). La búsqueda por imagen de AliExpress y la comparación
     CLIP fallan cuando la foto trae personas, muebles y letreros: con el producto solo encuentran el mismo.
