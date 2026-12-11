@@ -77,15 +77,15 @@ def tarjeta(f, decidir=None):
 
 
 CSS = """body{font-family:system-ui,sans-serif;margin:0;background:#f6f2ee;color:#222}header{background:#C4512E;color:#fff;padding:14px}
-h1{margin:0;font-size:20px}nav{display:flex;gap:8px;padding:10px;position:sticky;top:0;background:#f6f2ee}
-nav a{flex:1;text-align:center;padding:12px;border-radius:12px;background:#fff;color:#222;text-decoration:none;font-weight:700}
+h1{margin:0;font-size:20px}nav{display:flex;gap:6px;padding:8px 10px;position:sticky;top:0;background:#f6f2ee;overflow-x:auto;white-space:nowrap;z-index:2}
+nav a{flex:0 0 auto;text-align:center;padding:10px 12px;border-radius:12px;background:#fff;color:#222;text-decoration:none;font-weight:700;font-size:14px}nav a b{background:#eee;border-radius:8px;padding:1px 6px;margin-left:4px;color:#222}nav a.on b{background:#555;color:#fff}
 nav a.on{background:#222;color:#fff}main{padding:10px;display:grid;gap:12px}article{background:#fff;border-radius:14px;padding:12px}
 .top{display:flex;gap:10px}.top img{width:96px;height:96px;object-fit:cover;border-radius:10px}h3{margin:0 0 4px;font-size:16px}
 p{margin:2px 0;font-size:14px}.pz{font-weight:700}.ln a{margin-right:10px}table{width:100%;border-collapse:collapse;margin-top:8px;font-size:12px}
 td,th{border-top:1px solid #eee;padding:4px;text-align:left;vertical-align:top}small{display:block;color:#777;font-weight:400}
 .bs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.b{padding:10px;border-radius:10px;text-decoration:none;font-size:13px;font-weight:700}
 .si{background:#1d7a3a;color:#fff;flex-basis:100%;text-align:center}.no{background:#f3e3df;color:#8a2a14;flex:1;text-align:center}
-.vacio{text-align:center;color:#777;padding:30px}\ntextarea{width:100%;min-height:90px;box-sizing:border-box;border:1px solid #ddd;border-radius:10px;padding:8px;font:13px system-ui}"""
+.vacio{text-align:center;color:#777;padding:30px}\n.bus{display:flex;gap:6px;padding:10px 10px 0}.bus input{flex:1;padding:12px;border-radius:12px;border:1px solid #ddd;font-size:15px}.bus button{padding:0 14px;border:0;border-radius:12px;background:#C4512E;color:#fff;font-weight:700}.tag{display:inline-block;background:#f3e3df;border-radius:8px;padding:1px 8px;font-size:12px;font-weight:700}.mo{color:#8a2a14;font-size:13px}.c .top img{width:64px;height:64px}\ntextarea{width:100%;min-height:90px;box-sizing:border-box;border:1px solid #ddd;border-radius:10px;padding:8px;font:13px system-ui}"""
 
 
 def videos_listos(medios_dir, maximo=20):
@@ -134,24 +134,82 @@ JS = """<script>function copiar(id,b){var t=document.getElementById(id);t.select
 .then(function(){b.textContent='✅ Copiado'});}</script>"""
 
 
-def pagina(filas, vista="manual", decidir=None, base="", videos=None):
-    grupos = {"manual": [], "automatico": [], "videos": list(videos or [])}
+ESTADOS = {"PENDIENTE": ("⏳", "Por revisar"), "APROBADO": ("✅", "Aprobado"), "PUBLICADO": ("🛍️", "Publicado"),
+           "RECHAZADO": ("❌", "Rechazado"), "NO PASÓ": ("🚫", "No pasó"), "ENCARGADO": ("📦", "Encargado a CJ")}
+PESTANAS = (("manual", "🖐 Manual"), ("automatico", "🤖 Automático"), ("videos", "🎬 Videos listos"),
+            ("publicados", "🛍️ Publicados"), ("nopaso", "🚫 No pasaron"), ("rechazados", "❌ Rechazados"))
+NOTAS = {"manual": "Los links que mandaste tú: solo proveedor y presupuesto. Tú decides si el precio es razonable.",
+         "automatico": "La búsqueda automática: pasaron comentarios, ICP, Instagram y puntaje mínimo.",
+         "videos": "Videos ya editados de lo que aprobaste: descárgalo, copia el caption y publícalo.",
+         "publicados": "Lo que aprobaste y ya está (o va) a la tienda.",
+         "nopaso": "Videos que la validación descartó, con el motivo. Si crees que alguno sí servía, mándalo otra vez.",
+         "rechazados": "Lo que rechazaste tú, con tu motivo. No vuelve a aparecer."}
+
+
+def _estado(f):
+    return str(f.get("estado") or "").upper().strip()
+
+
+def compacta(f):
+    """Tarjeta corta para publicados, no pasaron, rechazados y resultados de búsqueda."""
+    ic, nom = ESTADOS.get(_estado(f), ("•", _estado(f).capitalize() or "Sin estado"))
+    motivo = str(f.get("motivo_rechazo") or "").strip()
+    links = "".join(f'<a href="{_e(u)}" target="_blank">{t}</a>' for t, u in
+                    (("🎬 Video", f.get("video")), ("📦 Proveedor", f.get("proveedor_link"))) if u)
+    foto = f.get("foto_producto") or f.get("imagen")
+    return f"""<article class="c">
+<div class="top">{f'<img src="{_e(foto)}" loading="lazy">' if foto else ''}<div>
+<h3>Nº {_e(f.get("id"))} · {_e(f.get("producto") or "sin nombre")}</h3>
+<p><span class="tag">{ic} {_e(nom)}</span> <small style="display:inline">{_e(f.get("fecha") or "")}
+{(" · puntaje " + _e(f.get("puntaje"))) if f.get("puntaje") else ""}{(" · $" + _e(f.get("precio_cop")) + " COP") if f.get("precio_cop") else ""}</small></p>
+{f'<p class="mo">{_e(motivo[:300])}</p>' if motivo else ''}<p class="ln">{links}</p></div></div></article>"""
+
+
+def buscar(filas, q):
+    q = str(q or "").strip().lower().lstrip("nº#").strip()
+    if not q:
+        return []
+    campos = ("id", "producto", "video", "proveedor_link", "motivo_rechazo", "motivo_ia", "estado", "fecha")
+    return [f for f in filas if any(q in str(f.get(k) or "").lower() for k in campos)][:80]
+
+
+def pagina(filas, vista="manual", decidir=None, base="", videos=None, q=""):
+    """filas: TODAS las del tablero (cualquier estado). Pestañas ordenadas + buscador sobre todo."""
+    grupos = {k: [] for k, _ in PESTANAS}
+    grupos["videos"] = list(videos or [])
     for f in filas:
-        try:
-            d = json.loads(f.get("detalle") or "{}")
-        except ValueError:
-            d = {}
-        grupos[origen(f, d)].append(f)
+        e = _estado(f) or "PENDIENTE"
+        if e == "PENDIENTE":
+            try:
+                d = json.loads(f.get("detalle") or "{}")
+            except ValueError:
+                d = {}
+            grupos[origen(f, d)].append(f)
+        elif e in ("APROBADO", "PUBLICADO"):
+            grupos["publicados"].append(f)
+        elif e in ("NO PASÓ", "NO PASO", "ENCARGADO"):
+            grupos["nopaso"].append(f)
+        elif e == "RECHAZADO":
+            grupos["rechazados"].append(f)
     vista = vista if vista in grupos else "manual"
-    tabs = "".join(f'<a href="{base}?v={k}" class="{"on" if k == vista else ""}">{t} ({len(grupos[k])})</a>'
-                   for k, t in (("manual", "🖐 Manual"), ("automatico", "🤖 Automático"), ("videos", "🎬 Videos listos")))
-    nota = {"manual": "Los links que mandaste tú: solo proveedor y presupuesto. Tú decides si el precio es razonable.",
-            "automatico": "La búsqueda automática: pasaron comentarios, ICP, Instagram y puntaje mínimo.",
-            "videos": "Videos ya editados de lo que aprobaste: descárgalo, copia el caption y publícalo."}[vista]
-    if vista == "videos":
+    tabs = "".join(f'<a href="{base}?v={k}" class="{"on" if k == vista and not q else ""}">{t} <b>{len(grupos[k])}</b></a>'
+                   for k, t in PESTANAS)
+    caja = (f'<form class="bus" action="{base}" method="get"><input type="search" name="q" value="{_e(q)}" '
+            f'placeholder="🔎 Buscar: nombre, Nº, link de TikTok o AliExpress, motivo…"><button>Buscar</button></form>')
+    if q:
+        res = buscar(filas, q)
+        nota = f'{len(res)} resultado(s) para "{q}"'
+        cuerpo = "".join((tarjeta(f, decidir) if _estado(f) == "PENDIENTE" else compacta(f)) for f in res) \
+            or '<p class="vacio">No encontré nada con eso</p>'
+    elif vista == "videos":
+        nota = NOTAS[vista]
         cuerpo = "".join(tarjeta_video(x) for x in grupos["videos"]) or '<p class="vacio">Todavía no hay videos editados</p>'
-    else:
+    elif vista in ("manual", "automatico"):
+        nota = NOTAS[vista]
         cuerpo = "".join(tarjeta(f, decidir) for f in grupos[vista]) or '<p class="vacio">Nada esperando aquí 🙌</p>'
+    else:
+        nota = NOTAS[vista]
+        cuerpo = "".join(compacta(f) for f in grupos[vista][:60]) or '<p class="vacio">Nada aquí todavía</p>'
     return f"""<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Revisar · Hogariva</title><style>{CSS}</style></head><body><header><h1>Revisar y publicar</h1><p>{_e(nota)}</p></header>
-<nav>{tabs}</nav><main>{cuerpo}</main>{JS}</body></html>"""
+<title>Panel · Hogariva</title><style>{CSS}</style></head><body><header><h1>Hogariva · Panel</h1><p>{_e(nota)}</p></header>
+{caja}<nav>{tabs}</nav><main>{cuerpo}</main>{JS}</body></html>"""

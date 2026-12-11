@@ -17,7 +17,7 @@ def test_pagina_separa_manual_y_automatico():
           {"id": "2", "producto": "Masilla", "detalle": json.dumps({"origen": "manual"})},
           {"id": "3", "producto": "Viejo", "detalle": "{}", "motivo_ia": "Video enviado por Luis"}]
     h = revisar.pagina(fs, "automatico", decidir="/revisar/K/decidir", base="/revisar/K/")
-    assert "Bolsas" in h and "Masilla" not in h and "🖐 Manual (2)" in h and "🤖 Automático (1)" in h
+    assert "Bolsas" in h and "Masilla" not in h and "🖐 Manual <b>2</b>" in h and "🤖 Automático <b>1</b>" in h
     assert "/revisar/K/decidir?id=1&a=aprobar&v=0" in h and "m=precio+alto" in h
     assert "Colombia" in h and "$101.900" in h and "ganas $55.900" in h
     assert "Masilla" in revisar.pagina(fs, "manual")
@@ -61,5 +61,20 @@ def test_videos_listos(tmp_path):
     vs = revisar.videos_listos(tmp_path)
     assert [v["carpeta"] for v in vs] == ["bolsas-123"]
     html = revisar.pagina([], "videos", videos=vs)
-    assert "/medios/bolsas-123/reel.mp4" in html and "Comenta BOLSAS" in html and "Hola!" in html and "Videos listos (1)" in html
+    assert "/medios/bolsas-123/reel.mp4" in html and "Comenta BOLSAS" in html and "Hola!" in html and "Videos listos <b>1</b>" in html
     assert "Todavía no hay videos" in revisar.pagina([], "videos", videos=[])
+
+
+def test_panel_con_pestanas_y_buscador():
+    from herramientas import revisar
+    fs = [{"id": "90", "producto": "Luz bici", "estado": "RECHAZADO", "motivo_rechazo": "ya está en Instagram",
+           "video": "https://www.tiktok.com/@x/video/111"},
+          {"id": "91", "producto": "Bolsas", "estado": "PUBLICADO"},
+          {"id": "92", "producto": "Termo", "estado": "NO PASÓ", "motivo_rechazo": "sin proveedor"},
+          {"id": "93", "producto": "Masilla", "estado": "PENDIENTE", "detalle": "{}"}]
+    h = revisar.pagina(fs, "rechazados", base="/r/")
+    assert "Luz bici" in h and "ya está en Instagram" in h and "Bolsas" not in h and "❌ Rechazados <b>1</b>" in h
+    assert "🛍️ Publicados <b>1</b>" in h and "🚫 No pasaron <b>1</b>" in h and "🖐 Manual <b>1</b>" in h
+    b = revisar.pagina(fs, base="/r/", q="video/111")
+    assert "Luz bici" in b and "1 resultado" in b and "Masilla" not in b
+    assert "Nº 92" in revisar.pagina(fs, base="/r/", q="nº 92")
