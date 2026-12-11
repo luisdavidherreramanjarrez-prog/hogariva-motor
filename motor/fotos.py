@@ -197,6 +197,17 @@ def main():
         if len(imgs) < MINIMO:
             print(f"  ✗ solo {len(imgs)} fotos (mínimo {MINIMO}): el producto pasa a borrador")
             avisar({"productId": pid, "borrador": True, "motivo": f"solo {len(imgs)} fotos"})
+            try:  # nunca se saca un producto de la tienda sin que Luis se entere (11-dic)
+                import sys
+                from pathlib import Path
+                sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+                from trabajador import avisar as tg
+                tg.enviar(f"📷 Pasé a BORRADOR (ya no se ve en la tienda): {p.get('titulo') or p.get('title') or 'un producto'}\n"
+                          f"https://admin.shopify.com/store/c4pttu-n2/products/{pid.split('/')[-1]}\n"
+                          f"Motivo: solo tiene {len(imgs)} fotos limpias y el mínimo es {MINIMO}. "
+                          "Si quieres que vuelva, agrégale fotos en Shopify y ponlo en Activo.")
+            except Exception as e:
+                print("  no pude avisar por Telegram:", e)
             continue
         orden = ordenar(imgs)
         if not orden or orden == list(range(len(imgs))):
