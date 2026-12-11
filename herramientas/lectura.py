@@ -82,11 +82,12 @@ if len(REVISAR) >= 32:
         from trabajador import n8n_tablas
         from herramientas import revisar
         with n8n_tablas.conectar() as db:
-            fs = n8n_tablas.filas(db, "Candidatos supervisor", "upper(coalesce(estado, '')) = 'PENDIENTE'", limite=60)
+            fs = n8n_tablas.filas(db, "Candidatos supervisor", "\"createdAt\" > now() - interval '90 days'", limite=1500)
         fs = [{k: (str(v) if v is not None else "") for k, v in f.items()} for f in fs]
         vista = request.query_params.get("v", "manual")
         vids = revisar.videos_listos(os.environ.get("MEDIOS_DIR", "/medios"))
-        return _html(revisar.pagina(fs, vista, decidir=f"/revisar/{REVISAR}/decidir", base=f"/revisar/{REVISAR}/", videos=vids))
+        return _html(revisar.pagina(fs, vista, decidir=f"/revisar/{REVISAR}/decidir", base=f"/revisar/{REVISAR}/", videos=vids,
+                                    q=request.query_params.get("q", "")))
 
     @lectura.custom_route(f"/revisar/{REVISAR}/decidir", methods=["GET"], include_in_schema=False)
     async def decidir(request):
