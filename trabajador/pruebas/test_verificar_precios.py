@@ -104,3 +104,17 @@ def test_foto_para_el_panel():
         assert f["precios"]["lleva1"] == r["necesario"][0]
     mx = next(p for p in f["paises"] if p["cc"] == "MX")
     assert mx["moneda"] == "MXN" and mx["lleva1_local"] == round(f["precios"]["lleva1"] * 18.0 / COP, 2) and mx["gana1"] >= 48500
+
+
+def test_ventas_por_oferta_y_pais():
+    li = lambda pid, vt, q, monto: {"quantity": q, "variantTitle": vt, "product": {"id": pid},
+                                    "originalTotalSet": {"shopMoney": {"amount": str(monto), "currencyCode": "COP"}}}
+    peds = [{"displayFinancialStatus": "PAID", "shippingAddress": {"countryCodeV2": "CO"},
+             "lineItems": {"nodes": [li("p1", "Rojo / Lleva 2", 1, 239900)]}},
+            {"displayFinancialStatus": "PAID", "shippingAddress": {"countryCodeV2": "MX"},
+             "lineItems": {"nodes": [li("p1", "Lleva 1", 1, 140900)]}},
+            {"displayFinancialStatus": "PENDING", "lineItems": {"nodes": [li("p1", "Lleva 1", 1, 140900)]}},
+            {"displayFinancialStatus": "PAID", "cancelledAt": "x", "lineItems": {"nodes": [li("p1", "Lleva 3", 1, 1)]}}]
+    v = vp.ventas_por_producto(peds)["p1"]
+    assert v["pedidos"] == 2 and v["cop"] == 380800 and v["paises"] == {"CO": 1, "MX": 1}
+    assert v["ofertas"] == {"Lleva 2": {"n": 1, "cop": 239900.0}, "Lleva 1": {"n": 1, "cop": 140900.0}}

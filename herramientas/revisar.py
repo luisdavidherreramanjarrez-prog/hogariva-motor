@@ -59,6 +59,7 @@ _IC = {
     "tienda": '<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5"/>',
     "ok": '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
     "alerta": '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/>',
+    "mandar": '<path d="M21 3L10 14"/><path d="M21 3l-7 18-4-7-7-4z"/>',
     "bajar": '<path d="M12 4v11M7 10.5l5 5 5-5"/><path d="M5 20h14"/>',
 }
 
@@ -192,6 +193,9 @@ def _hace(fecha):
 def tarjeta_tienda(p, v=None):
     """Un producto activo en la tienda: precios reales, ganancia verificada por país y oferta, stock y ventas."""
     v = v or {}
+    vt = p.get("ventas") or {}
+    if isinstance(vt, str):
+        vt = json.loads(vt or "{}")
     pr = p.get("precios") or {}
     if isinstance(pr, str):
         pr = json.loads(pr or "{}")
@@ -214,23 +218,38 @@ def tarjeta_tienda(p, v=None):
             return f'<td class="{"ok" if n >= 48500 else "bad"}">{cop(n)}</td>'
         loc = (_Num.num(x["lleva1_local"], x["moneda"]) if x.get("lleva1_local") else "—")
         loc2 = (_Num.num(x["lleva2_local"], x["moneda"]) if x.get("lleva2_local") else "—")
+        nv = (vt.get("paises") or {}).get(x.get("cc"), 0)
         filas += (f'<tr><th>{_e(x.get("pais"))}</th><td>{_e(loc)}<small>Lleva 2: {_e(loc2)}</small></td>'
-                  f'<td>{_e(x["envio_usd"]) + " USD" if x.get("envio_usd") is not None else "sin envío hoy"}</td>{g("gana1")}{g("gana2")}</tr>')
+                  f'<td>{_e(x["envio_usd"]) + " USD" if x.get("envio_usd") is not None else "sin envío hoy"}</td>{g("gana1")}{g("gana2")}'
+                  f'<td>{"<b>" + str(nv) + "</b>" if nv else "<span class=mu>0</span>"}</td></tr>')
     tabla = (f'<div class="tw"><table><thead><tr><th>País</th><th>Precio que ve la clienta</th><th>Envío</th>'
-             f'<th>Ganas Lleva 1</th><th>Ganas Lleva 2</th></tr></thead><tbody>{filas}</tbody></table></div>') if filas else ""
+             f'<th>Ganas Lleva 1</th><th>Ganas Lleva 2</th><th>Ventas</th></tr></thead><tbody>{filas}</tbody></table></div>') if filas else ""
+    ofs = vt.get("ofertas") or {}
+    tot_of = sum(int(o.get("n") or 0) for o in ofs.values())
+    mejor = max(ofs, key=lambda k: ofs[k].get("n") or 0) if tot_of else None
+    of_html = ""
+    for k, precio in (("Lleva 1", pr.get("lleva1")), ("Lleva 2", pr.get("lleva2")), ("Lleva 3", pr.get("lleva3"))):
+        o = ofs.get(k) or {}
+        n = int(o.get("n") or 0)
+        pct = round(100 * n / tot_of) if tot_of else 0
+        of_html += (f'<div class="of{" best" if k == mejor else ""}"><div class="oh"><span>{k}</span>'
+                    f'{"<em>Más vendida</em>" if k == mejor else ""}</div><b>{cop(precio)}</b>'
+                    f'<div class="bar"><i style="width:{pct}%"></i></div><small>{n} vendidas · {pct}%'
+                    f'{" · " + cop(o.get("cop")) if o.get("cop") else ""}</small></div>')
+    ofertas = f'<h5>Ofertas y cuál vende más</h5><div class="ofs">{of_html}</div>' 
     nota = f'<p class="al">{ic("alerta", 15)} {_e(p["nota"])}</p>' if p.get("nota") else ""
-    ventas = (f'<div class="vt"><div><b>{int(v.get("ventas") or 0)}</b><span>ventas</span></div>'
-              f'<div><b>{cop(v.get("ingresos") or 0)}</b><span>vendido</span></div>'
+    n_ped = int(vt.get("pedidos") or v.get("ventas") or 0)
+    ventas = (f'<div class="vt"><div><b>{n_ped}</b><span>pedidos</span></div>'
+              f'<div><b>{int(vt.get("unidades") or 0)}</b><span>unidades vendidas</span></div>'
+              f'<div><b>{cop(vt.get("cop") or v.get("ingresos") or 0)}</b><span>vendido</span></div>'
               f'<div><b>{cop(v.get("ganancia")) if v.get("ganancia") is not None else "—"}</b><span>ganancia real</span></div></div>')
     url = f"https://hogariva.shop/products/{p.get('handle')}" if p.get("handle") else ""
     return f"""<article class="card">
 <div class="top">{f'<img src="{_e(p.get("imagen"))}" loading="lazy" alt="">' if p.get("imagen") else '<div class="ph"></div>'}<div class="tx">
 <h3>{_e(p.get("titulo"))}</h3><div class="chips">{estado}<span class="chip">{_e(p.get("proveedor"))}
 {(" · costo " + _e(p.get("costo_usd")) + " USD") if p.get("costo_usd") else ""}</span></div>
-<div class="prs"><div><span>Lleva 1</span><b>{cop(pr.get("lleva1"))}</b></div><div><span>Lleva 2</span><b>{cop(pr.get("lleva2"))}</b></div>
-<div><span>Lleva 3</span><b>{cop(pr.get("lleva3"))}</b></div></div>
 <div class="lks">{f'<a class="lk" href="{_e(url)}" target="_blank">{ic("tienda", 15)} Ver en la tienda</a>' if url else ""}</div></div></div>
-{ventas}{nota}{tabla}<p class="mu sm">Verificado con el costo y envío de hoy del proveedor · {_e(_hace(p.get("revisado")))}</p></article>"""
+{ventas}{nota}{ofertas}<h5>Presupuesto verificado por país</h5>{tabla}<p class="mu sm">Verificado con el costo y envío de hoy del proveedor · {_e(_hace(p.get("revisado")))}</p></article>"""
 
 
 # ---------- Tablero ----------
@@ -308,11 +327,40 @@ def tablero(grupos, filas, tienda, ventas, extra):
 <article class="card"><h4>Lo que más vende</h4>{top_html}</article></div>"""
 
 
+TAREAS_NOMBRE = {"validar_links": "Validar links", "descubrir": "Búsqueda automática"}
+ESTADO_TAREA = {"pendiente": ("q", "En cola"), "en_curso": ("a", "Trabajando"), "hecha": ("g", "Terminada"),
+                "en_espera": ("q", "Esperando"), "error": ("r", "Falló, se reintenta"), "muerta": ("r", "Falló")}
+
+
+def mandar(base, extra, aviso=""):
+    """Mandar links de TikTok a validar y arrancar la búsqueda automática, con el estado de lo último que se pidió."""
+    extra = extra or {}
+    ok = f'<p class="okm">{ic("ok", 16)} {_e(aviso)}</p>' if aviso else ""
+    filas = ""
+    for t in extra.get("tareas") or []:
+        cls, nom = ESTADO_TAREA.get(t.get("estado"), ("q", t.get("estado")))
+        filas += (f'<tr><th>{_e(TAREAS_NOMBRE.get(t.get("tipo"), t.get("tipo")))}<small>#{_e(t.get("id"))} · {_e(_hace(t.get("creada")))}'
+                  f'</small></th><td><span class="bd {cls}">{_e(nom)}</span></td><td class="mu">{_e(t.get("nota") or "")}</td></tr>')
+    hist = (f'<div class="tw"><table><thead><tr><th>Pedido</th><th>Estado</th><th>Resultado</th></tr></thead><tbody>{filas}'
+            '</tbody></table></div>') if filas else '<p class="mu">Todavía no has pedido nada desde aquí.</p>'
+    return f"""{ok}<div class="g2"><article class="card"><h4>Validar videos de TikTok</h4>
+<form action="{base}accion" method="get"><input type="hidden" name="t" value="validar">
+<textarea name="links" placeholder="Pega aquí uno o varios links de TikTok (hasta 10), uno por línea" required></textarea>
+<div class="bs"><button class="b si">{ic("mandar", 16)} Mandar a validar</button></div></form>
+<p class="mu sm">En 10 a 30 minutos aparecen en la pestaña Manual, con proveedor, Instagram y presupuesto por país.</p></article>
+<article class="card"><h4>Búsqueda automática</h4><p>Corre sola 4 veces al día (5 a.m., 9 a.m., 1 p.m. y 5 p.m.). Si quieres más
+productos ya, arráncala ahora.</p><form action="{base}accion" method="get"><input type="hidden" name="t" value="buscar">
+<div class="bs"><button class="b si">{ic("buscar", 16)} Buscar ahora</button></div></form>
+<p class="mu sm">Tarda unos 30 minutos. Lo que pase aparece en la pestaña Automático.</p></article></div>
+<article class="card"><h4>Lo último que pediste</h4>{hist}</article>"""
+
+
 ESTADOS = {"PENDIENTE": ("q", "Por revisar"), "APROBADO": ("g", "Aprobado"), "PUBLICADO": ("g", "Publicado"),
            "RECHAZADO": ("r", "Rechazado"), "NO PASÓ": ("r", "No pasó"), "ENCARGADO": ("a", "Encargado a CJ")}
-PESTANAS = (("inicio", "Inicio"), ("manual", "Manual"), ("automatico", "Automático"), ("videos", "Videos listos"),
+PESTANAS = (("inicio", "Inicio"), ("mandar", "Mandar videos"), ("manual", "Manual"), ("automatico", "Automático"), ("videos", "Videos listos"),
             ("publicados", "En la tienda"), ("nopaso", "No pasaron"), ("rechazados", "Rechazados"))
 NOTAS = {"inicio": "Cómo va todo, de un vistazo.",
+         "mandar": "Pega links de TikTok para validarlos, o arranca la búsqueda automática ahora.",
          "manual": "Los links que mandaste tú: proveedor y presupuesto. Tú decides si el precio es razonable.",
          "automatico": "La búsqueda automática: pasaron comentarios, ICP, Instagram y puntaje mínimo.",
          "videos": "Videos editados de lo que aprobaste: descárgalo, copia el caption y publícalo.",
@@ -325,7 +373,7 @@ def _estado(f):
     return str(f.get("estado") or "").upper().strip()
 
 
-def compacta(f):
+def compacta(f, con_ofertas=False):
     """Tarjeta corta para no pasaron, rechazados, aprobados sin tienda y resultados de búsqueda."""
     cls, nom = ESTADOS.get(_estado(f), ("q", _estado(f).capitalize() or "Sin estado"))
     motivo = str(f.get("motivo_rechazo") or "").strip()
@@ -339,7 +387,7 @@ def compacta(f):
 <div class="top">{f'<img src="{_e(foto)}" loading="lazy" alt="">' if foto else '<div class="ph"></div>'}<div class="tx">
 <h3><span class="n">Nº {_e(f.get("id"))}</span> {_e(f.get("producto") or "sin nombre")}</h3>
 <div class="chips"><span class="bd {cls}">{_e(nom)}</span><span class="mu sm">{_e(_dia(f))}{" · " if extra else ""}{" · ".join(extra)}</span></div>
-{f'<p class="mo">{_e(motivo[:300])}</p>' if motivo else ''}<div class="lks">{_links(f)}</div></div></div>{_pasos(_det(f))}</article>"""
+{f'<p class="mo">{_e(motivo[:300])}</p>' if motivo else ''}<div class="lks">{_links(f)}</div></div></div>{_tabla_ofertas(_det(f)) if con_ofertas else ""}{_pasos(_det(f))}</article>"""
 
 
 def buscar(filas, q):
@@ -354,7 +402,7 @@ def _clave(t):
     return " ".join(str(t or "").lower().split())
 
 
-def pagina(filas, vista="inicio", decidir=None, base="", videos=None, q="", tienda=None, ventas=None, extra=None):
+def pagina(filas, vista="inicio", decidir=None, base="", videos=None, q="", tienda=None, ventas=None, extra=None, aviso=""):
     """filas: TODAS las del tablero (cualquier estado). tienda: productos activos con precios verificados
     (bm.precios_tienda). ventas: {shopify_id: {ventas, ingresos, ganancia, titulo}}."""
     grupos = {k: [] for k, _ in PESTANAS}
@@ -374,7 +422,7 @@ def pagina(filas, vista="inicio", decidir=None, base="", videos=None, q="", tien
     grupos["publicados"] = tienda if tienda else aprobados
     vista = vista if vista in grupos else "inicio"
     tabs = "".join(f'<a href="{base}?v={k}" class="{"on" if k == vista and not q else ""}">{ic(k, 17)}<span>{t}</span>'
-                   + (f' <b>{len(grupos[k])}</b>' if k != "inicio" else "") + "</a>" for k, t in PESTANAS)
+                   + (f' <b>{len(grupos[k])}</b>' if k not in ("inicio", "mandar") else "") + "</a>" for k, t in PESTANAS)
     caja = (f'<form class="bus" action="{base}" method="get">{ic("buscar", 18)}<input type="search" name="q" value="{_e(q)}" '
             f'placeholder="Buscar por nombre, Nº, link de TikTok o AliExpress, motivo…"><button>Buscar</button></form>')
     if q:
@@ -385,6 +433,9 @@ def pagina(filas, vista="inicio", decidir=None, base="", videos=None, q="", tien
     elif vista == "inicio":
         nota = NOTAS[vista]
         cuerpo = tablero(grupos, filas, tienda, ventas, extra)
+    elif vista == "mandar":
+        nota = NOTAS[vista]
+        cuerpo = mandar(base, extra, aviso)
     elif vista == "videos":
         nota = NOTAS[vista]
         cuerpo = "".join(tarjeta_video(x) for x in grupos["videos"]) or '<p class="vacio">Todavía no hay videos editados</p>'
@@ -402,9 +453,11 @@ def pagina(filas, vista="inicio", decidir=None, base="", videos=None, q="", tien
             cuerpo += ('<h4 class="sub">Aprobados que no encuentro en la tienda con el mismo nombre</h4>'
                        + "".join(compacta(f) for f in falta))
     else:
-        nota = NOTAS[vista] if vista != "publicados" else ("Aprobados. Los precios verificados por país aparecen después "
-                                                          "de la revisión diaria de precios.")
-        cuerpo = "".join(compacta(f) for f in grupos[vista][:60]) or '<p class="vacio">Nada aquí todavía</p>'
+        nota = NOTAS[vista] if vista != "publicados" else ("Mientras corre la revisión de precios ves el presupuesto de la "
+                                                          "validación. Cuando termine, aquí salen precios reales, ganancia por país, "
+                                                          "ventas y qué oferta vende más.")
+        cuerpo = "".join(compacta(f, con_ofertas=vista == "publicados") for f in grupos[vista][:60]) \
+            or '<p class="vacio">Nada aquí todavía</p>'
     titulo = dict(PESTANAS).get(vista, "Buscar") if not q else "Buscar"
     return f"""<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Panel · Hogariva</title><style>{CSS}</style></head><body>
@@ -459,9 +512,17 @@ details.an ol{margin:10px 0 0;padding-left:20px;font-size:13.5px;display:grid;ga
 .prs span{display:block;font-size:11.5px;color:var(--mu)}.prs b{font-size:15px}.vt{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
 .vt div{border:1px solid var(--ln);border-radius:12px;padding:8px 12px}.vt b{display:block;font-size:17px}.vt span{font-size:12px;color:var(--mu)}
 .vid video{width:100%;max-height:70vh;border-radius:12px;background:#000;margin-top:10px}label{display:block;margin-top:12px;font-weight:600;font-size:13px;color:var(--mu)}
-textarea{width:100%;min-height:90px;border:1px solid var(--ln);border-radius:10px;padding:10px;font:13.5px/1.4 inherit;background:var(--bg);margin-top:4px}
+textarea{width:100%;min-height:90px;border:1px solid var(--ln);border-radius:10px;padding:10px;font-family:inherit;font-size:14px;line-height:1.4;background:var(--bg);margin-top:4px}
 .vacio{text-align:center;color:var(--mu);padding:40px;background:var(--card);border-radius:16px;border:1px dashed var(--ln)}
 .c .top img,.c .ph{width:64px;height:64px;flex-basis:64px}
+.card h5{margin:16px 0 8px;font-size:13px;color:var(--mu);text-transform:uppercase;letter-spacing:.04em}
+.ofs{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.of{border:1px solid var(--ln);border-radius:14px;padding:12px}
+.of.best{border-color:var(--ac);background:var(--ac2)}.oh{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--mu)}
+.oh em{font-style:normal;background:var(--ac);color:#fff;border-radius:999px;padding:1px 8px;font-size:11px;font-weight:700}
+.of b{display:block;font-size:19px;margin:2px 0 8px}.of .bar{height:8px;background:var(--bg);border-radius:6px;overflow:hidden}
+.of .bar i{display:block;height:100%;background:var(--ac)}.of small{display:block;margin-top:6px;color:var(--mu);font-size:12.5px}
+.vt{grid-template-columns:repeat(4,1fr)}@media(max-width:600px){.ofs{grid-template-columns:1fr}.vt{grid-template-columns:repeat(2,1fr)}}button.b{border:0;cursor:pointer;font:inherit;font-weight:700}
+.okm{display:flex;gap:8px;align-items:center;background:var(--ok2);color:var(--ok);border-radius:12px;padding:12px 14px;margin:0;font-weight:600}
 @media(max-width:600px){.hw{padding:12px}.top img,.ph{width:76px;height:76px;flex-basis:76px}.kpi b{font-size:22px}nav a span{display:inline}}"""
 
 JS = """<script>function copiar(id,b){var t=document.getElementById(id);t.select();

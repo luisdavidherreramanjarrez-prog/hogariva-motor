@@ -209,7 +209,8 @@ DETALLES = {}
 MONEDA = {"CO": "COP", "MX": "MXN", "CL": "CLP", "PE": "PEN", "AR": "ARS", "US": "USD", "EC": "USD", "VE": "USD", "ES": "EUR"}
 SQL_FOTO = """CREATE TABLE IF NOT EXISTS bm.precios_tienda (shopify_id text PRIMARY KEY, titulo text, handle text, imagen text,
   proveedor text, costo_usd numeric, precios jsonb, paises jsonb, stock text, accion text, nota text,
-  revisado timestamptz NOT NULL DEFAULT now())"""
+  revisado timestamptz NOT NULL DEFAULT now());
+ALTER TABLE bm.precios_tienda ADD COLUMN IF NOT EXISTS ventas jsonb"""
 
 
 def foto_producto(n, tipo, costo, envs, r, cop, fx, stock="", nota=""):
@@ -236,18 +237,50 @@ def foto_producto(n, tipo, costo, envs, r, cop, fx, stock="", nota=""):
             "paises": paises, "stock": stock, "accion": r.get("accion") or "", "nota": nota}
 
 
+def ventas_por_producto(pedidos):
+    """{shopify_id: {"pedidos", "unidades", "cop", "ofertas": {"Lleva 1": {"n", "cop"}}, "paises": {"CO": n}}} de los
+    pedidos pagados y no cancelados. Así se ve qué oferta vende más y en qué país."""
+    out = {}
+    for p in pedidos or []:
+        if p.get("cancelledAt") or p.get("displayFinancialStatus") not in ("PAID", "PARTIALLY_REFUNDED"):
+            continue
+        cc = (p.get("shippingAddress") or {}).get("countryCodeV2") or "?"
+        for li in (p.get("lineItems") or {}).get("nodes") or []:
+            pid = (li.get("product") or {}).get("id")
+            if not pid:
+                continue
+            m = re.search(r"Lleva \d", li.get("variantTitle") or "")
+            of = m.group(0) if m else (li.get("variantTitle") or "Sin oferta")
+            try:
+                monto = float(li["originalTotalSet"]["shopMoney"]["amount"])
+                if li["originalTotalSet"]["shopMoney"]["currencyCode"] != "COP":
+                    monto = None  # solo se suma lo que ya viene en COP (la tienda cobra en COP)
+            except (KeyError, TypeError, ValueError):
+                monto = None
+            x = out.setdefault(pid, {"pedidos": 0, "unidades": 0, "cop": 0.0, "ofertas": {}, "paises": {}})
+            x["pedidos"] += 1
+            x["unidades"] += int(li.get("quantity") or 1)
+            x["cop"] += monto or 0
+            o = x["ofertas"].setdefault(of, {"n": 0, "cop": 0.0})
+            o["n"] += int(li.get("quantity") or 1)
+            o["cop"] += monto or 0
+            x["paises"][cc] = x["paises"].get(cc, 0) + 1
+    return out
+
+
 def guardar_fotos(fotos):
     from trabajador import cola
     with cola.conectar() as db:
         db.execute(SQL_FOTO)
         for f in fotos:
             db.execute("INSERT INTO bm.precios_tienda (shopify_id, titulo, handle, imagen, proveedor, costo_usd, precios, paises, "
-                       "stock, accion, nota, revisado) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now()) ON CONFLICT (shopify_id) DO "
+                       "stock, accion, nota, ventas, revisado) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now()) ON CONFLICT (shopify_id) DO "
                        "UPDATE SET titulo=EXCLUDED.titulo, handle=EXCLUDED.handle, imagen=EXCLUDED.imagen, proveedor=EXCLUDED.proveedor, "
                        "costo_usd=EXCLUDED.costo_usd, precios=EXCLUDED.precios, paises=EXCLUDED.paises, stock=EXCLUDED.stock, "
-                       "accion=EXCLUDED.accion, nota=EXCLUDED.nota, revisado=now()",
+                       "accion=EXCLUDED.accion, nota=EXCLUDED.nota, ventas=EXCLUDED.ventas, revisado=now()",
                        (f["shopify_id"], f["titulo"], f["handle"], f["imagen"], f["proveedor"], f["costo_usd"],
-                        json.dumps(f["precios"]), json.dumps(f["paises"], ensure_ascii=False), f["stock"], f["accion"], f["nota"]))
+                        json.dumps(f["precios"]), json.dumps(f["paises"], ensure_ascii=False), f["stock"], f["accion"], f["nota"],
+                        json.dumps(f.get("ventas") or {}, ensure_ascii=False)))
         if fotos:  # lo que ya no está activo en la tienda sale del panel
             db.execute("DELETE FROM bm.precios_tienda WHERE NOT (shopify_id = ANY(%s))", ([f["shopify_id"] for f in fotos],))
 
@@ -388,6 +421,12 @@ def main():
                              f"ya ganas $50.000".replace(",", "."))
         else:
             bien += 1
+    try:
+        vts = ventas_por_producto(finanzas.pedidos(tok, dias=90))
+        for f in fotos:
+            f["ventas"] = vts.get(f["shopify_id"]) or {}
+    except Exception as e:
+        avisos.append(f"• No pude leer las ventas para el panel ({str(e)[:80]})")
     try:
         guardar_fotos(fotos)
     except Exception as e:

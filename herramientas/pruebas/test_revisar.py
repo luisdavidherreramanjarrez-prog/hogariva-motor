@@ -91,12 +91,25 @@ def test_tablero_y_tienda_con_precios_y_ventas():
                "costo_usd": 3.0, "precios": {"lleva1": 106900, "lleva2": 159900, "lleva3": 320700},
                "paises": [{"cc": "MX", "pais": "México", "moneda": "MXN", "envio_usd": 2.5, "lleva1_local": 520.0,
                            "lleva2_local": 780.0, "gana1": 55000, "gana2": 41000}],
-               "stock": "parcial", "accion": "ok", "nota": "", "revisado": "2026-12-11T10:00:00+00:00"}]
+               "stock": "parcial", "accion": "ok", "nota": "", "revisado": "2026-12-11T10:00:00+00:00",
+               "ventas": {"pedidos": 3, "unidades": 5, "cop": 427800, "paises": {"MX": 2},
+                          "ofertas": {"Lleva 1": {"n": 1, "cop": 106900}, "Lleva 2": {"n": 4, "cop": 320900}}}}]
     ventas = {"gid://shopify/Product/9": {"titulo": "Bolsas", "ventas": 3, "ingresos": 320700.0, "ganancia": 150000.0}}
     h = revisar.pagina(fs, "inicio", base="/r/", tienda=tienda, ventas=ventas, extra={"gasto_ia": 0.32})
     assert "Por revisar" in h and "$320.700" in h and "Sin proveedor" in h and "0,32 USD" in h and "<svg" in h
     t = revisar.pagina(fs, "publicados", base="/r/", tienda=tienda, ventas=ventas)
     assert "$106.900" in t and "México" in t and "$520" in t and 'class="ok">$55.000' in t and 'class="bad">$41.000' in t
-    assert "Un color agotado" in t and "hogariva.shop/products/bolsas" in t and "Viejo aprobado" in t and ">3</b><span>ventas" in t
+    assert "Un color agotado" in t and "hogariva.shop/products/bolsas" in t and "Viejo aprobado" in t and ">3</b><span>pedidos" in t
+    assert '<div class="of best"><div class="oh"><span>Lleva 2</span><em>Más vendida</em>' in t and "4 vendidas · 80%" in t
+    assert "<b>2</b></td>" in t and ">5</b><span>unidades vendidas" in t
     m = revisar.pagina(fs, "manual", base="/r/")
     assert "Ver análisis completo (1 pasos)" in m and "Paso uno" in m
+
+
+def test_pestana_mandar_videos():
+    from herramientas import revisar
+    h = revisar.pagina([], "mandar", base="/r/", extra={"tareas": [{"id": 5, "tipo": "descubrir", "estado": "en_curso",
+                                                                     "creada": "2026-12-11T20:00:00+00:00", "nota": ""}]},
+                       aviso="Listo: mandé 2 link(s)")
+    assert 'action="/r/accion"' in h and 'name="links"' in h and 'value="buscar"' in h
+    assert "Búsqueda automática" in h and "Trabajando" in h and "Listo: mandé 2 link(s)" in h and "<span>Mandar videos</span>" in h
