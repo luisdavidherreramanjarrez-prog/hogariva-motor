@@ -14,7 +14,7 @@ from trabajador import finanzas  # noqa: E402
 CONSULTA = """query($desde: String!, $after: String) {
   orders(first: 50, after: $after, query: $desde, sortKey: CREATED_AT) {
     nodes { id name createdAt displayFinancialStatus cancelledAt shippingAddress { countryCodeV2 }
-      lineItems(first: 30) { nodes { quantity variantTitle product { id title
+      lineItems(first: 30) { nodes { quantity variantTitle sku product { id title
         link: metafield(namespace: "hogariva", key: "proveedor_link") { value } } } } }
     pageInfo { hasNextPage endCursor } } }"""
 SQL = "CREATE TABLE IF NOT EXISTS bm.pedidos_avisados (ref text PRIMARY KEY, avisado timestamptz DEFAULT now())"
@@ -37,7 +37,8 @@ def ventas_ae(pedidos):
             if proveedor_de(link) == "AliExpress":
                 out.append({"ref": f"{p['id']}:{i}", "pedido": p["name"], "pedido_id": p["id"].rsplit("/", 1)[-1],
                             "producto": prod.get("title"), "variante": li.get("variantTitle") or "", "cantidad": li.get("quantity"),
-                            "pais": (p.get("shippingAddress") or {}).get("countryCodeV2") or "?", "link": link})
+                            "pais": (p.get("shippingAddress") or {}).get("countryCodeV2") or "?", "link": link,
+                            "sku": li.get("sku") or ""})
     return out
 
 
@@ -47,6 +48,35 @@ def mensaje(v, tienda_admin="https://admin.shopify.com/store/c4pttu-n2"):
             f"• Comprar en AliExpress: {v['link']}\n"
             f"• Dirección y datos de la clienta: {tienda_admin}/orders/{v['pedido_id']}\n"
             "El pedido a AliExpress todavía se hace a mano (con tu cuenta). Cuando lo hagas, márcalo como preparado en Shopify.")
+
+
+def agotado(v):
+    """True si en AliExpress HOY no hay stock de lo que compró la clienta (su color, o el producto entero).
+    None si no se pudo saber. Nunca bloquea el aviso del pedido."""
+    try:
+        import re as _re
+        import aliexpress
+        from trabajador import verificar_precios as vp
+        m = _re.search(r"aliexpress\.[a-z.]+/item/(\d+)", str(v.get("link") or ""))
+        if not m:
+            return None
+        pid = m.group(1)
+        st = vp.stock_ae(aliexpress.detalle(pid, "MX"))
+        if not st:
+            return None
+        sid = vp._sku_id(v.get("sku"), pid)
+        if sid and sid in st:
+            return st[sid] is not None and st[sid] <= 0
+        return all(x is not None and x <= 0 for x in st.values())
+    except Exception:
+        return None
+
+
+QUE_HACER = ("⚠️ OJO: lo que compró la clienta está AGOTADO hoy en ese vendedor de AliExpress. Qué hacer, en orden:\n"
+             "1) Busca el mismo producto en OTRO vendedor de AliExpress (mismo producto, otra tienda) y pídelo ahí.\n"
+             "2) Si no hay, escríbele a la clienta: ofrécele otro color o un producto parecido.\n"
+             "3) Si no acepta, haz el reembolso completo desde el pedido en Shopify (botón Reembolsar). "
+             "Rápido y amable: eso evita reclamos y que la pasarela te castigue.\n\n")
 
 
 def main():
@@ -70,7 +100,7 @@ def main():
         for v in ventas_ae(pedidos):
             if db.execute("SELECT 1 FROM bm.pedidos_avisados WHERE ref = %s", (v["ref"],)).fetchone():
                 continue
-            if avisar.enviar(mensaje(v)):  # solo se marca como avisado si el mensaje salió
+            if avisar.enviar((QUE_HACER if agotado(v) else "") + mensaje(v)):  # solo se marca como avisado si el mensaje salió
                 db.execute("INSERT INTO bm.pedidos_avisados (ref) VALUES (%s) ON CONFLICT DO NOTHING", (v["ref"],))
                 nuevos += 1
     json.dump({"nota": f"{len(pedidos)} pedidos revisados · {nuevos} ventas de AliExpress avisadas"}, open("resultado.json", "w"))

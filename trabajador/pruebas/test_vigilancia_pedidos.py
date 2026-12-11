@@ -29,3 +29,16 @@ def test_mensaje_trae_lo_necesario_sin_datos_personales():
 
 def test_proveedor_por_link():
     assert pa.proveedor_de("https://cjdropshipping.com/x") == "CJ" and pa.proveedor_de(None) == "Otro"
+
+
+def test_pedido_de_color_agotado(monkeypatch):
+    import sys, types
+    from trabajador import pedidos_ae
+    det = {"ae_item_sku_info_dtos": {"ae_item_sku_info_d_t_o": [
+        {"sku_id": "11", "sku_available_stock": 0}, {"sku_id": "22", "sku_available_stock": 5}]}}
+    monkeypatch.setitem(sys.modules, "aliexpress", types.SimpleNamespace(
+        detalle=lambda pid, p: det, _primero=lambda d, *ks: next((d[k] for k in ks if isinstance(d, dict) and k in d), None)))
+    v = {"link": "https://es.aliexpress.com/item/9.html", "sku": "AE-9-11"}
+    assert pedidos_ae.agotado(v) is True
+    assert pedidos_ae.agotado({**v, "sku": "AE-9-22-X2"}) is False
+    assert pedidos_ae.agotado({**v, "link": "https://cj.com/x"}) is None

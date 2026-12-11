@@ -92,3 +92,32 @@ def test_publica_con_el_costo_real_de_hoy():
     c, aviso = pt.costo_para_publicar({"costo_usd": "19.0"}, det)
     assert c == 19.0 and aviso == ""
     assert pt.costo_para_publicar({"costo_usd": "5"}, {})[0] is None  # sin precio real no publica
+
+
+def _sku(sid, color, img="", stock=10):
+    return {"sku_id": sid, "offer_sale_price": "3.0", "sku_available_stock": stock,
+            "ae_sku_property_dtos": {"ae_sku_property_d_t_o": [{"sku_property_name": "Color", "sku_property_value": color,
+                                                                 "sku_image": img}]}}
+
+
+def test_colores_con_foto_y_stock():
+    det = {"ae_item_sku_info_dtos": {"ae_item_sku_info_d_t_o": [
+        _sku("1", "Red", "https://img/r.jpg"), _sku("2", "Black", "https://img/n.jpg"),
+        _sku("3", "red"), _sku("4", "Blue", stock=0)]}}
+    cs = pt.colores(det)
+    assert [c["nombre"] for c in cs] == ["Rojo", "Negro"]  # sin repetidos ni agotados, en español
+    assert cs[0]["sku_id"] == "1" and cs[0]["img"] == "https://img/r.jpg"
+    assert pt.colores({"ae_item_sku_info_dtos": {"ae_item_sku_info_d_t_o": [_sku("1", "Red")]}}) == []  # 1 color = sin opción
+
+
+def test_armar_con_colores():
+    det = {"ae_multimedia_info_dto": {"image_urls": "https://img/b.jpg"},
+           "ae_item_sku_info_dtos": {"ae_item_sku_info_d_t_o": [_sku("11", "Red", "https://img/r.jpg"), _sku("22", "White")]}}
+    e, _ = pt.armar(fila(), det)
+    assert [o["name"] for o in e["productOptions"]] == ["Color", "Elige cuántas quieres"]
+    assert len(e["variants"]) == 6
+    rojo1 = e["variants"][0]
+    assert [x["name"] for x in rojo1["optionValues"]] == ["Rojo", "Lleva 1"]
+    assert rojo1["sku"] == "AE-1005013424873447-11" and rojo1["file"]["originalSource"] == "https://img/r.jpg"
+    assert e["variants"][4]["sku"] == "AE-1005013424873447-22-X2" and "file" not in e["variants"][4]
+    assert len({v["price"] for v in e["variants"][::3]}) == 1  # mismo precio en todos los colores
