@@ -445,7 +445,13 @@ def main():
         partes.append("✅ Volvió el stock:\n" + "\n".join(repuestos))
     if avisos:
         partes.append("⚠️ Revisa:\n" + "\n".join(avisos))
-    if subidos or sugeridos or avisos or cambiados or agotados or repuestos:
+    import os
+    silencioso = os.environ.get("SILENCIOSO") == "si" or os.environ.get("TIPO_TAREA") == "panel_tienda"
+    if silencioso:  # revisión del panel (cada 3 h): solo avisa lo que cambia la tienda (precio subido, agotado, repuesto)
+        partes = [partes[0]] + [x for x in partes[1:] if x.startswith(("⬆️", "🚫", "✅"))]
+        if subidos or agotados or repuestos:
+            avisar.enviar("\n\n".join(partes))
+    elif subidos or sugeridos or avisos or cambiados or agotados or repuestos:
         avisar.enviar("\n\n".join(partes))
     json.dump({"nota": partes[0] + f" · {len(subidos)} subidos · {len(avisos)} avisos"}, open("resultado.json", "w"), ensure_ascii=False)
 

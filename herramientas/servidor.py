@@ -100,7 +100,9 @@ def tarea(id: int) -> dict:
 def encolar_tarea(tipo: str, links: str = "", motivo: str = "") -> dict:
     """Crea una tarea en la cola. Tipos permitidos: validar_links (links de TikTok separados por espacio), descubrir
     (búsqueda nueva: tendencia del producto + video ganador + comentarios), retro (qué aprendió el sistema esta semana;
-    se le manda a Luis) o vigilante. La búsqueda vieja (radar) está apagada: no la ofrezcas.
+    se le manda a Luis), vigilante o verificar_precios (revisa costo, envío y stock de HOY de cada producto de la tienda,
+    sube el precio si gana menos de $50.000 en algún país, marca Agotado lo que no hay y actualiza el panel "En la
+    tienda"; corre sola cada día y el panel se refresca cada 3 horas). La búsqueda vieja (radar) está apagada: no la ofrezcas.
     No publica en Shopify (publicar=no): lo publicado lo decide Luis. Explica el motivo."""
     permitidos = {"validar_links", "descubrir", "vigilante", "retro", "verificar_precios"}
     if tipo not in permitidos:
