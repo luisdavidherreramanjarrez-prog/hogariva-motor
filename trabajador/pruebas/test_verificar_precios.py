@@ -37,3 +37,32 @@ def test_proveedor_y_paises():
     assert vp.proveedor(n) == ("ae", "1005007454744612")
     assert vp.proveedor({"link": {"value": "https://cjdropshipping.com/product/x-p-1427871668268830720.html"}}) == ("cj", "1427871668268830720")
     assert vp.paises_publicados(n) == ["CO"]
+
+
+def test_proveedor_por_titulo():
+    filas = [{"producto": "Cubreasiento desechable para baño", "proveedor_link": "https://cjdropshipping.com/product/x-p-1562348087937609728.html"},
+             {"producto": "Otra cosa", "proveedor_link": "https://es.aliexpress.com/item/1005.html"},
+             {"producto": "Cubreasiento desechable", "proveedor_link": ""}]
+    link, f = vp.proveedor_por_titulo("Cubreasiento desechable para baño, práctico e higiénico", filas)
+    assert link and "-p-1562348087937609728" in link
+    assert vp.proveedor_por_titulo("Lámpara de pared", filas) == (None, None)
+
+
+def test_envio_aliexpress_devuelve_tupla(monkeypatch):
+    import sys, types
+    ae = types.SimpleNamespace(detalle=lambda pid, p: {}, envio=lambda pid, sku, cc: ((2.5, 15, "AliExpress"), {"raw": 1}))
+    ap = types.SimpleNamespace(_skus=lambda det: [("s1", 4.0), ("s2", 6.0)])
+    monkeypatch.setitem(sys.modules, "aliexpress", ae)
+    monkeypatch.setitem(sys.modules, "ae_principal", ap)
+    c, envs, nota = vp.costo_y_envios("ae", "1", ["CO", "MX"], None, {})
+    assert c == 6.0 and envs == {"CO": 2.5, "MX": 2.5}
+
+
+def test_avisa_cambios_de_costo_y_envio():
+    import json
+    out, hist = vp.cambios(None, 5.0, {"CO": 2.0})
+    assert out == [] and hist[-1]["c"] == 5.0
+    out, hist = vp.cambios(json.dumps(hist), 5.2, {"CO": 2.0})  # +4 %: no avisa
+    assert out == []
+    out, hist = vp.cambios(json.dumps(hist), 6.5, {"CO": 3.0})  # subió el costo y el envío
+    assert len(out) == 2 and "costo 5.20 → 6.50" in out[0] and "envío" in out[1] and len(hist) == 3
