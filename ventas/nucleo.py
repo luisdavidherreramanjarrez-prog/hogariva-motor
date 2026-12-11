@@ -31,9 +31,10 @@ def normalizar(t):
     return re.sub(r"[^A-Z0-9 ]+", " ", t)
 
 
-def tiene_palabra(texto):
+def tiene_palabra(texto, extra=None):
+    """PRECIO, INFO, LINK... o la palabra propia del video (la del "Comenta ___" del caption)."""
     palabras = set(normalizar(texto).split())
-    return any(normalizar(p).strip() in palabras for p in PALABRAS)
+    return any(normalizar(p).strip() in palabras for p in [*PALABRAS, *([extra] if extra else [])])
 
 
 def firma_valida(cuerpo: bytes, cabecera: str, secreto: str) -> bool:
@@ -54,6 +55,7 @@ class Almacen:
         CREATE TABLE IF NOT EXISTS leads(id INTEGER PRIMARY KEY, usuario TEXT, nombre TEXT, plataforma TEXT,
             comentario_id TEXT, media_id TEXT, producto TEXT, link TEXT, texto TEXT, estado TEXT, fecha REAL);
         CREATE TABLE IF NOT EXISTS mensajes(id INTEGER PRIMARY KEY, usuario TEXT, sentido TEXT, texto TEXT, fecha REAL);
+        CREATE TABLE IF NOT EXISTS con_persona(usuario TEXT PRIMARY KEY, hasta REAL, motivo TEXT);
         """)
 
     def primera_vez(self, evento_id):
@@ -77,6 +79,22 @@ class Almacen:
         self.db.execute("INSERT INTO mensajes(usuario,sentido,texto,fecha) VALUES (?,?,?,?)", (usuario, sentido, texto, time.time()))
         self.db.commit()
 
+    def historial(self, usuario, n=10):
+        rs = self.db.execute("SELECT sentido, texto FROM mensajes WHERE usuario=? ORDER BY id DESC LIMIT ?", (usuario, n)).fetchall()
+        return list(reversed(rs))
+
+    def respuestas_hoy(self, usuario):
+        return self.db.execute("SELECT count(*) FROM mensajes WHERE usuario=? AND sentido='sale' AND fecha > ?",
+                               (usuario, time.time() - 86400)).fetchone()[0]
+
+    def pasar_a_persona(self, usuario, motivo, horas=12):
+        self.db.execute("INSERT OR REPLACE INTO con_persona VALUES (?, ?, ?)", (usuario, time.time() + horas * 3600, motivo))
+        self.db.commit()
+
+    def con_persona(self, usuario):
+        r = self.db.execute("SELECT hasta FROM con_persona WHERE usuario=?", (usuario,)).fetchone()
+        return bool(r and r[0] > time.time())
+
     def contar(self, tabla):
         return self.db.execute(f"SELECT count(*) FROM {tabla}").fetchone()[0]
 
@@ -97,7 +115,8 @@ class Productos:
                 if any(str((p or {}).get("id")) == str(media_id) for p in pubs.values()):
                     t = json.loads((m.parent / "textos.json").read_text(encoding="utf-8"))
                     if t.get("link"):
-                        return {"titulo": man.get("producto") or "este producto", "link": t["link"]}
+                        return {"titulo": man.get("producto") or "este producto", "link": t["link"],
+                                "palabra": (man.get("edicion") or {}).get("palabra")}
             except Exception:
                 continue
         return None
@@ -138,11 +157,15 @@ def texto_privado(nombre, producto):
 TEXTO_SIN_PRODUCTO = ("¡Hola! 👋 Gracias por tu comentario. Ya te estamos buscando el link de este producto; "
                       "respóndeme por aquí y te lo paso enseguida 💛")
 TEXTO_PUBLICO = "¡Te escribimos por mensaje privado! 📩"
+# Varias respuestas públicas: la misma frase repetida cientos de veces parece spam para Instagram
+PUBLICOS = ["¡Te escribimos por mensaje privado! 📩", "¡Listo! Revisa tu DM 💌", "Te mandé la info por privado 😊",
+            "¡Ya te escribí! Mira tus mensajes 📩", "Te llegó el link por mensaje privado 💛", "¡Revisa tu bandeja de mensajes! ✨"]
+MAX_RESPUESTAS_DIA = 25  # por persona: evita conversaciones infinitas con otro bot
 
 
 class Ventas:
-    def __init__(self, almacen, productos, instagram, responder_publico=True):
-        self.a, self.p, self.ig, self.publico = almacen, productos, instagram, responder_publico
+    def __init__(self, almacen, productos, instagram, responder_publico=True, asistente=None):
+        self.a, self.p, self.ig, self.publico, self.asis = almacen, productos, instagram, responder_publico, asistente
 
     def procesar(self, aviso: dict):
         """Recibe el aviso completo de Meta y devuelve qué hizo con cada cambio."""
@@ -162,17 +185,18 @@ class Ventas:
             return {"accion": "repetido"}
         if quien.get("id") and quien.get("id") == getattr(self.ig, "ig_id", None):
             return {"accion": "es de la marca"}
-        if not tiene_palabra(texto):
-            return {"accion": "sin palabra clave"}
         media = (v.get("media") or {}).get("id")
         prod = self.p.por_media(media)
+        if not tiene_palabra(texto, (prod or {}).get("palabra")):
+            return {"accion": "sin palabra clave"}
         mensaje = texto_privado(quien.get("username"), prod) if prod else TEXTO_SIN_PRODUCTO
         estado = "enviado"
         try:
             self.ig.respuesta_privada(cid, mensaje)
             if self.publico:
                 try:
-                    self.ig.responder_comentario(cid, TEXTO_PUBLICO)
+                    import random
+                    self.ig.responder_comentario(cid, random.choice(PUBLICOS))
                 except Exception:
                     pass  # la respuesta pública es un extra; si falla, no importa
         except Exception as e:
@@ -190,17 +214,34 @@ class Ventas:
             return {"accion": "eco"}
         if not mid or not self.a.primera_vez("m:" + mid):
             return {"accion": "repetido"}
-        texto = msg.get("text", "")
+        texto = msg.get("text", "") or ("[foto o audio]" if msg.get("attachments") else "")
         self.a.mensaje(usuario, "entra", texto)
         lead = self.a.ultimo_lead(usuario)
-        if lead and lead.get("link") and tiene_palabra(texto):
+        if self.a.con_persona(usuario):
+            return {"accion": "lo atiende Luis"}
+        if self.a.respuestas_hoy(usuario) >= MAX_RESPUESTAS_DIA:
+            return {"accion": "tope del día"}
+        escalar, motivo = False, ""
+        pide_link = bool({"LINK", "ENLACE", "LINKS"} & set(normalizar(texto).split()))
+        if lead and lead.get("link") and (pide_link or (not self.asis and tiene_palabra(texto))):
             respuesta = f"Claro 😊 Aquí está otra vez: {lead['link']}"
+        elif self.asis:
+            r = self.asis.responder(texto, self.a.historial(usuario)[:-1], lead)
+            respuesta, escalar, motivo = r["respuesta"], r["escalar"], r["motivo"]
         else:
-            # Lo que no se sabe responder con datos reales queda para una persona (o el agente, más adelante)
-            respuesta = "¡Gracias por escribir! 💛 Ya te respondemos por aquí en un momento."
+            # Sin asistente no se improvisa: lo responde una persona
+            respuesta, escalar, motivo = "¡Gracias por escribir! 💛 Ya te respondemos por aquí en un momento.", True, "sin asistente"
         try:
             self.ig.mensaje(usuario, respuesta)
             self.a.mensaje(usuario, "sale", respuesta)
-            return {"accion": "respuesta", "texto": respuesta}
+            estado = "ok"
         except Exception as e:
-            return {"accion": "respuesta", "estado": f"error: {e}"}
+            estado = f"error: {e}"
+        if escalar:
+            self.a.pasar_a_persona(usuario, motivo)
+            if self.asis:
+                conv = "\n".join(f"{'👩' if s == 'entra' else '🤖'} {t}" for s, t in self.a.historial(usuario, 8))
+                self.asis.avisar(f"💬 Una clienta necesita que le respondas TÚ en Instagram ({motivo or 'sin motivo'}).\n"
+                                 f"Producto: {(lead or {}).get('producto') or 'no se sabe'}\n\n{conv}\n\n"
+                                 "Respóndele en la app de Instagram (Mensajes). El asistente no le escribe en 12 horas.")
+        return {"accion": "respuesta", "texto": respuesta, "escalar": escalar, "estado": estado}

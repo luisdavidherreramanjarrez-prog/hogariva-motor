@@ -10,7 +10,7 @@ paso() { echo "── $1" | tee -a "$LOG"; }
 falla() { echo "FALLÓ: $1" | tee -a "$LOG"; docker rm -f hg-ensayo-pg >/dev/null 2>&1; exit 1; }
 
 paso "1/5 construir trabajador, herramientas y memoria"
-for s in trabajador herramientas memoria; do
+for s in trabajador herramientas memoria ventas; do
   [ -f "$SRC/$s/Dockerfile" ] || continue
   docker build -q -t "hogariva-$s:ensayo" -f "$SRC/$s/Dockerfile" "$SRC" >>"$LOG" 2>&1 || falla "no se pudo construir $s"
 done
@@ -26,13 +26,18 @@ if docker image inspect hogariva-memoria:ensayo >/dev/null 2>&1; then
     || falla "la memoria visual no carga"
 fi
 
+if docker image inspect hogariva-ventas:ensayo >/dev/null 2>&1; then
+  docker run --rm -e VENTAS_ARRANCAR=0 --entrypoint python hogariva-ventas:ensayo -c "import ventas.app, ventas.asistente; print('ok')" \
+    >>"$LOG" 2>&1 || falla "el servicio de mensajes (ventas) no carga"
+fi
+
 paso "3/5 todos los programas compilan"
 docker run --rm --entrypoint python hogariva-trabajador:ensayo -m compileall -q motor trabajador contenido >>"$LOG" 2>&1 \
   || falla "hay un archivo con error de sintaxis"
 
 paso "4/5 pruebas automáticas dentro de la imagen real"
 docker run --rm -e HG_CLAVE=ensayo --entrypoint python hogariva-trabajador:ensayo -m pytest -q -p no:cacheprovider \
-  trabajador/pruebas motor/pruebas herramientas/pruebas/test_revisar.py contenido/pruebas/test_edicion.py contenido/pruebas/test_copy_tienda.py >>"$LOG" 2>&1 || falla "fallaron pruebas automáticas"
+  trabajador/pruebas motor/pruebas herramientas/pruebas/test_revisar.py contenido/pruebas/test_edicion.py contenido/pruebas/test_copy_tienda.py contenido/pruebas/test_publicar.py >>"$LOG" 2>&1 || falla "fallaron pruebas automáticas"
 
 paso "5/5 cambios de la base de datos en una base desechable"
 docker rm -f hg-ensayo-pg >/dev/null 2>&1

@@ -12,8 +12,8 @@ def test_cadena_solo_con_video_y_link_y_sin_duplicar_clave():
 
 def test_horario_siguiente_libre():
     quince = dt.datetime(2026, 12, 9, 20, 0)  # 15:00 Bogotá
-    assert cola.proximo_horario(set(), quince) == 180              # 18:00
-    assert cola.proximo_horario({"2026-12-09 23"}, quince) == 360  # 18:00 ocupado → 21:00
+    assert cola.proximo_horario(set(), quince) == 60               # 16:00
+    assert cola.proximo_horario({"2026-12-09 21"}, quince) == 180  # 16:00 ocupado → 18:00
 
 
 def test_aprender_no_saca_reglas_con_pocos_casos():

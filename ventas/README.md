@@ -15,4 +15,5 @@ Variables en `/opt/hogariva/.env`: `VERIFY_TOKEN` (se crea solo), `APP_SECRET`, 
 
 Pruebas: `python -m pytest ventas/pruebas -q`
 
-Siguiente: agente que responde dudas con datos verificados del producto, WhatsApp y Messenger.
+Asistente (ventas/asistente.py): responde DMs con los datos reales de catalogo.json (beneficios, qué recibe, precio por país en su moneda, días de envío) usando IA gratis; quejas, pedidos, reembolsos o lo que no sepa → Telegram a Luis y el asistente no le escribe a esa persona en 12 h. Comentarios: palabra general o la propia del video; respuestas públicas variadas.
+Siguiente: WhatsApp (API oficial) y Messenger.

@@ -88,6 +88,10 @@ services:
       MEDIOS_DIR: /medios
       VENTAS_DB: /datos/ventas.db
       PALABRAS_CLAVE: ${PALABRAS_CLAVE:-PRECIO,INFO,LINK,QUIERO,COSTO,CUANTO}
+      GROQ_KEY: ${GROQ_KEY:-}            # asistente de mensajes (IA gratis)
+      GEMINI_KEY: ${GEMINI_KEY:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}   # para pasarle a Luis lo que el asistente no sabe
+      TELEGRAM_HOME_CHANNEL: ${TELEGRAM_HOME_CHANNEL:-}
     volumes:
       - ./medios:/medios:ro
       - ventas_datos:/datos
@@ -123,6 +127,8 @@ services:
       MEDIOS_URL: https://${DOMINIO}/medios
       META_TOKEN: ${META_TOKEN:-}
       IG_USER_ID: ${IG_USER_ID:-}
+      IG_TOKEN: ${IG_TOKEN:-}            # Instagram con inicio de sesión de Instagram: publicar reels e historias
+      IG_ID: ${IG_ID:-}
       FB_PAGE_ID: ${FB_PAGE_ID:-}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_HOME_CHANNEL: ${TELEGRAM_HOME_CHANNEL:-}

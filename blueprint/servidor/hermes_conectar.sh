@@ -57,7 +57,8 @@ fi
 if ! grep -q '^LECTURA_CLAVE=.' .env; then
   sed -i '/^LECTURA_CLAVE=/d' .env; echo "LECTURA_CLAVE=$(openssl rand -hex 24)" >> .env; NUEVA_LECTURA=1
 fi
-docker compose up -d --build trabajador herramientas memoria lectura >/dev/null 2>&1
+grep -q '^VERIFY_TOKEN=.' .env || echo "VERIFY_TOKEN=$(openssl rand -hex 16)" >> .env   # para el webhook de Meta
+docker compose up -d --build trabajador herramientas memoria lectura ventas >/dev/null 2>&1
 docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile >/dev/null 2>&1 || docker compose restart caddy >/dev/null 2>&1
 docker compose stop hermes >/dev/null 2>&1; rm -f hermes/gateway.sock hermes/state/*.sock hermes/gateway.pid
 docker compose up -d --force-recreate hermes >/dev/null 2>&1

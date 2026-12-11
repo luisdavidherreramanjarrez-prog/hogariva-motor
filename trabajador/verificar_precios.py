@@ -34,6 +34,11 @@ CONSULTA = """query($n: Int!, $c: String) { products(first: $n, after: $c, query
     cj: metafield(namespace: "hogariva", key: "cj_pid") { value }
     link: metafield(namespace: "hogariva", key: "proveedor_link") { value }
     hist: metafield(namespace: "hogariva", key: "costo_historial") { value }
+    ben: metafield(namespace: "hogariva", key: "beneficios") { value }
+    inc: metafield(namespace: "hogariva", key: "incluye") { value }
+    faq: metafield(namespace: "hogariva", key: "faq") { value }
+    uni: metafield(namespace: "hogariva", key: "unidades") { value }
+    unid: metafield(namespace: "hogariva", key: "unidad") { value }
     variants(first: 30) { nodes { id title sku price compareAtPrice inventoryPolicy inventoryItem { tracked } } }
     %s } } }""" % " ".join(f'{cc}: publishedOnPublication(publicationId: "gid://shopify/Publication/{pid}")'
                           for cc, pid in CATALOGOS.items())
@@ -206,6 +211,7 @@ def revisar(n, costo_usd, envios_usd, cop_usd):
 
 
 DETALLES = {}
+DIAS = {}  # {pid: {cc: "días de envío"}} de la última revisión (lo usa el asistente de mensajes)
 MONEDA = {"CO": "COP", "MX": "MXN", "CL": "CLP", "PE": "PEN", "AR": "ARS", "US": "USD", "EC": "USD", "VE": "USD", "ES": "EUR"}
 SQL_FOTO = """CREATE TABLE IF NOT EXISTS bm.precios_tienda (shopify_id text PRIMARY KEY, titulo text, handle text, imagen text,
   proveedor text, costo_usd numeric, precios jsonb, paises jsonb, stock text, accion text, nota text,
@@ -268,6 +274,38 @@ def ventas_por_producto(pedidos):
     return out
 
 
+def ficha_catalogo(n, foto, pid=None):
+    """Lo que el asistente de mensajes puede decir de un producto: solo datos reales de la tienda y del proveedor."""
+    def val(k):
+        return ((n.get(k) or {}).get("value")) or ""
+    def js(k):
+        try:
+            return json.loads(val(k) or "null")
+        except ValueError:
+            return None
+    dias = DIAS.get(pid) or {}
+    return {"titulo": n.get("title"), "handle": n.get("handle"),
+            "url": f"https://hogariva.shop/products/{n.get('handle')}" if n.get("handle") else "",
+            "beneficios": js("ben") or [], "incluye": val("inc"), "faq": js("faq") or [],
+            "unidades": val("uni"), "unidad": val("unid"), "precios": foto.get("precios") or {},
+            "paises": [{**{k: x.get(k) for k in ("cc", "pais", "moneda", "lleva1_local", "lleva2_local")},
+                        "dias": dias.get(x.get("cc"), "")} for x in foto.get("paises") or []],
+            "stock": foto.get("stock") or ""}
+
+
+def guardar_catalogo(fichas):
+    """/medios/catalogo.json: lo lee el servicio de ventas (asistente de DMs y comentarios)."""
+    import os
+    from pathlib import Path
+    d = Path(os.environ.get("MEDIOS_DIR", "/medios"))
+    if not d.is_dir() or not fichas:
+        return False
+    tmp = d / "catalogo.json.tmp"
+    tmp.write_text(json.dumps({"productos": fichas}, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(d / "catalogo.json")
+    return True
+
+
 def guardar_fotos(fotos):
     from trabajador import cola
     with cola.conectar() as db:
@@ -301,12 +339,15 @@ def costo_y_envios(tipo, pid, paises, tok_cj, fx):
             r, _ = aliexpress.envio(pid, sku, cc)  # devuelve ((usd, días, servicio), respuesta cruda)
             if r and r[0] is not None:
                 envs[cc] = float(r[0])
+                if len(r) > 1 and r[1]:
+                    DIAS.setdefault(pid, {})[cc] = str(r[1])
         return costo, envs, ""
     if tipo == "cj":
         import radar
         p = radar.cotizar(tok_cj, {"pid": pid}, fx)
         if not p:
             return None, {}, "CJ no dio costo o envíos (o ya no llega a 3 países)"
+        DIAS[pid] = {cc: str(x.get("dias") or "") for cc, x in p["paises"].items() if cc in paises}
         return float(p["costo"]), {cc: float(x["envio"]) for cc, x in p["paises"].items() if cc in paises}, ""
     return None, {}, "no sé quién es el proveedor (sin link ni pid guardado)"
 
@@ -421,6 +462,12 @@ def main():
                              f"ya ganas $50.000".replace(",", "."))
         else:
             bien += 1
+    try:
+        por_id = {n["id"]: n for n in nodos}
+        guardar_catalogo([ficha_catalogo(por_id[f["shopify_id"]], f, proveedor(por_id[f["shopify_id"]])[1])
+                          for f in fotos if f["shopify_id"] in por_id and f.get("stock") != "agotado"])
+    except Exception as e:
+        avisos.append(f"• No pude guardar el catálogo para los mensajes ({str(e)[:80]})")
     try:
         vts = ventas_por_producto(finanzas.pedidos(tok, dias=90))
         for f in fotos:
