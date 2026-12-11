@@ -212,7 +212,18 @@ def procesar(tok, fx, url, ya_videos):
                + f" · {len(rv.get('lens') or {})} posts de Instagram encontrados por imagen"
                + (f" (falló: {rv.get('error_serper')})" if rv.get("error_serper") else "" if tiktok.SERPER_KEY else " (sin Serper)")
                + f" · {len(rv.get('revisados') or [])} comparados con la huella digital.")
-    if rv.get("ok") and not rv.get("revisados"):
+    ig_sin_verificar = False
+    creador = rv.get("autor") or ""
+    if creador and rv.get("perfil_existe") is None and not rv.get("cuenta"):
+        # 11-dic (Luz trasera de bici): Instagram bloqueó la consulta del creador y salía ✅. La cuenta del creador es
+        # la prueba más fuerte (el que lo grabó suele subirlo también a Instagram): si no se pudo mirar, no se afirma nada.
+        ig_sin_verificar = True
+        paso(None, f"⚠ INSTAGRAM SIN VERIFICAR: no pude revisar si el creador @{creador} tiene Instagram (Instagram bloqueó "
+                   f"la consulta). Ábrelo tú antes de aprobar: https://www.instagram.com/{creador}/")
+        log(f"  ⚠ Instagram sin verificar: no se pudo ver la cuenta de @{creador}")
+        paso(None, diag_ig)
+    elif rv.get("ok") and not rv.get("revisados"):
+        ig_sin_verificar = True
         # Los buscadores respondieron pero ninguno trajo una publicación de Instagram para comparar: eso NO prueba que no
         # esté (11-dic: salía "✅ No está en Instagram" habiendo comparado 0). Se avisa como no verificado.
         paso(None, "⚠ INSTAGRAM SIN VERIFICAR: los buscadores respondieron, pero no trajeron ninguna publicación de Instagram "
@@ -220,6 +231,7 @@ def procesar(tok, fx, url, ya_videos):
         log("  ⚠ Instagram sin verificar: 0 publicaciones comparadas")
         paso(None, diag_ig)
     elif not rv.get("ok") and not rv.get("revisados"):
+        ig_sin_verificar = True
         # Ningún buscador respondió: no se dice "no está" (sería mentir). Se avisa y Luis lo mira antes de aprobar.
         paso(None, "⚠ NO PUDE REVISAR INSTAGRAM: los buscadores no respondieron ("
                    + (rv.get("error") or rv.get("error_serper") or "sin respuesta") + "). Míralo tú antes de aprobar.")
@@ -531,6 +543,7 @@ def procesar(tok, fx, url, ya_videos):
             dd["ofertas"] = ofs
             dd["origen"] = "manual" if MANUAL else "automatico"
             dd["proveedor_por_confirmar"] = por_confirmar
+            dd["instagram_sin_verificar"] = ig_sin_verificar
             fila["detalle"] = json.dumps(dd, ensure_ascii=False)
         except Exception:
             pass

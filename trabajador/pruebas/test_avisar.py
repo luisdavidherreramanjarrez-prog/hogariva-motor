@@ -106,3 +106,10 @@ def test_tarjeta_avisa_proveedor_por_confirmar():
     assert "POR CONFIRMAR" in txt
     f["detalle"] = json.dumps({"origen": "automatico"})
     assert "POR CONFIRMAR" not in avisar.ficha(f)[1]
+
+
+def test_tarjeta_avisa_instagram_sin_verificar():
+    import json
+    from trabajador import avisar
+    f = {"id": "201", "producto": "Luz bici", "puntaje": "60", "detalle": json.dumps({"instagram_sin_verificar": True})}
+    assert "INSTAGRAM SIN VERIFICAR" in avisar.ficha(f)[1]
