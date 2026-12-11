@@ -217,3 +217,22 @@ def test_modo_fresco_cuando_la_mayoria_ya_esta_en_instagram():
         assert not t.es_candidato_e3(video("c", "x", 90, 8_000, coment=0.002), AHORA)  # viejos fuera
     finally:
         t.usar_fase("testeo")
+
+
+def test_licencias_y_tiendas_fisicas_fuera():
+    from trabajador import tendencias as t
+    assert t.tiene_licencia("Cama para niños diseño Paw Patrol")
+    assert t.tiene_licencia("", "Cama Kids Modelo PAW PATROL 🐾")
+    assert t.tiene_licencia("termo Stanley")
+    assert not t.tiene_licencia("Termo portátil de acero para comida", "cars y motos")
+    assert t.es_tienda_o_marca({"author": {"nickname": "Colchones Giormely"}})
+
+
+def test_con_proveedor_ordena_lo_que_se_consigue_primero():
+    from trabajador import tendencias as t
+    xs = [{"producto": "a", "e1": 50, "e3": 50, "video": {"cover": "u1"}},
+          {"producto": "b", "e1": 40, "e3": 40, "video": {"cover": "u2"}}]
+    buscar = lambda q, pais, n: ([{"img": q}], None)
+    comparar = lambda fotos, imgs: [0.2] if imgs == ["a"] else [0.95]
+    t.con_proveedor(xs, buscar, comparar, lambda y: y, lambda u: b"x")
+    assert [x["producto"] for x in xs] == ["b", "a"] and xs[0]["parecido_proveedor"] == 0.95

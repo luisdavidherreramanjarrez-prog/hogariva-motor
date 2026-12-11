@@ -53,3 +53,26 @@ def test_usa_el_precio_normal_no_el_de_promocion(monkeypatch):
     det = {"ae_item_sku_info_dtos": {"ae_item_sku_info_d_t_o": [
         {"sku_id": "x", "offer_sale_price": "0.96", "sku_price": "17.10", "sku_available_stock": 50}]}}
     assert ae_principal._skus(det) == [("x", 17.1)]  # promo de nuevo comprador 0,96 USD; normal 17,10 USD
+
+
+def test_recorte_del_producto(monkeypatch):
+    import cv2, numpy as np, ia
+    img = np.zeros((400, 300, 3), np.uint8)
+    img[100:300, 80:220] = 255
+    jpg = cv2.imencode(".jpg", img)[1].tobytes()
+    monkeypatch.setattr(ia, "_gemini", lambda m, partes: '{"x": 0.27, "y": 0.25, "ancho": 0.46, "alto": 0.5}')
+    r = ia.recortar_producto(jpg, "termo")
+    a = cv2.imdecode(np.frombuffer(r, np.uint8), cv2.IMREAD_COLOR)
+    assert 150 < a.shape[0] < 260 and 120 < a.shape[1] < 200
+    monkeypatch.setattr(ia, "_gemini", lambda m, partes: '{"x": null}')
+    assert ia.recortar_producto(jpg, "termo") is None
+
+
+def test_candidatos_buscan_primero_el_recorte(monkeypatch):
+    import ae_principal
+    usados = []
+    monkeypatch.setattr(ae_principal.aliexpress, "buscar_imagen", lambda u, p, n, imagen_bytes=None: (usados.append(imagen_bytes) or [], None))
+    monkeypatch.setattr(ae_principal.aliexpress, "buscar_texto", lambda q, p, n: ([], None))
+    info = {"es": "termo", "recortes": [b"R1"]}
+    ae_principal.candidatos([b"c0", b"c1", b"c2"], None, info)
+    assert usados[0] == b"R1" and b"c1" in usados

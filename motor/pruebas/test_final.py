@@ -85,3 +85,10 @@ def test_respuesta_guardada_no_paga_de_nuevo(monkeypatch):
     llamado = []
     monkeypatch.setattr(ia.requests, "post", lambda *a, **k: llamado.append(1))
     assert ia._claude("claude-sonnet-5-5", "hola") == "ya escrito" and llamado == []
+
+
+def test_claude_fino_y_barato_no_fallan_al_anotar(monkeypatch):
+    import ia
+    monkeypatch.setattr(ia, "_claude", lambda *a, **k: '{"ok": 1}')
+    assert ia.texto_fino("hola") == {"ok": 1}
+    assert ia.texto_barato("hola") == {"ok": 1}

@@ -47,7 +47,13 @@ REGISTRO = {"texto": {}, "fotos": {}}  # qué motor respondió (para el vigilant
 
 
 def _anotar(tipo, quien):
-    REGISTRO[tipo][quien] = REGISTRO[tipo].get(quien, 0) + 1
+    """Solo cuenta qué motor respondió. Nunca puede tumbar el trabajo (antes "texto_fino" no existía y fallaba
+    DESPUÉS de pagarle a Claude, así que cada video se reintentaba y se volvía a pagar)."""
+    try:
+        d = REGISTRO.setdefault(tipo, {})
+        d[quien] = d.get(quien, 0) + 1
+    except Exception:
+        pass
 
 
 def limpiar_json(t):
@@ -283,6 +289,46 @@ def texto(prompt, json_mode=True):
                 _anotar("texto", m)
                 return o
     _anotar("texto", "ninguna")
+    return None
+
+
+PROMPT_RECORTE = """En esta imagen de un video de TikTok se muestra un producto: {nombre}.
+Devuelve SOLO JSON {{"x": 0-1, "y": 0-1, "ancho": 0-1, "alto": 0-1}} con el recuadro que encierra SOLO ese producto
+(sin manos, personas, letreros ni fondo). Si el producto no se ve, {{"x": null}}."""
+
+
+def recortar_producto(img, nombre):
+    """Recorta el producto del fotograma (sin manos ni fondo). La búsqueda por imagen de AliExpress y la comparación
+    CLIP fallan cuando la foto trae personas, muebles y letreros: con el producto solo encuentran el mismo.
+    Devuelve los bytes JPG del recorte o None (y se usa el fotograma completo)."""
+    try:
+        import cv2
+        import numpy as np
+    except Exception:
+        return None
+    partes = [{"text": PROMPT_RECORTE.format(nombre=str(nombre or "el producto")[:80])},
+              {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(img).decode()}}]
+    for m in GEMINI_VISION:
+        o = limpiar_json(_gemini(m, partes))
+        if not isinstance(o, dict) or o.get("x") is None:
+            continue
+        try:
+            x, y, w, h = (float(o[k]) for k in ("x", "y", "ancho", "alto"))
+            if w < 0.08 or h < 0.08 or w * h > 0.95:  # muy chico (error) o la imagen entera (no ayuda)
+                return None
+            a = cv2.imdecode(np.frombuffer(img, np.uint8), cv2.IMREAD_COLOR)
+            H, W = a.shape[:2]
+            mx, my = 0.06 * w, 0.06 * h  # un poco de margen
+            x0, y0 = max(0, int((x - mx) * W)), max(0, int((y - my) * H))
+            x1, y1 = min(W, int((x + w + mx) * W)), min(H, int((y + h + my) * H))
+            if x1 - x0 < 60 or y1 - y0 < 60:
+                return None
+            ok, jpg = cv2.imencode(".jpg", a[y0:y1, x0:x1], [cv2.IMWRITE_JPEG_QUALITY, 92])
+            if ok:
+                _anotar("recorte", m)
+                return jpg.tobytes()
+        except Exception:
+            continue
     return None
 
 
