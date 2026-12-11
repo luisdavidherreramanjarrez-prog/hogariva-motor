@@ -212,12 +212,17 @@ def resumen(cands, k=3):
     return " · ".join(f"{c['nombre'][:40]} ({c['clip']:.0%})" if c.get("clip") is not None else c["nombre"][:40] for c in cands[:k])
 
 
+ULTIMOS = []  # candidatos de la última búsqueda, ya ordenados por parecido (los usa el plan B de videos con IA)
+
+
 def buscar(mp4, caps, url_portada, info, fx, ia, log=print):
     """(p, prueba) con el mismo producto del video cotizado en 9 países, o (None, por qué no)."""
+    global ULTIMOS
     if not (aliexpress.APP_KEY and aliexpress.APP_SECRET):
         return None, "AliExpress no está conectado en este equipo"
     cands = candidatos(caps, url_portada, info)
     cands = ordenar_por_parecido((info.get("recortes") or []) + list(caps or []), cands)  # recortes primero: CLIP compara el producto, no el fondo
+    ULTIMOS = cands
     log(f"  AliExpress (proveedor principal): {len(cands)} candidatos · más parecidos: {resumen(cands)}")
     if not cands:
         return None, f"AliExpress no devolvió productos para {', '.join(consultas_texto(info))} ni para los fotogramas del video"

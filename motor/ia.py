@@ -458,6 +458,35 @@ def elegir_igual_al_video(mp4, imagenes, rasgos=""):
     return None, "la IA no respondió"
 
 
+def elegir_parecido(mp4, imagenes, producto="", funcion=""):
+    """Plan B para videos hechos con IA (Luis, 11-dic): el producto del video es una versión 'ideal' que muchas veces
+    no existe idéntica. Busca el producto REAL más cercano: mismo tipo, misma función y misma forma general; puede
+    cambiar en detalles, tamaño o color. Devuelve (índice, por qué) o (None, por qué). Nunca aprueba solo: Luis decide."""
+    if not imagenes:
+        return None, ""
+    partes = [_video_parte(mp4), {"text": "Arriba está un video hecho con inteligencia artificial que vende un producto: " + producto[:120]
+              + (" (" + funcion[:200] + ")" if funcion else "") + ". Como el video es IA, el producto exacto puede no existir. "
+              "Abajo vienen fotos numeradas de productos reales de proveedores. ¿Cuál es el producto REAL más cercano: "
+              "mismo tipo de producto, MISMA FUNCIÓN y misma forma general, que una clienta que vio el video reconocería "
+              "como 'lo del video'? Puede variar en detalles, tamaño, color o acabado. Si ninguno cumple la misma función "
+              "con una forma parecida, responde -1. "
+              'Responde SOLO JSON: {"indice": número o -1, "seguridad": "alta|media|baja", "diferencias": "qué cambia frente al video, 1 frase"}'}]
+    for i, img in enumerate(imagenes):
+        partes += [{"text": f"Foto {i}:"}, {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(img).decode()}}]
+    for m in GEMINI_VIDEO:
+        o = limpiar_json(_gemini(m, partes, timeout=120))
+        if isinstance(o, dict) and "indice" in o:
+            _anotar("fotos", "parecido:" + m)
+            try:
+                k = int(o["indice"])
+            except Exception:
+                k = -1
+            if 0 <= k < len(imagenes) and o.get("seguridad") in ("alta", "media"):
+                return k, f"[{o.get('seguridad')}] diferencias con el video: " + (o.get("diferencias") or "no dijo")
+            return None, o.get("diferencias", "")
+    return None, "la IA no respondió"
+
+
 # ---------- ¿Es EXACTAMENTE el mismo producto? (verificación por detalles, 2 modelos) ----------
 PROMPT_MISMO_PRODUCTO = (
     "Las primeras imágenes son capturas de un video que vende UN producto. La ÚLTIMA imagen es la foto de un proveedor. "

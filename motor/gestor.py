@@ -375,6 +375,48 @@ def procesar(tok, fx, url, ya_videos):
         paso(None, "🔎 Proveedor PARECIDO, la IA no lo pudo confirmar al 100%: compara tú la foto del proveedor con el video "
                    "antes de aprobar. " + (parecido.get("link") or ""))
         log(f"  🔎 proveedor parecido sin confirmar: {parecido.get('nombre', '')[:60]}")
+    if not elegido and not posible and res.get("video_ia") and mp4:
+        # Plan B (Luis, 11-dic): en videos hechos con IA el producto exacto muchas veces NO existe. Se busca el producto
+        # real más cercano (misma función y forma) y va a Revisar como POR CONFIRMAR: nunca se aprueba ni publica solo.
+        try:
+            import ae_principal
+            pool = [{**c, "fuente": "AliExpress"} for c in (ae_principal.ULTIMOS or [])[:12]] + [c for c in uniq[:6] if c.get("pid")]
+            vistos_p, imgs_p, ok_p = set(), [], []
+            for c in pool:
+                if c.get("pid") in vistos_p:
+                    continue
+                vistos_p.add(c.get("pid"))
+                b = ia.bajar_imagen(c["img"]) if c.get("img") else None
+                if b:
+                    imgs_p.append(b)
+                    ok_p.append(c)
+            mejor = None
+            for i in range(0, len(imgs_p), 6):
+                k, pq_ = ia.elegir_parecido(mp4, imgs_p[i:i + 6], info.get("es") or "", info.get("funcion_es") or "")
+                log(f"  plan B video IA, fotos {i + 1}-{i + len(imgs_p[i:i + 6])}: {'la ' + str(i + k + 1) if k is not None else 'ninguna'} · {pq_[:140]}")
+                if k is not None and (mejor is None or pq_.startswith("[alta]")):
+                    mejor = (ok_p[i + k], pq_)
+                    if pq_.startswith("[alta]"):
+                        break
+            if mejor:
+                c, pq_ = mejor
+                if c["fuente"] == "AliExpress":
+                    p_ae, m_ae = ae_principal.cotizar(c["pid"], fx, c["img"], c["nombre"])
+                    if p_ae:
+                        ae_p = {**p_ae, "prueba": "PARECIDO (video con IA) " + pq_}
+                        elegido = {"pid": c["pid"], "img": c["img"], "nombre": c["nombre"], "link": c.get("link") or p_ae.get("link", ""), "fuente": "AliExpress"}
+                    else:
+                        log(f"  plan B: el parecido de AliExpress no se puede vender ({m_ae})")
+                else:
+                    elegido = c
+                if elegido:
+                    por_que, por_confirmar = "POR CONFIRMAR (video con IA, producto parecido): " + pq_, True
+                    paso(None, "🤖🔎 El video está hecho con IA y el producto exacto no existe en los proveedores. Encontré el "
+                               f"producto REAL más parecido en {elegido['fuente']}: {elegido.get('link', '')} · {pq_}. "
+                               "Compáralo tú con el video: si sirve igual, apruébalo; en la edición se tapa lo que el real no tenga.")
+                    log(f"  🤖🔎 plan B video IA: {elegido.get('nombre', '')[:60]}")
+        except Exception as e:
+            log(f"  plan B video IA falló: {str(e)[:100]}")
     if not elegido and posible:
         # No es "no hay proveedor": hay uno que parece igual, pero las IA se quedaron sin cupo para la 2.ª confirmación.
         ULTIMO["elegido"] = posible
@@ -508,7 +550,7 @@ def procesar(tok, fx, url, ya_videos):
         rv2 = tiktok.ULTIMA_REVISION_IG or {}
         fila["motivo_ia"] += (f" · Instagram verificado: {rv2.get('capturas', 0)} capturas + portada en Google Lens, "
                               f"{len(rv2.get('revisados') or [])} posts parecidos revisados por IA, ninguno es este video")
-        fila["estado"] = "APROBADO" if PUBLICAR else "PENDIENTE"
+        fila["estado"] = "APROBADO" if PUBLICAR and not por_confirmar else "PENDIENTE"  # por confirmar: decide Luis
         try:
             ofs = radar.ofertas(p)
             if ofs:  # la tabla completa por país está en la página Revisar y en Telegram; aquí solo un resumen corto
