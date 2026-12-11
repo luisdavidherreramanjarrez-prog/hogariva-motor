@@ -186,11 +186,15 @@ def revalidar_sin_proveedor(dias: int = 14, maximo: int = 15) -> dict:
         return {"encolados": 0, "nota": f"no hay videos sin proveedor en {dias} días"}
     import hashlib
     from trabajador import cola
-    with _bm() as db:
-        tid = cola.encolar(db, "validar_links", {"links": " ".join(links), "publicar": "no", "reanalizar": "si",
-                                                 "origen": "revalidacion"},
-                           clave="revalidar_sp:" + hashlib.sha1(" ".join(links).encode()).hexdigest()[:16])
-    return {"encolados": len(links), "tarea": tid,
+    ids = []
+    with _bm() as db:  # de a 4 links por tarea: cada una termina en ~20 min, entrega sus tarjetas y no choca con el límite de 90
+        for i in range(0, len(links), 4):
+            tanda = links[i:i + 4]
+            ids.append(cola.encolar(db, "validar_links", {"links": " ".join(tanda), "publicar": "no", "reanalizar": "si",
+                                                          "origen": "revalidacion"},
+                                    clave="revalidar_sp:" + hashlib.sha1(" ".join(tanda).encode()).hexdigest()[:16]))
+    tid = [x for x in ids if x]
+    return {"encolados": len(links), "tareas": tid,
             "nota": "Se validan otra vez con la búsqueda de proveedor nueva; los que pasen llegan a Revisar."}
 
 
