@@ -85,11 +85,57 @@ p{margin:2px 0;font-size:14px}.pz{font-weight:700}.ln a{margin-right:10px}table{
 td,th{border-top:1px solid #eee;padding:4px;text-align:left;vertical-align:top}small{display:block;color:#777;font-weight:400}
 .bs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.b{padding:10px;border-radius:10px;text-decoration:none;font-size:13px;font-weight:700}
 .si{background:#1d7a3a;color:#fff;flex-basis:100%;text-align:center}.no{background:#f3e3df;color:#8a2a14;flex:1;text-align:center}
-.vacio{text-align:center;color:#777;padding:30px}"""
+.vacio{text-align:center;color:#777;padding:30px}\ntextarea{width:100%;min-height:90px;box-sizing:border-box;border:1px solid #ddd;border-radius:10px;padding:8px;font:13px system-ui}"""
 
 
-def pagina(filas, vista="manual", decidir=None, base=""):
-    grupos = {"manual": [], "automatico": []}
+def videos_listos(medios_dir, maximo=20):
+    """Videos ya editados (carpeta con reel.mp4 + manifiesto.json + textos.json), los más nuevos primero."""
+    from pathlib import Path
+    out = []
+    raiz = Path(medios_dir)
+    if not raiz.is_dir():
+        return out
+    for c in raiz.iterdir():
+        r, m, t = c / "reel.mp4", c / "manifiesto.json", c / "textos.json"
+        if not (c.is_dir() and r.exists() and m.exists() and t.exists()):
+            continue
+        try:
+            out.append({"carpeta": c.name, "fecha": r.stat().st_mtime, "m": json.loads(m.read_text(encoding="utf-8")),
+                        "t": json.loads(t.read_text(encoding="utf-8"))})
+        except (OSError, ValueError):
+            continue
+    return sorted(out, key=lambda x: -x["fecha"])[:maximo]
+
+
+def tarjeta_video(x):
+    import time
+    m, t = x["m"], x["t"]
+    e = m.get("edicion") or {}
+    url = f"/medios/{x['carpeta']}/reel.mp4"
+    caption = "\n".join(p for p in (str(t.get("descripcion") or ""), str(t.get("cta") or ""), " ".join(t.get("hashtags") or [])) if p)
+    dm = str(t.get("dm") or "")
+    avisos = "".join(f"<p>⚠️ {_e(a)}</p>" for a in (m.get("avisos") or [])[:4])
+    k = _e(x["carpeta"])
+    return f"""<article>
+<h3>🎬 {_e(m.get("producto") or x["carpeta"])}</h3>
+<p><small>{time.strftime("%d/%m %H:%M", time.localtime(x["fecha"] - 5 * 3600))} · 🔑 Palabra: <b>{_e(e.get("palabra") or "")}</b>
+· 🌎 {_e(", ".join(e.get("paises") or []))}{f" · 🎁 bienvenida −{_e(e.get('descuento'))}%" if e.get("descuento") else ""}</small></p>
+<video src="{_e(url)}" controls preload="metadata" playsinline style="width:100%;max-height:70vh;border-radius:10px;background:#000;margin-top:6px"></video>
+<div class="bs"><a class="b si" href="{_e(url)}" download="{k}.mp4">⬇️ Descargar video</a></div>
+<p class="pz" style="margin-top:8px">📝 Caption</p><textarea id="c-{k}" readonly>{_e(caption)}</textarea>
+<div class="bs"><a class="b no" href="#" onclick="copiar('c-{k}',this);return false">📋 Copiar caption</a></div>
+<p class="pz" style="margin-top:8px">💬 DM (comentan "{_e(e.get("palabra") or "")}" → reciben esto)</p><textarea id="d-{k}" readonly>{_e(dm)}</textarea>
+<div class="bs"><a class="b no" href="#" onclick="copiar('d-{k}',this);return false">📋 Copiar DM</a></div>
+{avisos}</article>"""
+
+
+JS = """<script>function copiar(id,b){var t=document.getElementById(id);t.select();
+(navigator.clipboard?navigator.clipboard.writeText(t.value):Promise.resolve(document.execCommand('copy')))
+.then(function(){b.textContent='✅ Copiado'});}</script>"""
+
+
+def pagina(filas, vista="manual", decidir=None, base="", videos=None):
+    grupos = {"manual": [], "automatico": [], "videos": list(videos or [])}
     for f in filas:
         try:
             d = json.loads(f.get("detalle") or "{}")
@@ -98,10 +144,14 @@ def pagina(filas, vista="manual", decidir=None, base=""):
         grupos[origen(f, d)].append(f)
     vista = vista if vista in grupos else "manual"
     tabs = "".join(f'<a href="{base}?v={k}" class="{"on" if k == vista else ""}">{t} ({len(grupos[k])})</a>'
-                   for k, t in (("manual", "🖐 Manual"), ("automatico", "🤖 Automático")))
-    nota = ("Los links que mandaste tú: solo proveedor y presupuesto. Tú decides si el precio es razonable."
-            if vista == "manual" else "La búsqueda automática: pasaron comentarios, ICP, Instagram y puntaje mínimo.")
-    cuerpo = "".join(tarjeta(f, decidir) for f in grupos[vista]) or '<p class="vacio">Nada esperando aquí 🙌</p>'
+                   for k, t in (("manual", "🖐 Manual"), ("automatico", "🤖 Automático"), ("videos", "🎬 Videos listos")))
+    nota = {"manual": "Los links que mandaste tú: solo proveedor y presupuesto. Tú decides si el precio es razonable.",
+            "automatico": "La búsqueda automática: pasaron comentarios, ICP, Instagram y puntaje mínimo.",
+            "videos": "Videos ya editados de lo que aprobaste: descárgalo, copia el caption y publícalo."}[vista]
+    if vista == "videos":
+        cuerpo = "".join(tarjeta_video(x) for x in grupos["videos"]) or '<p class="vacio">Todavía no hay videos editados</p>'
+    else:
+        cuerpo = "".join(tarjeta(f, decidir) for f in grupos[vista]) or '<p class="vacio">Nada esperando aquí 🙌</p>'
     return f"""<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Revisar · Hogariva</title><style>{CSS}</style></head><body><header><h1>Revisar y publicar</h1><p>{_e(nota)}</p></header>
-<nav>{tabs}</nav><main>{cuerpo}</main></body></html>"""
+<nav>{tabs}</nav><main>{cuerpo}</main>{JS}</body></html>"""

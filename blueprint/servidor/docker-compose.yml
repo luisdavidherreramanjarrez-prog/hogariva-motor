@@ -169,6 +169,9 @@ services:
       LECTURA_CLAVE: ${LECTURA_CLAVE:-}
       REVISAR_CLAVE: ${REVISAR_CLAVE:-}
       HG_CLAVE: ${HG_CLAVE:-}
+      MEDIOS_DIR: /medios
+    volumes:
+      - ./medios:/medios:ro   # solo para listar los videos editados en la pestaña "Videos listos"
     deploy:
       resources:
         limits:
