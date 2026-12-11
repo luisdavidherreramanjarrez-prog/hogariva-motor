@@ -33,6 +33,7 @@ CONSULTA = """query($n: Int!, $c: String) { products(first: $n, after: $c, query
     ae: metafield(namespace: "hogariva", key: "ae_pid") { value }
     cj: metafield(namespace: "hogariva", key: "cj_pid") { value }
     link: metafield(namespace: "hogariva", key: "proveedor_link") { value }
+    hist: metafield(namespace: "hogariva", key: "costo_historial") { value }
     variants(first: 5) { nodes { id title price compareAtPrice } }
     %s } } }""" % " ".join(f'{cc}: publishedOnPublication(publicationId: "gid://shopify/Publication/{pid}")'
                           for cc, pid in CATALOGOS.items())
@@ -104,6 +105,29 @@ def ganancias(p1, p2, costo_usd, envios_usd, cop_usd):
         g2 = p2 * 0.92 * 0.96 - (2 * costo_usd + 1.5 * e) * cop_usd
         out[cc] = (round(g1), round(g2))
     return out
+
+
+CAMBIO = 0.10  # un cambio de 10 % o más en el costo o en el envío se avisa aunque el precio siga bien
+
+
+def cambios(hist_json, costo, envios):
+    """Compara el costo y el envío de hoy con la última revisión guardada. ([textos de cambios], historial nuevo)."""
+    import datetime
+    try:
+        hist = json.loads(hist_json or "[]")
+    except ValueError:
+        hist = []
+    hoy = {"f": datetime.date.today().isoformat(), "c": round(costo, 2), "e": round(max(envios.values()), 2) if envios else None}
+    out = []
+    if hist:
+        a = hist[-1]
+        if a.get("c") and abs(costo - a["c"]) / a["c"] >= CAMBIO:
+            out.append(f"costo {a['c']:.2f} → {costo:.2f} USD ({'+' if costo > a['c'] else ''}{(costo / a['c'] - 1) * 100:.0f} % desde el {a['f']})")
+        if a.get("e") and hoy["e"] is not None and abs(hoy["e"] - a["e"]) / a["e"] >= CAMBIO:
+            out.append(f"envío máx {a['e']:.2f} → {hoy['e']:.2f} USD")
+    if not hist or hist[-1].get("c") != hoy["c"] or hist[-1].get("e") != hoy["e"]:
+        hist.append(hoy)
+    return out, hist[-30:]  # 30 cambios guardados: alcanza para ver la tendencia de meses
 
 
 def revisar(n, costo_usd, envios_usd, cop_usd):
@@ -179,7 +203,7 @@ def main():
             tablero = n8n_tablas.filas(db, "Candidatos supervisor", "proveedor_link IS NOT NULL AND proveedor_link <> ''", (), limite=3000)
     except Exception:
         tablero = []
-    subidos, sugeridos, avisos, bien = [], [], [], 0
+    subidos, sugeridos, avisos, bien, cambiados = [], [], [], 0, []
     for n in nodos:
         tipo, pid = proveedor(n)
         paises = paises_publicados(n)
@@ -204,6 +228,12 @@ def main():
             avisos.append(f"• {n['title']}: {nota}")
             continue
         sin = [NOMBRE[c] for c in paises if c not in envs]
+        cam, hist = cambios((n.get("hist") or {}).get("value"), costo, envs)
+        finanzas.gql(tok, "mutation($m: [MetafieldsSetInput!]!) { metafieldsSet(metafields: $m) { userErrors { message } } }",
+                     {"m": [{"ownerId": n["id"], "namespace": "hogariva", "key": "costo_historial", "type": "json",
+                             "value": json.dumps(hist)}]})
+        if cam:
+            cambiados.append(f"• {n['title']}: " + " · ".join(cam))
         r = revisar(n, costo, envs, cop)
         if sin:
             avisos.append(f"• {n['title']}: sin envío hoy a {', '.join(sin)} (sigue publicado ahí)")
@@ -235,9 +265,11 @@ def main():
         partes.append("⬆️ Subí el precio (ganaban menos de $50.000):\n" + "\n".join(subidos))
     if sugeridos:
         partes.append("💡 Podrías bajar el precio (sobra margen; no lo cambié):\n" + "\n".join(sugeridos))
+    if cambiados:
+        partes.append("📈 Cambió el costo o el envío en el proveedor:\n" + "\n".join(cambiados))
     if avisos:
         partes.append("⚠️ Revisa:\n" + "\n".join(avisos))
-    if subidos or sugeridos or avisos:
+    if subidos or sugeridos or avisos or cambiados:
         avisar.enviar("\n\n".join(partes))
     json.dump({"nota": partes[0] + f" · {len(subidos)} subidos · {len(avisos)} avisos"}, open("resultado.json", "w"), ensure_ascii=False)
 
