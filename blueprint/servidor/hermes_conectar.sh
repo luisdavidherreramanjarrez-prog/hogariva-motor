@@ -48,6 +48,9 @@ done
 mkdir -p modelos && chown -R 1000:1000 modelos   # el modelo CLIP se descarga aquí una sola vez
 # Conector de solo lectura para Claude: la clave se crea una vez y la dirección se le manda a Luis por Telegram
 NUEVA_LECTURA=""; NUEVA_REVISAR=""
+if [ ! -f .revisar_rotada_1 ]; then  # 11-dic: la dirección vieja salió en una captura; se cambia una vez
+  sed -i '/^REVISAR_CLAVE=/d' .env; touch .revisar_rotada_1
+fi
 if ! grep -q '^REVISAR_CLAVE=.' .env; then  # página Revisar (manual/automático) y botones de decidir
   sed -i '/^REVISAR_CLAVE=/d' .env; echo "REVISAR_CLAVE=$(openssl rand -hex 24)" >> .env; NUEVA_REVISAR=1
 fi
