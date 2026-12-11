@@ -13,7 +13,7 @@ FASES = {
         # Reforma 10-dic (Luis): testeo FÁCIL para llegar a 4 al día. El filtro fino es la validación
         # (mismo producto en el proveedor + margen en 9 países) y la venta real; aquí no se descarta por poco.
         "productos_dia": 4,            # meta del Blueprint (2.1)
-        "min_ahorro_lleva2": 25,       # % que se ahorra llevando 2 (11-dic: la Cortina daba 11% y la oferta no se notaba)
+        "min_ahorro_lleva2": 25,       # % de ahorro del Lleva 2 por debajo del cual se AVISA (no descarta: Luis decide)
         # Tendencia del producto
         "e1_dias": None,                # sin ventana: en testeo cuentan todos los videos del producto (Luis, 10-dic)
         "e1_min_creadores": 2,
