@@ -269,12 +269,28 @@ def procesar(tok, fx, url, ya_videos):
         paso(None, f"AliExpress: {ae_msg}. Lo busco en CJ.")
     # 2) Respaldo: CJ y otras fuentes
     cands = []
-    ci = (cj_por_imagen(tok, v["cover"]) if v.get("cover") else []) if not ae_p else []
-    log(f"  CJ por imagen: {'sin permiso (cuenta nivel <3)' if ci is None else str(len(ci)) + ' resultados'}")
-    cands += [{**c, "fuente": "CJ por imagen"} for c in (ci or [])[:4]]
-    for q in ((info.get("en") or [])[:3] if not ae_p else []):
-        cn = cj_por_nombre(tok, q)
-        cands += [{**c, "fuente": "CJ por nombre"} for c in cn[:4]]
+    recortes = info.get("recortes") or []  # el producto solo, sin manos ni fondo (lo sacó la búsqueda de AliExpress)
+    if not ae_p:
+        urls_img = []
+        for k, b in enumerate(recortes[:2]):  # CJ busca por URL: se sube el recorte
+            u = tiktok._subir_fotograma(b, f"recorte_{abs(hash(url)) % 10**9}_{k}")
+            if u:
+                urls_img.append(u)
+        if v.get("cover"):
+            urls_img.append(v["cover"])
+        ci_total, sin_permiso = [], False
+        for u in urls_img:
+            ci = cj_por_imagen(tok, u)
+            if ci is None:
+                sin_permiso = True
+                break
+            ci_total += ci
+        log(f"  CJ por imagen: {'sin permiso (cuenta nivel <3)' if sin_permiso else str(len(ci_total)) + ' resultados'}"
+            f" ({len(urls_img) - (1 if v.get('cover') else 0)} recortes)")
+        cands += [{**c, "fuente": "CJ por imagen"} for c in ci_total[:12]]
+        for q in list(dict.fromkeys([*(info.get("busquedas_foto") or [])[:3], *(info.get("en") or [])[:2], info.get("es") or ""]))[:5]:
+            if q:
+                cands += [{**c, "fuente": "CJ por nombre"} for c in cj_por_nombre(tok, q)[:8]]
     otros = otros_por_imagen(v["cover"]) if v.get("cover") and not ae_p else []
     cands += [{"link": o["link"], "img": o["img"], "nombre": o["titulo"], "fuente": "AliExpress/Temu por imagen"} for o in otros[:4] if o.get("img")]
     vistos, uniq = set(), []
@@ -283,6 +299,13 @@ def procesar(tok, fx, url, ya_videos):
         if k and k not in vistos:
             vistos.add(k)
             uniq.append(c)
+    if uniq and not ae_p:  # CLIP ordena por parecido con el PRODUCTO recortado: la IA compara primero los más parecidos
+        try:
+            import ae_principal
+            caps_cj = recortes + (tiktok.fotogramas(mp4) if mp4 else ([img_v] if img_v else []))
+            uniq = ae_principal.ordenar_por_parecido(caps_cj[:4], uniq)
+        except Exception as e:
+            log(f"  (no pude ordenar los de CJ por parecido: {str(e)[:80]})")
     log(f"  candidatos de proveedor: {len(uniq)} ({', '.join(sorted({c['fuente'] for c in uniq}))})")
     # La IA compara el VIDEO completo contra las fotos, de a 6
     elegido, por_que, posible, sin_ia = None, "", None, 0

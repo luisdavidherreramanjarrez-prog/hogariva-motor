@@ -76,3 +76,36 @@ def test_candidatos_buscan_primero_el_recorte(monkeypatch):
     info = {"es": "termo", "recortes": [b"R1"]}
     ae_principal.candidatos([b"c0", b"c1", b"c2"], None, info)
     assert usados[0] == b"R1" and b"c1" in usados
+
+
+def test_yandex_se_queda_con_fichas_de_aliexpress(monkeypatch):
+    import sys, types, ae_principal
+
+    class It:
+        def __init__(s, url, th, t=""):
+            s.url, s.thumbnail, s.title = url, th, t
+
+    class R:
+        raw = [It("https://es.aliexpress.com/item/1005006123456789.html?x=1", "//ae01/a.jpg", "Rack"),
+               It("https://www.pinterest.com/pin/1", "https://p/x.jpg"),
+               It("https://aliexpress.us/item/3256805555555555.html", "https://ae/b.jpg"),
+               It("https://es.aliexpress.com/item/1005006123456789.html", "https://dup.jpg")]
+
+    class Y:
+        def __init__(s, client=None): pass
+        async def search(s, file=None): return R()
+
+    class Net:
+        def __init__(s, timeout=40): pass
+        async def __aenter__(s): return s
+        async def __aexit__(s, *a): return False
+    monkeypatch.setitem(sys.modules, "PicImageSearch", types.SimpleNamespace(Network=Net, Yandex=Y))
+    out = ae_principal.por_imagen_web(b"img")
+    assert [o["itemId"] for o in out] == ["1005006123456789", "3256805555555555"]
+    assert out[0]["itemMainPic"] == "https://ae01/a.jpg"
+
+
+def test_busquedas_desde_foto(monkeypatch):
+    import ia
+    monkeypatch.setattr(ia, "_gemini", lambda m, p: '{"busquedas": ["foldable dish rack", "silicone drain rack"]}')
+    assert ia.busquedas_desde_foto(b"x", "escurridor") == ["foldable dish rack", "silicone drain rack"]
