@@ -88,7 +88,26 @@ if len(REVISAR) >= 32:
         vids = revisar.videos_listos(os.environ.get("MEDIOS_DIR", "/medios"))
         tienda, ventas, extra = datos_tienda()
         return _html(revisar.pagina(fs, vista, decidir=f"/revisar/{REVISAR}/decidir", base=f"/revisar/{REVISAR}/", videos=vids,
-                                    q=request.query_params.get("q", ""), tienda=tienda, ventas=ventas, extra=extra))
+                                    q=request.query_params.get("q", ""), tienda=tienda, ventas=ventas, extra=extra,
+                                    aviso=request.query_params.get("aviso", "")))
+
+    @lectura.custom_route(f"/revisar/{REVISAR}/accion", methods=["GET"], include_in_schema=False)
+    async def accion(request):
+        """Mandar links a validar o arrancar la búsqueda automática (lo mismo que Hermes con encolar_tarea)."""
+        import asyncio
+        from urllib.parse import quote
+        from starlette.responses import RedirectResponse
+        q = request.query_params
+        if q.get("t") == "validar":
+            r = await asyncio.to_thread(s.encolar_tarea, "validar_links", " ".join(q.get("links", "").split()), "desde el panel")
+            aviso = (f"Listo: mandé {len(r.get('links', '').split()) or 'los'} link(s) a validar (tarea #{r['id']})." if r.get("id")
+                     else "No mandé nada: " + str(r.get("error") or "esa tarea ya estaba en la cola"))
+        elif q.get("t") == "buscar":
+            r = await asyncio.to_thread(s.encolar_tarea, "descubrir", "", "desde el panel")
+            aviso = f"Listo: arrancó la búsqueda automática (tarea #{r['id']})." if r.get("id") else "No pude arrancarla: " + str(r.get("error"))
+        else:
+            aviso = "Acción desconocida"
+        return RedirectResponse(f"/revisar/{REVISAR}/?v=mandar&aviso={quote(aviso)}", status_code=303)
 
     @lectura.custom_route(f"/revisar/{REVISAR}/decidir", methods=["GET"], include_in_schema=False)
     async def decidir(request):
@@ -130,10 +149,17 @@ def datos_tienda():
     except Exception:
         ventas = {}
     try:
-        g = s.gasto_ia()
-        extra = {"gasto_ia": g.get("mes_usd"), "tope_ia": g.get("tope_usd", 4)}
+        with s._bm() as db:
+            extra["tareas"] = s._filas(db, "SELECT id, tipo, estado::text AS estado, creada, left(coalesce(resultado->>'nota', ''), 160) AS nota "
+                                           "FROM tareas WHERE tipo IN ('validar_links', 'descubrir') AND creada > now() - interval '3 days' "
+                                           "ORDER BY id DESC LIMIT 12")
     except Exception:
-        extra = {}
+        extra["tareas"] = []
+    try:
+        g = s.gasto_ia()
+        extra.update(gasto_ia=g.get("mes_usd"), tope_ia=g.get("tope_usd", 4))
+    except Exception:
+        pass
     return tienda, ventas, extra
 
 

@@ -59,6 +59,7 @@ _IC = {
     "tienda": '<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5"/>',
     "ok": '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
     "alerta": '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/>',
+    "mandar": '<path d="M21 3L10 14"/><path d="M21 3l-7 18-4-7-7-4z"/>',
     "bajar": '<path d="M12 4v11M7 10.5l5 5 5-5"/><path d="M5 20h14"/>',
 }
 
@@ -308,11 +309,40 @@ def tablero(grupos, filas, tienda, ventas, extra):
 <article class="card"><h4>Lo que más vende</h4>{top_html}</article></div>"""
 
 
+TAREAS_NOMBRE = {"validar_links": "Validar links", "descubrir": "Búsqueda automática"}
+ESTADO_TAREA = {"pendiente": ("q", "En cola"), "en_curso": ("a", "Trabajando"), "hecha": ("g", "Terminada"),
+                "en_espera": ("q", "Esperando"), "error": ("r", "Falló, se reintenta"), "muerta": ("r", "Falló")}
+
+
+def mandar(base, extra, aviso=""):
+    """Mandar links de TikTok a validar y arrancar la búsqueda automática, con el estado de lo último que se pidió."""
+    extra = extra or {}
+    ok = f'<p class="okm">{ic("ok", 16)} {_e(aviso)}</p>' if aviso else ""
+    filas = ""
+    for t in extra.get("tareas") or []:
+        cls, nom = ESTADO_TAREA.get(t.get("estado"), ("q", t.get("estado")))
+        filas += (f'<tr><th>{_e(TAREAS_NOMBRE.get(t.get("tipo"), t.get("tipo")))}<small>#{_e(t.get("id"))} · {_e(_hace(t.get("creada")))}'
+                  f'</small></th><td><span class="bd {cls}">{_e(nom)}</span></td><td class="mu">{_e(t.get("nota") or "")}</td></tr>')
+    hist = (f'<div class="tw"><table><thead><tr><th>Pedido</th><th>Estado</th><th>Resultado</th></tr></thead><tbody>{filas}'
+            '</tbody></table></div>') if filas else '<p class="mu">Todavía no has pedido nada desde aquí.</p>'
+    return f"""{ok}<div class="g2"><article class="card"><h4>Validar videos de TikTok</h4>
+<form action="{base}accion" method="get"><input type="hidden" name="t" value="validar">
+<textarea name="links" placeholder="Pega aquí uno o varios links de TikTok (hasta 10), uno por línea" required></textarea>
+<div class="bs"><button class="b si">{ic("mandar", 16)} Mandar a validar</button></div></form>
+<p class="mu sm">En 10 a 30 minutos aparecen en la pestaña Manual, con proveedor, Instagram y presupuesto por país.</p></article>
+<article class="card"><h4>Búsqueda automática</h4><p>Corre sola 4 veces al día (5 a.m., 9 a.m., 1 p.m. y 5 p.m.). Si quieres más
+productos ya, arráncala ahora.</p><form action="{base}accion" method="get"><input type="hidden" name="t" value="buscar">
+<div class="bs"><button class="b si">{ic("buscar", 16)} Buscar ahora</button></div></form>
+<p class="mu sm">Tarda unos 30 minutos. Lo que pase aparece en la pestaña Automático.</p></article></div>
+<article class="card"><h4>Lo último que pediste</h4>{hist}</article>"""
+
+
 ESTADOS = {"PENDIENTE": ("q", "Por revisar"), "APROBADO": ("g", "Aprobado"), "PUBLICADO": ("g", "Publicado"),
            "RECHAZADO": ("r", "Rechazado"), "NO PASÓ": ("r", "No pasó"), "ENCARGADO": ("a", "Encargado a CJ")}
-PESTANAS = (("inicio", "Inicio"), ("manual", "Manual"), ("automatico", "Automático"), ("videos", "Videos listos"),
+PESTANAS = (("inicio", "Inicio"), ("mandar", "Mandar videos"), ("manual", "Manual"), ("automatico", "Automático"), ("videos", "Videos listos"),
             ("publicados", "En la tienda"), ("nopaso", "No pasaron"), ("rechazados", "Rechazados"))
 NOTAS = {"inicio": "Cómo va todo, de un vistazo.",
+         "mandar": "Pega links de TikTok para validarlos, o arranca la búsqueda automática ahora.",
          "manual": "Los links que mandaste tú: proveedor y presupuesto. Tú decides si el precio es razonable.",
          "automatico": "La búsqueda automática: pasaron comentarios, ICP, Instagram y puntaje mínimo.",
          "videos": "Videos editados de lo que aprobaste: descárgalo, copia el caption y publícalo.",
@@ -354,7 +384,7 @@ def _clave(t):
     return " ".join(str(t or "").lower().split())
 
 
-def pagina(filas, vista="inicio", decidir=None, base="", videos=None, q="", tienda=None, ventas=None, extra=None):
+def pagina(filas, vista="inicio", decidir=None, base="", videos=None, q="", tienda=None, ventas=None, extra=None, aviso=""):
     """filas: TODAS las del tablero (cualquier estado). tienda: productos activos con precios verificados
     (bm.precios_tienda). ventas: {shopify_id: {ventas, ingresos, ganancia, titulo}}."""
     grupos = {k: [] for k, _ in PESTANAS}
@@ -374,7 +404,7 @@ def pagina(filas, vista="inicio", decidir=None, base="", videos=None, q="", tien
     grupos["publicados"] = tienda if tienda else aprobados
     vista = vista if vista in grupos else "inicio"
     tabs = "".join(f'<a href="{base}?v={k}" class="{"on" if k == vista and not q else ""}">{ic(k, 17)}<span>{t}</span>'
-                   + (f' <b>{len(grupos[k])}</b>' if k != "inicio" else "") + "</a>" for k, t in PESTANAS)
+                   + (f' <b>{len(grupos[k])}</b>' if k not in ("inicio", "mandar") else "") + "</a>" for k, t in PESTANAS)
     caja = (f'<form class="bus" action="{base}" method="get">{ic("buscar", 18)}<input type="search" name="q" value="{_e(q)}" '
             f'placeholder="Buscar por nombre, Nº, link de TikTok o AliExpress, motivo…"><button>Buscar</button></form>')
     if q:
@@ -385,6 +415,9 @@ def pagina(filas, vista="inicio", decidir=None, base="", videos=None, q="", tien
     elif vista == "inicio":
         nota = NOTAS[vista]
         cuerpo = tablero(grupos, filas, tienda, ventas, extra)
+    elif vista == "mandar":
+        nota = NOTAS[vista]
+        cuerpo = mandar(base, extra, aviso)
     elif vista == "videos":
         nota = NOTAS[vista]
         cuerpo = "".join(tarjeta_video(x) for x in grupos["videos"]) or '<p class="vacio">Todavía no hay videos editados</p>'
@@ -459,9 +492,10 @@ details.an ol{margin:10px 0 0;padding-left:20px;font-size:13.5px;display:grid;ga
 .prs span{display:block;font-size:11.5px;color:var(--mu)}.prs b{font-size:15px}.vt{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
 .vt div{border:1px solid var(--ln);border-radius:12px;padding:8px 12px}.vt b{display:block;font-size:17px}.vt span{font-size:12px;color:var(--mu)}
 .vid video{width:100%;max-height:70vh;border-radius:12px;background:#000;margin-top:10px}label{display:block;margin-top:12px;font-weight:600;font-size:13px;color:var(--mu)}
-textarea{width:100%;min-height:90px;border:1px solid var(--ln);border-radius:10px;padding:10px;font:13.5px/1.4 inherit;background:var(--bg);margin-top:4px}
+textarea{width:100%;min-height:90px;border:1px solid var(--ln);border-radius:10px;padding:10px;font-family:inherit;font-size:14px;line-height:1.4;background:var(--bg);margin-top:4px}
 .vacio{text-align:center;color:var(--mu);padding:40px;background:var(--card);border-radius:16px;border:1px dashed var(--ln)}
-.c .top img,.c .ph{width:64px;height:64px;flex-basis:64px}
+.c .top img,.c .ph{width:64px;height:64px;flex-basis:64px}button.b{border:0;cursor:pointer;font:inherit;font-weight:700}
+.okm{display:flex;gap:8px;align-items:center;background:var(--ok2);color:var(--ok);border-radius:12px;padding:12px 14px;margin:0;font-weight:600}
 @media(max-width:600px){.hw{padding:12px}.top img,.ph{width:76px;height:76px;flex-basis:76px}.kpi b{font-size:22px}nav a span{display:inline}}"""
 
 JS = """<script>function copiar(id,b){var t=document.getElementById(id);t.select();

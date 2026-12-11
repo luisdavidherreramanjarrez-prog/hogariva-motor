@@ -115,7 +115,7 @@ def encolar_tarea(tipo: str, links: str = "", motivo: str = "") -> dict:
         datos["avisar"] = "si"
     with _bm() as db:
         tid = cola.encolar(db, tipo, datos)
-    return {"id": tid, "tipo": tipo}
+    return {"id": tid, "tipo": tipo, **({"links": datos["links"]} if tipo == "validar_links" else {})}
 
 
 @mcp.tool()

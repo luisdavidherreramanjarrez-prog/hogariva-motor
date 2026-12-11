@@ -100,3 +100,12 @@ def test_tablero_y_tienda_con_precios_y_ventas():
     assert "Un color agotado" in t and "hogariva.shop/products/bolsas" in t and "Viejo aprobado" in t and ">3</b><span>ventas" in t
     m = revisar.pagina(fs, "manual", base="/r/")
     assert "Ver análisis completo (1 pasos)" in m and "Paso uno" in m
+
+
+def test_pestana_mandar_videos():
+    from herramientas import revisar
+    h = revisar.pagina([], "mandar", base="/r/", extra={"tareas": [{"id": 5, "tipo": "descubrir", "estado": "en_curso",
+                                                                     "creada": "2026-12-11T20:00:00+00:00", "nota": ""}]},
+                       aviso="Listo: mandé 2 link(s)")
+    assert 'action="/r/accion"' in h and 'name="links"' in h and 'value="buscar"' in h
+    assert "Búsqueda automática" in h and "Trabajando" in h and "Listo: mandé 2 link(s)" in h and "<span>Mandar videos</span>" in h
