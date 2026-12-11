@@ -29,6 +29,16 @@ CATALOGOS = {"CO": "237837353123", "MX": "237512523939", "CL": "237512556707", "
 COD = {"mexico": "MX", "colombia": "CO", "chile": "CL", "ecuador": "EC", "peru": "PE", "venezuela": "VE",
        "estados unidos": "US", "espana": "ES", "argentina": "AR"}
 OPCION = "Elige cuántas quieres"
+OPCION_COLOR = "Color"
+MAX_COLORES = 6
+COLORES_ES = {"red": "Rojo", "black": "Negro", "white": "Blanco", "blue": "Azul", "green": "Verde", "gray": "Gris",
+              "grey": "Gris", "pink": "Rosado", "yellow": "Amarillo", "purple": "Morado", "orange": "Naranja",
+              "brown": "Café", "beige": "Beige", "khaki": "Caqui", "navy": "Azul marino", "navy blue": "Azul marino",
+              "sky blue": "Azul cielo", "light blue": "Azul claro", "dark blue": "Azul oscuro", "dark gray": "Gris oscuro",
+              "light gray": "Gris claro", "dark grey": "Gris oscuro", "light grey": "Gris claro", "gold": "Dorado",
+              "silver": "Plateado", "transparent": "Transparente", "clear": "Transparente", "wine red": "Vino tinto",
+              "rose red": "Rosa fuerte", "coffee": "Café", "camel": "Camel", "cream": "Crema", "ivory": "Marfil",
+              "multicolor": "Multicolor", "rose gold": "Oro rosa", "light green": "Verde claro", "dark green": "Verde oscuro"}
 
 
 def _sin_tildes(t):
@@ -51,6 +61,37 @@ def paises_de(presupuesto):
 def pid_aliexpress(link):
     m = re.search(r"aliexpress\.[a-z.]+/item/(\d+)", str(link or ""))
     return m.group(1) if m else None
+
+
+def colores(detalle_ae, maximo=MAX_COLORES):
+    """Colores reales del proveedor (Luis, 11-dic: que la clienta pueda escoger, ej. la cortina roja).
+    Solo variantes con stock, una por color, con su foto si AliExpress la trae. Menos de 2 colores = sin opción de color.
+    Todas salen al MISMO precio: el costo usado es el mayor entre variantes, así ningún color deja menos ganancia."""
+    import aliexpress
+    import ae_colombia
+    skus = aliexpress._primero(detalle_ae or {}, "ae_item_sku_info_d_t_o", "ae_item_sku_info_dtos") or []
+    if isinstance(skus, dict):
+        skus = aliexpress._primero(skus, "ae_item_sku_info_d_t_o") or [skus]
+    out, vistos = [], set()
+    for sk in skus if isinstance(skus, list) else []:
+        stock = sk.get("sku_available_stock")
+        if stock is not None and int(ae_colombia._num(stock) or 0) <= 0:
+            continue
+        props = (sk.get("ae_sku_property_dtos") or {}).get("ae_sku_property_d_t_o") or []
+        props = [props] if isinstance(props, dict) else props
+        c = (next((a for a in props if "color" in _sin_tildes(a.get("sku_property_name"))), None)
+             or next((a for a in props if a.get("sku_image")), None))
+        if not c:
+            continue
+        nombre = str(c.get("property_value_definition_name") or c.get("sku_property_value") or "").strip()
+        nombre = COLORES_ES.get(_sin_tildes(nombre), nombre)[:40].strip()
+        clave = _sin_tildes(nombre)
+        if not nombre or clave in vistos:
+            continue
+        vistos.add(clave)
+        img = str(c.get("sku_image") or "")
+        out.append({"nombre": nombre, "sku_id": str(sk.get("sku_id") or ""), "img": img if img.startswith("http") else ""})
+    return out[:maximo] if len(out) >= 2 else []
 
 
 def armar(fila, detalle_ae, cop_usd=None):
@@ -83,12 +124,25 @@ def armar(fila, detalle_ae, cop_usd=None):
         "optionValues": [{"optionName": OPCION, "name": nombre}], "price": str(precio), "sku": sku + sufijo,
         "inventoryPolicy": "CONTINUE", "inventoryItem": {"tracked": False}, **({"compareAtPrice": str(antes)} if antes else {})}
     variantes = [v("Lleva 1", p1, ""), v("Lleva 2", p2, "-X2", p1 * 2), v("Lleva 3", p3, "-X3")]
+    opciones = [{"name": OPCION, "values": [{"name": x["optionValues"][0]["name"]} for x in variantes]}]
+    cols = colores(detalle_ae)
+    if cols:  # Color × cantidad: el SKU lleva el sku_id de AliExpress para pedir el color correcto
+        base = variantes
+        variantes = []
+        for c in cols:
+            for b in base:
+                n = {**b, "optionValues": [{"optionName": OPCION_COLOR, "name": c["nombre"]}] + b["optionValues"],
+                     "sku": b["sku"].replace(sku, f"{sku}-{c['sku_id']}", 1)}
+                if c["img"]:
+                    n["file"] = {"originalSource": c["img"], "contentType": "IMAGE"}
+                variantes.append(n)
+        opciones = [{"name": OPCION_COLOR, "values": [{"name": c["nombre"]} for c in cols]}] + opciones
     mf = [{"namespace": "hogariva", "key": k, "type": "single_line_text_field", "value": str(val)[:250]}
           for k, val in (("proveedor", "AliExpress"), ("proveedor_link", link), ("ae_pid", pid),
                          ("candidato_id", fila.get("id")), ("publicado_por", "servidor"))]
     entrada = {"title": titulo, "descriptionHtml": desc, "vendor": "Hogariva", "status": "ACTIVE",
                "tags": ["hogariva", "auto-servidor"], "metafields": mf,
-               "productOptions": [{"name": OPCION, "values": [{"name": x["optionValues"][0]["name"]} for x in variantes]}],
+               "productOptions": opciones,
                "variants": variantes, "files": [{"originalSource": u, "contentType": "IMAGE"} for u in imgs]}
     return entrada, paises
 
