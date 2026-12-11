@@ -2,7 +2,7 @@
 
 Entrada: FOTOS = JSON [{"productId": "gid://shopify/Product/..", "imgs": ["url1", "url2", ...], "video": "link de TikTok (opcional)"}]
 Regla: mínimo 4 fotos. Si el proveedor trae menos, se completan con las mejores escenas del video
-(nítidas, distintas entre sí y SIN texto encima). Si aun así no llega a 4, el producto pasa a borrador.
+(nítidas, distintas entre sí y SIN texto encima). Si aun así no llega a 4, el producto SIGUE ACTIVO y se le avisa a Luis (nunca pasa a borrador solo).
 (las urls en el mismo orden en que están las fotos del producto en Shopify).
 Salida: le manda a n8n el orden nuevo y n8n reordena las fotos en Shopify.
 """
@@ -195,17 +195,16 @@ def main():
                 avisar({"productId": pid, "agregar": urls})
                 imgs += urls
         if len(imgs) < MINIMO:
-            print(f"  ✗ solo {len(imgs)} fotos (mínimo {MINIMO}): el producto pasa a borrador")
-            avisar({"productId": pid, "borrador": True, "motivo": f"solo {len(imgs)} fotos"})
-            try:  # nunca se saca un producto de la tienda sin que Luis se entere (11-dic)
+            # Regla de Luis (11-dic): el sistema NUNCA pasa un producto a borrador. Queda activo y se le avisa.
+            print(f"  ⚠ solo {len(imgs)} fotos (lo ideal es {MINIMO}): sigue activo, se avisa a Luis")
+            try:
                 import sys
                 from pathlib import Path
                 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
                 from trabajador import avisar as tg
-                tg.enviar(f"📷 Pasé a BORRADOR (ya no se ve en la tienda): {p.get('titulo') or p.get('title') or 'un producto'}\n"
+                tg.enviar(f"📷 Pocas fotos (sigue ACTIVO en la tienda): {p.get('titulo') or p.get('title') or 'un producto'}\n"
                           f"https://admin.shopify.com/store/c4pttu-n2/products/{pid.split('/')[-1]}\n"
-                          f"Motivo: solo tiene {len(imgs)} fotos limpias y el mínimo es {MINIMO}. "
-                          "Si quieres que vuelva, agrégale fotos en Shopify y ponlo en Activo.")
+                          f"Tiene {len(imgs)} fotos limpias; lo ideal son {MINIMO}. Si quieres, agrégale fotos en Shopify.")
             except Exception as e:
                 print("  no pude avisar por Telegram:", e)
             continue
