@@ -93,6 +93,33 @@ def armar(fila, detalle_ae, cop_usd=None):
     return entrada, paises
 
 
+def costo_real_usd(detalle_ae):
+    """El costo de HOY en AliExpress (precio normal, el mayor entre las variantes con stock; nunca el de promoción ni
+    el de nuevo comprador). None si AliExpress no lo dio."""
+    import ae_principal
+    try:
+        precios = [p for _, p in ae_principal._skus(detalle_ae or {}) if p]
+    except Exception:
+        return None
+    return max(precios) if precios else None
+
+
+def costo_para_publicar(fila, detalle_ae):
+    """(costo_usd, aviso) — se publica con el MAYOR entre el costo de la validación y el real de hoy. Una tarjeta vieja
+    (11-dic, Protectores de aluminio: validados con el precio de nuevo comprador, 3.927 COP vs 69.836 normal) no puede
+    salir con precios que den pérdida. Sin precio real de AliExpress no se publica: (None, motivo)."""
+    real = costo_real_usd(detalle_ae)
+    if real is None:
+        return None, "AliExpress no dio el precio real de hoy: no publico sin confirmar el costo"
+    try:
+        validado = float(fila.get("costo_usd") or 0)
+    except (TypeError, ValueError):
+        validado = 0.0
+    if real > validado * 1.05:
+        return real, f"el costo de la validación era {validado:.2f} USD y el real de hoy es {real:.2f} USD: usé el real"
+    return max(real, validado), ""
+
+
 def ya_existe(gql, tok, titulo, candidato_id):
     t = str(titulo).replace('"', "")
     d = gql(tok, 'query($q: String!) { products(first: 5, query: $q) { nodes { id handle title '
@@ -177,11 +204,17 @@ def main():
                 if fx is None:
                     fx = (radar.tasas() or {}).get("COP")
                 det = aliexpress.detalle(pid_aliexpress(f.get("proveedor_link")), "MX")
-                entrada, paises = armar(f, det, fx)
+                costo, aviso_costo = costo_para_publicar(f, det)
+                if costo is None:
+                    entrada, paises = None, aviso_costo
+                else:
+                    entrada, paises = armar({**f, "costo_usd": str(costo)}, det, fx)
                 if entrada is None:
                     res = {"ok": False, "error": paises}
                 else:
                     res = publicar(finanzas.gql, tok, entrada, paises)
+                    if aviso_costo:
+                        res["aviso"] = (aviso_costo + ("; " + res["aviso"] if res.get("aviso") else ""))
                     if res["ok"]:
                         with n8n_tablas.conectar() as n8n:
                             res["cadena_video"] = anotar_publicado(n8n, f, res, paises)

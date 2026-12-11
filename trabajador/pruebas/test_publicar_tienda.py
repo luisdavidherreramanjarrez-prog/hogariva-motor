@@ -82,3 +82,13 @@ def test_ahorro_lleva2_caro_vs_barato():
     # costo bajo (~2 USD, como el Cubreasiento): la oferta se nota
     barato = radar.precios_cop("2", [{"pais": "Colombia", "envio_usd": 1.99, "costo_total": 4 * 3700}, {"pais": "México", "envio_usd": 2.99}])
     assert ah(caro) < 25 <= ah(barato)
+
+
+def test_publica_con_el_costo_real_de_hoy():
+    det = {"ae_item_sku_info_dtos": {"ae_item_sku_info_d_t_o": [
+        {"sku_id": "1", "offer_sale_price": "1.05", "sku_price": "18.90", "sku_available_stock": 50}]}}
+    c, aviso = pt.costo_para_publicar({"costo_usd": "6.9"}, det)  # tarjeta vieja con precio de nuevo comprador
+    assert c == 18.9 and "real" in aviso
+    c, aviso = pt.costo_para_publicar({"costo_usd": "19.0"}, det)
+    assert c == 19.0 and aviso == ""
+    assert pt.costo_para_publicar({"costo_usd": "5"}, {})[0] is None  # sin precio real no publica
