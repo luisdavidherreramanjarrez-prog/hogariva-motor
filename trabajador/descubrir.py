@@ -234,7 +234,7 @@ def main():
     except Exception as e:
         print("no pude medir cuántos ya estaban en Instagram:", str(e)[:100])
     nombres = tendencias.unificar_nombres(tendencias.nombrar_productos(todos, ia))
-    elegidos, descartes = tendencias.elegir(todos, nombres, ya_vistos(), cuantos=20)  # 20: el filtro de clientas descarta varios
+    elegidos, descartes = tendencias.elegir(todos, nombres, ya_vistos(), cuantos=30)  # 30: el filtro de clientas descarta varios
     try:  # Mejora 4: ¿ya se vende en AliExpress? (el proveedor principal)
         import aliexpress
         if aliexpress.APP_KEY and aliexpress.APP_SECRET:
@@ -265,7 +265,25 @@ def main():
         descartes = fuera + descartes
     except Exception as e:
         print("no pude usar la memoria visual:", str(e)[:100])
-    objetivo = (tendencias.P.get("productos_dia") or 4) + 2  # meta 4 al día: van 6 a validación porque algunos caen
+    try:  # ¿se consigue en AliExpress algo parecido de verdad? Primero lo que sí tiene proveedor (no descarta, ordena)
+        import base64
+        import ae_colombia
+        import aliexpress
+        if aliexpress.APP_KEY and aliexpress.APP_SECRET:
+            url_mem = os.environ.get("MEMORIA_URL", "http://memoria:8400")
+            def comparar(fotos, imgs):
+                r = requests.post(url_mem + "/comparar", timeout=120,
+                                  json={"fotos_video": [base64.b64encode(f).decode() for f in fotos], "candidatos": imgs})
+                return r.json().get("parecido") if r.status_code == 200 else None
+            tendencias.con_proveedor(elegidos, aliexpress.buscar_texto, comparar, ae_colombia._normal, ia.bajar_imagen)
+            print("· proveedor parecido en AliExpress: " + ", ".join(
+                f"{x['producto'][:25]} {x['parecido_proveedor']:.0%}" if x.get("parecido_proveedor") is not None
+                else f"{x['producto'][:25]} ?" for x in elegidos[:12]), flush=True)
+    except Exception as e:
+        print("no pude medir el proveedor antes de validar:", str(e)[:100])
+    # Meta 4 al día: van 12 a validación porque la mayoría cae (proveedor, Instagram, clientas). La vuelta se detiene sola
+    # al llegar a la meta del día (validados_hoy).
+    objetivo = (tendencias.P.get("productos_dia") or 4) * 3
     try:  # E5 en la búsqueda: solo pasan videos con gente queriendo comprar (comentarios, gratis, sin IA)
         import escucha
         for x in elegidos:
@@ -286,6 +304,7 @@ def main():
          "elegidos": [{"producto": x["producto"], "e1": x["e1"], "e3": x["e3"], "url": url_de(x["video"]),
                        "pedidos_ae": (x.get("aliexpress") or {}).get("pedidos"), "relleno": x.get("relleno"),
                        "intencion": (x.get("clientas") or {}).get("intencion"), "comentarios": (x.get("clientas") or {}).get("total"),
+                       "parecido_proveedor": x.get("parecido_proveedor"),
                        **x["detalle"]} for x in elegidos],
          "descartes": descartes[:30], "motivos": dict(__import__("collections").Counter(
              re.sub(r"\s*\(.*", "", str(d.get("motivo") or "")) for d in descartes if d.get("motivo"))), "fase": tendencias.P.get("fase"), "parametros": tendencias.P}

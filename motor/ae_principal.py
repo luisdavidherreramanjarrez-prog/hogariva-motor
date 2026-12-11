@@ -101,11 +101,36 @@ def consultas_texto(info):
     return out[:4]
 
 
+def recortes(caps, info, ia_mod=None):
+    """El producto recortado de 2 fotogramas (se guarda en info para reutilizarlo en la comparación)."""
+    if "recortes" in info:
+        return info["recortes"]
+    if ia_mod is None:
+        try:
+            import ia as ia_mod
+        except Exception:
+            info["recortes"] = []
+            return []
+    nombre = info.get("es") or info.get("en") or info.get("rasgos") or ""
+    out = []
+    for img in (caps or [])[1:3]:
+        try:
+            r = ia_mod.recortar_producto(img, nombre)
+        except Exception:
+            r = None
+        if r:
+            out.append(r)
+    info["recortes"] = out
+    return out
+
+
 def candidatos(caps, url_portada, info, n=40):
     """Hasta 40 productos de AliExpress: por los fotogramas del video donde se ve el producto (no la portada, que
     trae personas y textos) y por varias búsquedas de texto. Cada uno anota de dónde salió."""
     out, vistos = [], set()
     listas = []
+    for k, img in enumerate(recortes(caps, info)):  # primero el producto SOLO, sin manos ni fondo: es lo que más encuentra
+        listas.append((f"producto recortado {k + 1}", aliexpress.buscar_imagen(None, "MX", 20, imagen_bytes=img)[0]))
     for k, img in enumerate((caps or [])[1:3]):  # fotogramas del 35% y 55%: suele verse el producto en uso
         listas.append((f"fotograma {k + 1}", aliexpress.buscar_imagen(None, "MX", 20, imagen_bytes=img)[0]))
     if not caps and url_portada:
@@ -150,7 +175,8 @@ def buscar(mp4, caps, url_portada, info, fx, ia, log=print):
     """(p, prueba) con el mismo producto del video cotizado en 9 países, o (None, por qué no)."""
     if not (aliexpress.APP_KEY and aliexpress.APP_SECRET):
         return None, "AliExpress no está conectado en este equipo"
-    cands = ordenar_por_parecido(caps, candidatos(caps, url_portada, info))
+    cands = candidatos(caps, url_portada, info)
+    cands = ordenar_por_parecido((info.get("recortes") or []) + list(caps or []), cands)  # recortes primero: CLIP compara el producto, no el fondo
     log(f"  AliExpress (proveedor principal): {len(cands)} candidatos · más parecidos: {resumen(cands)}")
     if not cands:
         return None, f"AliExpress no devolvió productos para {', '.join(consultas_texto(info))} ni para los fotogramas del video"

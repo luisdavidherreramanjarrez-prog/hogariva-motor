@@ -85,7 +85,20 @@ def es_candidato_e3(v, ahora=None):
 
 
 TIENDA_FISICA = ("mueble", "decoracion", "almacen", "ferreteria", "boutique", "bazar", "distribuidora", "mayorista",
-                 "showroom", "sucursal", "shopt", "importadora", "comercial ")
+                 "showroom", "sucursal", "shopt", "importadora", "comercial ", "colchon", "fabrica", "taller", "tapiceria",
+                 "carpinteria", "ebanisteria")
+# Personajes y marcas con licencia: venderlos sin permiso trae reclamos y cierres de cuenta (11-dic, cama Paw Patrol).
+PERSONAJES = ("paw patrol", "patrulla canina", "disney", "marvel", "frozen", "stitch", "mickey", "minnie", "hello kitty",
+              "sanrio", "kuromi", "cinnamoroll", "pokemon", "pikachu", "barbie", "spiderman", "spider-man", "hombre arana",
+              "batman", "superman", "avengers", "star wars", "harry potter", "bluey", "peppa", "minecraft", "mario bros",
+              "sonic", "toy story", "nike", "adidas", "louis vuitton", "gucci", "chanel", "stanley")
+
+
+def tiene_licencia(*textos):
+    import unicodedata
+    t = " ".join(str(x or "") for x in textos).lower()
+    t = " " + "".join(c for c in unicodedata.normalize("NFKD", t) if not unicodedata.combining(c)) + " "
+    return any(re.search(r"(?<![a-z])" + re.escape(w) + r"(?![a-z])", t) for w in PERSONAJES)
 
 
 def es_tienda_o_marca(v):
@@ -145,7 +158,8 @@ def agrupar(videos, nombres, ahora=None):
     grupos = {}
     for v in videos:
         prod = nombres.get(str(v["video_id"]), "")
-        if not se_puede_vender(prod) or es_tienda_o_marca(v) or (P.get("e1_dias") and horas(v, ahora) / 24 > P["e1_dias"]):
+        if (not se_puede_vender(prod) or es_tienda_o_marca(v) or tiene_licencia(prod, v.get("title"), v.get("desc"))
+                or (P.get("e1_dias") and horas(v, ahora) / 24 > P["e1_dias"])):
             continue
         grupos.setdefault(prod, []).append(v)
     return grupos
@@ -227,6 +241,26 @@ def elegir(videos, nombres, vistos, cuantos=6, ahora=None):
         res += cerca[:cuantos - len(res)]
         descartes = [d for d in descartes if d["producto"] not in tomados]
     return res[:cuantos], descartes
+
+
+def con_proveedor(elegidos, buscar_texto, comparar, normal, bajar):
+    """Cuello de botella (11-dic): 21 de 23 validaciones caían por "sin proveedor igual al video". Antes de mandar a
+    validar se mira, gratis, si AliExpress tiene algo que se PAREZCA de verdad (CLIP entre la portada del video y los
+    10 primeros de AliExpress) y se manda primero lo que sí se puede conseguir. No descarta: solo ordena."""
+    for x in elegidos:
+        x["parecido_proveedor"] = None
+        try:
+            v = x["video"]
+            portada = bajar(v.get("cover") or v.get("origin_cover") or v.get("ai_dynamic_cover") or "")
+            lista, _ = buscar_texto(x["producto"], "MX", 10)
+            imgs = [c["img"] for c in (normal(y) for y in (lista or [])) if c and c.get("img")]
+            if portada and imgs:
+                ps = [z for z in (comparar([portada], imgs) or []) if z is not None]
+                x["parecido_proveedor"] = max(ps) if ps else None
+        except Exception:
+            pass
+    elegidos.sort(key=lambda x: -(x["e1"] + x["e3"] + x.get("bono_ae", 0) + 40 * (x.get("parecido_proveedor") or 0)))
+    return elegidos
 
 
 LLAVES_PEDIDOS = ("orders", "lastest_volume", "latest_volume", "volume", "sale_count", "salesCount", "tradeCount", "orderCount")
@@ -393,7 +427,7 @@ def acierto(db):
             "nota": "la predicción ayuda" if r and r >= 0.3 else "la predicción todavía no acierta: hay que ajustar los pesos"}
 
 
-def filtro_clientas(elegidos, leer_comentarios, contar, objetivo, max_revisar=15, log=print):
+def filtro_clientas(elegidos, leer_comentarios, contar, objetivo, max_revisar=30, log=print):
     """E5 en la BÚSQUEDA (gratis, sin IA): lee los comentarios del video elegido y deja solo los que tienen gente
     queriendo comprar (precio, link, dónde lo compro...). La intención también sube o baja el puntaje del video:
     viralidad = mitad rendimiento del algoritmo (vistas, compartidos, guardados) + mitad intención de compra."""
@@ -423,7 +457,7 @@ def filtro_clientas(elegidos, leer_comentarios, contar, objetivo, max_revisar=15
         x["e3_algoritmo"] = x["e3"]
         x["e3"] = round(0.5 * x["e3"] + 0.5 * min(100, c["intencion"] * 3), 1)  # 33%+ de intención = 100
         quedan.append(x)
-    quedan.sort(key=lambda x: -(x["e1"] + x["e3"] + x.get("bono_ae", 0) + x.get("bono_memoria", 0)))
+    quedan.sort(key=lambda x: -(x["e1"] + x["e3"] + x.get("bono_ae", 0) + x.get("bono_memoria", 0) + 40 * (x.get("parecido_proveedor") or 0)))
     return quedan, fuera
 
 
