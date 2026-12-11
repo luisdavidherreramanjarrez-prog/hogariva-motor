@@ -112,8 +112,14 @@ def metafields(pid_shopify, f):
 def main():
     from trabajador import finanzas
     import ia
-    from trabajador.verificar_precios import proveedor
+    from trabajador.verificar_precios import proveedor, proveedor_por_titulo
     tok = finanzas.token()
+    try:
+        from trabajador import n8n_tablas
+        with n8n_tablas.conectar() as db:
+            tablero = n8n_tablas.filas(db, "Candidatos supervisor", "proveedor_link IS NOT NULL AND proveedor_link <> ''", (), limite=3000)
+    except Exception:
+        tablero = []
     d = finanzas.gql(tok, """{ products(first: 100, query: "status:active") { nodes { id title
         ae: metafield(namespace: "hogariva", key: "ae_pid") { value } cj: metafield(namespace: "hogariva", key: "cj_pid") { value }
         link: metafield(namespace: "hogariva", key: "proveedor_link") { value }
@@ -122,6 +128,9 @@ def main():
     hechos, notas = 0, []
     for n in faltan:
         tipo, pid = proveedor(n)
+        if not tipo:  # productos viejos sin el proveedor guardado: se busca por nombre en el tablero
+            link, _ = proveedor_por_titulo(n["title"], tablero)
+            tipo, pid = proveedor({"link": {"value": link}}) if link else (None, None)
         try:
             datos = datos_ae(pid) if tipo == "ae" else datos_cj(pid) if tipo == "cj" else ""
         except Exception as e:

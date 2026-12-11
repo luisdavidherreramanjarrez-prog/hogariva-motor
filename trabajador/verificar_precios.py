@@ -52,6 +52,30 @@ def proveedor(n):
     return ("cj", m.group(1)) if m else (None, None)
 
 
+def _palabras(t):
+    import unicodedata
+    t = "".join(c for c in unicodedata.normalize("NFKD", str(t or "").lower()) if not unicodedata.combining(c))
+    return {w for w in re.findall(r"[a-z0-9]+", t) if len(w) > 2}
+
+
+def proveedor_por_titulo(titulo, filas):
+    """Productos viejos sin el proveedor guardado en Shopify: se busca en el tablero (Candidatos) el que tenga el
+    mismo nombre (o casi: 60 % de palabras en común) y un link de proveedor. (link, fila) o (None, None)."""
+    a = _palabras(titulo)
+    mejor, puntaje = None, 0.0
+    for f in filas:
+        link = str(f.get("proveedor_link") or "")
+        if not re.search(r"aliexpress\.[a-z.]+/item/\d+|-p-\d+", link):
+            continue
+        b = _palabras(f.get("producto"))
+        if not a or not b:
+            continue
+        j = len(a & b) / len(a | b)
+        if j > puntaje:
+            mejor, puntaje = f, j
+    return (str(mejor["proveedor_link"]), mejor) if mejor and puntaje >= 0.6 else (None, None)
+
+
 def paises_publicados(n):
     return [cc for cc in CATALOGOS if n.get(cc)]
 
@@ -115,7 +139,7 @@ def costo_y_envios(tipo, pid, paises, tok_cj, fx):
         sku, costo = max(skus, key=lambda x: x[1])
         envs = {}
         for cc in paises:
-            r = aliexpress.envio(pid, sku, cc)
+            r, _ = aliexpress.envio(pid, sku, cc)  # devuelve ((usd, días, servicio), respuesta cruda)
             if r and r[0] is not None:
                 envs[cc] = float(r[0])
         return costo, envs, ""
@@ -149,12 +173,28 @@ def main():
         if not (pr.get("pageInfo") or {}).get("hasNextPage"):
             break
         cur = pr["pageInfo"]["endCursor"]
+    try:  # para los productos viejos que no tienen el proveedor guardado en Shopify
+        from trabajador import n8n_tablas
+        with n8n_tablas.conectar() as db:
+            tablero = n8n_tablas.filas(db, "Candidatos supervisor", "proveedor_link IS NOT NULL AND proveedor_link <> ''", (), limite=3000)
+    except Exception:
+        tablero = []
     subidos, sugeridos, avisos, bien = [], [], [], 0
     for n in nodos:
         tipo, pid = proveedor(n)
         paises = paises_publicados(n)
         if not tipo:
-            avisos.append(f"• {n['title']}: no sé quién es el proveedor")
+            link, _ = proveedor_por_titulo(n["title"], tablero)
+            if link:
+                tipo, pid = proveedor({"link": {"value": link}})
+                finanzas.gql(tok, "mutation($m: [MetafieldsSetInput!]!) { metafieldsSet(metafields: $m) { userErrors { message } } }",
+                             {"m": [{"ownerId": n["id"], "namespace": "hogariva", "key": "proveedor_link",
+                                     "type": "single_line_text_field", "value": link}]})  # queda guardado para la próxima
+        if not tipo:
+            avisos.append(f"• {n['title']}: no encontré su proveedor (ni en Shopify ni en el tablero): revísalo a mano")
+            continue
+        if not paises:
+            avisos.append(f"• {n['title']}: no está habilitado en ningún país (no lo ve nadie en la tienda)")
             continue
         try:
             costo, envs, nota = costo_y_envios(tipo, pid, paises, tok_cj, fx)
