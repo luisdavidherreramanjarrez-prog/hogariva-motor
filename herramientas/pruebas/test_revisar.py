@@ -47,3 +47,19 @@ def test_revisar_marca_proveedor_por_confirmar():
     from herramientas import revisar
     f = {"id": 7, "producto": "X", "detalle": json.dumps({"proveedor_por_confirmar": True})}
     assert "POR CONFIRMAR" in revisar.tarjeta(f)
+
+
+def test_videos_listos(tmp_path):
+    import json
+    from herramientas import revisar
+    c = tmp_path / "bolsas-123"
+    c.mkdir()
+    (c / "reel.mp4").write_bytes(b"x")
+    (c / "manifiesto.json").write_text(json.dumps({"producto": "Bolsas", "edicion": {"palabra": "BOLSAS", "paises": ["MX", "CO"]}}))
+    (c / "textos.json").write_text(json.dumps({"descripcion": "Ahorra espacio", "cta": "Comenta BOLSAS", "hashtags": ["#hogar"], "dm": "Hola!"}))
+    (tmp_path / "incompleto").mkdir()
+    vs = revisar.videos_listos(tmp_path)
+    assert [v["carpeta"] for v in vs] == ["bolsas-123"]
+    html = revisar.pagina([], "videos", videos=vs)
+    assert "/medios/bolsas-123/reel.mp4" in html and "Comenta BOLSAS" in html and "Hola!" in html and "Videos listos (1)" in html
+    assert "Todavía no hay videos" in revisar.pagina([], "videos", videos=[])
