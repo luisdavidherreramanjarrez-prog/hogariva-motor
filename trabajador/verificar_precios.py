@@ -34,7 +34,7 @@ CONSULTA = """query($n: Int!, $c: String) { products(first: $n, after: $c, query
     cj: metafield(namespace: "hogariva", key: "cj_pid") { value }
     link: metafield(namespace: "hogariva", key: "proveedor_link") { value }
     hist: metafield(namespace: "hogariva", key: "costo_historial") { value }
-    variants(first: 5) { nodes { id title price compareAtPrice } }
+    variants(first: 30) { nodes { id title sku price compareAtPrice inventoryPolicy inventoryItem { tracked } } }
     %s } } }""" % " ".join(f'{cc}: publishedOnPublication(publicationId: "gid://shopify/Publication/{pid}")'
                           for cc, pid in CATALOGOS.items())
 
@@ -81,13 +81,67 @@ def paises_publicados(n):
     return [cc for cc in CATALOGOS if n.get(cc)]
 
 
-def variantes(n):
+def todas_por_cantidad(n):
+    """{1: [variantes Lleva 1 de todos los colores], 2: [...], 3: [...]}"""
     out = {}
     for v in ((n.get("variants") or {}).get("nodes") or []):
-        m = re.search(r"(\d)", v.get("title") or "")
+        m = re.search(r"Lleva (\d)", v.get("title") or "") or re.search(r"(\d)", v.get("title") or "")
         if m:
-            out[int(m.group(1))] = v
+            out.setdefault(int(m.group(1)), []).append(v)
     return out
+
+
+def variantes(n):
+    """Una variante por cantidad: la de MENOR precio (con colores, se revisa el peor caso)."""
+    return {k: min(vs, key=lambda v: float(v.get("price") or 0)) for k, vs in todas_por_cantidad(n).items()}
+
+
+# ---------- Stock (Luis, 11-dic): que nadie compre algo agotado en el proveedor ----------
+def stock_ae(det):
+    """{sku_id: unidades} de AliExpress (None = no lo dice)."""
+    import aliexpress
+    import ae_colombia
+    skus = aliexpress._primero(det or {}, "ae_item_sku_info_d_t_o", "ae_item_sku_info_dtos") or []
+    if isinstance(skus, dict):
+        skus = aliexpress._primero(skus, "ae_item_sku_info_d_t_o") or [skus]
+    out = {}
+    for sk in skus if isinstance(skus, list) else []:
+        st = sk.get("sku_available_stock")
+        out[str(sk.get("sku_id"))] = None if st is None else int(ae_colombia._num(st) or 0)
+    return out
+
+
+def _sku_id(sku_tienda, pid):
+    """AE-<pid>-<sku_id>[-X2] → sku_id (solo los productos con color lo llevan)."""
+    m = re.match(rf"AE-{pid}-(\d+)", str(sku_tienda or ""))
+    return m.group(1) if m else None
+
+
+def decidir_stock(n, pid, stock):
+    """([ids a marcar agotado], [ids que volvieron a tener stock], hay_alguno). Nunca pasa el producto a borrador:
+    la variante queda visible como 'Agotado' y se reactiva sola cuando el proveedor repone."""
+    hay = any(x is None or x > 0 for x in stock.values())
+    agotar, reponer = [], []
+    for v in ((n.get("variants") or {}).get("nodes") or []):
+        sid = _sku_id(v.get("sku"), pid)
+        disp = (stock.get(sid) is None or stock.get(sid) > 0) if sid and sid in stock else hay
+        cerrado = v.get("inventoryPolicy") == "DENY" and (v.get("inventoryItem") or {}).get("tracked")
+        if not disp and not cerrado:
+            agotar.append(v["id"])
+        elif disp and cerrado:
+            reponer.append(v["id"])
+    return agotar, reponer, hay
+
+
+def aplicar_stock(gql, tok, pid_producto, agotar, reponer):
+    vs = ([{"id": i, "inventoryPolicy": "DENY", "inventoryItem": {"tracked": True}} for i in agotar]
+          + [{"id": i, "inventoryPolicy": "CONTINUE", "inventoryItem": {"tracked": False}} for i in reponer])
+    if not vs:
+        return ""
+    r = gql(tok, "mutation($p: ID!, $v: [ProductVariantsBulkInput!]!) { productVariantsBulkUpdate(productId: $p, variants: $v) "
+                 "{ userErrors { message } } }", {"p": pid_producto, "v": vs}) or {}
+    err = (r.get("productVariantsBulkUpdate") or {}).get("userErrors") or []
+    return err[0]["message"] if err else ""
 
 
 def calcular(costo_usd, envios_usd, cop_usd):
@@ -151,12 +205,16 @@ def revisar(n, costo_usd, envios_usd, cop_usd):
     return {"accion": "ok", **base}
 
 
+DETALLES = {}
+
+
 def costo_y_envios(tipo, pid, paises, tok_cj, fx):
     """(costo_usd, {cc: envio_usd}, nota) con datos de HOY del proveedor."""
     if tipo == "ae":
         import aliexpress
         import ae_principal
         det = aliexpress.detalle(pid, "MX")
+        DETALLES[pid] = det
         skus = ae_principal._skus(det)
         if not skus:
             return None, {}, "AliExpress no muestra variantes con precio y stock (¿se agotó?)"
@@ -203,7 +261,7 @@ def main():
             tablero = n8n_tablas.filas(db, "Candidatos supervisor", "proveedor_link IS NOT NULL AND proveedor_link <> ''", (), limite=3000)
     except Exception:
         tablero = []
-    subidos, sugeridos, avisos, bien, cambiados = [], [], [], 0, []
+    subidos, sugeridos, avisos, bien, cambiados, agotados, repuestos = [], [], [], 0, [], [], []
     for n in nodos:
         tipo, pid = proveedor(n)
         paises = paises_publicados(n)
@@ -224,6 +282,20 @@ def main():
             costo, envs, nota = costo_y_envios(tipo, pid, paises, tok_cj, fx)
         except Exception as e:
             costo, envs, nota = None, {}, f"{type(e).__name__}: {str(e)[:80]}"
+        if tipo == "ae" and pid in DETALLES:
+            try:
+                ag, rp, hay = decidir_stock(n, pid, stock_ae(DETALLES[pid]))
+                err = aplicar_stock(finanzas.gql, tok, n["id"], ag, rp)
+                if err:
+                    avisos.append(f"• {n['title']}: quise marcar el stock y Shopify dijo: {err}")
+                else:
+                    if ag:
+                        agotados.append(f"• {n['title']}: " + ("TODO el producto" if not hay else f"{len(ag)} opción(es) (color)")
+                                        + " → aparece como Agotado en la tienda")
+                    if rp:
+                        repuestos.append(f"• {n['title']}: {len(rp)} opción(es) disponibles otra vez")
+            except Exception as e:
+                avisos.append(f"• {n['title']}: no pude revisar el stock ({str(e)[:60]})")
         if costo is None:
             avisos.append(f"• {n['title']}: {nota}")
             continue
@@ -241,10 +313,10 @@ def main():
             avisos.append(f"• {n['title']}: {r['motivo']}")
         elif r["accion"] == "subir":
             p1, p2, p3 = r["necesario"]
-            vs = variantes(n)
-            cambios = [{"id": vs[1]["id"], "price": str(p1)}, {"id": vs[2]["id"], "price": str(p2), "compareAtPrice": str(p1 * 2)}]
-            if 3 in vs:
-                cambios.append({"id": vs[3]["id"], "price": str(p3)})
+            tv = todas_por_cantidad(n)
+            cambios = ([{"id": v["id"], "price": str(p1)} for v in tv.get(1, [])]
+                       + [{"id": v["id"], "price": str(p2), "compareAtPrice": str(p1 * 2)} for v in tv.get(2, [])]
+                       + [{"id": v["id"], "price": str(p3)} for v in tv.get(3, [])])
             res = finanzas.gql(tok, "mutation($p: ID!, $v: [ProductVariantsBulkInput!]!) { productVariantsBulkUpdate("
                                     "productId: $p, variants: $v) { userErrors { message } } }", {"p": n["id"], "v": cambios}) or {}
             err = ((res.get("productVariantsBulkUpdate") or {}).get("userErrors") or [])
@@ -267,9 +339,14 @@ def main():
         partes.append("💡 Podrías bajar el precio (sobra margen; no lo cambié):\n" + "\n".join(sugeridos))
     if cambiados:
         partes.append("📈 Cambió el costo o el envío en el proveedor:\n" + "\n".join(cambiados))
+    if agotados:
+        partes.append("🚫 Agotado en el proveedor (sigue ACTIVO, no lo pasé a borrador; nadie puede comprarlo hasta que "
+                      "repongan):\n" + "\n".join(agotados))
+    if repuestos:
+        partes.append("✅ Volvió el stock:\n" + "\n".join(repuestos))
     if avisos:
         partes.append("⚠️ Revisa:\n" + "\n".join(avisos))
-    if subidos or sugeridos or avisos or cambiados:
+    if subidos or sugeridos or avisos or cambiados or agotados or repuestos:
         avisar.enviar("\n\n".join(partes))
     json.dump({"nota": partes[0] + f" · {len(subidos)} subidos · {len(avisos)} avisos"}, open("resultado.json", "w"), ensure_ascii=False)
 

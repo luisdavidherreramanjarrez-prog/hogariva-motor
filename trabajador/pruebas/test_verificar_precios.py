@@ -66,3 +66,28 @@ def test_avisa_cambios_de_costo_y_envio():
     assert out == []
     out, hist = vp.cambios(json.dumps(hist), 6.5, {"CO": 3.0})  # subió el costo y el envío
     assert len(out) == 2 and "costo 5.20 → 6.50" in out[0] and "envío" in out[1] and len(hist) == 3
+
+
+def _var(i, titulo, sku, cerrado=False, precio="100"):
+    return {"id": i, "title": titulo, "sku": sku, "price": precio,
+            "inventoryPolicy": "DENY" if cerrado else "CONTINUE", "inventoryItem": {"tracked": cerrado}}
+
+
+def test_stock_por_color_y_reposicion():
+    n = {"variants": {"nodes": [_var("r1", "Rojo / Lleva 1", "AE-9-11"), _var("r2", "Rojo / Lleva 2", "AE-9-11-X2"),
+                                _var("n1", "Negro / Lleva 1", "AE-9-22", cerrado=True)]}}
+    ag, rp, hay = vp.decidir_stock(n, "9", {"11": 0, "22": 40})
+    assert ag == ["r1", "r2"] and rp == ["n1"] and hay  # rojo agotado; negro volvió
+
+
+def test_stock_producto_sin_colores():
+    n = {"variants": {"nodes": [_var("a", "Lleva 1", "AE-9"), _var("b", "Lleva 2", "AE-9-X2")]}}
+    assert vp.decidir_stock(n, "9", {"11": 0, "22": 0})[:2] == (["a", "b"], [])  # todo agotado
+    assert vp.decidir_stock(n, "9", {"11": 0, "22": 3})[:2] == ([], [])          # queda alguno: sigue a la venta
+
+
+def test_precio_con_colores_cambia_todas_las_variantes():
+    n = {"variants": {"nodes": [_var("r1", "Rojo / Lleva 1", "x", precio="90"), _var("n1", "Negro / Lleva 1", "y", precio="80"),
+                                _var("r2", "Rojo / Lleva 2", "z", precio="150")]}}
+    assert len(vp.todas_por_cantidad(n)[1]) == 2
+    assert vp.variantes(n)[1]["id"] == "n1"  # se revisa el precio más bajo (peor caso)
