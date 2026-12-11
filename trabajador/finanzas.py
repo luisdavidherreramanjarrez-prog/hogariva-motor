@@ -23,7 +23,7 @@ CONSULTA = """query($desde: String!, $after: String) {
   orders(first: 50, after: $after, query: $desde, sortKey: CREATED_AT) {
     nodes { id name createdAt displayFinancialStatus cancelledAt
       shippingAddress { countryCodeV2 }
-      lineItems(first: 30) { nodes { quantity product { id title }
+      lineItems(first: 30) { nodes { quantity variantTitle product { id title }
         originalTotalSet { shopMoney { amount currencyCode } } } } }
     pageInfo { hasNextPage endCursor } } }"""
 
