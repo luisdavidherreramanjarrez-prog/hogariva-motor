@@ -1,0 +1,74 @@
+import json
+
+from trabajador import publicar_tienda as pt
+
+PRES = [{"pais": "México", "envio_usd": 2.99, "costo_total": 130}, {"pais": "Colombia", "envio_usd": 1.99, "costo_total": 25000},
+        {"pais": "Estados Unidos", "envio_usd": 4.71, "costo_total": 10}]
+
+
+def test_precios_iguales_al_panel():
+    # mismo cálculo que tablero_datos_para_publicar.js
+    cop = 25000 / (3.0 + 1.99)
+    c, e = 3.0 * cop, 4.71 * cop
+    p1 = pt.r9((c + e + 50000) / 0.96)
+    p2 = pt.r9((2 * c + 1.5 * e + 50000) / 0.96 / 0.92)
+    assert pt.precios_cop("3.0", PRES) == (p1, p2, p1 * 3)
+    assert str(p1).endswith("900")
+    assert pt.precios_cop("", PRES) is None and pt.precios_cop("3", []) is None
+
+
+def test_paises_y_pid():
+    assert pt.paises_de(PRES) == ["MX", "CO", "US"]
+    assert pt.pid_aliexpress("https://es.aliexpress.com/item/1005013424873447.html") == "1005013424873447"
+    assert pt.pid_aliexpress("https://cjdropshipping.com/product/x-p-1.html") is None
+
+
+def fila(**k):
+    return {"id": 110, "producto": "Cortina térmica para ventana", "costo_usd": "3.0", "foto_producto": "https://img/a.jpg",
+            "proveedor_link": "https://es.aliexpress.com/item/1005013424873447.html", "video": "https://www.tiktok.com/@x/video/1",
+            "detalle": json.dumps({"presupuesto": PRES}), **k}
+
+
+def test_armar_aliexpress():
+    det = {"ae_multimedia_info_dto": {"image_urls": "https://img/b.jpg;https://img/c.jpg"}}
+    e, paises = pt.armar(fila(), det)
+    assert paises == ["MX", "CO", "US"]
+    assert [v["optionValues"][0]["name"] for v in e["variants"]] == ["Lleva 1", "Lleva 2", "Lleva 3"]
+    assert e["variants"][1]["compareAtPrice"] == str(int(e["variants"][0]["price"]) * 2)
+    assert e["files"][0]["originalSource"] == "https://img/a.jpg" and e["status"] == "ACTIVE"
+    assert any(m["key"] == "candidato_id" and m["value"] == "110" for m in e["metafields"])
+
+
+def test_armar_rechaza_cj_y_sin_datos():
+    assert pt.armar(fila(proveedor_link="https://cjdropshipping.com/product/x-p-1.html"), {})[0] is None
+    assert pt.armar(fila(detalle="{}"), {})[0] is None
+    assert pt.armar(fila(foto_producto=""), {})[0] is None  # sin fotos no publica
+
+
+def test_publicar_confirma_que_existe():
+    llamadas = []
+
+    def gql(tok, q, v):
+        llamadas.append(q.split("(")[0].split()[-1] if "mutation" in q else "query")
+        if "productSet" in q:
+            return {"productSet": {"product": {"id": "gid://shopify/Product/9", "handle": "cortina"}, "userErrors": []}}
+        if "publishablePublish" in q:
+            assert len(v["input"]) == 3 + 2
+            return {"publishablePublish": {"userErrors": []}}
+        return {"product": {"id": "gid://shopify/Product/9", "handle": "cortina", "status": "ACTIVE"}}
+    r = pt.publicar(gql, "t", {"title": "x"}, ["CO", "MX"])
+    assert r["ok"] and r["url"].endswith("/cortina") and len(llamadas) == 3
+
+
+def test_publicar_no_dice_ok_si_shopify_no_lo_tiene():
+    def gql(tok, q, v):
+        if "productSet" in q:
+            return {"productSet": {"product": {"id": "gid://shopify/Product/9", "handle": "c"}, "userErrors": []}}
+        if "publishablePublish" in q:
+            return {"publishablePublish": {"userErrors": []}}
+        return {"product": None}
+    assert pt.publicar(gql, "t", {}, ["CO"])["ok"] is False
+
+    def gql2(tok, q, v):
+        return {"productSet": {"product": None, "userErrors": [{"field": "x", "message": "Precio inválido"}]}}
+    assert pt.publicar(gql2, "t", {}, ["CO"]) == {"ok": False, "error": "Precio inválido"}
