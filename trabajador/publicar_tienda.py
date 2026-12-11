@@ -184,6 +184,24 @@ def ya_existe(gql, tok, titulo, candidato_id):
     return None
 
 
+def productos_por_proveedor(gql, tok):
+    """{pid del proveedor: {handle, title}} de TODOS los productos de Shopify (activos o en borrador), por el pid
+    guardado o por el link del proveedor. Así un mismo producto nunca se crea dos veces aunque cambie el nombre."""
+    out, cur = {}, None
+    while True:
+        d = gql(tok, 'query($c: String) { products(first: 100, after: $c) { pageInfo { hasNextPage endCursor } nodes { handle title '
+                     'ae: metafield(namespace: "hogariva", key: "ae_pid") { value } '
+                     'link: metafield(namespace: "hogariva", key: "proveedor_link") { value } } } }', {"c": cur}) or {}
+        pr = d.get("products") or {}
+        for n in pr.get("nodes") or []:
+            pid = ((n.get("ae") or {}).get("value")) or pid_aliexpress((n.get("link") or {}).get("value"))
+            if pid:
+                out.setdefault(str(pid), {"handle": n["handle"], "title": n["title"]})
+        if not (pr.get("pageInfo") or {}).get("hasNextPage"):
+            return out
+        cur = pr["pageInfo"]["endCursor"]
+
+
 def publicar(gql, tok, entrada, paises):
     """Crea, publica y CONFIRMA. Devuelve {"ok": True, id, handle, url, aviso} o {"ok": False, "error"}."""
     d = gql(tok, "mutation($input: ProductSetInput!) { productSet(synchronous: true, input: $input) "
@@ -247,11 +265,19 @@ def main():
     tok = finanzas.token()
     fx = None
     notas = []
+    try:
+        en_tienda = productos_por_proveedor(finanzas.gql, tok)
+    except Exception:
+        en_tienda = None
+    if en_tienda is None:  # sin poder comprobar duplicados no se publica nada (se reintenta en 5 minutos)
+        json.dump({"nota": "no pude leer los productos de Shopify para evitar duplicados; reintento"}, open("resultado.json", "w"))
+        return
     for f in filas:
         nombre = str(f.get("producto") or "")[:80]
         res = None
         try:
-            existe = ya_existe(finanzas.gql, tok, f.get("producto") or "", f["id"])
+            existe = ya_existe(finanzas.gql, tok, f.get("producto") or "", f["id"]) or \
+                en_tienda.get(str(pid_aliexpress(f.get("proveedor_link"))))
             if existe:
                 res = {"ok": True, "ya_estaba": True, "url": f"https://hogariva.shop/products/{existe['handle']}"}
             else:
@@ -273,6 +299,7 @@ def main():
                         with n8n_tablas.conectar() as n8n:
                             res["cadena_video"] = anotar_publicado(n8n, f, res, paises)
                         res["paises"] = paises
+                        en_tienda[str(pid_aliexpress(f.get("proveedor_link")))] = {"handle": res["handle"], "title": nombre}
                         try:  # que aparezca en el panel "En la tienda" con precios y ganancia por país en minutos
                             with cola.conectar() as db:
                                 cola.encolar(db, "verificar_precios", {"silencioso": "si"}, en_minutos=3)
