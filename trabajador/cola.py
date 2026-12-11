@@ -35,6 +35,7 @@ TIPOS = {
     "finanzas":           ("trabajador/finanzas.py", 15, {}),
     "pedidos_ae":         ("trabajador/pedidos_ae.py", 10, {}),
     "vigilancia":         ("trabajador/vigilancia.py", 4, {}),
+    "publicar_tienda":    ("trabajador/publicar_tienda.py", 10, {}),
 }
 ESPERAR = 75  # código de salida "todavía no se puede (falta un permiso o un dato)": se espera sin contar como error
 
@@ -49,7 +50,7 @@ PROGRAMADAS = [("vigilante", 11, 7), ("aprender", 10, 30), ("descubrir", 10, 0),
                ("descubrir", 14, 0), ("descubrir", 18, 0), ("descubrir", 22, 0)]
 PRIMERA = {("vigilante", 11), ("aprender", 10), ("descubrir", 10), ("retro", 10)}
 # Trabajos cada N minutos
-PERIODICAS = [("vigilar_cadena", 10), ("medir_videos", 360), ("memoria_visual", 360), ("finanzas", 60), ("pedidos_ae", 15), ("vigilancia", 5), ("avisar_fichas", 3)]
+PERIODICAS = [("vigilar_cadena", 10), ("medir_videos", 360), ("memoria_visual", 360), ("finanzas", 60), ("pedidos_ae", 15), ("vigilancia", 5), ("avisar_fichas", 3), ("publicar_tienda", 5)]
 
 
 def conectar():

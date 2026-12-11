@@ -1,0 +1,234 @@
+"""Respaldo del servidor para PUBLICAR EN SHOPIFY lo que Luis aprueba (11-dic).
+
+El flujo de n8n solo sabe leer productos de CJ: con un link de AliExpress no consigue título, fotos ni precio, falla
+callado y el panel igual dice "PUBLICADO" (pasó con la Cortina: Shopify nunca recibió nada). Aquí, cada 5 minutos:
+
+1. Busca lo aprobado en las últimas 48 horas que lleva más de 6 minutos aprobado (n8n tuvo su oportunidad).
+2. Si ya existe en Shopify (mismo título) o ya se publicó aquí, no hace nada: nunca duplica.
+3. Si es de AliExpress, arma el producto con la conexión oficial de AliExpress (fotos, sin leer la página) y los
+   precios de la validación: Lleva 1, Lleva 2 y Lleva 3, iguales a los que calcula el panel.
+4. Lo publica en los canales y SOLO en los países donde hay envío, CONFIRMA que existe en Shopify y lo anota en
+   "Productos publicados" para que arranque la cadena del video.
+5. Avisa a Luis por Telegram con el link, o con el error real si no se pudo. Nunca dice "publicado" sin confirmar.
+"""
+import json
+import math
+import re
+import sys
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(RAIZ))
+sys.path.insert(0, str(RAIZ / "motor"))
+
+ESPERA_MIN = 6
+HORAS = 48
+CANALES = ["224648462499", "225599914147", "225601519779"]  # tienda online, Facebook e Instagram, TikTok
+CATALOGOS = {"CO": "237837353123", "MX": "237512523939", "CL": "237512556707", "EC": "237512589475",
+             "PE": "237512622243", "US": "237512655011", "ES": "237512687779", "VE": "237512917155",
+             "AR": "240393552035"}
+COD = {"mexico": "MX", "colombia": "CO", "chile": "CL", "ecuador": "EC", "peru": "PE", "venezuela": "VE",
+       "estados unidos": "US", "espana": "ES", "argentina": "AR"}
+OPCION = "Elige cuántas quieres"
+
+
+def _sin_tildes(t):
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFKD", str(t or "").lower()) if not unicodedata.combining(c))
+
+
+def r9(v):
+    return math.ceil(v / 1000) * 1000 - 100
+
+
+def precios_cop(costo_usd, presupuesto, cop_usd=None):
+    """Los mismos 3 precios que calcula el panel (tablero_datos_para_publicar.js): ganancia de 50.000 COP en el país
+    con el envío más caro, y el Lleva 2 aguanta también el 8 % de bienvenida. (p1, p2, p3) o None."""
+    try:
+        cu = float(costo_usd)
+    except (TypeError, ValueError):
+        return None
+    if not presupuesto or cu <= 0:
+        return None
+    co = next((x for x in presupuesto if "colombia" in _sin_tildes(x.get("pais"))), None)
+    if co and co.get("costo_total") and (cu + float(co.get("envio_usd") or 0)):
+        cop_usd = float(co["costo_total"]) / (cu + float(co.get("envio_usd") or 0))
+    if not cop_usd:
+        return None
+    c = cu * cop_usd
+    e = max(float(x.get("envio_usd") or 0) for x in presupuesto) * cop_usd
+    p1 = r9((c + e + 50000) / 0.96)
+    p2 = r9((2 * c + 1.5 * e + 50000) / 0.96 / 0.92)
+    if p2 >= p1 * 2:
+        p2 = r9(p1 * 1.9)
+    return p1, p2, p1 * 3
+
+
+def paises_de(presupuesto):
+    out = []
+    for x in presupuesto or []:
+        cc = COD.get(re.sub(r" \(.*", "", _sin_tildes(x.get("pais"))).strip())
+        if cc and cc not in out:
+            out.append(cc)
+    return out
+
+
+def pid_aliexpress(link):
+    m = re.search(r"aliexpress\.[a-z.]+/item/(\d+)", str(link or ""))
+    return m.group(1) if m else None
+
+
+def armar(fila, detalle_ae, cop_usd=None):
+    """(input de productSet, países) o (None, motivo) con lo que ya trae la validación."""
+    dd = json.loads(fila.get("detalle") or "{}")
+    link = str(fila.get("proveedor_link") or "")
+    pid = pid_aliexpress(link)
+    if not pid:
+        return None, "no es de AliExpress (CJ lo publica el flujo de n8n)"
+    pres = dd.get("presupuesto") or []
+    pr = precios_cop(fila.get("costo_usd"), pres, cop_usd)
+    if not pr:
+        return None, "la validación no dejó costo y presupuesto por país para calcular los precios"
+    p1, p2, p3 = pr
+    paises = paises_de(pres)
+    if not paises:
+        return None, "no hay ningún país con envío"
+    import ae_principal
+    imgs = ae_principal._fotos(detalle_ae or {}, fila.get("foto_producto") or "")
+    imgs = [u for u in dict.fromkeys(imgs) if str(u).startswith("http")][:8]
+    if not imgs:
+        return None, "AliExpress no devolvió fotos del producto"
+    titulo = str(fila.get("producto") or "").strip()[:120]
+    if not titulo:
+        return None, "el producto no tiene nombre"
+    from contenido import copy_tienda
+    desc = copy_tienda.armar(dd.get("paquete_venta") or {}) or f"<p>{copy_tienda._t(titulo, 120)}</p>"
+    sku = f"AE-{pid}"
+    v = lambda nombre, precio, sufijo, antes=None: {
+        "optionValues": [{"optionName": OPCION, "name": nombre}], "price": str(precio), "sku": sku + sufijo,
+        "inventoryPolicy": "CONTINUE", "inventoryItem": {"tracked": False}, **({"compareAtPrice": str(antes)} if antes else {})}
+    variantes = [v("Lleva 1", p1, ""), v("Lleva 2", p2, "-X2", p1 * 2), v("Lleva 3", p3, "-X3")]
+    mf = [{"namespace": "hogariva", "key": k, "type": "single_line_text_field", "value": str(val)[:250]}
+          for k, val in (("proveedor", "AliExpress"), ("proveedor_link", link), ("ae_pid", pid),
+                         ("candidato_id", fila.get("id")), ("publicado_por", "servidor"))]
+    entrada = {"title": titulo, "descriptionHtml": desc, "vendor": "Hogariva", "status": "ACTIVE",
+               "tags": ["hogariva", "auto-servidor"], "metafields": mf,
+               "productOptions": [{"name": OPCION, "values": [{"name": x["optionValues"][0]["name"]} for x in variantes]}],
+               "variants": variantes, "files": [{"originalSource": u, "contentType": "IMAGE"} for u in imgs]}
+    return entrada, paises
+
+
+def ya_existe(gql, tok, titulo, candidato_id):
+    t = str(titulo).replace('"', "")
+    d = gql(tok, 'query($q: String!) { products(first: 5, query: $q) { nodes { id handle title '
+                 'metafield(namespace: "hogariva", key: "candidato_id") { value } } } }', {"q": f'title:"{t}"'})
+    for n in ((d or {}).get("products") or {}).get("nodes") or []:
+        if n["title"].strip().lower() == t.strip().lower() or (n.get("metafield") or {}).get("value") == str(candidato_id):
+            return n
+    return None
+
+
+def publicar(gql, tok, entrada, paises):
+    """Crea, publica y CONFIRMA. Devuelve {"ok": True, id, handle, url, aviso} o {"ok": False, "error"}."""
+    d = gql(tok, "mutation($input: ProductSetInput!) { productSet(synchronous: true, input: $input) "
+                 "{ product { id handle } userErrors { field message } } }", {"input": entrada})
+    r = (d or {}).get("productSet") or {}
+    if r.get("userErrors"):
+        return {"ok": False, "error": "; ".join(e["message"] for e in r["userErrors"])[:300]}
+    prod = r.get("product") or {}
+    if not prod.get("id"):
+        return {"ok": False, "error": "Shopify no devolvió el producto"}
+    pubs = [{"publicationId": f"gid://shopify/Publication/{x}"} for x in CANALES + [CATALOGOS[c] for c in paises if c in CATALOGOS]]
+    aviso = ""
+    try:
+        p = gql(tok, "mutation($id: ID!, $input: [PublicationInput!]!) { publishablePublish(id: $id, input: $input) "
+                     "{ userErrors { message } } }", {"id": prod["id"], "input": pubs})
+        aviso = "; ".join(e["message"] for e in ((p or {}).get("publishablePublish") or {}).get("userErrors") or [])
+    except Exception as e:
+        aviso = str(e)[:200]
+    c = gql(tok, "query($id: ID!) { product(id: $id) { id handle status onlineStoreUrl } }", {"id": prod["id"]})
+    pc = (c or {}).get("product")
+    if not pc:
+        return {"ok": False, "error": "se creó pero al revisar Shopify no aparece"}
+    return {"ok": True, "id": pc["id"], "handle": pc["handle"], "url": f"https://hogariva.shop/products/{pc['handle']}",
+            "admin": "https://admin.shopify.com/store/c4pttu-n2/products/" + pc["id"].split("/")[-1], "aviso": aviso}
+
+
+def anotar_publicado(n8n, fila, res, paises):
+    """Fila en "Productos publicados" (de ahí sale la cadena del video). Solo llena las columnas que existan."""
+    t = n8n.execute("SELECT id FROM data_table WHERE name = %s", ("Productos publicados",)).fetchone()
+    if not t:
+        return False
+    tabla = f"data_table_user_{t[0]}"
+    cols = {r[0] for r in n8n.execute("SELECT column_name FROM information_schema.columns WHERE table_name = %s", (tabla,))}
+    datos = {"producto": fila.get("producto"), "video": fila.get("video"), "link_tienda": res["url"],
+             "link_admin": res["admin"], "proveedor": "AliExpress", "proveedor_link": fila.get("proveedor_link"),
+             "pais": ",".join(paises), "precio_cop": None, "estado": "PUBLICADO"}
+    datos = {k: (None if v is None else str(v)) for k, v in datos.items() if k in cols}
+    if not datos:
+        return False
+    nombres = ", ".join(f'"{k}"' for k in datos)
+    n8n.execute(f'INSERT INTO "{tabla}" ({nombres}) VALUES ({", ".join(["%s"] * len(datos))})', tuple(datos.values()))
+    return True
+
+
+def main():
+    from trabajador import avisar, cola, finanzas, n8n_tablas
+    import aliexpress
+    import radar
+    with cola.conectar() as db:
+        db.execute("CREATE TABLE IF NOT EXISTS bm.publicados_servidor (candidato_id bigint PRIMARY KEY, producto text, "
+                   "resultado jsonb, fecha timestamptz DEFAULT now())")
+        hechos = {r[0] for r in db.execute("SELECT candidato_id FROM bm.publicados_servidor")}
+    with n8n_tablas.conectar() as n8n:
+        filas = n8n_tablas.filas(n8n, "Candidatos supervisor",
+                                 "upper(estado) IN ('APROBADO', 'PUBLICADO') AND \"updatedAt\" > now() - make_interval(hours => %s) "
+                                 "AND \"updatedAt\" < now() - make_interval(mins => %s)", (HORAS, ESPERA_MIN), limite=50)
+    filas = [f for f in filas if int(f["id"]) not in hechos and pid_aliexpress(f.get("proveedor_link"))]
+    if not filas:
+        json.dump({"nota": "nada aprobado de AliExpress por publicar"}, open("resultado.json", "w"), ensure_ascii=False)
+        return
+    tok = finanzas.token()
+    fx = None
+    notas = []
+    for f in filas:
+        nombre = str(f.get("producto") or "")[:80]
+        res = None
+        try:
+            existe = ya_existe(finanzas.gql, tok, f.get("producto") or "", f["id"])
+            if existe:
+                res = {"ok": True, "ya_estaba": True, "url": f"https://hogariva.shop/products/{existe['handle']}"}
+            else:
+                if fx is None:
+                    fx = (radar.tasas() or {}).get("COP")
+                det = aliexpress.detalle(pid_aliexpress(f.get("proveedor_link")), "MX")
+                entrada, paises = armar(f, det, fx)
+                if entrada is None:
+                    res = {"ok": False, "error": paises}
+                else:
+                    res = publicar(finanzas.gql, tok, entrada, paises)
+                    if res["ok"]:
+                        with n8n_tablas.conectar() as n8n:
+                            res["cadena_video"] = anotar_publicado(n8n, f, res, paises)
+                        res["paises"] = paises
+        except Exception as e:
+            res = {"ok": False, "error": f"{type(e).__name__}: {str(e)[:200]}"}
+        with cola.conectar() as db:
+            db.execute("INSERT INTO bm.publicados_servidor (candidato_id, producto, resultado) VALUES (%s, %s, %s) "
+                       "ON CONFLICT (candidato_id) DO NOTHING", (int(f["id"]), nombre, json.dumps(res, ensure_ascii=False)))
+        if res.get("ya_estaba"):
+            notas.append(f"Nº {f['id']} ya estaba en la tienda")
+            continue
+        if res["ok"]:
+            msg = (f"🛍️ Publicado en tu tienda (confirmado en Shopify): Nº {f['id']} · {nombre}\n{res['url']}\n"
+                   f"Países: {', '.join(res.get('paises') or [])}" + (f"\n⚠️ {res['aviso']}" if res.get("aviso") else "")
+                   + ("" if res.get("cadena_video") else "\n⚠️ No pude anotarlo para la cadena del video"))
+        else:
+            msg = f"❌ NO se pudo publicar en Shopify: Nº {f['id']} · {nombre}\nMotivo: {res['error']}"
+        avisar.enviar(msg)
+        notas.append(msg.split("\n")[0])
+    json.dump({"nota": " · ".join(notas)[:900]}, open("resultado.json", "w"), ensure_ascii=False)
+
+
+if __name__ == "__main__":
+    main()
