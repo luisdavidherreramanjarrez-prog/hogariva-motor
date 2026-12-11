@@ -84,10 +84,11 @@ if len(REVISAR) >= 32:
         with n8n_tablas.conectar() as db:
             fs = n8n_tablas.filas(db, "Candidatos supervisor", "\"createdAt\" > now() - interval '90 days'", limite=1500)
         fs = [{k: (str(v) if v is not None else "") for k, v in f.items()} for f in fs]
-        vista = request.query_params.get("v", "manual")
+        vista = request.query_params.get("v", "inicio")
         vids = revisar.videos_listos(os.environ.get("MEDIOS_DIR", "/medios"))
+        tienda, ventas, extra = datos_tienda()
         return _html(revisar.pagina(fs, vista, decidir=f"/revisar/{REVISAR}/decidir", base=f"/revisar/{REVISAR}/", videos=vids,
-                                    q=request.query_params.get("q", "")))
+                                    q=request.query_params.get("q", ""), tienda=tienda, ventas=ventas, extra=extra))
 
     @lectura.custom_route(f"/revisar/{REVISAR}/decidir", methods=["GET"], include_in_schema=False)
     async def decidir(request):
@@ -105,6 +106,35 @@ if len(REVISAR) >= 32:
 <body style="font-family:system-ui;padding:24px;background:#f6f2ee"><h2>{titulo}</h2><p>Nº {html_escape(q.get('id', ''))} · {detalle}</p>
 <p><a href="/revisar/{REVISAR}/" style="display:inline-block;padding:12px 16px;background:#222;color:#fff;border-radius:10px;text-decoration:none">
 Volver a Revisar</a></p><p style="color:#777">Ya puedes cerrar esta página y volver a Telegram.</p></body>""", 200 if ok else 400)
+
+
+def datos_tienda():
+    """(productos activos con precios verificados, ventas por producto, extra) desde la base. Si algo aún no existe
+    (la revisión de precios no ha corrido), devuelve vacío y el panel lo explica."""
+    tienda, ventas, extra = [], {}, {}
+    try:
+        with s._bm() as db:
+            tienda = s._filas(db, "SELECT shopify_id, titulo, handle, imagen, proveedor, costo_usd::float AS costo_usd, precios, "
+                                  "paises, stock, accion, nota, revisado FROM bm.precios_tienda ORDER BY titulo")
+    except Exception:
+        tienda = []
+    try:
+        with s._bm() as db:
+            for v in s._filas(db, """SELECT p.shopify_id, max(p.nombre) AS titulo,
+                    count(*) FILTER (WHERE m.tipo = 'venta') AS ventas,
+                    coalesce(sum(m.monto_cop) FILTER (WHERE m.tipo = 'venta'), 0)::float AS ingresos,
+                    CASE WHEN bool_or(m.monto_cop IS NULL) THEN NULL ELSE sum(m.monto_cop)::float END AS ganancia
+                    FROM bm.movimientos m JOIN bm.productos p ON p.id = m.producto_id
+                    WHERE p.shopify_id IS NOT NULL GROUP BY p.shopify_id"""):
+                ventas[v["shopify_id"]] = v
+    except Exception:
+        ventas = {}
+    try:
+        g = s.gasto_ia()
+        extra = {"gasto_ia": g.get("mes_usd"), "tope_ia": g.get("tope_usd", 4)}
+    except Exception:
+        extra = {}
+    return tienda, ventas, extra
 
 
 def html_escape(x):

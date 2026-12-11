@@ -1,20 +1,39 @@
-"""Página "Revisar" con dos pestañas separadas: 🖐 MANUAL (los links que manda Luis: él decide el precio) y
-🤖 AUTOMÁTICO (la búsqueda nueva, con todos los filtros). Cada tarjeta trae foto, puntaje, intención de compra,
-presupuesto por país con las 4 ofertas, proveedor, video y botones para aprobar o rechazar (el mismo enlace de
-decisión del panel). Hecha para verse bien en el celular. Solo muestra datos; decidir es el enlace de n8n."""
+"""Panel de Hogariva (página Revisar), diseño profesional (Luis, 11-dic).
+
+Pestañas: Inicio (tablero con números y gráficas), Manual y Automático (por aprobar), Videos listos, En la tienda
+(precios reales verificados por país y oferta + ventas de cada producto), No pasaron y Rechazados. Buscador sobre
+todo. Cada tarjeta abre el análisis completo ("Ver análisis"). Hecho para celular y PC. Solo muestra datos; aprobar y
+rechazar es el enlace de decisión con confirmación."""
+import datetime as dt
 import html
 import json
-import sys
-from pathlib import Path
-
 
 
 class _Num:
     """Formato de precios igual que radar.num (la imagen de herramientas no trae el motor completo)."""
     @staticmethod
     def num(n, moneda):
-        t = f"{n:,.0f}".replace(",", ".") if moneda not in ("USD", "EUR") else f"{n:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-        return ("$" if moneda in ("COP", "MXN", "CLP", "ARS", "USD") else "") + t + (" €" if moneda == "EUR" else "")
+        t = f"{n:,.0f}".replace(",", ".") if moneda not in ("USD", "EUR", "PEN") else f"{n:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        pre = {"PEN": "S/ "}.get(moneda, "$" if moneda in ("COP", "MXN", "CLP", "ARS", "USD") else "")
+        return pre + t + (" €" if moneda == "EUR" else "")
+
+
+def _e(x):
+    return html.escape(str(x if x is not None else ""))
+
+
+def cop(n):
+    try:
+        return "$" + f"{float(n):,.0f}".replace(",", ".")
+    except (TypeError, ValueError):
+        return "—"
+
+
+def _det(f):
+    try:
+        return json.loads(f.get("detalle") or "{}")
+    except (ValueError, TypeError):
+        return {}
 
 
 def origen(f, d):
@@ -25,67 +44,97 @@ def origen(f, d):
     return "automatico" if "búsqueda nueva" in m.lower() else "manual"
 
 
-def _e(x):
-    return html.escape(str(x if x is not None else ""))
+# ---------- íconos de línea (sin emojis en la interfaz) ----------
+_IC = {
+    "inicio": '<path d="M3.5 11L12 4l8.5 7"/><path d="M5.5 9.5V20h13V9.5"/>',
+    "manual": '<path d="M8 13V5.5a1.5 1.5 0 013 0V11"/><path d="M11 10.5V4a1.5 1.5 0 013 0v6.5"/><path d="M14 10.5V6a1.5 1.5 0 013 0v7c0 4-2.5 7-6.5 7-2.5 0-4-1-5.5-3l-2.3-3.4a1.5 1.5 0 012.3-1.9L8 13"/>',
+    "automatico": '<rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 12h.01M15 12h.01M9.5 15.5h5"/>',
+    "videos": '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4.5-2.5z"/>',
+    "publicados": '<path d="M4 8h16l-1.3 11a2 2 0 01-2 1.8H7.3a2 2 0 01-2-1.8z"/><path d="M9 8V6.5a3 3 0 016 0V8"/>',
+    "nopaso": '<circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/>',
+    "rechazados": '<path d="M6 6l12 12M18 6L6 18"/>',
+    "buscar": '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
+    "video": '<path d="M15 10l5-3v10l-5-3"/><rect x="3" y="6" width="12" height="12" rx="2.5"/>',
+    "caja": '<path d="M3.5 7.5L12 3.5l8.5 4v9L12 20.5l-8.5-4z"/><path d="M3.5 7.5L12 11.5l8.5-4M12 11.5v9"/>',
+    "tienda": '<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5"/>',
+    "ok": '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    "alerta": '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/>',
+    "bajar": '<path d="M12 4v11M7 10.5l5 5 5-5"/><path d="M5 20h14"/>',
+}
+
+
+def ic(nombre, t=18):
+    return (f'<svg class="i" viewBox="0 0 24 24" width="{t}" height="{t}" fill="none" stroke="currentColor" stroke-width="1.7" '
+            f'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{_IC.get(nombre, "")}</svg>')
+
+
+def _pasos(d):
+    """El análisis completo de la validación, paso por paso (lo que antes solo se veía en Telegram)."""
+    ps = d.get("pasos") or []
+    if not ps:
+        return ""
+    li = "".join(f'<li class="{"s" if p.get("ok") is True else "n" if p.get("ok") is False else "q"}">{_e(p.get("t"))}</li>'
+                 for p in ps if isinstance(p, dict))
+    return f'<details class="an"><summary>Ver análisis completo ({len(ps)} pasos)</summary><ol>{li}</ol></details>'
+
+
+def _links(f):
+    out = []
+    if f.get("video"):
+        out.append(f'<a class="lk" href="{_e(f["video"])}" target="_blank">{ic("video", 15)} Video</a>')
+    if f.get("proveedor_link"):
+        out.append(f'<a class="lk" href="{_e(f["proveedor_link"])}" target="_blank">{ic("caja", 15)} Proveedor</a>')
+    return "".join(out)
+
+
+def _tabla_ofertas(d):
+    filas = ""
+    try:
+        for o in d.get("ofertas") or []:
+            m = o["moneda"]
+            celdas = "".join(f"<td>{_e(_Num.num(o[k]['precio'], m))}<small>ganas {_e(_Num.num(o[k]['ganas'], m))}</small></td>"
+                             for k in ("lleva1", "lleva2", "bienvenida", "lleva3"))
+            filas += (f"<tr><th>{_e(o['pais'])}<small>envío {_e(o['envio_usd'])} USD · {_e(o['dias'])} días</small></th>{celdas}</tr>")
+    except Exception:
+        return ""
+    return (f'<div class="tw"><table><thead><tr><th>País</th><th>Lleva 1</th><th>Lleva 2</th><th>Bienvenida −8%</th><th>Lleva 3</th>'
+            f"</tr></thead><tbody>{filas}</tbody></table></div>") if filas else ""
 
 
 def tarjeta(f, decidir=None):
-    try:
-        d = json.loads(f.get("detalle") or "{}")
-    except ValueError:
-        d = {}
+    """Tarjeta por aprobar: foto, datos clave, alertas, presupuesto por país y oferta, análisis y botones."""
+    d = _det(f)
     foto = f.get("foto_producto") or f.get("imagen") or ""
     pq = d.get("paquete_venta") or {}
     c = pq.get("conteo") or {}
-    compra = f"🛒 {c['intencion']}% de {c['total']} comentarios quieren comprar" if c.get("total") else ""
-    if c.get("total") is not None and int(c.get("total") or 0) < 20:
-        compra += f" · ⚠️ solo {c.get('total')} comentarios: poco confiable"
-    if isinstance(pq.get("intencion_icp_porcentaje"), (int, float)):
-        compra += f" · 👩 {pq['intencion_icp_porcentaje']}% mujeres 30+"
-    if d.get("instagram_sin_verificar"):
-        compra = "⚠ INSTAGRAM SIN VERIFICAR: revisa tú que no esté en Instagram antes de aprobar · " + compra
-    if d.get("proveedor_por_confirmar"):
-        compra = "🔎 PROVEEDOR POR CONFIRMAR: compara la foto del proveedor con el video antes de aprobar · " + compra
-    filas = ""
-    try:
-        radar = _Num
-        for o in d.get("ofertas") or []:
-            m = o["moneda"]
-            celdas = "".join(f"<td>{_e(radar.num(o[k]['precio'], m))}<small>ganas {_e(radar.num(o[k]['ganas'], m))}</small></td>"
-                             for k in ("lleva1", "lleva2", "bienvenida", "lleva3"))
-            filas += (f"<tr><th>{_e(o['bandera'])} {_e(o['pais'])}<small>envío {_e(o['envio_usd'])} USD · {_e(o['dias'])} días"
-                      f"</small></th>{celdas}</tr>")
-    except Exception:
-        filas = ""
-    tabla = (f"<table><tr><th></th><th>Lleva 1</th><th>Lleva 2</th><th>Bienvenida −8%</th><th>Lleva 3</th></tr>{filas}</table>"
-             if filas else "")
+    chips, alertas = [], []
+    if f.get("puntaje"):
+        chips.append(f'<span class="chip">Puntaje <b>{_e(f.get("puntaje"))}</b>/100</span>')
     precio = d.get("precio_todos_cop") or f.get("precio_cop")
+    if precio:
+        chips.append(f'<span class="chip">Tienda <b>{cop(precio)}</b> COP</span>')
+    if c.get("total"):
+        chips.append(f'<span class="chip">{_e(c.get("intencion"))}% de {_e(c["total"])} comentarios quieren comprar</span>')
+        if int(c.get("total") or 0) < 20:
+            alertas.append(f"Solo {c.get('total')} comentarios: dato poco confiable")
+    if isinstance(pq.get("intencion_icp_porcentaje"), (int, float)):
+        chips.append(f'<span class="chip">{pq["intencion_icp_porcentaje"]}% mujeres 30+</span>')
+    if d.get("proveedor_por_confirmar"):
+        alertas.insert(0, "PROVEEDOR POR CONFIRMAR: compara la foto del proveedor con el video antes de aprobar")
+    if d.get("instagram_sin_verificar"):
+        alertas.insert(0, "INSTAGRAM SIN VERIFICAR: revisa tú que no esté en Instagram antes de aprobar")
+    al = "".join(f'<p class="al">{ic("alerta", 15)} {_e(a)}</p>' for a in alertas)
     botones = ""
     if decidir and f.get("id"):
         u = f"{decidir}?id={_e(f['id'])}"
-        botones = (f'<a class="b si" href="{u}&a=aprobar&v=0">✅ Aprobar y publicar</a>'
-                   + "".join(f'<a class="b no" href="{u}&a=rechazar&m={m.replace(" ", "+")}">❌ {m.capitalize()}</a>'
-                             for m in ("precio alto", "fuera del nicho", "video malo", "no me convence")))
-    links = "".join(f'<a href="{_e(u)}" target="_blank">{t}</a>' for t, u in
-                    (("🎬 Video", f.get("video")), ("📦 Proveedor", f.get("proveedor_link"))) if u)
-    return f"""<article>
-<div class="top">{f'<img src="{_e(foto)}" loading="lazy">' if foto else ''}<div>
-<h3>Nº {_e(f.get('id'))} · {_e(f.get('producto'))}</h3>
-<p class="pz">⭐ {_e(f.get('puntaje') or '?')}/100{(' · 💰 tienda $' + f'{int(float(precio)):,}'.replace(',', '.') + ' COP') if precio else ''}</p>
-<p>{_e(compra)}</p><p class="ln">{links}</p></div></div>
-{tabla}<div class="bs">{botones}</div></article>"""
-
-
-CSS = """body{font-family:system-ui,sans-serif;margin:0;background:#f6f2ee;color:#222}header{background:#C4512E;color:#fff;padding:14px}
-h1{margin:0;font-size:20px}nav{display:flex;gap:6px;padding:8px 10px;position:sticky;top:0;background:#f6f2ee;overflow-x:auto;white-space:nowrap;z-index:2}
-nav a{flex:0 0 auto;text-align:center;padding:10px 12px;border-radius:12px;background:#fff;color:#222;text-decoration:none;font-weight:700;font-size:14px}nav a b{background:#eee;border-radius:8px;padding:1px 6px;margin-left:4px;color:#222}nav a.on b{background:#555;color:#fff}
-nav a.on{background:#222;color:#fff}main{padding:10px;display:grid;gap:12px}article{background:#fff;border-radius:14px;padding:12px}
-.top{display:flex;gap:10px}.top img{width:96px;height:96px;object-fit:cover;border-radius:10px}h3{margin:0 0 4px;font-size:16px}
-p{margin:2px 0;font-size:14px}.pz{font-weight:700}.ln a{margin-right:10px}table{width:100%;border-collapse:collapse;margin-top:8px;font-size:12px}
-td,th{border-top:1px solid #eee;padding:4px;text-align:left;vertical-align:top}small{display:block;color:#777;font-weight:400}
-.bs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.b{padding:10px;border-radius:10px;text-decoration:none;font-size:13px;font-weight:700}
-.si{background:#1d7a3a;color:#fff;flex-basis:100%;text-align:center}.no{background:#f3e3df;color:#8a2a14;flex:1;text-align:center}
-.vacio{text-align:center;color:#777;padding:30px}\n.bus{display:flex;gap:6px;padding:10px 10px 0}.bus input{flex:1;padding:12px;border-radius:12px;border:1px solid #ddd;font-size:15px}.bus button{padding:0 14px;border:0;border-radius:12px;background:#C4512E;color:#fff;font-weight:700}.tag{display:inline-block;background:#f3e3df;border-radius:8px;padding:1px 8px;font-size:12px;font-weight:700}.mo{color:#8a2a14;font-size:13px}.c .top img{width:64px;height:64px}\ntextarea{width:100%;min-height:90px;box-sizing:border-box;border:1px solid #ddd;border-radius:10px;padding:8px;font:13px system-ui}"""
+        botones = (f'<div class="bs"><a class="b si" href="{u}&a=aprobar&v=0">{ic("ok", 16)} Aprobar y publicar</a>'
+                   + "".join(f'<a class="b no" href="{u}&a=rechazar&m={m.replace(" ", "+")}">{m.capitalize()}</a>'
+                             for m in ("precio alto", "fuera del nicho", "video malo", "no me convence")) + "</div>")
+    return f"""<article class="card">
+<div class="top">{f'<img src="{_e(foto)}" loading="lazy" alt="">' if foto else '<div class="ph"></div>'}<div class="tx">
+<h3><span class="n">Nº {_e(f.get('id'))}</span> {_e(f.get('producto'))}</h3>
+<div class="chips">{"".join(chips)}</div><div class="lks">{_links(f)}</div></div></div>
+{al}{_tabla_ofertas(d)}{_pasos(d)}{botones}</article>"""
 
 
 def videos_listos(medios_dir, maximo=20):
@@ -114,35 +163,161 @@ def tarjeta_video(x):
     url = f"/medios/{x['carpeta']}/reel.mp4"
     caption = "\n".join(p for p in (str(t.get("descripcion") or ""), str(t.get("cta") or ""), " ".join(t.get("hashtags") or [])) if p)
     dm = str(t.get("dm") or "")
-    avisos = "".join(f"<p>⚠️ {_e(a)}</p>" for a in (m.get("avisos") or [])[:4])
+    avisos = "".join(f'<p class="al">{ic("alerta", 15)} {_e(a)}</p>' for a in (m.get("avisos") or [])[:4])
     k = _e(x["carpeta"])
-    return f"""<article>
-<h3>🎬 {_e(m.get("producto") or x["carpeta"])}</h3>
-<p><small>{time.strftime("%d/%m %H:%M", time.localtime(x["fecha"] - 5 * 3600))} · 🔑 Palabra: <b>{_e(e.get("palabra") or "")}</b>
-· 🌎 {_e(", ".join(e.get("paises") or []))}{f" · 🎁 bienvenida −{_e(e.get('descuento'))}%" if e.get("descuento") else ""}</small></p>
-<video src="{_e(url)}" controls preload="metadata" playsinline style="width:100%;max-height:70vh;border-radius:10px;background:#000;margin-top:6px"></video>
-<div class="bs"><a class="b si" href="{_e(url)}" download="{k}.mp4">⬇️ Descargar video</a></div>
-<p class="pz" style="margin-top:8px">📝 Caption</p><textarea id="c-{k}" readonly>{_e(caption)}</textarea>
-<div class="bs"><a class="b no" href="#" onclick="copiar('c-{k}',this);return false">📋 Copiar caption</a></div>
-<p class="pz" style="margin-top:8px">💬 DM (comentan "{_e(e.get("palabra") or "")}" → reciben esto)</p><textarea id="d-{k}" readonly>{_e(dm)}</textarea>
-<div class="bs"><a class="b no" href="#" onclick="copiar('d-{k}',this);return false">📋 Copiar DM</a></div>
+    return f"""<article class="card vid">
+<h3>{_e(m.get("producto") or x["carpeta"])}</h3>
+<div class="chips"><span class="chip">{time.strftime("%d/%m %H:%M", time.localtime(x["fecha"] - 5 * 3600))}</span>
+<span class="chip">Palabra <b>{_e(e.get("palabra") or "")}</b></span><span class="chip">{_e(", ".join(e.get("paises") or []))}</span>
+{f'<span class="chip">Bienvenida −{_e(e.get("descuento"))}%</span>' if e.get("descuento") else ""}</div>
+<video src="{_e(url)}" controls preload="metadata" playsinline></video>
+<div class="bs"><a class="b si" href="{_e(url)}" download="{k}.mp4">{ic("bajar", 16)} Descargar video</a></div>
+<label>Caption</label><textarea id="c-{k}" readonly>{_e(caption)}</textarea>
+<div class="bs"><a class="b no" href="#" onclick="copiar('c-{k}',this);return false">Copiar caption</a></div>
+<label>DM (comentan "{_e(e.get("palabra") or "")}" y reciben esto)</label><textarea id="d-{k}" readonly>{_e(dm)}</textarea>
+<div class="bs"><a class="b no" href="#" onclick="copiar('d-{k}',this);return false">Copiar DM</a></div>
 {avisos}</article>"""
 
 
-JS = """<script>function copiar(id,b){var t=document.getElementById(id);t.select();
-(navigator.clipboard?navigator.clipboard.writeText(t.value):Promise.resolve(document.execCommand('copy')))
-.then(function(){b.textContent='✅ Copiado'});}</script>"""
+# ---------- En la tienda: precios verificados + ventas ----------
+def _hace(fecha):
+    try:
+        t = dt.datetime.fromisoformat(str(fecha).replace("Z", "+00:00"))
+        h = (dt.datetime.now(t.tzinfo) - t).total_seconds() / 3600
+        return "hace menos de 1 hora" if h < 1 else f"hace {int(h)} h" if h < 48 else f"hace {int(h // 24)} días"
+    except (ValueError, TypeError):
+        return ""
 
 
-ESTADOS = {"PENDIENTE": ("⏳", "Por revisar"), "APROBADO": ("✅", "Aprobado"), "PUBLICADO": ("🛍️", "Publicado"),
-           "RECHAZADO": ("❌", "Rechazado"), "NO PASÓ": ("🚫", "No pasó"), "ENCARGADO": ("📦", "Encargado a CJ")}
-PESTANAS = (("manual", "🖐 Manual"), ("automatico", "🤖 Automático"), ("videos", "🎬 Videos listos"),
-            ("publicados", "🛍️ Publicados"), ("nopaso", "🚫 No pasaron"), ("rechazados", "❌ Rechazados"))
-NOTAS = {"manual": "Los links que mandaste tú: solo proveedor y presupuesto. Tú decides si el precio es razonable.",
+def tarjeta_tienda(p, v=None):
+    """Un producto activo en la tienda: precios reales, ganancia verificada por país y oferta, stock y ventas."""
+    v = v or {}
+    pr = p.get("precios") or {}
+    if isinstance(pr, str):
+        pr = json.loads(pr or "{}")
+    ps = p.get("paises") or []
+    if isinstance(ps, str):
+        ps = json.loads(ps or "[]")
+    st = p.get("stock") or ""
+    estado = ('<span class="bd r">Agotado</span>' if st == "agotado" else '<span class="bd a">Un color agotado</span>' if st == "parcial"
+              else '<span class="bd g">Con stock</span>' if st == "ok" else "")
+    if p.get("accion") == "subir":
+        estado += '<span class="bd a">Precio subido hoy</span>'
+    elif p.get("accion") == "sugerir_bajar":
+        estado += '<span class="bd b">Podría bajar de precio</span>'
+    filas = ""
+    for x in ps:
+        def g(k):
+            n = x.get(k)
+            if n is None:
+                return '<td class="mu">—</td>'
+            return f'<td class="{"ok" if n >= 48500 else "bad"}">{cop(n)}</td>'
+        loc = (_Num.num(x["lleva1_local"], x["moneda"]) if x.get("lleva1_local") else "—")
+        loc2 = (_Num.num(x["lleva2_local"], x["moneda"]) if x.get("lleva2_local") else "—")
+        filas += (f'<tr><th>{_e(x.get("pais"))}</th><td>{_e(loc)}<small>Lleva 2: {_e(loc2)}</small></td>'
+                  f'<td>{_e(x["envio_usd"]) + " USD" if x.get("envio_usd") is not None else "sin envío hoy"}</td>{g("gana1")}{g("gana2")}</tr>')
+    tabla = (f'<div class="tw"><table><thead><tr><th>País</th><th>Precio que ve la clienta</th><th>Envío</th>'
+             f'<th>Ganas Lleva 1</th><th>Ganas Lleva 2</th></tr></thead><tbody>{filas}</tbody></table></div>') if filas else ""
+    nota = f'<p class="al">{ic("alerta", 15)} {_e(p["nota"])}</p>' if p.get("nota") else ""
+    ventas = (f'<div class="vt"><div><b>{int(v.get("ventas") or 0)}</b><span>ventas</span></div>'
+              f'<div><b>{cop(v.get("ingresos") or 0)}</b><span>vendido</span></div>'
+              f'<div><b>{cop(v.get("ganancia")) if v.get("ganancia") is not None else "—"}</b><span>ganancia real</span></div></div>')
+    url = f"https://hogariva.shop/products/{p.get('handle')}" if p.get("handle") else ""
+    return f"""<article class="card">
+<div class="top">{f'<img src="{_e(p.get("imagen"))}" loading="lazy" alt="">' if p.get("imagen") else '<div class="ph"></div>'}<div class="tx">
+<h3>{_e(p.get("titulo"))}</h3><div class="chips">{estado}<span class="chip">{_e(p.get("proveedor"))}
+{(" · costo " + _e(p.get("costo_usd")) + " USD") if p.get("costo_usd") else ""}</span></div>
+<div class="prs"><div><span>Lleva 1</span><b>{cop(pr.get("lleva1"))}</b></div><div><span>Lleva 2</span><b>{cop(pr.get("lleva2"))}</b></div>
+<div><span>Lleva 3</span><b>{cop(pr.get("lleva3"))}</b></div></div>
+<div class="lks">{f'<a class="lk" href="{_e(url)}" target="_blank">{ic("tienda", 15)} Ver en la tienda</a>' if url else ""}</div></div></div>
+{ventas}{nota}{tabla}<p class="mu sm">Verificado con el costo y envío de hoy del proveedor · {_e(_hace(p.get("revisado")))}</p></article>"""
+
+
+# ---------- Tablero ----------
+def _dia(f):
+    return str(f.get("createdAt") or f.get("fecha") or "")[:10]
+
+
+def tablero(grupos, filas, tienda, ventas, extra):
+    extra = extra or {}
+    hoy = dt.date.today()
+    dias = [(hoy - dt.timedelta(days=i)).isoformat() for i in range(13, -1, -1)]
+    an = {d: 0 for d in dias}
+    pa = {d: 0 for d in dias}
+    for f in filas:
+        k = _dia(f)
+        if k in an:
+            an[k] += 1
+            if (str(f.get("estado") or "").upper().strip() or "PENDIENTE") in ("PENDIENTE", "APROBADO", "PUBLICADO"):
+                pa[k] += 1
+    tot = len(filas)
+    pasaron = sum(1 for f in filas if (str(f.get("estado") or "").upper().strip() or "PENDIENTE") in ("PENDIENTE", "APROBADO", "PUBLICADO"))
+    tasa = round(100 * pasaron / tot) if tot else 0
+    vs = list((ventas or {}).values())
+    n_v = sum(int(x.get("ventas") or 0) for x in vs)
+    ing = sum(float(x.get("ingresos") or 0) for x in vs)
+    gan = sum(float(x.get("ganancia") or 0) for x in vs if x.get("ganancia") is not None)
+    por_rev = len(grupos["manual"]) + len(grupos["automatico"])
+    kpis = [("Por revisar", str(por_rev), "manual"), ("En la tienda", str(len(tienda or [])), "publicados"),
+            ("Ventas", str(n_v), "publicados"), ("Vendido", cop(ing), "publicados"), ("Ganancia real", cop(gan), "publicados"),
+            ("Pasan la validación", f"{tasa}%", "nopaso")]
+    k_html = "".join(f'<a class="kpi" href="?v={v}"><span>{t}</span><b>{_e(n)}</b></a>' for t, n, v in kpis)
+    mx = max([1] + list(an.values()))
+    barras = ""
+    for i, d in enumerate(dias):
+        x = 8 + i * 22
+        h1 = round(120 * an[d] / mx)
+        h2 = round(120 * pa[d] / mx)
+        barras += (f'<rect x="{x}" y="{130 - h1}" width="16" height="{h1}" rx="3" class="b1"><title>{d}: {an[d]} analizados</title></rect>'
+                   f'<rect x="{x}" y="{130 - h2}" width="16" height="{h2}" rx="3" class="b2"><title>{d}: {pa[d]} pasaron</title></rect>'
+                   + (f'<text x="{x + 8}" y="146" text-anchor="middle">{d[8:]}</text>' if i % 2 == 1 or i == 13 else ""))
+    grafica = (f'<svg viewBox="0 0 320 150" class="ch" role="img" aria-label="Videos analizados por día">{barras}</svg>'
+               '<div class="ley"><span><i class="l1"></i>Analizados</span><span><i class="l2"></i>Pasaron</span></div>')
+    motivos = {}
+    for f in grupos["nopaso"]:
+        m = str(f.get("motivo_rechazo") or "").lower()
+        k = ("Sin proveedor" if "proveedor" in m else "Ya está en Instagram" if "instagram" in m else
+             "Pocos comentarios o baja intención" if ("comentario" in m or "intenc" in m) else
+             "Menos de 3 países con envío" if "países" in m or "paises" in m else "Puntaje bajo" if "puntaje" in m else "Otros")
+        motivos[k] = motivos.get(k, 0) + 1
+    mm = max([1] + list(motivos.values()))
+    mot = "".join(f'<div class="hb"><span>{_e(k)}</span><div><i style="width:{round(100 * n / mm)}%"></i></div><b>{n}</b></div>'
+                  for k, n in sorted(motivos.items(), key=lambda x: -x[1])[:6]) or '<p class="mu">Sin datos</p>'
+    aten = []
+    if por_rev:
+        aten.append(f'<a href="?v=manual">{por_rev} producto(s) esperan tu decisión</a>')
+    ag = [p for p in tienda or [] if p.get("stock") == "agotado"]
+    if ag:
+        aten.append(f'<a href="?v=publicados">{len(ag)} producto(s) agotados en el proveedor</a>')
+    sinp = [p for p in tienda or [] if p.get("nota")]
+    if sinp:
+        aten.append(f'<a href="?v=publicados">{len(sinp)} producto(s) en la tienda con algo por revisar</a>')
+    if grupos["videos"]:
+        aten.append(f'<a href="?v=videos">{len(grupos["videos"])} video(s) editados listos para publicar</a>')
+    if extra.get("gasto_ia") is not None:
+        aten.append(f'<span>Gasto de IA del mes: {extra["gasto_ia"]:.2f}'.replace(".", ",") + f' USD de {extra.get("tope_ia", 4):.0f}</span>')
+    top = sorted(vs, key=lambda x: -float(x.get("ingresos") or 0))[:5]
+    top_html = "".join(f'<div class="hb"><span>{_e(x.get("titulo"))}</span><div><i style="width:'
+                       f'{round(100 * float(x.get("ingresos") or 0) / max(1, float(top[0].get("ingresos") or 1)))}%"></i></div>'
+                       f'<b>{int(x.get("ventas") or 0)}</b></div>' for x in top if x.get("ventas")) or \
+        '<p class="mu">Todavía no hay ventas. Aquí vas a ver los productos que más venden.</p>'
+    return f"""<section class="kpis">{k_html}</section>
+<div class="g2"><article class="card"><h4>Videos analizados · últimos 14 días</h4>{grafica}</article>
+<article class="card"><h4>Necesita tu atención</h4><div class="aten">{"".join(aten) or '<p class="mu">Todo al día</p>'}</div></article></div>
+<div class="g2"><article class="card"><h4>Por qué no pasan</h4>{mot}</article>
+<article class="card"><h4>Lo que más vende</h4>{top_html}</article></div>"""
+
+
+ESTADOS = {"PENDIENTE": ("q", "Por revisar"), "APROBADO": ("g", "Aprobado"), "PUBLICADO": ("g", "Publicado"),
+           "RECHAZADO": ("r", "Rechazado"), "NO PASÓ": ("r", "No pasó"), "ENCARGADO": ("a", "Encargado a CJ")}
+PESTANAS = (("inicio", "Inicio"), ("manual", "Manual"), ("automatico", "Automático"), ("videos", "Videos listos"),
+            ("publicados", "En la tienda"), ("nopaso", "No pasaron"), ("rechazados", "Rechazados"))
+NOTAS = {"inicio": "Cómo va todo, de un vistazo.",
+         "manual": "Los links que mandaste tú: proveedor y presupuesto. Tú decides si el precio es razonable.",
          "automatico": "La búsqueda automática: pasaron comentarios, ICP, Instagram y puntaje mínimo.",
-         "videos": "Videos ya editados de lo que aprobaste: descárgalo, copia el caption y publícalo.",
-         "publicados": "Lo que aprobaste y ya está (o va) a la tienda.",
-         "nopaso": "Videos que la validación descartó, con el motivo. Si crees que alguno sí servía, mándalo otra vez.",
+         "videos": "Videos editados de lo que aprobaste: descárgalo, copia el caption y publícalo.",
+         "publicados": "Lo que está activo en la tienda: precios reales, ganancia verificada por país y oferta, stock y ventas.",
+         "nopaso": "Lo que la validación descartó, con el motivo y el análisis. Si alguno sí servía, mándalo otra vez.",
          "rechazados": "Lo que rechazaste tú, con tu motivo. No vuelve a aparecer."}
 
 
@@ -151,18 +326,20 @@ def _estado(f):
 
 
 def compacta(f):
-    """Tarjeta corta para publicados, no pasaron, rechazados y resultados de búsqueda."""
-    ic, nom = ESTADOS.get(_estado(f), ("•", _estado(f).capitalize() or "Sin estado"))
+    """Tarjeta corta para no pasaron, rechazados, aprobados sin tienda y resultados de búsqueda."""
+    cls, nom = ESTADOS.get(_estado(f), ("q", _estado(f).capitalize() or "Sin estado"))
     motivo = str(f.get("motivo_rechazo") or "").strip()
-    links = "".join(f'<a href="{_e(u)}" target="_blank">{t}</a>' for t, u in
-                    (("🎬 Video", f.get("video")), ("📦 Proveedor", f.get("proveedor_link"))) if u)
     foto = f.get("foto_producto") or f.get("imagen")
-    return f"""<article class="c">
-<div class="top">{f'<img src="{_e(foto)}" loading="lazy">' if foto else ''}<div>
-<h3>Nº {_e(f.get("id"))} · {_e(f.get("producto") or "sin nombre")}</h3>
-<p><span class="tag">{ic} {_e(nom)}</span> <small style="display:inline">{_e(f.get("fecha") or "")}
-{(" · puntaje " + _e(f.get("puntaje"))) if f.get("puntaje") else ""}{(" · $" + _e(f.get("precio_cop")) + " COP") if f.get("precio_cop") else ""}</small></p>
-{f'<p class="mo">{_e(motivo[:300])}</p>' if motivo else ''}<p class="ln">{links}</p></div></div></article>"""
+    extra = []
+    if f.get("puntaje"):
+        extra.append(f"puntaje {_e(f.get('puntaje'))}")
+    if f.get("precio_cop"):
+        extra.append(f"{cop(f.get('precio_cop'))} COP")
+    return f"""<article class="card c">
+<div class="top">{f'<img src="{_e(foto)}" loading="lazy" alt="">' if foto else '<div class="ph"></div>'}<div class="tx">
+<h3><span class="n">Nº {_e(f.get("id"))}</span> {_e(f.get("producto") or "sin nombre")}</h3>
+<div class="chips"><span class="bd {cls}">{_e(nom)}</span><span class="mu sm">{_e(_dia(f))}{" · " if extra else ""}{" · ".join(extra)}</span></div>
+{f'<p class="mo">{_e(motivo[:300])}</p>' if motivo else ''}<div class="lks">{_links(f)}</div></div></div>{_pasos(_det(f))}</article>"""
 
 
 def buscar(filas, q):
@@ -173,43 +350,120 @@ def buscar(filas, q):
     return [f for f in filas if any(q in str(f.get(k) or "").lower() for k in campos)][:80]
 
 
-def pagina(filas, vista="manual", decidir=None, base="", videos=None, q=""):
-    """filas: TODAS las del tablero (cualquier estado). Pestañas ordenadas + buscador sobre todo."""
+def _clave(t):
+    return " ".join(str(t or "").lower().split())
+
+
+def pagina(filas, vista="inicio", decidir=None, base="", videos=None, q="", tienda=None, ventas=None, extra=None):
+    """filas: TODAS las del tablero (cualquier estado). tienda: productos activos con precios verificados
+    (bm.precios_tienda). ventas: {shopify_id: {ventas, ingresos, ganancia, titulo}}."""
     grupos = {k: [] for k, _ in PESTANAS}
     grupos["videos"] = list(videos or [])
+    aprobados = []
     for f in filas:
         e = _estado(f) or "PENDIENTE"
         if e == "PENDIENTE":
-            try:
-                d = json.loads(f.get("detalle") or "{}")
-            except ValueError:
-                d = {}
-            grupos[origen(f, d)].append(f)
+            grupos[origen(f, _det(f))].append(f)
         elif e in ("APROBADO", "PUBLICADO"):
-            grupos["publicados"].append(f)
+            aprobados.append(f)
         elif e in ("NO PASÓ", "NO PASO", "ENCARGADO"):
             grupos["nopaso"].append(f)
         elif e == "RECHAZADO":
             grupos["rechazados"].append(f)
-    vista = vista if vista in grupos else "manual"
-    tabs = "".join(f'<a href="{base}?v={k}" class="{"on" if k == vista and not q else ""}">{t} <b>{len(grupos[k])}</b></a>'
-                   for k, t in PESTANAS)
-    caja = (f'<form class="bus" action="{base}" method="get"><input type="search" name="q" value="{_e(q)}" '
-            f'placeholder="🔎 Buscar: nombre, Nº, link de TikTok o AliExpress, motivo…"><button>Buscar</button></form>')
+    tienda = list(tienda or [])
+    grupos["publicados"] = tienda if tienda else aprobados
+    vista = vista if vista in grupos else "inicio"
+    tabs = "".join(f'<a href="{base}?v={k}" class="{"on" if k == vista and not q else ""}">{ic(k, 17)}<span>{t}</span>'
+                   + (f' <b>{len(grupos[k])}</b>' if k != "inicio" else "") + "</a>" for k, t in PESTANAS)
+    caja = (f'<form class="bus" action="{base}" method="get">{ic("buscar", 18)}<input type="search" name="q" value="{_e(q)}" '
+            f'placeholder="Buscar por nombre, Nº, link de TikTok o AliExpress, motivo…"><button>Buscar</button></form>')
     if q:
         res = buscar(filas, q)
         nota = f'{len(res)} resultado(s) para "{q}"'
         cuerpo = "".join((tarjeta(f, decidir) if _estado(f) == "PENDIENTE" else compacta(f)) for f in res) \
             or '<p class="vacio">No encontré nada con eso</p>'
+    elif vista == "inicio":
+        nota = NOTAS[vista]
+        cuerpo = tablero(grupos, filas, tienda, ventas, extra)
     elif vista == "videos":
         nota = NOTAS[vista]
         cuerpo = "".join(tarjeta_video(x) for x in grupos["videos"]) or '<p class="vacio">Todavía no hay videos editados</p>'
     elif vista in ("manual", "automatico"):
         nota = NOTAS[vista]
-        cuerpo = "".join(tarjeta(f, decidir) for f in grupos[vista]) or '<p class="vacio">Nada esperando aquí 🙌</p>'
-    else:
+        cuerpo = "".join(tarjeta(f, decidir) for f in grupos[vista]) or '<p class="vacio">Nada esperando aquí</p>'
+    elif vista == "publicados" and tienda:
         nota = NOTAS[vista]
+        vt = ventas or {}
+        cuerpo = "".join(tarjeta_tienda(p, vt.get(p.get("shopify_id"))) for p in
+                         sorted(tienda, key=lambda p: -float((vt.get(p.get("shopify_id")) or {}).get("ingresos") or 0)))
+        en_tienda = {_clave(p.get("titulo")) for p in tienda}
+        falta = [f for f in aprobados if _clave(f.get("producto")) not in en_tienda][:15]
+        if falta:
+            cuerpo += ('<h4 class="sub">Aprobados que no encuentro en la tienda con el mismo nombre</h4>'
+                       + "".join(compacta(f) for f in falta))
+    else:
+        nota = NOTAS[vista] if vista != "publicados" else ("Aprobados. Los precios verificados por país aparecen después "
+                                                          "de la revisión diaria de precios.")
         cuerpo = "".join(compacta(f) for f in grupos[vista][:60]) or '<p class="vacio">Nada aquí todavía</p>'
+    titulo = dict(PESTANAS).get(vista, "Buscar") if not q else "Buscar"
     return f"""<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Panel · Hogariva</title><style>{CSS}</style></head><body><header><h1>Hogariva · Panel</h1><p>{_e(nota)}</p></header>
-{caja}<nav>{tabs}</nav><main>{cuerpo}</main>{JS}</body></html>"""
+<title>Panel · Hogariva</title><style>{CSS}</style></head><body>
+<header><div class="hw"><div class="br"><span class="lg">H</span><div><b>Hogariva</b><small>Panel de control</small></div></div>{caja}</div></header>
+<nav><div class="nw">{tabs}</div></nav>
+<main><div class="ht"><h2>{_e(titulo)}</h2><p>{_e(nota)}</p></div>{cuerpo}</main>{JS}</body></html>"""
+
+
+CSS = """:root{--bg:#F6F4F1;--card:#fff;--ln:#ECE6DF;--tx:#1E1916;--mu:#7A6F68;--ac:#C4512E;--ac2:#F8E9E2;--ok:#1F7A4D;--ok2:#E6F3EC;
+--bad:#B4232C;--bad2:#FBE9EA;--am:#9A6200;--am2:#FDF2DD;--bl:#2B5FA6;--bl2:#E8EFF9}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 Inter,-apple-system,"Segoe UI",Roboto,sans-serif}
+a{color:inherit}.i{flex:0 0 auto;vertical-align:-3px}
+header{background:var(--tx);color:#fff}.hw{max-width:1180px;margin:auto;padding:14px 16px;display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.br{display:flex;gap:10px;align-items:center}.br small{display:block;color:#bfb3aa;font-size:12px}.br b{font-size:17px;letter-spacing:.01em}
+.lg{width:36px;height:36px;border-radius:10px;background:var(--ac);display:flex;align-items:center;justify-content:center;font-weight:800}
+.bus{flex:1;min-width:260px;display:flex;align-items:center;gap:8px;background:#2c2521;border-radius:12px;padding:4px 4px 4px 12px;color:#bfb3aa}
+.bus input{flex:1;background:transparent;border:0;color:#fff;font-size:15px;padding:9px 0;outline:none}.bus input::placeholder{color:#9d918a}
+.bus button{border:0;background:var(--ac);color:#fff;font-weight:700;border-radius:9px;padding:9px 14px;cursor:pointer}
+nav{position:sticky;top:0;z-index:5;background:rgba(246,244,241,.94);backdrop-filter:blur(8px);border-bottom:1px solid var(--ln)}
+.nw{max-width:1180px;margin:auto;display:flex;gap:4px;padding:8px 12px;overflow-x:auto;white-space:nowrap}
+nav a{display:flex;align-items:center;gap:7px;padding:8px 12px;border-radius:10px;text-decoration:none;color:var(--mu);font-weight:600;font-size:14px}
+nav a:hover{background:#fff;color:var(--tx)}nav a.on{background:var(--tx);color:#fff}
+nav a b{font-size:12px;background:var(--ln);color:var(--tx);border-radius:999px;padding:1px 8px}nav a.on b{background:var(--ac);color:#fff}
+main{max-width:1180px;margin:auto;padding:16px 16px 60px;display:grid;gap:14px}.ht h2{margin:4px 0 2px;font-size:22px}.ht p{margin:0;color:var(--mu)}
+.card{background:var(--card);border:1px solid var(--ln);border-radius:16px;padding:16px;box-shadow:0 1px 2px rgba(30,25,22,.04)}
+.card h4,.sub{margin:0 0 12px;font-size:14px;color:var(--mu);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.top{display:flex;gap:14px}.top img,.ph{width:96px;height:96px;object-fit:cover;border-radius:12px;background:var(--ln);flex:0 0 96px}
+.tx{min-width:0;flex:1}h3{margin:0 0 6px;font-size:16.5px;line-height:1.3}.n{color:var(--mu);font-weight:600;margin-right:4px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.chip{background:var(--bg);border:1px solid var(--ln);border-radius:999px;padding:3px 10px;font-size:13px}
+.bd{border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:700}.bd.g{background:var(--ok2);color:var(--ok)}.bd.r{background:var(--bad2);color:var(--bad)}
+.bd.a{background:var(--am2);color:var(--am)}.bd.b{background:var(--bl2);color:var(--bl)}.bd.q{background:var(--ac2);color:var(--ac)}
+.lks{display:flex;gap:14px;margin-top:8px;flex-wrap:wrap}.lk{display:inline-flex;gap:5px;align-items:center;color:var(--ac);font-weight:600;font-size:14px;text-decoration:none}
+.lk:hover{text-decoration:underline}.al{display:flex;gap:7px;align-items:flex-start;background:var(--am2);color:#6d4500;border-radius:10px;padding:8px 10px;margin:10px 0 0;font-size:13.5px}
+.mo{color:var(--bad);font-size:13.5px;margin:6px 0 0}.mu{color:var(--mu)}.sm{font-size:12.5px}
+.tw{overflow-x:auto;margin-top:12px;border:1px solid var(--ln);border-radius:12px}table{width:100%;border-collapse:collapse;font-size:13.5px}
+th,td{padding:9px 10px;text-align:left;vertical-align:top;border-bottom:1px solid var(--ln)}thead th{background:var(--bg);font-size:12px;color:var(--mu);text-transform:uppercase;letter-spacing:.03em}
+tbody tr:last-child th,tbody tr:last-child td{border-bottom:0}td small,th small{display:block;color:var(--mu);font-weight:400;font-size:12px}
+td.ok{color:var(--ok);font-weight:700}td.bad{color:var(--bad);font-weight:700}
+.bs{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.b{display:inline-flex;gap:6px;align-items:center;justify-content:center;padding:11px 14px;border-radius:11px;
+text-decoration:none;font-weight:700;font-size:14px}.si{background:var(--ok);color:#fff;flex-basis:100%}.si:hover{filter:brightness(1.08)}
+.no{background:var(--bg);border:1px solid var(--ln);color:var(--tx);flex:1}.no:hover{border-color:var(--bad);color:var(--bad)}
+details.an{margin-top:12px;border-top:1px solid var(--ln);padding-top:10px}details.an summary{cursor:pointer;color:var(--ac);font-weight:600;font-size:14px}
+details.an ol{margin:10px 0 0;padding-left:20px;font-size:13.5px;display:grid;gap:5px}details.an li.s::marker{color:var(--ok)}details.an li.n{color:var(--bad)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}.kpi{background:var(--card);border:1px solid var(--ln);border-radius:16px;padding:14px 16px;text-decoration:none}
+.kpi:hover{border-color:var(--ac)}.kpi span{display:block;color:var(--mu);font-size:13px}.kpi b{font-size:26px;letter-spacing:-.02em}
+.g2{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px}.ch{width:100%;height:auto}.ch .b1{fill:#E9DED4}.ch .b2{fill:var(--ac)}
+.ch text{font-size:9px;fill:var(--mu)}.ley{display:flex;gap:16px;font-size:13px;color:var(--mu);margin-top:6px}.ley i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
+.l1{background:#E9DED4}.l2{background:var(--ac)}.hb{display:grid;grid-template-columns:minmax(120px,1.3fr) 2fr 34px;gap:10px;align-items:center;font-size:13.5px;margin-bottom:9px}
+.hb div{background:var(--bg);border-radius:6px;height:10px;overflow:hidden}.hb i{display:block;height:100%;background:var(--ac);border-radius:6px}.hb b{text-align:right}
+.hb span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.aten{display:grid;gap:8px}.aten a,.aten span{display:block;padding:10px 12px;border-radius:10px;background:var(--bg);text-decoration:none;font-weight:600;font-size:14px}
+.aten a:hover{background:var(--ac2);color:var(--ac)}.prs{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}.prs div{background:var(--bg);border-radius:10px;padding:6px 12px}
+.prs span{display:block;font-size:11.5px;color:var(--mu)}.prs b{font-size:15px}.vt{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+.vt div{border:1px solid var(--ln);border-radius:12px;padding:8px 12px}.vt b{display:block;font-size:17px}.vt span{font-size:12px;color:var(--mu)}
+.vid video{width:100%;max-height:70vh;border-radius:12px;background:#000;margin-top:10px}label{display:block;margin-top:12px;font-weight:600;font-size:13px;color:var(--mu)}
+textarea{width:100%;min-height:90px;border:1px solid var(--ln);border-radius:10px;padding:10px;font:13.5px/1.4 inherit;background:var(--bg);margin-top:4px}
+.vacio{text-align:center;color:var(--mu);padding:40px;background:var(--card);border-radius:16px;border:1px dashed var(--ln)}
+.c .top img,.c .ph{width:64px;height:64px;flex-basis:64px}
+@media(max-width:600px){.hw{padding:12px}.top img,.ph{width:76px;height:76px;flex-basis:76px}.kpi b{font-size:22px}nav a span{display:inline}}"""
+
+JS = """<script>function copiar(id,b){var t=document.getElementById(id);t.select();
+(navigator.clipboard?navigator.clipboard.writeText(t.value):Promise.resolve(document.execCommand('copy')))
+.then(function(){b.textContent='Copiado ✓'});}</script>"""
