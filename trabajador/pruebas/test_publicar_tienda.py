@@ -121,3 +121,19 @@ def test_armar_con_colores():
     assert rojo1["sku"] == "AE-1005013424873447-11" and rojo1["file"]["originalSource"] == "https://img/r.jpg"
     assert e["variants"][4]["sku"] == "AE-1005013424873447-22-X2" and "file" not in e["variants"][4]
     assert len({v["price"] for v in e["variants"][::3]}) == 1  # mismo precio en todos los colores
+
+
+def test_productos_por_proveedor_detecta_duplicado_aunque_cambie_el_nombre():
+    paginas = [{"products": {"pageInfo": {"hasNextPage": True, "endCursor": "c1"}, "nodes": [
+                   {"handle": "protectores", "title": "Protectores de aluminio", "ae": {"value": "1005"}, "link": None}]}},
+               {"products": {"pageInfo": {"hasNextPage": False}, "nodes": [
+                   {"handle": "cortina", "title": "Cortina", "ae": None,
+                    "link": {"value": "https://es.aliexpress.com/item/2006.html"}},
+                   {"handle": "cj", "title": "De CJ", "ae": None, "link": {"value": "https://cjdropshipping.com/product/x-p-9.html"}}]}}]
+    llamadas = []
+
+    def gql(tok, q, v):
+        llamadas.append(v["c"])
+        return paginas[len(llamadas) - 1]
+    r = pt.productos_por_proveedor(gql, "t")
+    assert set(r) == {"1005", "2006"} and r["2006"]["handle"] == "cortina" and llamadas == [None, "c1"]
