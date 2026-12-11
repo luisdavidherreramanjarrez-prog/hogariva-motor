@@ -26,7 +26,7 @@ def test_reintento_google_solo_links_marcados():
 def test_programar_vigilante_una_vez_al_dia():
     db = DB()
     cola.programar(db, dt.datetime(2026, 12, 9, 9, 50))
-    assert [q[1][1].split(":")[0] for q in db.sql] == ["vigilar_cadena", "medir_videos", "memoria_visual", "finanzas", "pedidos_ae", "vigilancia", "avisar_fichas", "publicar_tienda", "ficha_producto"]  # antes de las 10:00 solo lo periódico
+    assert [q[1][1].split(":")[0] for q in db.sql] == ["vigilar_cadena", "medir_videos", "memoria_visual", "finanzas", "pedidos_ae", "vigilancia", "avisar_fichas", "publicar_tienda", "ficha_producto", "panel_tienda"]  # antes de las 10:00 solo lo periódico
     db.sql.clear()
     cola.programar(db, dt.datetime(2026, 12, 9, 11, 7))
     claves = [q[1][1] for q in db.sql]
@@ -70,3 +70,11 @@ def test_recupera_tareas_huerfanas_al_arrancar():
     db = DB()
     assert c.recuperar_huerfanas(db) == 1
     assert "en_curso" in db.sql[0][0] and db.sql[0][1] == (c.WORKER,)
+
+
+def test_panel_tienda_se_refresca_solo():
+    from trabajador import cola
+    assert ("panel_tienda", 180) in cola.PERIODICAS
+    assert cola.TIPOS["panel_tienda"][0] == cola.TIPOS["verificar_precios"][0]
+    assert cola.variables("panel_tienda", {})["TIPO_TAREA"] == "panel_tienda"
+    assert cola.variables("verificar_precios", {"silencioso": "si"})["SILENCIOSO"] == "si"

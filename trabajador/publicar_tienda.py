@@ -273,6 +273,11 @@ def main():
                         with n8n_tablas.conectar() as n8n:
                             res["cadena_video"] = anotar_publicado(n8n, f, res, paises)
                         res["paises"] = paises
+                        try:  # que aparezca en el panel "En la tienda" con precios y ganancia por país en minutos
+                            with cola.conectar() as db:
+                                cola.encolar(db, "verificar_precios", {"silencioso": "si"}, en_minutos=3)
+                        except Exception:
+                            pass
         except Exception as e:
             res = {"ok": False, "error": f"{type(e).__name__}: {str(e)[:200]}"}
         with cola.conectar() as db:
