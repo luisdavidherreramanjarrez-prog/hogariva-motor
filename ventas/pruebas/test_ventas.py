@@ -102,3 +102,56 @@ def test_webhook_verifica_y_exige_firma(tmp_path):
     r = cli.post("/meta/webhook", content=cuerpo, headers={"X-Hub-Signature-256": firma})
     assert r.status_code == 200 and r.json()["hechos"][0]["accion"] == "respuesta privada"
     assert cli.get("/salud").json()["leads"] == 1
+
+
+def _dm(mid, texto, quien="U1"):
+    return {"entry": [{"messaging": [{"sender": {"id": quien}, "message": {"mid": mid, "text": texto}}]}]}
+
+
+def _catalogo(tmp_path):
+    from ventas.asistente import Catalogo
+    (tmp_path / "catalogo.json").write_text(json.dumps({"productos": [{
+        "titulo": "Torre Slim organizador de baño", "handle": "torre-slim", "url": "https://hogariva.shop/products/torre-slim",
+        "beneficios": [{"t": "Ahorra espacio"}], "incluye": "1 torre", "faq": [{"p": "¿Es de metal?", "r": "Sí, acero"}],
+        "paises": [{"cc": "CO", "pais": "Colombia", "moneda": "COP", "lleva1_local": 99900, "lleva2_local": 159900, "dias": "13-18"}]}]}))
+    return Catalogo(tmp_path / "catalogo.json")
+
+
+def test_palabra_propia_del_video(tmp_path):
+    ig = IGFalso()
+    m = _medios(tmp_path)
+    man = json.loads((m / "reel-001" / "manifiesto.json").read_text())
+    man["edicion"] = {"palabra": "TORRE"}
+    (m / "reel-001" / "manifiesto.json").write_text(json.dumps(man))
+    v = Ventas(Almacen(), Productos(m), ig)
+    assert v.procesar(_comentario("C9", "torre!!"))[0]["accion"] == "respuesta privada"
+
+
+def test_asistente_responde_con_datos_y_pasa_a_luis(tmp_path):
+    from ventas.asistente import Asistente
+    vistos, avisos = [], []
+
+    def ia_falsa(prompt):
+        vistos.append(prompt)
+        if "reembolso" in prompt.split("MENSAJE NUEVO")[1]:
+            return {"respuesta": "x", "escalar": True, "motivo": "reembolso"}
+        return {"respuesta": "En Colombia el Lleva 1 cuesta 99.900 COP y llega en 13-18 días 😊", "escalar": False}
+    ig = IGFalso()
+    asis = Asistente(_catalogo(tmp_path), llamar_ia=ia_falsa, avisar=lambda t: avisos.append(t) or True)
+    v = Ventas(Almacen(), Productos(_medios(tmp_path)), ig, asistente=asis)
+    v.procesar(_comentario("C10", "precio"))
+    r = v.procesar(_dm("M10", "cuanto cuesta en colombia?"))
+    assert "99.900" in r[0]["texto"] and not r[0]["escalar"]
+    assert "Lleva 1 99900 COP" in vistos[0] and "envío en 13-18 días" in vistos[0] and "¿Es de metal?" in vistos[0]
+    r = v.procesar(_dm("M11", "quiero un reembolso de mi pedido"))
+    assert r[0]["escalar"] and "persona" in r[0]["texto"] and "reembolso" in avisos[0]
+    assert v.procesar(_dm("M12", "hola?"))[0]["accion"] == "lo atiende Luis"  # Luis la atiende: el bot calla
+
+
+def test_sin_ia_no_improvisa(tmp_path):
+    from ventas.asistente import Asistente
+    avisos = []
+    asis = Asistente(_catalogo(tmp_path), llamar_ia=lambda p: None, avisar=lambda t: avisos.append(t) or True)
+    v = Ventas(Almacen(), Productos(_medios(tmp_path)), IGFalso(), asistente=asis)
+    r = v.procesar(_dm("M20", "tienen en azul?", quien="U9"))
+    assert r[0]["escalar"] and avisos and "http" not in r[0]["texto"]

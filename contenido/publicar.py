@@ -12,9 +12,11 @@ Reglas:
 
 El video tiene que estar en una dirección pública (Meta lo descarga de ahí): MEDIOS_URL + nombre de la carpeta.
 
-Variables de entorno:
-  META_TOKEN    token de la página (con permisos de publicar en la página y en Instagram)
-  IG_USER_ID    id de la cuenta profesional de Instagram
+Variables de entorno (dos formas de conectar Instagram; la nueva no necesita página de Facebook):
+  IG_TOKEN      token de "Instagram API con inicio de sesión de Instagram" (graph.instagram.com) — la que usamos
+  IG_ID         id de la cuenta profesional de Instagram para ese token
+  META_TOKEN    (alternativa) token de la página de Facebook con permisos de Instagram (graph.facebook.com)
+  IG_USER_ID    (alternativa) id de la cuenta profesional de Instagram
   FB_PAGE_ID    id de la página de Facebook
   MEDIOS_URL    dirección pública donde se sirven las carpetas preparadas (https://...)
   GRAPH_VERSION versión de la API (por defecto v25.0)
@@ -31,6 +33,7 @@ from pathlib import Path
 import requests
 
 GRAPH = "https://graph.facebook.com"
+GRAPH_IG = "https://graph.instagram.com"
 RUPLOAD = "https://rupload.facebook.com/video-upload"
 PASAJEROS = {1, 2, 4, 17, 32, 341, 613, 9004, 2207003, 2207020}  # códigos de Meta que vale la pena reintentar
 
@@ -42,7 +45,7 @@ class ErrorMeta(Exception):
 
 
 def _config():
-    c = {k: os.environ.get(k, "").strip() for k in ("META_TOKEN", "IG_USER_ID", "FB_PAGE_ID", "MEDIOS_URL")}
+    c = {k: os.environ.get(k, "").strip() for k in ("META_TOKEN", "IG_USER_ID", "FB_PAGE_ID", "MEDIOS_URL", "IG_TOKEN", "IG_ID")}
     c["VERSION"] = os.environ.get("GRAPH_VERSION", "v25.0")
     return c
 
@@ -50,8 +53,8 @@ def _config():
 class Meta:
     """Cliente mínimo de la Graph API con reintentos. `sesion` se puede cambiar en las pruebas."""
 
-    def __init__(self, token, version, sesion=None, espera=2.0):
-        self.token, self.version = token, version
+    def __init__(self, token, version, sesion=None, espera=2.0, host=GRAPH):
+        self.token, self.version, self.host = token, version, host
         self.s = sesion or requests.Session()
         self.espera = espera
 
@@ -80,11 +83,11 @@ class Meta:
 
     def get(self, ruta, **params):
         params["access_token"] = self.token
-        return self._llamar("GET", f"{GRAPH}/{self.version}/{ruta}", params=params)
+        return self._llamar("GET", f"{self.host}/{self.version}/{ruta}", params=params)
 
     def post(self, ruta, **datos):
         datos["access_token"] = self.token
-        return self._llamar("POST", f"{GRAPH}/{self.version}/{ruta}", data=datos)
+        return self._llamar("POST", f"{self.host}/{self.version}/{ruta}", data=datos)
 
     def rupload(self, video_id, file_url):
         return self._llamar("POST", f"{RUPLOAD}/{self.version}/{video_id}",
@@ -120,6 +123,22 @@ def publicar_instagram(meta, ig_user, video_url, portada_url, texto, ia=False, e
     return {"id": media, "enlace": enlace, "contenedor": contenedor}
 
 
+def publicar_historia(meta, ig_user, video_url, esperar_max=600, cada=10):
+    """La misma pieza como historia (24 h). Las destacadas no se pueden armar por la API: aviso diario a Luis."""
+    contenedor = meta.post(f"{ig_user}/media", media_type="STORIES", video_url=video_url)["id"]
+    inicio = time.time()
+    while True:
+        st = meta.get(contenedor, fields="status_code").get("status_code")
+        if st == "FINISHED":
+            break
+        if st in ("ERROR", "EXPIRED"):
+            raise ErrorMeta(f"Instagram no pudo procesar la historia ({st})")
+        if time.time() - inicio > esperar_max:
+            raise ErrorMeta("Instagram tardó demasiado procesando la historia", pasajero=True)
+        time.sleep(cada)
+    return {"id": meta.post(f"{ig_user}/media_publish", creation_id=contenedor)["id"]}
+
+
 def publicar_facebook(meta, page_id, video_url, texto, esperar_max=600, cada=10):
     inicio_d = meta.post(f"{page_id}/video_reels", upload_phase="start")
     vid = inicio_d["video_id"]
@@ -151,31 +170,47 @@ def publicar(carpeta, solo=None, prueba=False, sesion=None, espera=2.0, cada=10)
     base = c["MEDIOS_URL"].rstrip("/") + "/" + carpeta.name if c["MEDIOS_URL"] else ""
     video_url, portada_url = base + "/reel.mp4", base + "/portada.jpg"
     texto, ia = leyenda(t), bool(m.get("tiene_ia"))
-    meta = Meta(c["META_TOKEN"], c["VERSION"], sesion, espera)
-
-    tareas = [("instagram", "IG_USER_ID"), ("facebook", "FB_PAGE_ID")]
-    for plat, clave in tareas:
-        if solo and plat != solo:
+    # Instagram con inicio de sesión de Instagram (IG_TOKEN + IG_ID) si está; si no, la forma vieja con la página
+    if c["IG_TOKEN"] and c["IG_ID"]:
+        meta_ig, ig_id, falta_ig = Meta(c["IG_TOKEN"], c["VERSION"], sesion, espera, host=GRAPH_IG), c["IG_ID"], []
+    else:
+        meta_ig, ig_id = Meta(c["META_TOKEN"], c["VERSION"], sesion, espera), c["IG_USER_ID"]
+        falta_ig = [k for k in ("IG_TOKEN", "IG_ID") if not c[k]] if not (c["META_TOKEN"] and c["IG_USER_ID"]) else []
+    meta_fb = Meta(c["META_TOKEN"], c["VERSION"], sesion, espera)
+    if not base:
+        falta_ig = falta_ig + ["MEDIOS_URL"]
+    for plat in ("instagram", "historia", "facebook"):
+        if solo and plat != solo and not (solo == "instagram" and plat == "historia"):
             continue
         previo = pubs.get(plat) or {}
-        if previo.get("estado") == "publicado":
+        if previo.get("estado") in ("publicado", "omitida"):
             continue  # nunca dos veces
-        if not (c["META_TOKEN"] and c[clave] and base):
-            pubs[plat] = {"estado": "no configurada", "falta": [k for k in ("META_TOKEN", clave, "MEDIOS_URL")
-                                                                  if not (c[k] if k != "MEDIOS_URL" else base)]}
+        if plat == "facebook" and not (c["META_TOKEN"] and c["FB_PAGE_ID"]):
+            # Facebook es opcional: sin página conectada no frena la publicación en Instagram
+            pubs[plat] = {"estado": "omitida", "motivo": "sin página de Facebook conectada"} if not falta_ig else \
+                {"estado": "no configurada", "falta": ["META_TOKEN", "FB_PAGE_ID"]}
             continue
+        if plat in ("instagram", "historia") and falta_ig:
+            pubs[plat] = {"estado": "no configurada", "falta": falta_ig}
+            continue
+        if plat == "historia" and (pubs.get("instagram") or {}).get("estado") != "publicado":
+            continue  # la historia sale después del reel
         if prueba:
             pubs[plat] = {"estado": "prueba", "video_url": video_url, "texto": texto, "ia": ia}
             continue
         try:
             if plat == "instagram":
-                r = publicar_instagram(meta, c[clave], video_url, portada_url, texto, ia, cada=cada)
+                r = publicar_instagram(meta_ig, ig_id, video_url, portada_url, texto, ia, cada=cada)
+            elif plat == "historia":
+                r = publicar_historia(meta_ig, ig_id, video_url, cada=cada)
             else:
-                r = publicar_facebook(meta, c[clave], video_url, texto, cada=cada)
+                r = publicar_facebook(meta_fb, c["FB_PAGE_ID"], video_url, texto, cada=cada)
             pubs[plat] = {"estado": "publicado", "fecha": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **r}
         except ErrorMeta as e:
             pubs[plat] = {"estado": "error", "mensaje": str(e), "codigo": e.codigo,
                           "reintentar": e.pasajero, "intentos": previo.get("intentos", 0) + 1}
+            if plat == "historia":  # la historia es un extra: si falla no se reintenta ni frena nada
+                pubs[plat]["estado"] = "omitida"
     (carpeta / "manifiesto.json").write_text(json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
     return pubs
 

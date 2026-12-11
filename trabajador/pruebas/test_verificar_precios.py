@@ -118,3 +118,17 @@ def test_ventas_por_oferta_y_pais():
     v = vp.ventas_por_producto(peds)["p1"]
     assert v["pedidos"] == 2 and v["cop"] == 380800 and v["paises"] == {"CO": 1, "MX": 1}
     assert v["ofertas"] == {"Lleva 2": {"n": 1, "cop": 239900.0}, "Lleva 1": {"n": 1, "cop": 140900.0}}
+
+
+def test_catalogo_para_el_asistente(tmp_path, monkeypatch):
+    import json as _j
+    monkeypatch.setenv("MEDIOS_DIR", str(tmp_path))
+    vp.DIAS["55"] = {"CO": "13-18"}
+    n = {"id": "g", "title": "Bolsas", "handle": "bolsas", "ben": {"value": _j.dumps([{"t": "Ahorra espacio"}])},
+         "inc": {"value": "1 bolsa"}, "faq": {"value": _j.dumps([{"p": "¿Sirve?", "r": "Sí"}])}, "uni": {"value": "1"}}
+    foto = {"precios": {"lleva1": 106900}, "paises": [{"cc": "CO", "pais": "Colombia", "moneda": "COP", "lleva1_local": 106900}],
+            "stock": "ok"}
+    f = vp.ficha_catalogo(n, foto, "55")
+    assert f["url"] == "https://hogariva.shop/products/bolsas" and f["beneficios"][0]["t"] == "Ahorra espacio"
+    assert f["paises"][0]["dias"] == "13-18" and f["incluye"] == "1 bolsa"
+    assert vp.guardar_catalogo([f]) and _j.loads((tmp_path / "catalogo.json").read_text())["productos"][0]["titulo"] == "Bolsas"

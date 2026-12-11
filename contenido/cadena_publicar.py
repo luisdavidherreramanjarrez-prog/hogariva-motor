@@ -23,12 +23,12 @@ def main():
     estados = {k: v.get("estado") for k, v in pubs.items()}
     r = {"nota": f"publicación: {estados}", "publicaciones": pubs}
     json.dump(r, open("resultado.json", "w"), ensure_ascii=False, default=str)
-    if any(v == "no configurada" for v in estados.values()):
+    if estados.get("instagram") == "no configurada":
         json.dump({**r, "nota": "esperando la app de Meta (falta " +
                    ", ".join(sorted({x for v in pubs.values() for x in v.get("falta", [])})) + ")", "esperar_min": 360},
                   open("resultado.json", "w"), ensure_ascii=False, default=str)
         sys.exit(ESPERAR)
-    if any(v == "error" for v in estados.values()):
+    if estados.get("instagram") == "error" or estados.get("facebook") == "error":
         sys.exit(1)  # la cola reintenta con espera creciente; nunca publica dos veces (publicar lo controla)
 
 

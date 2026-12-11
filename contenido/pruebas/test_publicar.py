@@ -93,5 +93,20 @@ def test_sin_credenciales_no_llama_a_nadie(tmp_path, monkeypatch):
     _env(monkeypatch, completo=False)
     meta = MetaFalsa()
     r = PUB.publicar(_carpeta(tmp_path), sesion=meta, espera=0, cada=0)
-    assert r["instagram"]["estado"] == "no configurada" and "META_TOKEN" in r["instagram"]["falta"]
+    assert r["instagram"]["estado"] == "no configurada" and "IG_TOKEN" in r["instagram"]["falta"]
     assert meta.llamadas == []
+
+
+def test_instagram_con_inicio_de_sesion_de_instagram_y_historia(tmp_path, monkeypatch):
+    for k in ("META_TOKEN", "IG_USER_ID", "FB_PAGE_ID"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("IG_TOKEN", "tok")
+    monkeypatch.setenv("IG_ID", "IG9")
+    monkeypatch.setenv("MEDIOS_URL", "https://servidor.hogariva.shop/medios")
+    meta = MetaFalsa()
+    r = PUB.publicar(_carpeta(tmp_path), sesion=meta, espera=0, cada=0)
+    assert r["instagram"]["estado"] == "publicado" and r["historia"]["estado"] == "publicado"
+    assert r["facebook"]["estado"] == "omitida"  # sin página de Facebook no frena nada
+    posts = [(u, d) for m, u, d in meta.llamadas if u.endswith("/media")]
+    assert all(u.startswith("https://graph.instagram.com/") and "/IG9/" in u for u, _ in posts)
+    assert [d["media_type"] for _, d in posts] == ["REELS", "STORIES"]

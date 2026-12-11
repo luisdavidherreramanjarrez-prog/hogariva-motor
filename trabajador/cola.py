@@ -44,7 +44,7 @@ TIPOS = {
 ESPERAR = 75  # código de salida "todavía no se puede (falta un permiso o un dato)": se espera sin contar como error
 
 # Horarios de publicación del CM (hora de Bogotá). Hasta tener datos propios; luego los decide el aprendizaje.
-HORARIOS_BOGOTA = [11, 14, 18, 21]
+HORARIOS_BOGOTA = [12, 14, 16, 18]  # Luis (11-dic): 4 reels al día entre las 12 y las 6 p. m.
 MAX_REINTENTOS_GOOGLE = 3
 
 # Trabajos fijos (hora UTC). vigilante.yml corría 11:07 UTC = 6:07 Bogotá.

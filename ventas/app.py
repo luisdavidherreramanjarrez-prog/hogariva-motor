@@ -12,6 +12,7 @@ import os
 
 from fastapi import FastAPI, Request, Response
 
+from ventas.asistente import Asistente, Catalogo
 from ventas.nucleo import Almacen, Instagram, Productos, Ventas, firma_valida
 
 
@@ -21,7 +22,8 @@ def crear_app(ventas=None, verify_token=None, app_secret=None):
     if ventas is None:
         ventas = Ventas(Almacen(os.environ.get("VENTAS_DB", "/datos/ventas.db")),
                         Productos(os.environ.get("MEDIOS_DIR", "/medios")),
-                        Instagram(os.environ.get("IG_TOKEN", ""), os.environ.get("IG_ID", "")))
+                        Instagram(os.environ.get("IG_TOKEN", ""), os.environ.get("IG_ID", "")),
+                        asistente=Asistente(Catalogo(os.path.join(os.environ.get("MEDIOS_DIR", "/medios"), "catalogo.json"))))
     app = FastAPI(title="Hogariva · Ventas", docs_url=None, redoc_url=None)
 
     @app.get("/meta/webhook")
