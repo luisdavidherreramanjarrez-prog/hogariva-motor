@@ -212,15 +212,21 @@ def procesar(tok, fx, url, ya_videos):
                + f" · {len(rv.get('lens') or {})} posts de Instagram encontrados por imagen"
                + (f" (falló: {rv.get('error_serper')})" if rv.get("error_serper") else "" if tiktok.SERPER_KEY else " (sin Serper)")
                + f" · {len(rv.get('revisados') or [])} comparados con la huella digital.")
-    if not rv.get("ok") and not rv.get("revisados"):
+    if rv.get("ok") and not rv.get("revisados"):
+        # Los buscadores respondieron pero ninguno trajo una publicación de Instagram para comparar: eso NO prueba que no
+        # esté (11-dic: salía "✅ No está en Instagram" habiendo comparado 0). Se avisa como no verificado.
+        paso(None, "⚠ INSTAGRAM SIN VERIFICAR: los buscadores respondieron, pero no trajeron ninguna publicación de Instagram "
+                   "para comparar (0 comparadas). No puedo asegurar que no esté: míralo tú antes de aprobar.")
+        log("  ⚠ Instagram sin verificar: 0 publicaciones comparadas")
+        paso(None, diag_ig)
+    elif not rv.get("ok") and not rv.get("revisados"):
         # Ningún buscador respondió: no se dice "no está" (sería mentir). Se avisa y Luis lo mira antes de aprobar.
         paso(None, "⚠ NO PUDE REVISAR INSTAGRAM: los buscadores no respondieron ("
                    + (rv.get("error") or rv.get("error_serper") or "sin respuesta") + "). Míralo tú antes de aprobar.")
         log("  ⚠ Instagram sin revisar: ningún buscador respondió")
         paso(None, diag_ig)
     else:
-        paso(True, f"No está en Instagram. Revisé {len(rv.get('revisados') or [])} publicaciones parecidas y ninguna es tu video"
-                   + (" (los buscadores no mostraron ninguna parecida)." if not rv.get("revisados") else ".")
+        paso(True, f"No está en Instagram. Revisé {len(rv.get('revisados') or [])} publicaciones parecidas y ninguna es tu video."
                    + ("" if rv.get("lens") or tiktok.SERPER_KEY else " Sin búsqueda por imagen (Lens)."))
         paso(None, diag_ig)
     if rv.get("dudosos"):
@@ -359,7 +365,10 @@ def procesar(tok, fx, url, ya_videos):
     ULTIMO["elegido"] = elegido
     log(f"  proveedor igual al video: {elegido['fuente']} — {elegido.get('nombre', '')[:60]} ({por_que})")
     if elegido.get("pid"):
-        if not ae_p:
+        if not ae_p and por_confirmar:
+            paso(None, "🔎 Encontré en CJ un producto PARECIDO, no confirmado como igual: compara tú la foto con el video. "
+                       "Si no es el mismo, recházalo con el motivo \"proveedor distinto\".")
+        elif not ae_p:
             paso(True, "Lo encontré igual en CJ (el proveedor que despacha solo).")
         radar.ULTIMO_MX[0] = ""
         p = ae_p if ae_p else radar.cotizar(tok, {**elegido, "es": info.get("es"), "funcion_es": info.get("funcion_es"), "kw": (info.get("en") or [""])[0],
