@@ -12,7 +12,6 @@ callado y el panel igual dice "PUBLICADO" (pasó con la Cortina: Shopify nunca r
 5. Avisa a Luis por Telegram con el link, o con el error real si no se pudo. Nunca dice "publicado" sin confirmar.
 """
 import json
-import math
 import re
 import sys
 from pathlib import Path
@@ -37,31 +36,7 @@ def _sin_tildes(t):
     return "".join(c for c in unicodedata.normalize("NFKD", str(t or "").lower()) if not unicodedata.combining(c))
 
 
-def r9(v):
-    return math.ceil(v / 1000) * 1000 - 100
-
-
-def precios_cop(costo_usd, presupuesto, cop_usd=None):
-    """Los mismos 3 precios que calcula el panel (tablero_datos_para_publicar.js): ganancia de 50.000 COP en el país
-    con el envío más caro, y el Lleva 2 aguanta también el 8 % de bienvenida. (p1, p2, p3) o None."""
-    try:
-        cu = float(costo_usd)
-    except (TypeError, ValueError):
-        return None
-    if not presupuesto or cu <= 0:
-        return None
-    co = next((x for x in presupuesto if "colombia" in _sin_tildes(x.get("pais"))), None)
-    if co and co.get("costo_total") and (cu + float(co.get("envio_usd") or 0)):
-        cop_usd = float(co["costo_total"]) / (cu + float(co.get("envio_usd") or 0))
-    if not cop_usd:
-        return None
-    c = cu * cop_usd
-    e = max(float(x.get("envio_usd") or 0) for x in presupuesto) * cop_usd
-    p1 = r9((c + e + 50000) / 0.96)
-    p2 = r9((2 * c + 1.5 * e + 50000) / 0.96 / 0.92)
-    if p2 >= p1 * 2:
-        p2 = r9(p1 * 1.9)
-    return p1, p2, p1 * 3
+from radar import precios_cop, r9  # noqa: E402,F401  (los mismos 3 precios que el panel)
 
 
 def paises_de(presupuesto):

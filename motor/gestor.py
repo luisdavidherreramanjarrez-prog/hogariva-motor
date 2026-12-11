@@ -431,6 +431,11 @@ def procesar(tok, fx, url, ya_videos):
             import fases
             fp = fases.P()
             icp = (pq or {}).get("intencion_icp_porcentaje")
+            try:  # oferta fuerte: el Lleva 2 tiene que ahorrar de verdad (con productos caros de costo no se puede)
+                pr = radar.precios_cop(fila.get("costo_usd"), json.loads(fila.get("detalle") or "{}").get("presupuesto") or [])
+                ahorro = round(100 * (1 - pr[1] / (2 * pr[0]))) if pr else None
+            except Exception:
+                ahorro = None
             cnt = (pq or {}).get("conteo") or {}
             tot = int(cnt.get("total", 0) or 0)
             inten = cnt.get("intencion")
@@ -443,6 +448,8 @@ def procesar(tok, fx, url, ya_videos):
                      if isinstance(inten, (int, float)) and inten < fp["min_intencion"] else
                      f"{quejas}% de los comentarios son quejas (máximo {fp['max_quejas']}%)"
                      if isinstance(quejas, (int, float)) and quejas >= fp["max_quejas"] else
+                     f"el Lleva 2 solo ahorra {ahorro}% (mínimo {fp.get('min_ahorro_lleva2', 25)}%): el producto cuesta mucho y la "
+                     "oferta no se nota" if ahorro is not None and ahorro < fp.get("min_ahorro_lleva2", 25) else
                      f"puntaje {fin['total']}/100 (mínimo {fp['min_puntaje_final']})" if fin["total"] < fp["min_puntaje_final"] else
                      f"solo {icp}% de mujeres 30+ hispanohablantes quieren comprar (mínimo {fp['min_intencion_icp']}%)"
                      if isinstance(icp, (int, float)) and icp < fp["min_intencion_icp"] else None)
@@ -451,6 +458,14 @@ def procesar(tok, fx, url, ya_videos):
                 res.update(estado="no pasó", proveedor=p.get("link", ""), motivo="No llega al mínimo: " + falta)
                 log("  ✗ no llega al mínimo: " + falta)
                 return res, None
+        if MANUAL:  # el manual lo decide Luis, pero se le avisa si la oferta queda débil
+            try:
+                pr = radar.precios_cop(fila.get("costo_usd"), json.loads(fila.get("detalle") or "{}").get("presupuesto") or [])
+                if pr and round(100 * (1 - pr[1] / (2 * pr[0]))) < 25:
+                    paso(None, f"⚠ Oferta débil: el Lleva 2 solo ahorra {round(100 * (1 - pr[1] / (2 * pr[0])))}% "
+                               "(lo bueno es 25% o más). El producto cuesta mucho para ganar $50.000 y dar buen descuento.")
+            except Exception:
+                pass
         fila["motivo_ia"] = (("🔎 PROVEEDOR POR CONFIRMAR · " if por_confirmar else "")
                              + f"Video enviado por Luis · proveedor: {elegido['fuente']} · {por_que}")
         rv2 = tiktok.ULTIMA_REVISION_IG or {}
