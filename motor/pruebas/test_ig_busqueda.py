@@ -63,3 +63,34 @@ def test_respaldos(monkeypatch):
     monkeypatch.setattr(requests, "post", lambda *a, **k: R())
     r = ig.buscar(["bolsas vacio"], ["organizacion"])
     assert r[0]["link"].endswith("/reel/H/") and "respaldo Apify" in ig.ESTADO["nota"]
+
+
+def test_perfil_desde_adentro(monkeypatch):
+    import types, ig_busqueda
+
+    class NoExiste(Exception):
+        pass
+    NoExiste.__name__ = "UserNotFound"
+
+    class C:
+        def user_info_by_username_v1(s, u):
+            if u == "nadie":
+                raise NoExiste("not found")
+            return types.SimpleNamespace(pk=1, is_private=False)
+
+        def user_medias_v1(s, pk, n):
+            return [types.SimpleNamespace(code="ABC", thumbnail_url="https://t/1.jpg", caption_text="luz bici")]
+    monkeypatch.setattr(ig_busqueda, "cliente", lambda: C())
+    e, posts, nota = ig_busqueda.perfil("creador")
+    assert e is True and posts[0]["link"] == "https://www.instagram.com/p/ABC/"
+    assert ig_busqueda.perfil("nadie")[0] is False
+    monkeypatch.setattr(ig_busqueda, "cliente", lambda: None)
+    assert ig_busqueda.perfil("x")[0] is None
+
+
+def test_perfil_ig_usa_la_cuenta_de_busqueda_si_instagram_bloquea(monkeypatch):
+    import tiktok, ig_busqueda
+    monkeypatch.setattr(tiktok, "_perfil_directo", lambda u: (None, [], "Instagram respondió 429"))
+    monkeypatch.setattr(ig_busqueda, "perfil", lambda u: (True, [{"link": "l", "imgs": [], "texto": ""}], "1 publicaciones"))
+    e, posts, nota = tiktok.perfil_ig("creador")
+    assert e is True and "cuenta de búsqueda" in nota

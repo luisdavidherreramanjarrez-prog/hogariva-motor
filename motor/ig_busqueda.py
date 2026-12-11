@@ -45,6 +45,29 @@ def cliente():
         return None
 
 
+def perfil(usuario):
+    """La cuenta del creador vista desde ADENTRO de Instagram (cuenta de búsqueda): (existe, posts, nota).
+    Instagram bloquea (429) las consultas de afuera; adentro no. None = no se pudo saber."""
+    c = cliente()
+    if c is None:
+        return None, [], ESTADO.get("nota") or "sin cuenta de búsqueda"
+    try:
+        u = c.user_info_by_username_v1(usuario)
+    except Exception as e:
+        if "notfound" in type(e).__name__.lower() or "not found" in str(e).lower():
+            return False, [], "no existe esa cuenta en Instagram"
+        return None, [], "la cuenta de búsqueda no pudo ver el perfil: " + str(e)[:60]
+    if getattr(u, "is_private", False):
+        return True, [], "cuenta privada: no se ven sus publicaciones"
+    try:
+        medias = c.user_medias_v1(u.pk, 12)
+    except Exception:
+        medias = []
+    posts = [{"link": f"https://www.instagram.com/p/{m.code}/", "imgs": [str(m.thumbnail_url)] if m.thumbnail_url else [],
+              "texto": str(getattr(m, "caption_text", "") or "")[:200]} for m in medias]
+    return True, posts, f"{len(posts)} publicaciones recientes"
+
+
 def _medios(obj, out):
     """Encuentra los reels en la respuesta cruda (la forma cambia según la versión de Instagram)."""
     if isinstance(obj, dict):

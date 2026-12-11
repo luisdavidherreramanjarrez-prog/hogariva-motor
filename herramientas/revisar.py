@@ -42,6 +42,8 @@ def tarjeta(f, decidir=None):
         compra += f" · ⚠️ solo {c.get('total')} comentarios: poco confiable"
     if isinstance(pq.get("intencion_icp_porcentaje"), (int, float)):
         compra += f" · 👩 {pq['intencion_icp_porcentaje']}% mujeres 30+"
+    if d.get("instagram_sin_verificar"):
+        compra = "⚠ INSTAGRAM SIN VERIFICAR: revisa tú que no esté en Instagram antes de aprobar · " + compra
     if d.get("proveedor_por_confirmar"):
         compra = "🔎 PROVEEDOR POR CONFIRMAR: compara la foto del proveedor con el video antes de aprobar · " + compra
     filas = ""

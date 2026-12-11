@@ -94,6 +94,8 @@ def ficha(f, base=None, clave=None):
         compra += f"\n⚠️ Solo {conteo.get('total')} comentarios: ese % no es confiable"
     if isinstance(pq.get("intencion_icp_porcentaje"), (int, float)):
         compra += f" · 👩 {pq['intencion_icp_porcentaje']}% son mujeres 30+ que quieren"
+    if d.get("instagram_sin_verificar"):
+        compra += "\n⚠ INSTAGRAM SIN VERIFICAR: no se pudo confirmar que no esté en Instagram. Revísalo tú antes de aprobar"
     if d.get("proveedor_por_confirmar"):
         compra += "\n🔎 PROVEEDOR POR CONFIRMAR: la IA no lo confirmó al 100%. Compara la foto del proveedor con el video antes de aprobar"
     ls = [f"🆕 Nº {f['id']} · {f['producto']}" + (f"\n{origen}" if origen else ""), f"⭐ Puntaje {f.get('puntaje') or '?'}/100" + compra]

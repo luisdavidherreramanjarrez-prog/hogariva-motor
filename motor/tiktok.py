@@ -315,6 +315,15 @@ def perfil_ig(usuario):
     el crédito gratis mensual alcanza para ~1.900 perfiles).
     (existe: True/False/None, [{"link","imgs","texto"}], nota). None = no se pudo saber (nunca se dice "no está")."""
     existe, posts, nota = _perfil_directo(usuario)
+    if existe is None:  # Instagram bloqueó la consulta de afuera (429): se mira desde ADENTRO con la cuenta de búsqueda
+        try:
+            import ig_busqueda
+            e3, p3, n3 = ig_busqueda.perfil(usuario)
+            if e3 is not None:
+                return e3, p3, n3 + " (cuenta de búsqueda)"
+            nota += f"; cuenta de búsqueda: {n3}"
+        except Exception as e:
+            nota += f"; cuenta de búsqueda: {str(e)[:40]}"
     if existe is None and APIFY_TOKEN:
         e2, p2, n2 = _perfil_apify(usuario)
         if e2 is not None:
@@ -604,6 +613,7 @@ def video_en_instagram(v, mp4=None):
     if autor and not re.fullmatch(r"user\d+", autor):
         existe, posts, nota = perfil_ig(autor)
         rev["perfil"] = nota
+        rev["autor"], rev["perfil_existe"] = autor, existe
         if existe is not None:
             rev["ok"] += 1
         if existe:
