@@ -13,6 +13,7 @@ FASES = {
         # Reforma 10-dic (Luis): testeo FÁCIL para llegar a 4 al día. El filtro fino es la validación
         # (mismo producto en el proveedor + margen en 9 países) y la venta real; aquí no se descarta por poco.
         "productos_dia": 4,            # meta del Blueprint (2.1)
+        "min_ahorro_lleva2": 25,       # % de ahorro del Lleva 2 por debajo del cual se AVISA (no descarta: Luis decide)
         # Tendencia del producto
         "e1_dias": None,                # sin ventana: en testeo cuentan todos los videos del producto (Luis, 10-dic)
         "e1_min_creadores": 2,
@@ -46,6 +47,7 @@ FASES = {
         "e3_min_comentarios": 100,
         "e3_viejo_dias": 60, "e3_viejo_max_vistas": 30000, "e3_viejo_min_comentarios": 30,
         "min_comentarios_clientas": 50,
+        "min_ahorro_lleva2": 25,
         "min_intencion": 30,
         "min_intencion_icp": 25,
         "max_quejas": 5,

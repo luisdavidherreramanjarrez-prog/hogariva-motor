@@ -72,3 +72,13 @@ def test_publicar_no_dice_ok_si_shopify_no_lo_tiene():
     def gql2(tok, q, v):
         return {"productSet": {"product": None, "userErrors": [{"field": "x", "message": "Precio inválido"}]}}
     assert pt.publicar(gql2, "t", {}, ["CO"]) == {"ok": False, "error": "Precio inválido"}
+
+
+def test_ahorro_lleva2_caro_vs_barato():
+    import radar
+    ah = lambda pr: round(100 * (1 - pr[1] / (2 * pr[0])))
+    # costo alto (~29 USD, como la Cortina): el Lleva 2 casi no ahorra
+    caro = radar.precios_cop("29", [{"pais": "Colombia", "envio_usd": 1.99, "costo_total": 31 * 3700}, {"pais": "México", "envio_usd": 2.99}])
+    # costo bajo (~2 USD, como el Cubreasiento): la oferta se nota
+    barato = radar.precios_cop("2", [{"pais": "Colombia", "envio_usd": 1.99, "costo_total": 4 * 3700}, {"pais": "México", "envio_usd": 2.99}])
+    assert ah(caro) < 25 <= ah(barato)

@@ -460,6 +460,14 @@ def procesar(tok, fx, url, ya_videos):
                 res.update(estado="no pasó", proveedor=p.get("link", ""), motivo="No llega al mínimo: " + falta)
                 log("  ✗ no llega al mínimo: " + falta)
                 return res, None
+        if True:  # Luis (11-dic): en testeo NO se descarta por oferta débil; solo se avisa y él decide
+            try:
+                pr = radar.precios_cop(fila.get("costo_usd"), json.loads(fila.get("detalle") or "{}").get("presupuesto") or [])
+                if pr and round(100 * (1 - pr[1] / (2 * pr[0]))) < 25:
+                    paso(None, f"⚠ Oferta débil: el Lleva 2 solo ahorra {round(100 * (1 - pr[1] / (2 * pr[0])))}% "
+                               "(lo bueno es 25% o más). El producto cuesta mucho para ganar $50.000 y dar buen descuento.")
+            except Exception:
+                pass
         fila["motivo_ia"] = (("🔎 PROVEEDOR POR CONFIRMAR · " if por_confirmar else "")
                              + f"Video enviado por Luis · proveedor: {elegido['fuente']} · {por_que}")
         rv2 = tiktok.ULTIMA_REVISION_IG or {}
