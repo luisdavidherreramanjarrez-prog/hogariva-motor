@@ -25,10 +25,10 @@ Las claves quedan solo en `/opt/hogariva/.env` del servidor. Nada secreto va a G
 | `docker-compose.yml` | Los 4 servicios. Postgres y Redis no quedan expuestos a internet. |
 | `Caddyfile` | HTTPS con certificado gratis de Let's Encrypt. |
 | `db/000_iniciar.sh` | Primera vez: crea la base `hogariva`, pgvector y carga `blueprint/db/001` y `002`. |
-| `copia.sh` | Copia diaria de las bases `n8n` y `hogariva`. |
+| `copia.sh` | Copia diaria de las bases `n8n` y `hogariva` + configuración; la manda cifrada (AES-256, `COPIAS_CLAVE`) por Telegram. |
 | `instalar.sh` | Todo lo anterior; se puede volver a correr para actualizar. |
 
 ## Pendiente
 
-- Copia fuera del servidor (hoy quedan en `/opt/hogariva/copias`).
+- Copia fuera del servidor: activa por Telegram (cifrada). Drive (`drive.sh`) queda opcional.
 - Migrar los flujos de n8n desde Render/Supabase.
