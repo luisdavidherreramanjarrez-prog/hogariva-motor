@@ -9,6 +9,9 @@ mkdir -p medios && chown -R 1000:1000 medios   # el trabajador (usuario 1000) gu
 cp .repo/blueprint/servidor/hermes/SOUL.md .repo/blueprint/servidor/hermes/HOGARIVA.md hermes/
 umask 077
 grep -q '^HERRAMIENTAS_CLAVE=' .env || echo "HERRAMIENTAS_CLAVE=$(openssl rand -hex 24)" >> .env
+# Copia diaria: mantener al día el script (el cron corre /opt/hogariva/copia.sh) y su clave de cifrado
+grep -q '^COPIAS_CLAVE=' .env || echo "COPIAS_CLAVE=$(openssl rand -base64 30 | tr -d '/+=' | cut -c1-32)" >> .env
+cp .repo/blueprint/servidor/copia.sh ./copia.sh && chmod +x copia.sh
 CLAVE=$(grep '^HERRAMIENTAS_CLAVE=' .env | cut -d= -f2)
 
 # Telegram (opcional): token del bot de @BotFather y tu número de usuario de @userinfobot
@@ -112,3 +115,15 @@ https://${DOM}/revisar/${RK}/
 Ahí y en los botones de las tarjetas puedes aprobar o rechazar. No compartas esta dirección." >/dev/null && touch .revisar_link_enviado || true
 fi
 echo "ACTUALIZACIÓN AUTOMÁTICA ACTIVADA: después de cada merge el servidor se actualiza solo en 10 minutos."
+# Primera copia cifrada por Telegram apenas se instala (una sola vez), para comprobar que llega
+if [ ! -f .copia_telegram_probada ] && grep -q '^TELEGRAM_BOT_TOKEN=.' .env; then
+  if ./copia.sh >> copias.log 2>&1 && tail -1 copias/registro.txt | grep -q 'Telegram OK'; then
+    touch .copia_telegram_probada
+    TOKEN=$(grep -E '^TELEGRAM_BOT_TOKEN=' .env | cut -d= -f2-); CHAT=$(grep -E '^TELEGRAM_HOME_CHANNEL=' .env | cut -d= -f2-)
+    curl -s -m 20 "https://api.telegram.org/bot${TOKEN}/sendMessage" --form-string "chat_id=${CHAT}" \
+      --form-string "text=✅ Copia de seguridad fuera del servidor activada. Desde hoy, cada noche (3:15 a.m.) te llega aquí cifrada.
+Para ver tu clave de copias, en PowerShell dentro del servidor escribe:
+grep COPIAS_CLAVE /opt/hogariva/.env
+Anótala en papel. Sin ella las copias no se pueden abrir y nadie puede recuperarlas." >/dev/null || true
+  fi
+fi
