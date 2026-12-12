@@ -132,3 +132,15 @@ def test_catalogo_para_el_asistente(tmp_path, monkeypatch):
     assert f["url"] == "https://hogariva.shop/products/bolsas" and f["beneficios"][0]["t"] == "Ahorra espacio"
     assert f["paises"][0]["dias"] == "13-18" and f["incluye"] == "1 bolsa"
     assert vp.guardar_catalogo([f]) and _j.loads((tmp_path / "catalogo.json").read_text())["productos"][0]["titulo"] == "Bolsas"
+
+
+def test_main_no_tapa_funciones_del_modulo():
+    """11-dic: una lista llamada 'cambios' dentro de main tapó la función cambios() → UnboundLocalError y la revisión
+    de precios dejó de correr. Ninguna variable de main puede llamarse igual que una función del módulo."""
+    import symtable
+    import inspect
+    t = symtable.symtable(inspect.getsource(vp), "vp", "exec")
+    main = next(c for c in t.get_children() if c.get_name() == "main")
+    locales = {s.get_name() for s in main.get_symbols() if s.is_assigned() and not s.is_imported()}
+    funciones = {n for n, o in vars(vp).items() if inspect.isfunction(o) and o.__module__ == vp.__name__}
+    assert not (locales & funciones), locales & funciones

@@ -29,7 +29,7 @@ TIPOS = {
     "aprender":           ("trabajador/aprender.py", 10, {}),
     "retro":              ("trabajador/retro.py", 10, {"avisar": "AVISAR"}),
     "avisar_fichas":      ("trabajador/avisar_fichas.py", 5, {}),
-    "descubrir":          ("trabajador/descubrir.py", 40, {}),
+    "descubrir":          ("trabajador/descubrir.py", 60, {}),
     "medir_videos":       ("trabajador/medir_videos.py", 15, {}),
     "memoria_visual":     ("trabajador/memoria_visual.py", 30, {}),
     "finanzas":           ("trabajador/finanzas.py", 15, {}),
@@ -51,7 +51,7 @@ MAX_REINTENTOS_GOOGLE = 3
 # 10:00 UTC (5 a. m. Colombia): la búsqueda automática nueva (descubrir.py, por velocidad) deja candidatos listos antes del resumen de las 7 a. m. (decisión del 7-dic: las dos vías)
 # descubrir corre 4 veces al día (5 a. m., 9 a. m., 1 p. m. y 5 p. m. Colombia) y para solo al llegar a 4 validados del día
 PROGRAMADAS = [("vigilante", 11, 7), ("aprender", 10, 30), ("descubrir", 10, 0), ("retro", 10, 45),
-               ("descubrir", 14, 0), ("descubrir", 18, 0), ("descubrir", 22, 0),
+               ("descubrir", 12, 0), ("descubrir", 14, 0), ("descubrir", 16, 0), ("descubrir", 18, 0), ("descubrir", 22, 0),
                ("verificar_precios", 11, 20)]
 PRIMERA = {("vigilante", 11), ("aprender", 10), ("descubrir", 10), ("retro", 10)}
 # Trabajos cada N minutos

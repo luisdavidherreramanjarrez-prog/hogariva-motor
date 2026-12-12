@@ -44,7 +44,7 @@ def test_e1_sin_ventana_en_testeo_y_con_ventana_al_escalar():
 
 
 def test_e1_pide_varios_creadores_salvo_video_fuerte():
-    vs = [video(str(i), "mismo", 2, 6_000) for i in range(5)]  # 3.000 vistas/día: no basta con 1 creador (mínimo 5.000)
+    vs = [video(str(i), "mismo", 2, 2_000) for i in range(5)]  # 1.000 vistas/día: no basta con 1 creador (mínimo 1.500)
     s, motivo, _ = t.calificar_e1(vs, AHORA)
     assert s is None and "creadores" in motivo
     vs = [video(str(i), "mismo", 2, 200_000) for i in range(5)]  # 100.000 vistas/día: 1 creador sirve en testeo
@@ -147,7 +147,7 @@ def test_unificar_nombres_junta_el_mismo_producto():
 
 def test_relleno_completa_el_dia_en_testeo():
     vs = [video(f"v{i}", f"c{i}", 1 + i, 120_000, comp=0.004, coment=0.001) for i in range(4)]
-    vs += [video("z1", "solo", 2, 8_000, coment=0.002)]  # 1 creador y lento: queda cerca
+    vs += [video("z1", "solo", 2, 2_800, coment=0.002)]  # 1 creador y lento: queda cerca
     nombres = {f"v{i}": "organizador de cocina" for i in range(4)}
     nombres["z1"] = "lámpara"
     elegidos, descartes = t.elegir(vs, nombres, vistos=set(), cuantos=6, ahora=AHORA)
