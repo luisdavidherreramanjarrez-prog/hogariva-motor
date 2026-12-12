@@ -381,6 +381,13 @@ LO QUE SE DICE EN EL VIDEO: {transcripcion[:800] or '(sin voz)'}
 Devuelve JSON: {{"portada": "frase de máximo 5 palabras que despierte curiosidad",
 "descripcion": "2 a 3 frases cortas, cálidas, en tuteo, que expliquen para qué sirve",
 "hashtags": ["máximo 5, relevantes, en español"]}}"""
+    try:  # lo que ya aprendimos con nuestros reels y ventas (aprendizaje propio, 12-dic)
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from trabajador import aprendizaje
+        aprendido = aprendizaje.lecciones_texto()
+        prompt += ("\n\n" + aprendido) if aprendido else ""
+    except Exception:
+        pass
     for _ in range(2):
         r = getattr(ia, "texto_fino", ia.texto)(prompt, json_mode=True)  # Claude Sonnet si está activado
         r = ia.limpiar_json(r) if isinstance(r, str) else r

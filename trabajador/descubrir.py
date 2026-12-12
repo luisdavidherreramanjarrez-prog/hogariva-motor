@@ -72,6 +72,12 @@ def consultas_del_dia(n_semillas=8, n_parecidos=8, hoy=None):
         out += rnd.sample(nombres, min(n_parecidos, len(nombres)))
     except Exception as e:
         print("no pude leer los productos que pasaron:", str(e)[:80])
+    try:  # aprendizaje propio: la familia de lo que DE VERDAD vendió siempre se busca (lo que funciona se replica)
+        from trabajador import cola, aprendizaje
+        with cola.conectar() as db:
+            out += [q for q in aprendizaje.consultas_ganadoras(db) if q not in out]
+    except Exception as e:
+        print("no pude leer lo que vendió:", str(e)[:80])
     return out
 
 
