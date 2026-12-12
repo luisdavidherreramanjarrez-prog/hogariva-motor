@@ -47,7 +47,8 @@ def mensaje(v, tienda_admin="https://admin.shopify.com/store/c4pttu-n2"):
             f"• {v['producto']}" + (f" ({v['variante']})" if v["variante"] else "") + f" × {v['cantidad']} · envío a {v['pais']}\n"
             f"• Comprar en AliExpress: {v['link']}\n"
             f"• Dirección y datos de la clienta: {tienda_admin}/orders/{v['pedido_id']}\n"
-            "El pedido a AliExpress todavía se hace a mano (con tu cuenta). Cuando lo hagas, márcalo como preparado en Shopify.")
+            "El pedido a AliExpress todavía se hace a mano (con tu cuenta). Cuando lo hagas, pega el número de pedido de "
+            "AliExpress en el panel (pestaña Pedidos): la guía pasa sola a Shopify y la clienta recibe el aviso de envío.")
 
 
 def agotado(v):
@@ -103,6 +104,14 @@ def main():
             if avisar.enviar((QUE_HACER if agotado(v) else "") + mensaje(v)):  # solo se marca como avisado si el mensaje salió
                 db.execute("INSERT INTO bm.pedidos_avisados (ref) VALUES (%s) ON CONFLICT DO NOTHING", (v["ref"],))
                 nuevos += 1
+                try:  # queda en la pestaña Pedidos esperando el número de AliExpress (guía automática)
+                    from trabajador import seguimiento
+                    db.execute(seguimiento.SQL)
+                    db.execute("INSERT INTO bm.pedidos_proveedor (pedido_id, pedido, nota) VALUES (%s, %s, %s) "
+                               "ON CONFLICT (pedido_id) DO NOTHING",
+                               (v["pedido_id"], v["pedido"], f"{v['producto']} ({v['variante']}) × {v['cantidad']} · {v['pais']}"))
+                except Exception:
+                    pass
     json.dump({"nota": f"{len(pedidos)} pedidos revisados · {nuevos} ventas de AliExpress avisadas"}, open("resultado.json", "w"))
 
 
