@@ -20,6 +20,27 @@ _CLIENTE = [None]
 ESTADO = {"nota": ""}
 
 
+class PideCodigo(Exception):
+    pass
+
+
+def _pide_codigo(usuario, metodo):
+    marca = Path(os.environ.get("MEDIOS_DIR", "/medios")) / ".ig_busqueda_aviso"
+    try:  # un aviso por día como máximo
+        if not marca.exists() or time.time() - marca.stat().st_mtime > 86400:
+            marca.touch()
+            import sys as _s
+            _s.path.insert(0, str(Path(__file__).resolve().parent.parent))
+            from trabajador import avisar
+            avisar.enviar(f"🔐 Instagram pide un código para la cuenta de búsqueda {usuario}. Mientras tanto las tarjetas "
+                          "salen como INSTAGRAM SIN VERIFICAR. Para arreglarlo, en el servidor escribe:\n"
+                          "bash /opt/hogariva/.repo/blueprint/servidor/ig_probar.sh\n"
+                          "y pon el código que te llegue al correo de esa cuenta.")
+    except Exception:
+        pass
+    raise PideCodigo("Instagram pide código de verificación (aviso enviado a Luis)")
+
+
 def cliente():
     if _CLIENTE[0] is not None:
         return _CLIENTE[0]
@@ -30,6 +51,10 @@ def cliente():
         from instagrapi import Client
         c = Client()
         c.delay_range = [2, 5]  # pausas humanas entre llamadas
+        if os.environ.get("IG_INTERACTIVO") != "1":
+            # Trabajando solo no hay nadie para escribir el código: no se queda esperando, avisa a Luis y sigue.
+            # Luis lo resuelve con: bash /opt/hogariva/.repo/blueprint/servidor/ig_probar.sh
+            c.challenge_code_handler = _pide_codigo
         if SESION.exists():
             c.load_settings(SESION)
         c.login(USUARIO, CLAVE)
@@ -60,7 +85,7 @@ def perfil(usuario):
     if getattr(u, "is_private", False):
         return True, [], "cuenta privada: no se ven sus publicaciones"
     try:
-        medias = c.user_medias_v1(u.pk, 12)
+        medias = c.user_medias_v1(u.pk, 30)  # 12-dic: con 12 se podía escapar un video un poco más viejo del creador
     except Exception:
         medias = []
     posts = [{"link": f"https://www.instagram.com/p/{m.code}/", "imgs": [str(m.thumbnail_url)] if m.thumbnail_url else [],
