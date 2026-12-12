@@ -39,7 +39,8 @@ TIPOS = {
     "verificar_precios":  ("trabajador/verificar_precios.py", 30, {"silencioso": "SILENCIOSO"}),
     # El panel "En la tienda" siempre al día: la misma revisión cada 3 horas, sin informe salvo lo importante
     "panel_tienda":       ("trabajador/verificar_precios.py", 30, {}),
-    "subnichos":          ("trabajador/subnichos.py", 15, {}),   # clasifica productos nuevos + menú Categorías
+    "subnichos":          ("trabajador/subnichos.py", 15, {}),
+    "seguimiento":        ("trabajador/seguimiento.py", 15, {}),  # guía de AliExpress → despacho en Shopify   # clasifica productos nuevos + menú Categorías
     "destacadas":         ("trabajador/subnichos.py", 10, {}),   # aviso diario: historias → destacadas
     "ficha_producto":     ("trabajador/ficha_producto.py", 20, {}),
 }
@@ -57,7 +58,7 @@ PROGRAMADAS = [("vigilante", 11, 7), ("aprender", 10, 30), ("descubrir", 10, 0),
                ("verificar_precios", 11, 20)]
 PRIMERA = {("vigilante", 11), ("aprender", 10), ("descubrir", 10), ("retro", 10)}
 # Trabajos cada N minutos
-PERIODICAS = [("vigilar_cadena", 10), ("medir_videos", 360), ("memoria_visual", 360), ("finanzas", 60), ("pedidos_ae", 15), ("vigilancia", 5), ("avisar_fichas", 3), ("publicar_tienda", 5), ("ficha_producto", 60), ("panel_tienda", 180), ("subnichos", 60)]
+PERIODICAS = [("vigilar_cadena", 10), ("medir_videos", 360), ("memoria_visual", 360), ("finanzas", 60), ("pedidos_ae", 15), ("vigilancia", 5), ("avisar_fichas", 3), ("publicar_tienda", 5), ("ficha_producto", 60), ("panel_tienda", 180), ("subnichos", 60), ("seguimiento", 60)]
 
 
 def conectar():

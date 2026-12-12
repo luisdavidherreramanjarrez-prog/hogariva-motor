@@ -97,6 +97,24 @@ def tarea(id: int) -> dict:
 
 
 @mcp.tool()
+def registrar_pedido_ae(pedido: str, ae_pedido: str) -> dict:
+    """Guarda el número de pedido de AliExpress de una venta (pedido = número de Shopify, ej. #1001 o 1001;
+    ae_pedido = el número largo de AliExpress). Con eso la guía pasa sola a Shopify cuando AliExpress despache."""
+    import re as _re
+    from trabajador import seguimiento
+    ae = seguimiento.ae_numero(ae_pedido)
+    if not ae:
+        return {"error": "ese no parece un número de pedido de AliExpress (son 12 a 20 dígitos)"}
+    with _bm() as db:
+        db.execute(seguimiento.SQL)
+        clave = _re.sub(r"\D", "", str(pedido))
+        r = db.execute("UPDATE bm.pedidos_proveedor SET ae_pedido=%s, actualizado=now() "
+                       "WHERE (pedido_id=%s OR regexp_replace(pedido, '\\D', '', 'g')=%s) AND NOT despachado RETURNING pedido",
+                       (ae, clave, clave)).fetchone()
+    return {"ok": True, "pedido": r[0], "ae_pedido": ae} if r else {"error": "no encontré ese pedido pendiente de despacho"}
+
+
+@mcp.tool()
 def encolar_tarea(tipo: str, links: str = "", motivo: str = "") -> dict:
     """Crea una tarea en la cola. Tipos permitidos: validar_links (links de TikTok separados por espacio), descubrir
     (búsqueda nueva: tendencia del producto + video ganador + comentarios), retro (qué aprendió el sistema esta semana;

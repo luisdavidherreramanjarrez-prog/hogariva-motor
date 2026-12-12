@@ -102,6 +102,11 @@ if len(REVISAR) >= 32:
             r = await asyncio.to_thread(s.encolar_tarea, "validar_links", " ".join(q.get("links", "").split()), "desde el panel")
             aviso = (f"Listo: mandé {len(r.get('links', '').split()) or 'los'} link(s) a validar (tarea #{r['id']})." if r.get("id")
                      else "No mandé nada: " + str(r.get("error") or "esa tarea ya estaba en la cola"))
+        elif q.get("t") == "pedido":
+            r = await asyncio.to_thread(s.registrar_pedido_ae, q.get("id", ""), q.get("ae", ""))
+            aviso = (f"Listo: pedido {r['pedido']} con AliExpress {r['ae_pedido']}. La guía pasa sola a Shopify cuando despachen."
+                     if r.get("ok") else "No guardé: " + str(r.get("error")))
+            return RedirectResponse(f"/revisar/{REVISAR}/?v=pedidos&aviso={quote(aviso)}", status_code=303)
         elif q.get("t") == "buscar":
             r = await asyncio.to_thread(s.encolar_tarea, "descubrir", "", "desde el panel")
             aviso = f"Listo: arrancó la búsqueda automática (tarea #{r['id']})." if r.get("id") else "No pude arrancarla: " + str(r.get("error"))
@@ -155,6 +160,12 @@ def datos_tienda():
                                            "ORDER BY id DESC LIMIT 12")
     except Exception:
         extra["tareas"] = []
+    try:
+        with s._bm() as db:
+            extra["pedidos"] = s._filas(db, "SELECT pedido_id, pedido, ae_pedido, guia, despachado, nota FROM bm.pedidos_proveedor "
+                                            "WHERE actualizado > now() - interval '60 days' ORDER BY despachado, actualizado DESC LIMIT 60")
+    except Exception:
+        extra["pedidos"] = []
     try:
         g = s.gasto_ia()
         extra.update(gasto_ia=g.get("mes_usd"), tope_ia=g.get("tope_usd", 4))

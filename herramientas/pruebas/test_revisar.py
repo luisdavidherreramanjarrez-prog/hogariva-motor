@@ -113,3 +113,12 @@ def test_pestana_mandar_videos():
                        aviso="Listo: mandé 2 link(s)")
     assert 'action="/r/accion"' in h and 'name="links"' in h and 'value="buscar"' in h
     assert "Búsqueda automática" in h and "Trabajando" in h and "Listo: mandé 2 link(s)" in h and "<span>Mandar videos</span>" in h
+
+
+def test_pestana_pedidos():
+    from herramientas import revisar
+    ps = [{"pedido_id": "9", "pedido": "#1001", "ae_pedido": None, "despachado": False, "nota": "Bolsas × 2 · CO"},
+          {"pedido_id": "8", "pedido": "#1000", "ae_pedido": "8187654321", "despachado": False},
+          {"pedido_id": "7", "pedido": "#999", "ae_pedido": "81", "guia": "LP1", "despachado": True}]
+    h = revisar.pagina([], "pedidos", base="/r/", extra={"pedidos": ps})
+    assert "<span>Pedidos</span> <b>2</b>" in h and 'name="ae"' in h and "Esperando guía" in h and "guía LP1" in h

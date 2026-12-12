@@ -60,6 +60,7 @@ _IC = {
     "ok": '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
     "alerta": '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/>',
     "mandar": '<path d="M21 3L10 14"/><path d="M21 3l-7 18-4-7-7-4z"/>',
+    "pedidos": '<path d="M3 7h13v10H3z"/><path d="M16 10h3.5l1.5 2.5V17h-5"/><circle cx="7" cy="18" r="1.6"/><circle cx="17.5" cy="18" r="1.6"/>',
     "bajar": '<path d="M12 4v11M7 10.5l5 5 5-5"/><path d="M5 20h14"/>',
 }
 
@@ -343,6 +344,32 @@ def tablero(grupos, filas, tienda, ventas, extra):
 <article class="card"><h4>Lo que más vende</h4>{top_html}</article></div>"""
 
 
+def pedidos(base, filas, aviso=""):
+    """Pedidos de AliExpress: el número de AliExpress se pega aquí y la guía pasa sola a Shopify."""
+    ok = f'<p class="okm">{ic("ok", 16)} {_e(aviso)}</p>' if aviso else ""
+    if not filas:
+        return ok + '<p class="vacio">Todavía no hay ventas de productos de AliExpress</p>'
+    out = ""
+    for p in filas:
+        if p.get("despachado"):
+            estado = f'<span class="bd g">En camino · guía {_e(p.get("guia"))}</span>'
+            form = ""
+        elif p.get("ae_pedido"):
+            estado = f'<span class="bd a">Esperando guía de AliExpress</span><span class="chip">AliExpress {_e(p["ae_pedido"])}</span>'
+            form = ""
+        else:
+            estado = '<span class="bd q">Falta hacer el pedido en AliExpress</span>'
+            form = (f'<form class="pf" action="{base}accion" method="get"><input type="hidden" name="t" value="pedido">'
+                    f'<input type="hidden" name="id" value="{_e(p.get("pedido_id"))}">'
+                    '<input name="ae" inputmode="numeric" placeholder="Número de pedido de AliExpress" required>'
+                    '<button class="b si">Guardar</button></form>')
+        out += (f'<article class="card"><h3>Pedido {_e(p.get("pedido"))}</h3><div class="chips">{estado}</div>'
+                f'<p class="mu sm">{_e(p.get("nota") or "")}</p>'
+                f'<div class="lks"><a class="lk" target="_blank" href="https://admin.shopify.com/store/c4pttu-n2/orders/{_e(p.get("pedido_id"))}">'
+                f'{ic("tienda", 15)} Ver en Shopify (dirección de la clienta)</a></div>{form}</article>')
+    return ok + out
+
+
 TAREAS_NOMBRE = {"validar_links": "Validar links", "descubrir": "Búsqueda automática"}
 ESTADO_TAREA = {"pendiente": ("q", "En cola"), "en_curso": ("a", "Trabajando"), "hecha": ("g", "Terminada"),
                 "en_espera": ("q", "Esperando"), "error": ("r", "Falló, se reintenta"), "muerta": ("r", "Falló")}
@@ -374,9 +401,11 @@ productos ya, arráncala ahora.</p><form action="{base}accion" method="get"><inp
 ESTADOS = {"PENDIENTE": ("q", "Por revisar"), "APROBADO": ("g", "Aprobado"), "PUBLICADO": ("g", "Publicado"),
            "RECHAZADO": ("r", "Rechazado"), "NO PASÓ": ("r", "No pasó"), "ENCARGADO": ("a", "Encargado a CJ")}
 PESTANAS = (("inicio", "Inicio"), ("mandar", "Mandar videos"), ("manual", "Manual"), ("automatico", "Automático"), ("videos", "Videos listos"),
-            ("publicados", "En la tienda"), ("nopaso", "No pasaron"), ("rechazados", "Rechazados"))
+            ("publicados", "En la tienda"), ("pedidos", "Pedidos"), ("nopaso", "No pasaron"), ("rechazados", "Rechazados"))
 NOTAS = {"inicio": "Cómo va todo, de un vistazo.",
          "mandar": "Pega links de TikTok para validarlos, o arranca la búsqueda automática ahora.",
+         "pedidos": "Ventas de productos de AliExpress. Cuando hagas el pedido allá, pega su número aquí: la guía pasa sola a "
+                    "Shopify y la clienta recibe el aviso de envío. Los de CJ los maneja la app de CJ.",
          "manual": "Los links que mandaste tú: proveedor y presupuesto. Tú decides si el precio es razonable.",
          "automatico": "La búsqueda automática: pasaron comentarios, ICP, Instagram y puntaje mínimo.",
          "videos": "Videos editados de lo que aprobaste: descárgalo, copia el caption y publícalo.",
@@ -436,9 +465,10 @@ def pagina(filas, vista="inicio", decidir=None, base="", videos=None, q="", tien
             grupos["rechazados"].append(f)
     tienda = list(tienda or [])
     grupos["publicados"] = tienda if tienda else aprobados
+    grupos["pedidos"] = [p for p in (extra or {}).get("pedidos") or [] if not p.get("despachado")]
     vista = vista if vista in grupos else "inicio"
     tabs = "".join(f'<a href="{base}?v={k}" class="{"on" if k == vista and not q else ""}">{ic(k, 17)}<span>{t}</span>'
-                   + (f' <b>{len(grupos[k])}</b>' if k not in ("inicio", "mandar") else "") + "</a>" for k, t in PESTANAS)
+                   + (f' <b>{len(grupos[k])}</b>' if k not in ("inicio", "mandar") and (k != "pedidos" or grupos[k]) else "") + "</a>" for k, t in PESTANAS)
     caja = (f'<form class="bus" action="{base}" method="get">{ic("buscar", 18)}<input type="search" name="q" value="{_e(q)}" '
             f'placeholder="Buscar por nombre, Nº, link de TikTok o AliExpress, motivo…"><button>Buscar</button></form>')
     if q:
@@ -452,6 +482,9 @@ def pagina(filas, vista="inicio", decidir=None, base="", videos=None, q="", tien
     elif vista == "mandar":
         nota = NOTAS[vista]
         cuerpo = mandar(base, extra, aviso)
+    elif vista == "pedidos":
+        nota = NOTAS[vista]
+        cuerpo = pedidos(base, (extra or {}).get("pedidos") or [], aviso)
     elif vista == "videos":
         nota = NOTAS[vista]
         cuerpo = "".join(tarjeta_video(x) for x in grupos["videos"]) or '<p class="vacio">Todavía no hay videos editados</p>'
@@ -538,6 +571,8 @@ textarea{width:100%;min-height:90px;border:1px solid var(--ln);border-radius:10p
 .of b{display:block;font-size:19px;margin:2px 0 8px}.of .bar{height:8px;background:var(--bg);border-radius:6px;overflow:hidden}
 .of .bar i{display:block;height:100%;background:var(--ac)}.of small{display:block;margin-top:6px;color:var(--mu);font-size:12.5px}
 .vt{grid-template-columns:repeat(4,1fr)}@media(max-width:600px){.ofs{grid-template-columns:1fr}.vt{grid-template-columns:repeat(2,1fr)}}button.b{border:0;cursor:pointer;font:inherit;font-weight:700}
+.pf{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}.pf input{flex:1;min-width:220px;border:1px solid var(--ln);border-radius:11px;padding:11px;font:inherit}
+.pf .b.si{flex-basis:auto}
 .okm{display:flex;gap:8px;align-items:center;background:var(--ok2);color:var(--ok);border-radius:12px;padding:12px 14px;margin:0;font-weight:600}
 @media(max-width:600px){.hw{padding:12px}.top img,.ph{width:76px;height:76px;flex-basis:76px}.kpi b{font-size:22px}nav a span{display:inline}}"""
 
