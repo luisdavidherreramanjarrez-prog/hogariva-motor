@@ -16,14 +16,15 @@ FASES = {
         "min_ahorro_lleva2": 25,       # % de ahorro del Lleva 2 por debajo del cual se AVISA (no descarta: Luis decide)
         # Tendencia del producto
         "e1_dias": None,                # sin ventana: en testeo cuentan todos los videos del producto (Luis, 10-dic)
-        "e1_min_creadores": 2,
+        "e1_min_creadores": 1,          # Luis (12-dic): 1 creador basta en testeo
         "e1_un_creador_vel": 1500,      # 1 solo creador sirve si su video crece (vistas/día). 12-dic: 5000 dejaba 14 por fuera
         "e1_min_vel_mediana": 300,      # vistas por día (mediana de todos sus videos, viejos incluidos)
         "e1_max_saturacion": 0.70,      # % de videos con +1 millón
         "relleno": True,                # si no llegan 6, completa con los mejores que quedaron cerca
         # Video ganador
-        "e3_max_dias": 45,
-        "e3_min_comentarios": 5,
+        "e3_max_dias": 90,              # Luis (12-dic)
+        "e3_min_comentarios": 20,       # Luis (12-dic): los comentarios separan el video que VENDE del que entretiene
+        "e3_min_coment_por_vista": 0.001,  # y en proporción a las vistas: 1 comentario por cada 1.000 vistas
         "e3_viejo_dias": 60, "e3_viejo_max_vistas": 50000, "e3_viejo_min_comentarios": 3,
         # Clientas (comentarios)
         # Balance (Luis, 10-dic): ni tan flojo que pierda el sentido del negocio ni tan exigente que no llegue nada.
@@ -34,6 +35,12 @@ FASES = {
         "min_paises": 3,                # se debe poder vender (envío ≤12 USD y ≤35 días) en al menos 3 de los 9 países
         # Puntaje final mínimo para llegar a Revisar (búsqueda automática)
         "min_puntaje_final": 50,
+        # Carril FLEXIBLE (Luis, 12-dic): prueba A/B. Hasta 2 productos al día entran con estos mínimos más bajos y se
+        # marcan "flexible"; los que cumplen todo lo de arriba son "estricto". Con las ventas y leads de cada carril se
+        # sabe si cada parámetro de verdad importa.
+        "flexible": {"cupo_dia": 2, "e3_min_comentarios": 10, "e3_min_coment_por_vista": 0.0005,
+                     "min_comentarios_clientas": 10, "min_intencion": 12, "min_intencion_icp": 8, "max_quejas": 15,
+                     "min_puntaje_final": 40},
     },
     "escalamiento": {
         "productos_dia": None,          # no busca productos nuevos: trabaja los que ya vendieron

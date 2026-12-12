@@ -214,8 +214,9 @@ def elegir(videos, vistos, cuantos=CUANTOS, ahora=None):
     return mejores[:cuantos]
 
 
-def validados_hoy():
-    """Productos de la BÚSQUEDA AUTOMÁTICA que llegaron hoy (hora de Colombia) a Revisar o ya se aprobaron."""
+def validados_hoy(carril=None):
+    """Productos de la BÚSQUEDA AUTOMÁTICA que llegaron hoy (hora de Colombia) a Revisar o ya se aprobaron
+    (de un carril si se pide: "estricto" o "flexible")."""
     import datetime as dt
     try:
         from trabajador import n8n_tablas
@@ -224,7 +225,8 @@ def validados_hoy():
             fs = n8n_tablas.filas(db, "Candidatos supervisor", "fecha = %s", (hoy,), limite=100)
         def automatico(f):  # la meta es de la búsqueda: lo que manda Luis y las revalidaciones no la llenan (11-dic)
             try:
-                return json.loads(f.get("detalle") or "{}").get("origen") == "automatico"
+                d = json.loads(f.get("detalle") or "{}")
+                return d.get("origen") == "automatico" and (carril is None or d.get("carril", "estricto") == carril)
             except Exception:
                 return False
         return sum(1 for f in fs if str(f.get("estado") or "").upper() in ("PENDIENTE", "APROBADO", "PUBLICADO") and automatico(f))
@@ -344,6 +346,7 @@ def main():
     with cola.conectar() as db:
         tendencias.guardar_fotos(db, elegidos, url_de)
     links = [url_de(x["video"]) for x in elegidos if url_de(x["video"])]
+    cupo_flex = max(0, ((tendencias.P.get("flexible") or {}).get("cupo_dia") or 0) - validados_hoy("flexible"))
     r = {"nota": ("⚡ modo fresco (los videos buenos viejos ya están en Instagram) · " if fresco else "") + f"{revisados} videos revisados · {len(recientes)} del último mes · {len(set(nombres.values()) - {''})} productos · "
                  f"{len(elegidos)} en tendencia con video nuevo → validación",
          "elegidos": [{"producto": x["producto"], "e1": x["e1"], "e3": x["e3"], "url": url_de(x["video"]),
@@ -356,7 +359,9 @@ def main():
     if links:
         r["siguientes"] = [{"tipo": "validar_links", "clave": f"descubrir:{hoy}:{','.join(sorted(l[-6:] for l in links))}",
                             "datos": {"links": " ".join(links), "publicar": "no", "origen": "descubrir",
-                                      "busqueda_info": json.dumps({str(x["video"]["video_id"]): {"e1": x["e1"], "e3": x["e3"]}
+                                      "busqueda_info": json.dumps({str(x["video"]["video_id"]): {"e1": x["e1"], "e3": x["e3"],
+                                                                                                 "carril": x.get("carril", "estricto"),
+                                                                                                 "cupo_flexible": cupo_flex}
                                                                    for x in elegidos})}}]
     json.dump(r, open("resultado.json", "w"), ensure_ascii=False, default=str)
 
