@@ -523,7 +523,10 @@ def procesar(tok, fx, url, ya_videos):
             if inten is None:
                 inten = (pq or {}).get("intencion_compra_porcentaje")
             quejas = cnt.get("queja")
-            falta = (f"solo {tot} comentarios (mínimo {fp['min_comentarios_clientas']}): no se sabe si de verdad quieren comprar"
+            info_c = BUSQUEDA.get(str(vid_id)) or {}
+
+            def falta_con(fp):
+                return (f"solo {tot} comentarios (mínimo {fp['min_comentarios_clientas']}): no se sabe si de verdad quieren comprar"
                      if tot < fp["min_comentarios_clientas"] else
                      f"solo {inten}% de los comentarios quieren comprar (mínimo {fp['min_intencion']}%)"
                      if isinstance(inten, (int, float)) and inten < fp["min_intencion"] else
@@ -532,6 +535,15 @@ def procesar(tok, fx, url, ya_videos):
                      f"puntaje {fin['total']}/100 (mínimo {fp['min_puntaje_final']})" if fin["total"] < fp["min_puntaje_final"] else
                      f"solo {icp}% de mujeres 30+ hispanohablantes quieren comprar (mínimo {fp['min_intencion_icp']}%)"
                      if isinstance(icp, (int, float)) and icp < fp["min_intencion_icp"] else None)
+            falta = falta_con(fp)
+            carril = "estricto"
+            if falta and fp.get("flexible") and int(info_c.get("cupo_flexible") or 0) > 0 and not falta_con({**fp, **fp["flexible"]}):
+                # Carril flexible (prueba A/B de Luis): no llega al estricto pero sí al flexible y hay cupo hoy
+                paso(None, f"🧪 Carril FLEXIBLE (prueba): no llega al estricto ({falta}) pero sí a los mínimos flexibles.")
+                falta, carril = None, "flexible"
+            dd = json.loads(fila.get("detalle") or "{}")
+            dd["carril"] = carril
+            fila["detalle"] = json.dumps(dd, ensure_ascii=False)
             if falta:
                 paso(False, "No llega al mínimo de la búsqueda automática: " + falta + ".")
                 res.update(estado="no pasó", proveedor=p.get("link", ""), motivo="No llega al mínimo: " + falta)

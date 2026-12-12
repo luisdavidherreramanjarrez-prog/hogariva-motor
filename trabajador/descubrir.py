@@ -35,6 +35,46 @@ CONSULTAS = [
     "lavandería trucos", "dormitorio ideas", "productos que facilitan la vida", "ama de casa tips",
     "cocina práctica", "orden y limpieza", "compras para la casa", "electrodomésticos pequeños",
 ]
+# 12-dic: el estanque era chico (las mismas búsquedas devolvían los mismos videos ya revisados). Cada vuelta suma
+# 8 tipos de producto del nicho, rotando, y 8 búsquedas de productos parecidos a los que ya pasaron.
+SEMILLAS = [
+    "organizador de nevera", "dispensador de jabón", "escurridor de platos", "organizador de especias", "cortador de verduras",
+    "picador eléctrico", "organizador de zapatos", "colgador de ropa", "bolsas al vacío ropa", "cepillo de limpieza eléctrico",
+    "mopa giratoria", "quitapelusas", "lámpara sensor de movimiento", "luces led para cocina", "tapete absorbente",
+    "organizador de cables", "toallero", "estante para baño sin taladrar", "repisa adhesiva", "protector de estufa",
+    "molde de silicona cocina", "termo para comida", "lonchera eléctrica", "sellador de bolsas", "dispensador de cereal",
+    "organizador de tapas", "porta cuchillos", "tabla de picar", "rallador multifunción", "exprimidor eléctrico",
+    "humidificador", "ventilador portátil", "lámpara solar", "cortina blackout", "burlete para puerta",
+    "cubre sofá", "funda de colchón", "almohada ortopédica", "organizador de cajones", "caja organizadora plegable",
+    "perchero de pared", "gancho adhesivo", "zapatera plegable", "cesto de ropa plegable", "tendedero plegable",
+    "plancha de vapor portátil", "quita manchas", "limpiador de vidrios", "desatascador", "trapeador con atomizador",
+    "dispensador de pasta dental", "organizador de maquillaje", "espejo con luz", "cepillo para mascotas", "bebedero mascotas",
+]
+
+
+def consultas_del_dia(n_semillas=8, n_parecidos=8, hoy=None):
+    """Las búsquedas fijas + 8 tipos de producto (rotan cada día) + 8 de productos que ya pasaron (buscan su familia)."""
+    import random
+    hoy = hoy if hoy is not None else int(time.time() // 86400)
+    rnd = random.Random(hoy * 7 + int(time.time() // 14400))  # cambia en cada vuelta del día
+    out = list(CONSULTAS) + rnd.sample(SEMILLAS, min(n_semillas, len(SEMILLAS)))
+    try:
+        from trabajador import n8n_tablas
+        with n8n_tablas.conectar() as db:
+            fs = n8n_tablas.filas(db, "Candidatos supervisor", "upper(estado) IN ('PENDIENTE', 'APROBADO', 'PUBLICADO') "
+                                  "AND \"createdAt\" > now() - interval '21 days'", (), limite=200)
+        nombres = []
+        for f in fs:
+            w = re.findall(r"[a-záéíóúñ]+", str(f.get("producto") or "").lower())
+            q = " ".join(x for x in w if len(x) > 2)[:40].rsplit(" ", 1)[0] if len(w) > 3 else " ".join(w)
+            if q and q not in nombres and q not in out:
+                nombres.append(q)
+        out += rnd.sample(nombres, min(n_parecidos, len(nombres)))
+    except Exception as e:
+        print("no pude leer los productos que pasaron:", str(e)[:80])
+    return out
+
+
 MAX_DIAS, MIN_VISTAS, MIN_COMPARTE, CUANTOS = 30, 20000, 0.0015, 6
 _ES = re.compile(r"\b(para|casa|cocina|que|con|los|las|una|esto|mira|compra|hogar|limpieza|mamá|necesitas|el|la)\b")
 _EN = re.compile(r"\b(the|and|this|for|with|you|your|home|kitchen|must|have|my)\b")
@@ -174,8 +214,9 @@ def elegir(videos, vistos, cuantos=CUANTOS, ahora=None):
     return mejores[:cuantos]
 
 
-def validados_hoy():
-    """Productos de la BÚSQUEDA AUTOMÁTICA que llegaron hoy (hora de Colombia) a Revisar o ya se aprobaron."""
+def validados_hoy(carril=None):
+    """Productos de la BÚSQUEDA AUTOMÁTICA que llegaron hoy (hora de Colombia) a Revisar o ya se aprobaron
+    (de un carril si se pide: "estricto" o "flexible")."""
     import datetime as dt
     try:
         from trabajador import n8n_tablas
@@ -184,7 +225,8 @@ def validados_hoy():
             fs = n8n_tablas.filas(db, "Candidatos supervisor", "fecha = %s", (hoy,), limite=100)
         def automatico(f):  # la meta es de la búsqueda: lo que manda Luis y las revalidaciones no la llenan (11-dic)
             try:
-                return json.loads(f.get("detalle") or "{}").get("origen") == "automatico"
+                d = json.loads(f.get("detalle") or "{}")
+                return d.get("origen") == "automatico" and (carril is None or d.get("carril", "estricto") == carril)
             except Exception:
                 return False
         return sum(1 for f in fs if str(f.get("estado") or "").upper() in ("PENDIENTE", "APROBADO", "PUBLICADO") and automatico(f))
@@ -205,7 +247,7 @@ def main():
     if ya_hoy >= meta and not datos.get("pedido_por"):  # las vueltas automáticas paran al llegar a la meta; si Luis pide, busca igual
         json.dump({"nota": f"meta del día cumplida: {ya_hoy} de {meta} productos validados hoy"}, open("resultado.json", "w"))
         return
-    consultas = datos.get("consultas") or list(CONSULTAS)  # las 16 cada día: los hashtags dan volumen
+    consultas = datos.get("consultas") or consultas_del_dia()
     todos, ids = [], set()
     for q in consultas:
         vs = buscar(q)
@@ -304,6 +346,7 @@ def main():
     with cola.conectar() as db:
         tendencias.guardar_fotos(db, elegidos, url_de)
     links = [url_de(x["video"]) for x in elegidos if url_de(x["video"])]
+    cupo_flex = max(0, ((tendencias.P.get("flexible") or {}).get("cupo_dia") or 0) - validados_hoy("flexible"))
     r = {"nota": ("⚡ modo fresco (los videos buenos viejos ya están en Instagram) · " if fresco else "") + f"{revisados} videos revisados · {len(recientes)} del último mes · {len(set(nombres.values()) - {''})} productos · "
                  f"{len(elegidos)} en tendencia con video nuevo → validación",
          "elegidos": [{"producto": x["producto"], "e1": x["e1"], "e3": x["e3"], "url": url_de(x["video"]),
@@ -316,7 +359,9 @@ def main():
     if links:
         r["siguientes"] = [{"tipo": "validar_links", "clave": f"descubrir:{hoy}:{','.join(sorted(l[-6:] for l in links))}",
                             "datos": {"links": " ".join(links), "publicar": "no", "origen": "descubrir",
-                                      "busqueda_info": json.dumps({str(x["video"]["video_id"]): {"e1": x["e1"], "e3": x["e3"]}
+                                      "busqueda_info": json.dumps({str(x["video"]["video_id"]): {"e1": x["e1"], "e3": x["e3"],
+                                                                                                 "carril": x.get("carril", "estricto"),
+                                                                                                 "cupo_flexible": cupo_flex}
                                                                    for x in elegidos})}}]
     json.dump(r, open("resultado.json", "w"), ensure_ascii=False, default=str)
 

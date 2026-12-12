@@ -23,8 +23,14 @@ def test_prediccion_premia_velocidad_y_compartidos():
 
 def test_e3_acepta_reciente_y_viejo_sin_distribucion():
     assert t.es_candidato_e3(video("a", "x", 5, 100_000, coment=0.001), AHORA)
-    assert not t.es_candidato_e3(video("b", "x", 50, 900_000, coment=0.001), AHORA)
-    assert t.es_candidato_e3(video("c", "x", 90, 8_000, coment=0.002), AHORA)
+    assert t.es_candidato_e3(video("b", "x", 50, 900_000, coment=0.001), AHORA)       # testeo: hasta 90 días (Luis, 12-dic)
+    assert not t.es_candidato_e3(video("b2", "x", 95, 900_000, coment=0.001), AHORA)  # más de 90 días y muy visto: no
+    assert t.es_candidato_e3(video("c", "x", 120, 8_000, coment=0.002), AHORA)  # viejo casi sin distribución: sí
+
+
+def test_e3_pide_comentarios_en_proporcion_a_las_vistas():
+    assert not t.es_candidato_e3(video("a", "x", 5, 400_000, coment=0.0001), AHORA)  # 40 comentarios en 400 mil: entretiene
+    assert t.es_candidato_e3(video("b", "x", 5, 40_000, coment=0.001), AHORA)         # 40 en 40 mil: conversación
 
 
 def test_e3_no_acepta_video_sin_conversacion():
@@ -43,13 +49,10 @@ def test_e1_sin_ventana_en_testeo_y_con_ventana_al_escalar():
         t.usar_fase("testeo")
 
 
-def test_e1_pide_varios_creadores_salvo_video_fuerte():
-    vs = [video(str(i), "mismo", 2, 6_000) for i in range(5)]  # 3.000 vistas/día: no basta con 1 creador (mínimo 5.000)
+def test_e1_un_creador_basta_en_testeo_no_en_escalamiento():
+    vs = [video(str(i), "mismo", 2, 2_000) for i in range(5)]  # 1 creador, 1.000 vistas/día
     s, motivo, _ = t.calificar_e1(vs, AHORA)
-    assert s is None and "creadores" in motivo
-    vs = [video(str(i), "mismo", 2, 200_000) for i in range(5)]  # 100.000 vistas/día: 1 creador sirve en testeo
-    s, motivo, _ = t.calificar_e1(vs, AHORA)
-    assert s is not None and "video fuerte" in motivo
+    assert s is not None  # Luis (12-dic): en testeo 1 creador basta
     t.usar_fase("escalamiento")
     try:
         assert t.calificar_e1(vs, AHORA)[0] is None
@@ -147,7 +150,7 @@ def test_unificar_nombres_junta_el_mismo_producto():
 
 def test_relleno_completa_el_dia_en_testeo():
     vs = [video(f"v{i}", f"c{i}", 1 + i, 120_000, comp=0.004, coment=0.001) for i in range(4)]
-    vs += [video("z1", "solo", 2, 8_000, coment=0.002)]  # 1 creador y lento: queda cerca
+    vs += [video("z1", "solo", 20, 5_000, coment=0.004)]  # crece lento (250 vistas/día): queda cerca
     nombres = {f"v{i}": "organizador de cocina" for i in range(4)}
     nombres["z1"] = "lámpara"
     elegidos, descartes = t.elegir(vs, nombres, vistos=set(), cuantos=6, ahora=AHORA)
@@ -212,9 +215,9 @@ def test_modo_fresco_cuando_la_mayoria_ya_esta_en_instagram():
     tasa, total = t.tasa_instagram([{"gestor": [ig, ig, ig, ig, ok, ok]}, {"gestor": [{"reintentar": True}]}, None])
     assert round(tasa, 2) == 0.67 and total == 6
     try:
-        assert not t.modo_fresco(0.4, 10) and t.P["e3_max_dias"] == 45
+        assert not t.modo_fresco(0.4, 10) and t.P["e3_max_dias"] == 90
         assert t.modo_fresco(tasa, total) and t.P["e3_max_dias"] == 7
-        assert not t.es_candidato_e3(video("c", "x", 90, 8_000, coment=0.002), AHORA)  # viejos fuera
+        assert not t.es_candidato_e3(video("c", "x", 120, 8_000, coment=0.002), AHORA)  # viejos fuera
     finally:
         t.usar_fase("testeo")
 
@@ -254,3 +257,14 @@ def test_meta_del_dia_cuenta_solo_la_busqueda(monkeypatch):
     import trabajador
     monkeypatch.setattr(trabajador, "n8n_tablas", fake, raising=False)
     assert descubrir.validados_hoy() == 1
+
+
+def test_carril_estricto_y_flexible():
+    el = [{"producto": "a", "e1": 10, "e3": 10, "url_video": "u1"}, {"producto": "b", "e1": 50, "e3": 50, "url_video": "u2"},
+          {"producto": "c", "e1": 10, "e3": 10, "url_video": "u3"}]
+    datos = {"u1": {"total": 40, "intencion": 25, "queja": 2},   # cumple todo: estricto
+             "u2": {"total": 14, "intencion": 15, "queja": 5},   # no llega al estricto, sí al flexible
+             "u3": {"total": 6, "intencion": 50, "queja": 0}}    # ni al flexible
+    q, fuera = t.filtro_clientas(el, lambda u: u, lambda u: datos[u], objetivo=5, log=lambda *a: None)
+    assert [(x["producto"], x["carril"]) for x in q] == [("a", "estricto"), ("b", "flexible")]  # el estricto va primero
+    assert [f["producto"] for f in fuera] == ["c"]

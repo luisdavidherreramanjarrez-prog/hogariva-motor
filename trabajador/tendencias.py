@@ -80,7 +80,10 @@ def es_candidato_e3(v, ahora=None):
     vistas = int(v.get("play_count") or 0)
     coment = int(v.get("comment_count") or 0)
     if dias <= P["e3_max_dias"]:
-        return coment >= P["e3_min_comentarios"]
+        fl = P.get("flexible") or {}  # el piso es el del carril flexible: el estricto se decide con los comentarios
+        minimo = min(P["e3_min_comentarios"], fl.get("e3_min_comentarios", P["e3_min_comentarios"]))
+        ratio = min(P.get("e3_min_coment_por_vista") or 0, fl.get("e3_min_coment_por_vista", P.get("e3_min_coment_por_vista") or 0))
+        return coment >= minimo and (vistas <= 0 or coment / vistas >= ratio)
     return dias >= P["e3_viejo_dias"] and vistas <= P["e3_viejo_max_vistas"] and coment >= P["e3_viejo_min_comentarios"]  # viejo casi sin distribución: nadie lo resubió
 
 
@@ -427,6 +430,16 @@ def acierto(db):
             "nota": "la predicción ayuda" if r and r >= 0.3 else "la predicción todavía no acierta: hay que ajustar los pesos"}
 
 
+def motivo_clientas(c, p):
+    if c["total"] < p["min_comentarios_clientas"]:
+        return f"pocos comentarios para medir ganas de comprar ({c['total']})"
+    if c["intencion"] < p["min_intencion"]:
+        return f"sin intención de compra en los comentarios ({c['intencion']}%)"
+    if c["queja"] >= p["max_quejas"]:
+        return f"muchas quejas en los comentarios ({c['queja']}%)"
+    return None
+
+
 def filtro_clientas(elegidos, leer_comentarios, contar, objetivo, max_revisar=30, log=print):
     """E5 en la BÚSQUEDA (gratis, sin IA): lee los comentarios del video elegido y deja solo los que tienen gente
     queriendo comprar (precio, link, dónde lo compro...). La intención también sube o baja el puntaje del video:
@@ -442,13 +455,10 @@ def filtro_clientas(elegidos, leer_comentarios, contar, objetivo, max_revisar=30
             cs = []
         c = contar(cs)
         x["clientas"] = c
-        motivo = None
-        if c["total"] < P["min_comentarios_clientas"]:
-            motivo = f"pocos comentarios para medir ganas de comprar ({c['total']})"
-        elif c["intencion"] < P["min_intencion"]:
-            motivo = f"sin intención de compra en los comentarios ({c['intencion']}%)"
-        elif c["queja"] >= P["max_quejas"]:
-            motivo = f"muchas quejas en los comentarios ({c['queja']}%)"
+        motivo = motivo_clientas(c, P)
+        x["carril"] = "estricto"
+        if motivo and P.get("flexible") and not motivo_clientas(c, {**P, **P["flexible"]}):
+            motivo, x["carril"] = None, "flexible"  # no llega al estricto pero sí al flexible: la validación decide el cupo
         log(f"  clientas · {x['producto']}: {c['total']} comentarios · {c['intencion']}% quieren comprar · {c['queja']}% quejas"
             + (f" → fuera: {motivo}" if motivo else " → sigue"))
         if motivo:
@@ -457,7 +467,8 @@ def filtro_clientas(elegidos, leer_comentarios, contar, objetivo, max_revisar=30
         x["e3_algoritmo"] = x["e3"]
         x["e3"] = round(0.5 * x["e3"] + 0.5 * min(100, c["intencion"] * 3), 1)  # 33%+ de intención = 100
         quedan.append(x)
-    quedan.sort(key=lambda x: -(x["e1"] + x["e3"] + x.get("bono_ae", 0) + x.get("bono_memoria", 0) + 40 * (x.get("parecido_proveedor") or 0)))
+    quedan.sort(key=lambda x: (x.get("carril") == "flexible", -(x["e1"] + x["e3"] + x.get("bono_ae", 0) + x.get("bono_memoria", 0)
+                                                                + 40 * (x.get("parecido_proveedor") or 0))))
     return quedan, fuera
 
 

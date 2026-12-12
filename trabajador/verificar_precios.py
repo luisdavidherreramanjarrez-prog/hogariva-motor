@@ -444,11 +444,11 @@ def main():
         elif r["accion"] == "subir":
             p1, p2, p3 = r["necesario"]
             tv = todas_por_cantidad(n)
-            cambios = ([{"id": v["id"], "price": str(p1)} for v in tv.get(1, [])]
+            nuevos_precios = ([{"id": v["id"], "price": str(p1)} for v in tv.get(1, [])]
                        + [{"id": v["id"], "price": str(p2), "compareAtPrice": str(p1 * 2)} for v in tv.get(2, [])]
                        + [{"id": v["id"], "price": str(p3)} for v in tv.get(3, [])])
             res = finanzas.gql(tok, "mutation($p: ID!, $v: [ProductVariantsBulkInput!]!) { productVariantsBulkUpdate("
-                                    "productId: $p, variants: $v) { userErrors { message } } }", {"p": n["id"], "v": cambios}) or {}
+                                    "productId: $p, variants: $v) { userErrors { message } } }", {"p": n["id"], "v": nuevos_precios}) or {}
             err = ((res.get("productVariantsBulkUpdate") or {}).get("userErrors") or [])
             if err:
                 avisos.append(f"• {n['title']}: quise subir el precio y Shopify dijo: {err[0]['message']}")

@@ -109,6 +109,10 @@ def tarjeta(f, decidir=None):
     pq = d.get("paquete_venta") or {}
     c = pq.get("conteo") or {}
     chips, alertas = [], []
+    if d.get("carril") == "flexible":
+        chips.append('<span class="bd b">Carril flexible (prueba)</span>')
+    elif d.get("carril") == "estricto":
+        chips.append('<span class="bd g">Carril estricto</span>')
     if f.get("puntaje"):
         chips.append(f'<span class="chip">Puntaje <b>{_e(f.get("puntaje"))}</b>/100</span>')
     precio = d.get("precio_todos_cop") or f.get("precio_cop")
@@ -320,7 +324,19 @@ def tablero(grupos, filas, tienda, ventas, extra):
                        f'{round(100 * float(x.get("ingresos") or 0) / max(1, float(top[0].get("ingresos") or 1)))}%"></i></div>'
                        f'<b>{int(x.get("ventas") or 0)}</b></div>' for x in top if x.get("ventas")) or \
         '<p class="mu">Todavía no hay ventas. Aquí vas a ver los productos que más venden.</p>'
-    return f"""<section class="kpis">{k_html}</section>
+    car = {"estricto": [0, 0, 0], "flexible": [0, 0, 0]}  # llegaron, aprobaste, rechazaste
+    for f in filas:
+        c = _det(f).get("carril")
+        if c in car:
+            e = (str(f.get("estado") or "").upper().strip() or "PENDIENTE")
+            car[c][0] += 1
+            car[c][1] += e in ("APROBADO", "PUBLICADO")
+            car[c][2] += e == "RECHAZADO"
+    ab = "".join(f'<tr><th>{n.capitalize()}</th><td>{v[0]}</td><td>{v[1]}</td><td>{v[2]}</td></tr>' for n, v in car.items())
+    prueba = (f'<article class="card"><h4>Prueba de carriles (estricto contra flexible)</h4><div class="tw"><table><thead><tr><th>Carril</th>'
+              f'<th>Llegaron</th><th>Aprobaste</th><th>Rechazaste</th></tr></thead><tbody>{ab}</tbody></table></div>'
+              '<p class="mu sm">Las ventas y leads por carril aparecen cuando haya publicaciones de los dos.</p></article>')
+    return f"""<section class="kpis">{k_html}</section>{prueba}
 <div class="g2"><article class="card"><h4>Videos analizados · últimos 14 días</h4>{grafica}</article>
 <article class="card"><h4>Necesita tu atención</h4><div class="aten">{"".join(aten) or '<p class="mu">Todo al día</p>'}</div></article></div>
 <div class="g2"><article class="card"><h4>Por qué no pasan</h4>{mot}</article>

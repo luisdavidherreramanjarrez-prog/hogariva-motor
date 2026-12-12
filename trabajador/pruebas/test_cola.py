@@ -78,3 +78,13 @@ def test_panel_tienda_se_refresca_solo():
     assert cola.TIPOS["panel_tienda"][0] == cola.TIPOS["verificar_precios"][0]
     assert cola.variables("panel_tienda", {})["TIPO_TAREA"] == "panel_tienda"
     assert cola.variables("verificar_precios", {"silencioso": "si"})["SILENCIOSO"] == "si"
+
+
+def test_mas_vueltas_de_busqueda_y_estanque_que_rota(monkeypatch):
+    from trabajador import cola, descubrir
+    assert sum(1 for t, *_ in cola.PROGRAMADAS if t == "descubrir") == 6
+    monkeypatch.setattr(descubrir.time, "time", lambda: 1797000000.0)
+    a = descubrir.consultas_del_dia(hoy=100)
+    b = descubrir.consultas_del_dia(hoy=101)
+    assert set(descubrir.CONSULTAS) <= set(a) and len(a) >= len(descubrir.CONSULTAS) + 8
+    assert set(a) != set(b)  # cada día busca tipos de producto distintos
