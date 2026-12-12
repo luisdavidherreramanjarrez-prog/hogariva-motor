@@ -85,7 +85,7 @@ def perfil(usuario):
     if getattr(u, "is_private", False):
         return True, [], "cuenta privada: no se ven sus publicaciones"
     try:
-        medias = c.user_medias_v1(u.pk, 12)
+        medias = c.user_medias_v1(u.pk, 30)  # 12-dic: con 12 se podía escapar un video un poco más viejo del creador
     except Exception:
         medias = []
     posts = [{"link": f"https://www.instagram.com/p/{m.code}/", "imgs": [str(m.thumbnail_url)] if m.thumbnail_url else [],
