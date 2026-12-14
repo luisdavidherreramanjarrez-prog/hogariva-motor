@@ -13,6 +13,9 @@ FASES = {
         # Reforma 10-dic (Luis): testeo FÁCIL para llegar a 4 al día. El filtro fino es la validación
         # (mismo producto en el proveedor + margen en 9 países) y la venta real; aquí no se descarta por poco.
         "productos_dia": 4,            # meta del Blueprint (2.1)
+        # Luis (14-dic): "hazlo lo más flexible para que valide 4 al día... la única regla que queda es que no esté en
+        # Instagram". Los comentarios, la intención y el puntaje se siguen midiendo (para aprender) pero ya no descartan.
+        "solo_instagram": True,
         "min_ahorro_lleva2": 25,       # % de ahorro del Lleva 2 por debajo del cual se AVISA (no descarta: Luis decide)
         # Tendencia del producto
         "e1_dias": None,                # sin ventana: en testeo cuentan todos los videos del producto (Luis, 10-dic)

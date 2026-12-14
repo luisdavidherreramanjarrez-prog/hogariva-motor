@@ -458,14 +458,18 @@ def elegir_igual_al_video(mp4, imagenes, rasgos=""):
     return None, "la IA no respondió"
 
 
-def elegir_parecido(mp4, imagenes, producto="", funcion=""):
+def elegir_parecido(mp4, imagenes, producto="", funcion="", video_ia=True):
     """Plan B para videos hechos con IA (Luis, 11-dic): el producto del video es una versión 'ideal' que muchas veces
     no existe idéntica. Busca el producto REAL más cercano: mismo tipo, misma función y misma forma general; puede
     cambiar en detalles, tamaño o color. Devuelve (índice, por qué) o (None, por qué). Nunca aprueba solo: Luis decide."""
     if not imagenes:
         return None, ""
-    partes = [_video_parte(mp4), {"text": "Arriba está un video hecho con inteligencia artificial que vende un producto: " + producto[:120]
-              + (" (" + funcion[:200] + ")" if funcion else "") + ". Como el video es IA, el producto exacto puede no existir. "
+    intro = ("Arriba está un video hecho con inteligencia artificial que vende un producto: " if video_ia else
+             "Arriba está un video que muestra un producto: ")
+    nota = ("Como el video es IA, el producto exacto puede no existir. " if video_ia else
+            "El proveedor puede venderlo en otro color, tamaño o con detalles distintos. ")
+    partes = [_video_parte(mp4), {"text": intro + producto[:120]
+              + (" (" + funcion[:200] + ")" if funcion else "") + ". " + nota +
               "Abajo vienen fotos numeradas de productos reales de proveedores. ¿Cuál es el producto REAL más cercano: "
               "mismo tipo de producto, MISMA FUNCIÓN y misma forma general, que una clienta que vio el video reconocería "
               "como 'lo del video'? Puede variar en detalles, tamaño, color o acabado. Si ninguno cumple la misma función "
