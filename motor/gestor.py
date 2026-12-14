@@ -253,6 +253,13 @@ def procesar(tok, fx, url, ya_videos):
         info = identificar(img_v, v["titulo"])
         info["en"] = [info.get("en", "")]
     ULTIMO["info"] = info
+    if not MANUAL and str(info.get("quien_vende") or "").lower() in ("negocio", "artesanal"):
+        # Luis (14-dic): nada de negocios físicos ni artesanías; solo productos de fábrica que llegan por paquetería
+        quien = "un negocio físico" if info["quien_vende"].lower() == "negocio" else "un producto artesanal o hecho a mano"
+        paso(False, f"El video es de {quien}: no es lo que vendemos.")
+        res.update(estado="no pasó", motivo=f"Video de {quien} (Luis: solo productos de proveedor)")
+        log(f"  ✗ video de {quien}")
+        return res, None
     paso(True, f"Producto del video: {info.get('es', '')}.")
     log(f"  producto: {info.get('es')} · búsquedas: {', '.join(info.get('en') or [])} {'(vio el video completo)' if mp4 else '(solo portada)'}")
     aigc = {k: d.get(k) for k in d if "aigc" in k.lower() or "ai_gc" in k.lower() or k.lower().startswith("is_ai")}

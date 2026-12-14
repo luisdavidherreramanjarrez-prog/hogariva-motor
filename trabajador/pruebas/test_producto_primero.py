@@ -1,3 +1,5 @@
+import os
+os.environ.setdefault("HG_CLAVE", "x")
 import time
 
 from trabajador import producto_primero as pp
@@ -36,3 +38,17 @@ def test_elige_videos_en_espanol_recientes_y_del_producto():
 def test_semillas_rotan_y_lo_que_vendio_va_primero():
     s = pp.semillas_del_dia(n=4, extra=["protector estufa"], ahora=1_800_000_000)
     assert s[0] == "protector estufa" and len(s) == 5
+
+
+def test_fuera_negocios_fisicos_y_artesanias_y_ugc_primero():
+    ahora = time.time()
+    v = lambda i, t, autor="ana", vistas=50000: {"video_id": str(i), "title": t, "create_time": int(ahora - 10 * 86400),
+                                                  "play_count": vistas, "author": {"unique_id": autor}}
+    vs = [v(1, "Organizador de nevera, visítanos en nuestra tienda del centro", vistas=900000),
+          v(2, "Organizador de nevera hecho a mano en crochet", vistas=900000),
+          v(3, "Organizador de nevera para la casa", autor="ferreteria_lopez", vistas=900000),
+          v(4, "Este organizador de nevera para la casa", vistas=60000),
+          v(5, "Organizador de nevera, link en el carrito naranja #tiktokshop", vistas=40000)]
+    out = pp.elegir_videos(vs, "organizador de nevera", vistos=set(), ahora=ahora)
+    assert [x["video_id"] for x in out] == ["5", "4"]  # el UGC de TikTok Shop primero; los negocios y artesanías fuera
+    assert pp.es_negocio(vs[0]) and pp.es_negocio(vs[1]) and pp.es_negocio(vs[2]) and not pp.es_negocio(vs[3])

@@ -421,7 +421,10 @@ def identificar_video(mp4, titulo=""):
     partes = [_video_parte(mp4), {"text": "Este video de TikTok vende un producto. Míralo completo. Responde SOLO JSON: "
               '{"es":"nombre corto en español (máx 6 palabras)","en":["3 búsquedas distintas en inglés para encontrarlo en AliExpress o CJ, '
               'de 2 a 5 palabras cada una"],"funcion_es":"qué hace, 3 a 6 palabras","rasgos":"forma, color, tamaño y detalles que lo distinguen",'
-              '"es_ia":true si el video o el producto se ven generados por IA o animación 3D (no grabados con cámara real), si no false}. '
+              '"es_ia":true si el video o el producto se ven generados por IA o animación 3D (no grabados con cámara real), si no false,'
+              '"quien_vende":"negocio" si es una tienda, local, almacén o marca mostrando su negocio físico (mostrador, estantes, '
+              'dirección, "visítanos"), "artesanal" si el producto es hecho a mano o de taller (tejido, resina, carpintería, '
+              'manualidades, personalizado), o "creadora" si es una persona mostrando en su casa un producto de fábrica}. '
               "Texto del video: " + titulo[:300]}]
     for m in GEMINI_VIDEO:
         o = limpiar_json(_gemini(m, partes, timeout=120))
