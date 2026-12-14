@@ -29,7 +29,7 @@ sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(RAIZ / "motor"))
 
 PAIS = "CO"                  # Luis, 14-dic: solo Colombia hasta tener una pasarela global
-POR_VUELTA = 8               # tipos de producto por vuelta
+POR_VUELTA = 6               # tipos de producto por vuelta (14-dic: con 8 pasaba de 60 min)
 VIDEOS_POR_PRODUCTO = 2      # a validación (mínimo 1; más, mejor)
 MAX_PRODUCTOS_VUELTA = 10   # para no ahogar la validación
 CANDIDATOS_POR_TIPO = 8     # productos novedosos por tipo: se agrupan y se les buscan videos a todos juntos
@@ -251,6 +251,7 @@ def main():
     vistos = descubrir.ya_vistos()
     semillas = datos.get("consultas") or semillas_del_dia(extra=ganadoras)
     elegidos, descartes, info = [], [], {}
+    enviados = 0
     for s in semillas:
         lista, crudo, pais_ok = [], {}, PAIS
         for pais in (PAIS, "MX"):  # 14-dic: si con Colombia no trae nada, se busca con México (el envío a CO se revisa igual)
@@ -319,6 +320,17 @@ def main():
                 db.execute("INSERT INTO bm.producto_primero (pid, semilla, nombre, videos) VALUES (%s,%s,%s,%s) "
                            "ON CONFLICT (pid) DO UPDATE SET fecha = now(), videos = EXCLUDED.videos",
                            (prod["pid"], s, prod["nombre"], json.dumps(urls)))
+        # 14-dic: cada tipo manda SUS videos a validar apenas termina (si la búsqueda se corta por tiempo, lo encontrado
+        # no se pierde)
+        nuevos = [u for e in elegidos[enviados:] for u in e["videos"]]
+        if nuevos:
+            hoy = int(time.time() // 86400)
+            with cola.conectar() as db:
+                cola.encolar(db, "validar_links", {"links": " ".join(nuevos), "publicar": "no", "origen": "descubrir",
+                                                   "busqueda_info": json.dumps({k: v for k, v in info.items()
+                                                                                if any(k in u for u in nuevos)})},
+                             clave=f"producto_primero:{hoy}:{','.join(sorted(l[-6:] for l in nuevos))}")
+            enviados = len(elegidos)
         if len(elegidos) >= MAX_PRODUCTOS_VUELTA:
             break
         time.sleep(1)
@@ -328,11 +340,7 @@ def main():
                        "pedidos": e["producto"]["pedidos"], "videos": e["videos"]} for e in elegidos],
          "por_que": dict(POR_QUE),
          "descartes": descartes[:40]}
-    if links:
-        hoy = int(time.time() // 86400)
-        r["siguientes"] = [{"tipo": "validar_links", "clave": f"producto_primero:{hoy}:{','.join(sorted(l[-6:] for l in links))}",
-                            "datos": {"links": " ".join(links), "publicar": "no", "origen": "descubrir",
-                                      "busqueda_info": json.dumps(info)}}]
+    r["enviados_a_validar"] = len(links)  # ya se mandaron a validar tipo por tipo
     json.dump(r, open("resultado.json", "w"), ensure_ascii=False, default=str)
 
 
