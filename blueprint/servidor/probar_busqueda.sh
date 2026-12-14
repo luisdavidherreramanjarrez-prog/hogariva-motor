@@ -2,7 +2,7 @@
 # Diagnóstico de la búsqueda al revés (14-dic): prueba AliExpress, TikTok y los filtros con 2 tipos de producto
 # y muestra en palabras dónde se cae. No muestra claves ni cambia nada.
 cd /opt/hogariva
-docker compose exec -T trabajador python - <<'PY'
+docker compose exec -T -e PYTHONUNBUFFERED=1 trabajador python -u - <<'PY'
 import sys, time
 sys.path.insert(0, "motor"); sys.path.insert(0, ".")
 import aliexpress
