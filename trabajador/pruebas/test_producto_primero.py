@@ -16,9 +16,9 @@ def test_ficha_lee_lo_que_trae_aliexpress():
 def test_sirve_solo_lo_vendible():
     base = {"precio": 5.0, "pedidos": 300, "nota": 4.7}
     assert pp.sirve(base)[0]
-    assert not pp.sirve({**base, "precio": 80})[0]
-    assert not pp.sirve({**base, "pedidos": 10})[0]
-    assert not pp.sirve({**base, "nota": 3.9})[0]
+    # 14-dic (Luis): ya no se le exige nada al producto: lo que importa es que sea novedoso y del nicho
+    assert pp.sirve({**base, "precio": 80})[0]
+    assert pp.sirve({**base, "pedidos": 10})[0]
     assert pp.sirve({"precio": None, "pedidos": None, "nota": None})[0]  # sin datos no se descarta
 
 
@@ -30,7 +30,7 @@ def test_elige_videos_en_espanol_recientes_y_del_producto():
           v(3, "Organizador de nevera para la cocina", 200, 9000000),   # muy viejo
           v(4, "Mira esto para la casa", 5, 500000),                    # no habla del producto
           v(5, "This fridge organizer is great for the home", 5, 500000)]  # inglés
-    out = pp.elegir_videos(vs, "organizador de nevera", vistos={"99"}, ahora=ahora)
+    out = pp.elegir_videos(vs, "organizador de nevera", vistos={"99"}, ahora=ahora, n=2)
     assert [x["video_id"] for x in out] == ["2", "1"]  # 11.250 vistas por día antes que 9.000
     # si los que nombran el producto ya se vieron, rellena con los que no lo nombran (la IA revisa después que sea el producto)
     assert [x["video_id"] for x in pp.elegir_videos(vs, "organizador de nevera", vistos={"1", "2"}, ahora=ahora)] == ["4"]
@@ -60,3 +60,12 @@ def test_error_de_aliexpress_en_palabras():
     assert pp.error_ae({"error": "sin token"}) == "sin token"
     assert pp.error_ae({"aliexpress_ds_text_search_response": {"result": {"msg": "no data"}}}) == "no data"
     assert pp.error_ae({}) == ""
+
+
+def test_novedosos_usa_la_eleccion_de_la_ia(monkeypatch):
+    import ia
+    fs = [{"nombre": f"p{i}", "pedidos": i, "nota": 4.5} for i in range(5)]
+    monkeypatch.setattr(ia, "texto", lambda prompt, json_mode=True: {"elegidos": [3, 1, 3, 99]})
+    assert [f["nombre"] for f in pp.novedosos(fs, "x")] == ["p2", "p0"]
+    monkeypatch.setattr(ia, "texto", lambda prompt, json_mode=True: None)
+    assert [f["nombre"] for f in pp.novedosos(fs, "x", 2)] == ["p4", "p3"]  # sin IA: los más vendidos

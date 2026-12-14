@@ -133,8 +133,13 @@ def armar(fila, detalle_ae, cop_usd=None):
             for b in base:
                 n = {**b, "optionValues": [{"optionName": OPCION_COLOR, "name": c["nombre"]}] + b["optionValues"],
                      "sku": b["sku"].replace(sku, f"{sku}-{c['sku_id']}", 1)}
-                if c["img"]:
-                    n["file"] = {"originalSource": c["img"], "contentType": "IMAGE"}
+                ci = ("https:" + c["img"]) if str(c.get("img") or "").startswith("//") else str(c.get("img") or "")
+                if ci.startswith("http"):
+                    # 14-dic (N° 177): Shopify exige que la foto de cada variante esté TAMBIÉN en las fotos del producto
+                    # ("File original source missing from the product files input")
+                    n["file"] = {"originalSource": ci, "contentType": "IMAGE"}
+                    if ci not in imgs:
+                        imgs.append(ci)
                 variantes.append(n)
         opciones = [{"name": OPCION_COLOR, "values": [{"name": c["nombre"]} for c in cols]}] + opciones
     mf = [{"namespace": "hogariva", "key": k, "type": "single_line_text_field", "value": str(val)[:250]}
