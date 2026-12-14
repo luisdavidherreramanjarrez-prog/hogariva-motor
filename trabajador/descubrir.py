@@ -200,6 +200,11 @@ def buscar_scrapecreators(consulta):
             d = r.json() if r.status_code == 200 else {}
         except Exception:
             d = {}
+        try:
+            from trabajador import video_del_producto
+            video_del_producto.vigilar_creditos(d)
+        except Exception:
+            pass
         lista = d.get("search_item_list") or d.get("aweme_list") or d.get("items") or d.get("data") or []
         for x in lista if isinstance(lista, list) else []:
             v = _aweme(x) if isinstance(x, dict) else None

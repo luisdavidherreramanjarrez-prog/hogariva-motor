@@ -50,13 +50,39 @@ def llave():
     return os.environ.get("SCRAPECREATORS_KEY", "").strip()
 
 
+AVISO_CREDITOS = 300   # avisar a Luis por Telegram cuando queden menos créditos (una vez al día)
+
+
+def vigilar_creditos(d):
+    """ScrapeCreators devuelve credits_remaining en cada respuesta: si quedan pocos, aviso a Luis (1 vez al día)."""
+    try:
+        quedan = int((d or {}).get("credits_remaining"))
+    except (TypeError, ValueError):
+        return
+    DETALLE["créditos que quedan"] = quedan
+    if quedan >= AVISO_CREDITOS:
+        return
+    marca = Path(os.environ.get("MEDIOS_DIR", "/tmp")) / ".aviso_creditos_sc"
+    try:
+        if marca.exists() and time.time() - marca.stat().st_mtime < 86400:
+            return
+        marca.write_text(str(quedan))
+        from trabajador import avisar
+        avisar.enviar(f"⚠️ ScrapeCreators: quedan {quedan} créditos (cada búsqueda gasta unos 100). Recarga en "
+                      "ScrapeCreators → Billing para que la búsqueda de videos no se quede sin la fuente principal.")
+    except Exception:
+        pass
+
+
 def _pedir(ruta, **params):
     if not llave():
         return {}
     try:
         r = requests.get(API + ruta, headers={"x-api-key": llave()}, params=params, timeout=60)
         _anota("créditos usados")
-        return r.json() if r.status_code == 200 else {}
+        d = r.json() if r.status_code == 200 else {}
+        vigilar_creditos(d)
+        return d
     except Exception:
         return {}
 

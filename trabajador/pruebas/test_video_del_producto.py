@@ -69,3 +69,14 @@ def test_videos_por_grupo_sin_llave_usa_tiktok(monkeypatch):
     monkeypatch.setattr(vdp, "emparejar", lambda provs, objs, que="": {0: (1, "igual"), 2: (1, "probable")})
     r = vdp.videos_por_grupo([{"pid": "A", "img": "a"}, {"pid": "B", "img": "b"}], "organizador", set(), 3)
     assert list(r) == ["B"] and len(r["B"]) == 2 and r["B"][0]["mismo"] == "igual"
+
+
+def test_avisa_una_vez_cuando_quedan_pocos_creditos(monkeypatch, tmp_path):
+    from trabajador import avisar
+    enviados = []
+    monkeypatch.setenv("MEDIOS_DIR", str(tmp_path))
+    monkeypatch.setattr(avisar, "enviar", lambda m: enviados.append(m))
+    vdp.vigilar_creditos({"credits_remaining": 5000})
+    vdp.vigilar_creditos({"credits_remaining": 120})
+    vdp.vigilar_creditos({"credits_remaining": 90})
+    assert len(enviados) == 1 and "120" in enviados[0]
