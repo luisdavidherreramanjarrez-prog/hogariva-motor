@@ -39,3 +39,9 @@
 	encode gzip
 	reverse_proxy hermes:9119
 }
+
+# Vocero CRM (14-dic): bandeja de Instagram, TikTok y WhatsApp. Entra con el usuario que creas la primera vez.
+{$DOMINIO_CRM:crm.hogariva.shop} {
+	encode gzip
+	reverse_proxy vocero:3000
+}
