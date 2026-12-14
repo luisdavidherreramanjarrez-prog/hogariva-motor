@@ -424,6 +424,8 @@ def videos_por_grupo(cands, semilla, vistos, n=3):
     # 2) TikTok: un solo montón de videos del tipo de producto; la IA dice de cuál producto es cada portada
     vs, ids = [], set()
     for q in (semilla, semilla + " tiktok shop"):
+        if q != semilla and len(vs) >= 15:
+            break  # 14-dic: la búsqueda pasó de 60 min; la 2.ª consulta solo si la 1.ª trajo poco
         for v in descubrir.buscar(q):
             vid = str(v.get("video_id") or v.get("id") or "")
             if vid and vid not in ids and vid not in vistos:
