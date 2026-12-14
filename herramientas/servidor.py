@@ -117,12 +117,12 @@ def registrar_pedido_ae(pedido: str, ae_pedido: str) -> dict:
 @mcp.tool()
 def encolar_tarea(tipo: str, links: str = "", motivo: str = "") -> dict:
     """Crea una tarea en la cola. Tipos permitidos: validar_links (links de TikTok separados por espacio), descubrir
-    (búsqueda nueva: tendencia del producto + video ganador + comentarios), retro (qué aprendió el sistema esta semana;
+    (búsqueda al revés: producto de AliExpress primero y después su video; única regla: que no esté en Instagram), especialistas (ronda del equipo ya), aprendizaje (bitácora de resultados ya), retro (qué aprendió el sistema esta semana;
     se le manda a Luis), vigilante o verificar_precios (revisa costo, envío y stock de HOY de cada producto de la tienda,
     sube el precio si gana menos de $50.000 en algún país, marca Agotado lo que no hay y actualiza el panel "En la
     tienda"; corre sola cada día y el panel se refresca cada 3 horas). La búsqueda vieja (radar) está apagada: no la ofrezcas.
     No publica en Shopify (publicar=no): lo publicado lo decide Luis. Explica el motivo."""
-    permitidos = {"validar_links", "descubrir", "vigilante", "retro", "verificar_precios"}
+    permitidos = {"validar_links", "descubrir", "vigilante", "retro", "verificar_precios", "especialistas", "aprendizaje"}
     if tipo not in permitidos:
         return {"error": f"tipo no permitido; usa uno de {sorted(permitidos)}"}
     datos = {"motivo": motivo[:200], "pedido_por": "hermes"}
@@ -343,6 +343,20 @@ def decidir_producto(id: int, accion: str, motivo: str = "") -> dict:
     return {"producto": f[0].get("producto"), "accion": accion, "http": r.status_code,
             "estado_ahora": (f2[0].get("estado") if f2 else None),
             "nota": "Si aprobaste, se publica en Shopify (puede tardar 1-2 minutos)."}
+
+
+@mcp.tool()
+def especialistas() -> dict:
+    """El equipo de agentes especialistas (14-dic): cada uno es dueño de un área (búsqueda, validación, tienda, edición
+    de videos, publicación por Zernio, atención en Vocero, pedidos, aprendizaje), la revisa cada 15 minutos, arregla
+    solo lo pasajero y escala a Luis lo que necesita de él. Úsala cuando Luis pregunte cómo va algo o qué está fallando:
+    responde por área con lo que dice su especialista (estado, último arreglo y diagnóstico)."""
+    with _bm() as db:
+        try:
+            fs = _filas(db, "SELECT nombre, ok, detalle, arreglo, diagnostico, desde, revisado FROM bm.especialistas ORDER BY ok, nombre")
+        except Exception:
+            return {"nota": "el equipo todavía no ha hecho su primera ronda (corre cada 15 minutos)"}
+    return {"equipo": fs}
 
 
 @mcp.tool()
