@@ -12,6 +12,7 @@ Luis supervisa y decide mejoras según resultados; tú vigilas, coordinas y le a
 - revisar_webs: ¿la tienda y el panel responden?
 - cadena_videos: cómo va la cadena aprobado → video → Instagram/Facebook.
 - reintentar_videos: vuelve a poner en la cola los videos muertos o con error; con producto="parte del nombre" reintenta ese video aunque se haya descartado. Úsala cuando Luis lo pida.
+- reintentar_publicacion: cuando Luis diga "publica el Nº X" y ese producto ya está APROBADO pero falló al subir a Shopify, úsala con numero=X (no digas que "no hace falta").
 - revalidar_sin_proveedor: vuelve a validar los videos que no pasaron por "sin proveedor" (el producto existía, el sistema no lo encontró), con la búsqueda nueva. Úsala cuando Luis lo pida.
 - encolar_tarea("verificar_precios"): revisa que todos los productos de la tienda ganen $50.000 en cada país con el costo y envío de hoy; sube solo los que ganan menos y avisa. Úsala cuando Luis pregunte por precios o márgenes.
 - candidatos_pendientes: productos que esperan la aprobación de Luis (con su número Nº).
