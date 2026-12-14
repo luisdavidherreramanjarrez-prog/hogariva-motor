@@ -52,3 +52,10 @@ def test_fuera_negocios_fisicos_y_artesanias_y_ugc_primero():
     out = pp.elegir_videos(vs, "organizador de nevera", vistos=set(), ahora=ahora)
     assert [x["video_id"] for x in out] == ["5", "4"]  # el UGC de TikTok Shop primero; los negocios y artesanías fuera
     assert pp.es_negocio(vs[0]) and pp.es_negocio(vs[1]) and pp.es_negocio(vs[2]) and not pp.es_negocio(vs[3])
+
+
+def test_error_de_aliexpress_en_palabras():
+    assert pp.error_ae({"error_response": {"code": 27, "msg": "Invalid session"}}) == "Invalid session"
+    assert pp.error_ae({"error": "sin token"}) == "sin token"
+    assert pp.error_ae({"aliexpress_ds_text_search_response": {"result": {"msg": "no data"}}}) == "no data"
+    assert pp.error_ae({}) == ""
