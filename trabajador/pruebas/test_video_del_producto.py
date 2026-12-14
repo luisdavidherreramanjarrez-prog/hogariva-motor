@@ -67,8 +67,12 @@ def test_videos_por_grupo_sin_llave_usa_tiktok(monkeypatch):
     monkeypatch.setattr(descubrir, "buscar", lambda q: vs)
     monkeypatch.setattr(ia, "bajar_imagen", lambda u: b"x")
     monkeypatch.setattr(vdp, "emparejar", lambda provs, objs, que="": {0: (1, "igual"), 2: (1, "probable")})
+    monkeypatch.setattr(ia, "comparar_fotos", lambda a, b: {"mismo": "igual"})
     r = vdp.videos_por_grupo([{"pid": "A", "img": "a"}, {"pid": "B", "img": "b"}], "organizador", set(), 3)
     assert list(r) == ["B"] and len(r["B"]) == 2 and r["B"][0]["mismo"] == "igual"
+    # si la comparación 1 a 1 no confirma, el par propuesto en grupo NO pasa (error de los tacones y la estufa)
+    monkeypatch.setattr(ia, "comparar_fotos", lambda a, b: {"mismo": "distinto"})
+    assert vdp.videos_por_grupo([{"pid": "A", "img": "a"}, {"pid": "B", "img": "b"}], "organizador", set(), 3) == {}
 
 
 def test_avisa_una_vez_cuando_quedan_pocos_creditos(monkeypatch, tmp_path):
