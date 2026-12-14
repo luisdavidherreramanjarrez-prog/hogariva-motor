@@ -123,6 +123,42 @@ def _anota(fuente, n):
     FUENTES[fuente] = FUENTES.get(fuente, 0) + n
 
 
+def buscar_apify(consulta, cuantos=40):
+    """14-dic: buscador directo de TikTok por Apify (xmolodtsov/tiktok-search-scraper, ~0,15 USD por 1.000 videos; la
+    cuenta gratis trae 5 USD al mes). Trae vistas, fecha y texto de cada video sin tener que leerlos uno por uno.
+    Tope de gasto por búsqueda: 0,02 USD. Sin APIFY_TOKEN no hace nada."""
+    tok = os.environ.get("APIFY_TOKEN", "").strip()
+    if not tok:
+        return []
+    try:
+        r = requests.post("https://api.apify.com/v2/acts/xmolodtsov~tiktok-search-scraper/run-sync-get-dataset-items",
+                          params={"maxItems": cuantos, "maxTotalChargeUsd": 0.02}, headers={"Authorization": "Bearer " + tok},
+                          json={"keywords": [consulta], "maxItemsPerKeyword": cuantos, "maxItems": cuantos, "location": "MX",
+                                "sortType": "RELEVANCE", "dateRange": "LAST_6_MONTHS", "includeSearchKeywords": False},
+                          timeout=300)
+        datos = r.json() if r.status_code in (200, 201) else []
+    except Exception:
+        return []
+    out = []
+    for d in datos if isinstance(datos, list) else []:
+        ch = d.get("channel") or {}
+        vid = str(d.get("id") or "")
+        if not vid or not ch.get("username"):
+            continue
+        t = d.get("uploadedAt") or 0
+        try:
+            t = int(t)
+        except (TypeError, ValueError):
+            t = 0
+        v = d.get("video") or {}
+        out.append({"id": vid, "video_id": vid, "title": str(d.get("title") or ""), "create_time": t,
+                    "play_count": int(d.get("views") or 0), "share_count": int(d.get("shares") or 0),
+                    "digg_count": int(d.get("likes") or 0), "comment_count": int(d.get("comments") or 0),
+                    "cover": v.get("cover") or v.get("thumbnail") or "", "region": "MX",
+                    "author": {"unique_id": ch.get("username"), "nickname": ch.get("name") or ""}, "fuente": "apify"})
+    return out
+
+
 def links_ddg(consulta, maximo=40):
     """14-dic: buscador gratis (DuckDuckGo, sin llave) de videos de TikTok. Varias formas de buscar el mismo producto
     (en el servidor fue la única fuente que respondió: 5 links con una sola búsqueda)."""
@@ -210,6 +246,9 @@ def buscar(consulta, cuantos=30):
     t = buscar_tikwm(consulta, cuantos)
     _anota("tikwm búsqueda", len(t))
     vs += t
+    a = buscar_apify(consulta)  # la fuente buena (si hay APIFY_TOKEN)
+    _anota("Apify (TikTok directo)", len(a))
+    vs += a
     if len(vs) >= 40:
         return vs
     os.environ.setdefault("HG_CLAVE", "x")
