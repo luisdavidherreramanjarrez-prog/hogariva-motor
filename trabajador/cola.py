@@ -30,7 +30,9 @@ TIPOS = {
     "aprendizaje":        ("trabajador/aprendizaje.py", 20, {}),   # aprende de NUESTROS reels y ventas (12-dic)
     "retro":              ("trabajador/retro.py", 10, {"avisar": "AVISAR"}),
     "avisar_fichas":      ("trabajador/avisar_fichas.py", 5, {}),
-    "descubrir":          ("trabajador/descubrir.py", 60, {}),
+    # 14-dic (Luis): la búsqueda va AL REVÉS: producto de AliExpress primero y después su video
+    "descubrir":          ("trabajador/producto_primero.py", 60, {}),
+    "descubrir_videos":   ("trabajador/descubrir.py", 60, {}),   # la de antes (video primero), por si se quiere comparar
     "medir_videos":       ("trabajador/medir_videos.py", 15, {}),
     "memoria_visual":     ("trabajador/memoria_visual.py", 30, {}),
     "finanzas":           ("trabajador/finanzas.py", 15, {}),
