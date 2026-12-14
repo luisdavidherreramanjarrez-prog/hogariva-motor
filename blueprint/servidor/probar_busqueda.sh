@@ -23,6 +23,9 @@ print("== TikTok ==")
 vs = descubrir.buscar("organizador de nevera")
 el = pp.elegir_videos(vs, "organizador de nevera", set())
 print(f"videos encontrados: {len(vs)} · elegibles (español, 90 días, del producto, sin negocios): {len(el)}")
+print("por fuente:", descubrir.FUENTES)
+import os
+print("llaves de búsqueda:", {k: ("sí" if os.environ.get(k) else "no") for k in ("SERPER_KEY", "SEARCHAPI_KEY", "SERPAPI_KEY", "APIFY_TOKEN")})
 for v in el[:2]:
     print("  ", descubrir.url_de(v), "·", int(v.get("play_count") or 0), "vistas")
 PY

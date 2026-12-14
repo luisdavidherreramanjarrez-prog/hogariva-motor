@@ -102,8 +102,8 @@ def links_google(consulta, maximo=10):
     if not llave:
         return []
     links = []
-    for ruta, cuerpo in (("videos", {"q": consulta + " tiktok", "gl": "mx", "hl": "es", "tbs": "qdr:m", "num": 20}),
-                         ("search", {"q": "site:tiktok.com " + consulta, "gl": "mx", "hl": "es", "tbs": "qdr:m", "num": 20})):
+    for ruta, cuerpo in (("videos", {"q": consulta + " tiktok", "gl": "mx", "hl": "es", "tbs": "qdr:y", "num": 20}),
+                         ("search", {"q": "site:tiktok.com " + consulta, "gl": "mx", "hl": "es", "tbs": "qdr:y", "num": 20})):
         try:
             r = requests.post("https://google.serper.dev/" + ruta, headers={"X-API-KEY": llave}, json=cuerpo, timeout=45)
             for o in (r.json() or {}).get(ruta if ruta == "videos" else "organic") or []:
@@ -113,6 +113,50 @@ def links_google(consulta, maximo=10):
         except Exception:
             pass
     return links[:maximo]
+
+
+_LINK = re.compile(r"https?://(?:www\.)?tiktok\.com/@[\w.\-]+/video/\d+")
+FUENTES = {}  # cuántos links trajo cada fuente en esta vuelta (para el diagnóstico)
+
+
+def _anota(fuente, n):
+    FUENTES[fuente] = FUENTES.get(fuente, 0) + n
+
+
+def links_ddg(consulta, maximo=20):
+    """14-dic: buscador gratis (DuckDuckGo, sin llave) de videos de TikTok. Respaldo cuando tikwm y Google fallan."""
+    try:
+        from ddgs import DDGS
+        with DDGS() as d:
+            rs = list(d.text(f"site:tiktok.com {consulta}", region="es-es", max_results=40))
+    except Exception:
+        return []
+    out = []
+    for r in rs:
+        m = _LINK.search(str(r.get("href") or r.get("url") or ""))
+        if m and m.group(0) not in out:
+            out.append(m.group(0))
+    return out[:maximo]
+
+
+def links_searchapi(consulta, maximo=20):
+    """Google por SearchAPI o SerpAPI (si hay llave): otro respaldo con resultados de videos."""
+    out = []
+    for url, llave, motor in (("https://www.searchapi.io/api/v1/search", os.environ.get("SEARCHAPI_KEY"), "google_videos"),
+                              ("https://serpapi.com/search.json", os.environ.get("SERPAPI_KEY"), "google_videos")):
+        if not llave or len(out) >= maximo:
+            continue
+        try:
+            r = requests.get(url, params={"engine": motor, "q": consulta + " tiktok", "hl": "es", "gl": "mx", "api_key": llave},
+                             timeout=45)
+            d = r.json() or {}
+            for o in (d.get("videos") or d.get("video_results") or []):
+                m = _LINK.search(str(o.get("link") or ""))
+                if m and m.group(0) not in out:
+                    out.append(m.group(0))
+        except Exception:
+            continue
+    return out[:maximo]
 
 
 def hashtags(consulta, n=2, minimo_usuarios=2000):
@@ -150,16 +194,31 @@ def buscar(consulta, cuantos=30):
     for h in hashtags(consulta):
         vs += videos_hashtag(h["id"])
         time.sleep(1.2)
-    vs += buscar_tikwm(consulta, cuantos)
+    _anota("tikwm hashtags", len(vs))
+    t = buscar_tikwm(consulta, cuantos)
+    _anota("tikwm búsqueda", len(t))
+    vs += t
     if len(vs) >= 40:
         return vs
     os.environ.setdefault("HG_CLAVE", "x")
     import tiktok
+    # 14-dic: tikwm está bloqueado (Cloudflare) y Google a veces no trae nada: se juntan links de varias fuentes
+    links = []
+    for nombre, f in (("Google (Serper)", links_google), ("DuckDuckGo", links_ddg), ("Google (SearchAPI/SerpAPI)", links_searchapi)):
+        try:
+            nuevos = [l for l in f(consulta) if l not in links]
+        except Exception:
+            nuevos = []
+        _anota(nombre, len(nuevos))
+        links += nuevos
+        if len(links) >= 15:
+            break
     out = []
-    for link in links_google(consulta):
-        d = tiktok.tikwm_video(link)
+    for link in links[:15]:
+        d = tiktok.tikwm_video(link)  # si tikwm está bloqueado, lo lee con yt-dlp o de la página de TikTok
         if d and d.get("play_count") is not None:
             out.append({**d, "video_id": str(d.get("id") or link.rsplit("/", 1)[-1]), "url": link})
+    _anota("videos leídos", len(out))
     return vs + out
 
 
