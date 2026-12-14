@@ -48,6 +48,7 @@ def test_si_tikwm_esta_bloqueado_usa_google(monkeypatch):
                                                          "author": {"unique_id": u.split("@")[1].split("/")[0]}})
     monkeypatch.setitem(sys.modules, "tiktok", falso)
     monkeypatch.setattr(descubrir, "links_ddg", lambda q: [])  # en el servidor hay internet: la prueba no sale a buscar
+    monkeypatch.setattr(descubrir, "buscar_apify", lambda q: [])
     monkeypatch.setattr(descubrir, "links_searchapi", lambda q: [])
     vs = descubrir.buscar("organizador cocina")
     assert [v["video_id"] for v in vs] == ["111", "222"]
@@ -81,9 +82,29 @@ def test_duckduckgo_completa_cuando_google_no_trae(monkeypatch):
     monkeypatch.setattr(descubrir, "hashtags", lambda q: [])
     monkeypatch.setattr(descubrir, "buscar_tikwm", lambda q, c: [])
     monkeypatch.setattr(descubrir, "links_ddg", lambda q: ["https://www.tiktok.com/@ana/video/333"])
+    monkeypatch.setattr(descubrir, "buscar_apify", lambda q: [])
     monkeypatch.setattr(descubrir, "links_searchapi", lambda q: [])
     monkeypatch.setitem(sys.modules, "tiktok", types.SimpleNamespace(
         tikwm_video=lambda u: {"id": u.rsplit("/", 1)[-1], "play_count": 5000, "author": {"unique_id": "ana"}}))
     descubrir.FUENTES.clear()
     vs = descubrir.buscar("organizador cocina")
     assert [v["video_id"] for v in vs] == ["333"] and descubrir.FUENTES["DuckDuckGo"] == 1
+
+
+def test_apify_trae_videos_con_sus_numeros(monkeypatch):
+    monkeypatch.setenv("APIFY_TOKEN", "t")
+
+    class R:
+        status_code = 201
+
+        def json(self):
+            return [{"id": "555", "title": "organizador de nevera para la casa", "uploadedAt": 1800000000, "views": 90000,
+                     "shares": 300, "likes": 5000, "comments": 120, "channel": {"username": "ana", "name": "Ana"},
+                     "video": {"cover": "https://c"}},
+                    {"id": "", "channel": {}}]
+    monkeypatch.setattr(descubrir.requests, "post", lambda *a, **k: R())
+    vs = descubrir.buscar_apify("organizador de nevera")
+    assert len(vs) == 1 and vs[0]["video_id"] == "555" and vs[0]["play_count"] == 90000
+    assert descubrir.url_de(vs[0]) == "https://www.tiktok.com/@ana/video/555"
+    monkeypatch.delenv("APIFY_TOKEN")
+    assert descubrir.buscar_apify("x") == []
