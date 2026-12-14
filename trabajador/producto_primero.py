@@ -5,12 +5,11 @@ La única regla que queda es que no esté en Instagram." Y: "hazlo lo más flexi
 
 Cómo:
  1. Toma tipos de producto del nicho (las SEMILLAS de descubrir + la familia de lo que ya vendió), rotando.
- 2. Busca cada uno en AliExpress con envío a Colombia y se queda con productos que se pueden vender:
-    precio de 1,5 a 35 USD, que se venden (si AliExpress dice cuántos pedidos tiene, mínimo MIN_PEDIDOS) y
-    bien calificados (si trae la nota). Nunca uno que ya se probó en los últimos 30 días o que ya está en la tienda.
- 3. Para el mejor producto de cada tipo busca videos de TikTok en español de los últimos 90 días (también "tiktok
-    shop": el UGC de creadoras que venden con el carrito va primero) y elige los 2 con más vistas por día que todavía
-    no se revisaron. Nunca videos de negocios físicos ni de artesanías (14-dic).
+ 2. Busca cada uno en AliExpress. Ya no se le exige nada al producto (14-dic): la IA elige los 3 más NOVEDOSOS y del
+    nicho (o cerca). Nunca uno que ya se probó en los últimos 30 días o que ya está en la tienda.
+ 3. A cada novedoso le busca el video del MISMO producto (trabajador/video_del_producto.py): TikTok Shop con UGC de
+    afiliadas primero, después TikTok con la portada comparada contra la foto de AliExpress. El primero que tenga
+    video sigue; los demás quedan anotados para no repetirlos.
  4. Los manda a la validación de siempre (gestor) diciéndole QUÉ producto es (ae_pid). Ahí solo se mira:
     - que el video muestre ese producto o uno que hace lo mismo (si no, el video no sirve para venderlo),
     - que NO esté en Instagram (la única regla),
@@ -31,7 +30,8 @@ sys.path.insert(0, str(RAIZ / "motor"))
 
 PAIS = "CO"                  # Luis, 14-dic: solo Colombia hasta tener una pasarela global
 POR_VUELTA = 8               # tipos de producto por vuelta
-VIDEOS_POR_PRODUCTO = 2
+VIDEOS_POR_PRODUCTO = 3
+CANDIDATOS_POR_TIPO = 3     # productos novedosos por tipo que se intentan hasta encontrarle video
 MIN_USD, MAX_USD = 1.5, 35.0
 MIN_PEDIDOS = 50             # solo si AliExpress trae el dato
 MIN_NOTA = 4.4               # sobre 5 (o 88% si viene en porcentaje); solo si viene
@@ -90,14 +90,34 @@ def error_ae(d):
 
 
 def sirve(f):
-    """(True, '') si el producto se puede probar; si no, (False, por qué)."""
-    if f["precio"] is not None and not (MIN_USD <= f["precio"] <= MAX_USD):
-        return False, f"cuesta {f['precio']} USD"
-    if f["pedidos"] is not None and f["pedidos"] < MIN_PEDIDOS:
-        return False, f"solo {int(f['pedidos'])} pedidos"
-    if f["nota"] is not None and f["nota"] < MIN_NOTA:
-        return False, f"nota {f['nota']:.1f}"
+    """Luis (14-dic): "eliminemos lo de exigirle al producto cosas; lo que importa es que sea novedoso y esté dentro o
+    cerca del nicho". Ya no se filtra por precio, pedidos ni nota: la novedad y el nicho los decide la IA (novedosos) y
+    que llegue a Colombia con ganancia lo revisa la validación."""
     return True, ""
+
+
+PROMPT_NOVEDOSOS = """Vendemos en Colombia a señoras de más de 30 que cuidan su casa (cocina, limpieza, organización,
+baño, lavandería, dormitorio, decoración, mascotas, bienestar). Estos son productos de AliExpress buscados como "{semilla}":
+{lista}
+Elige hasta {n} que sean NOVEDOSOS (que den un "¡wow, no sabía que eso existía!", que resuelvan un problema de la casa
+de forma ingeniosa) y que estén dentro del nicho o cerca. NO elijas productos básicos que se consiguen en cualquier
+tienda del barrio (un trapo, un balde, un gancho común) ni cosas fuera del hogar.
+Responde SOLO JSON {{"elegidos": [números, del más novedoso al menos]}}."""
+
+
+def novedosos(fs, semilla, n=CANDIDATOS_POR_TIPO):
+    """Los n productos más novedosos y del nicho según la IA (si no responde: los más vendidos)."""
+    try:
+        import ia
+        lista = "\n".join(f"{i + 1}. {f['nombre'][:110]}" for i, f in enumerate(fs[:20]))
+        o = ia.texto(PROMPT_NOVEDOSOS.format(semilla=semilla, lista=lista, n=n))
+        idx = [int(x) - 1 for x in (o or {}).get("elegidos") or [] if str(x).strip().isdigit()]
+        out = [fs[i] for i in dict.fromkeys(idx) if 0 <= i < len(fs[:20])]
+        if out:
+            return out[:n]
+    except Exception:
+        pass
+    return sorted(fs, key=orden)[:n]
 
 
 def orden(f):
@@ -263,18 +283,32 @@ def main():
                               "ningún producto de AliExpress pasa precio, pedidos o nota",
                               "detalle": f"{len(fs)} vistos · {repetidos} repetidos · país {pais_ok}"})
             continue
-        prod = sorted(buenos, key=orden)[0]
-        # también el UGC de TikTok Shop (creadoras vendiendo con el carrito): es el formato que hoy rompe en Instagram
-        videos = elegir_videos(descubrir.buscar(s) + descubrir.buscar(s + " tiktok shop"), s, vistos)
-        print(f"· {s}: {len(fs)} en AliExpress → {prod['nombre'][:50]} ({prod['pedidos']} pedidos) · {len(videos)} videos", flush=True)
+        # Luis (14-dic): primero el producto NOVEDOSO; después su video, buscado para que sea EL MISMO producto
+        # (TikTok Shop con UGC de afiliadas primero, luego TikTok con portada comparada contra la foto de AliExpress)
+        from trabajador import video_del_producto as vdp
+        prod, videos = None, []
+        for cand in novedosos(buenos, s):
+            vs, qs = vdp.videos_del_producto(cand, vistos, VIDEOS_POR_PRODUCTO)
+            print(f"· {s}: {cand['nombre'][:50]} · {len(vs)} videos del mismo producto · {vdp.DETALLE}", flush=True)
+            for k, n in vdp.DETALLE.items():
+                POR_QUE[k] = POR_QUE.get(k, 0) + n
+            vdp.DETALLE.clear()
+            if vs:
+                prod, videos = cand, vs
+                break
+            with cola.conectar() as db:  # no se vuelve a intentar en 30 días
+                db.execute("INSERT INTO bm.producto_primero (pid, semilla, nombre, videos) VALUES (%s,%s,%s,'[]') "
+                           "ON CONFLICT (pid) DO UPDATE SET fecha = now()", (cand["pid"], s, cand["nombre"]))
         if not videos:
-            descartes.append({"semilla": s, "producto": prod["nombre"][:60], "motivo": "sin video en español de los últimos 90 días"})
+            descartes.append({"semilla": s, "motivo": "ningún producto novedoso tiene video del mismo producto"})
             continue
         urls = [descubrir.url_de(v) for v in videos if descubrir.url_de(v)]
         for v in videos:
             vistos.add(str(v.get("video_id") or v.get("id")))
             info[str(v.get("video_id") or v.get("id"))] = {"ae_pid": prod["pid"], "ae_img": prod["img"], "ae_nombre": prod["nombre"],
-                                                          "semilla": s, "carril": "producto_primero"}
+                                                          "semilla": s, "carril": "producto_primero",
+                                                          "fuente": v.get("fuente"), "mismo": v.get("mismo"),
+                                                          "shop_producto": v.get("shop_producto")}
         elegidos.append({"semilla": s, "producto": prod, "videos": urls})
         with cola.conectar() as db:
             db.execute("INSERT INTO bm.producto_primero (pid, semilla, nombre, videos) VALUES (%s,%s,%s,%s) "
@@ -285,6 +319,7 @@ def main():
     r = {"nota": f"{len(semillas)} tipos de producto → {len(elegidos)} productos de AliExpress con video → {len(links)} videos a validar",
          "elegidos": [{"semilla": e["semilla"], "producto": e["producto"]["nombre"], "link": e["producto"]["link"],
                        "pedidos": e["producto"]["pedidos"], "videos": e["videos"]} for e in elegidos],
+         "por_que": dict(POR_QUE),
          "descartes": descartes[:40]}
     if links:
         hoy = int(time.time() // 86400)

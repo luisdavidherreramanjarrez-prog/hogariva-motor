@@ -19,14 +19,19 @@ for s in ("organizador de nevera", "dispensador de jabón"):
             print("  campos:", sorted(lista[0].keys())[:20])
         for f in fs[:2]:
             print(f"  ej: {f['nombre'][:45]} · precio {f['precio']} · pedidos {f['pedidos']} · nota {f['nota']} · {pp.sirve(f)[1] or 'sirve'}")
-print("== TikTok ==")
-vs = descubrir.buscar("organizador de nevera")
-el = pp.elegir_videos(vs, "organizador de nevera", set(), n=50)
-print(f"videos encontrados: {len(vs)} · elegibles (español, 90 días, 3.000+ vistas, sin negocios): {len(el)}")
-print("por fuente:", descubrir.FUENTES)
-print("por qué no sirvieron:", pp.POR_QUE)
+print("== Video del MISMO producto (TikTok Shop + TikTok con portada comparada) ==")
 import os
-print("llaves de búsqueda:", {k: ("sí" if os.environ.get(k) else "no") for k in ("SERPER_KEY", "SEARCHAPI_KEY", "SERPAPI_KEY", "APIFY_TOKEN", "SCRAPECREATORS_KEY")})
-for v in el[:2]:
-    print("  ", descubrir.url_de(v), "·", int(v.get("play_count") or 0), "vistas")
+print("llave ScrapeCreators:", "sí" if os.environ.get("SCRAPECREATORS_KEY") else "NO")
+from trabajador import video_del_producto as vdp
+lista, _ = aliexpress.buscar_texto("organizador de nevera", "CO", 20)
+fs = [f for f in (pp.ficha(x) for x in lista or []) if f]
+for f in pp.novedosos(fs, "organizador de nevera", 2):
+    t = time.time()
+    vs, qs = vdp.videos_del_producto(f, set(), 3)
+    print(f"- {f['nombre'][:60]}")
+    print(f"  buscado como: {qs}")
+    print(f"  {len(vs)} videos del mismo producto en {int(time.time() - t)} s · detalle: {vdp.DETALLE}")
+    for v in vs:
+        print(f"   {v.get('fuente')} · {v.get('mismo')} · {int(v.get('play_count') or 0)} vistas · {v.get('url') or descubrir.url_de(v)}")
+    vdp.DETALLE.clear()
 PY
