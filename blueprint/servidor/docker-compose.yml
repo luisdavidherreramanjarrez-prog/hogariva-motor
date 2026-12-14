@@ -94,6 +94,9 @@ services:
       TELEGRAM_HOME_CHANNEL: ${TELEGRAM_HOME_CHANNEL:-}
       BOT_API_KEY: ${VOCERO_BOT_KEY:-}    # 14-dic: Vocero CRM le pasa cada turno al asistente (firma) y él contesta
       VOCERO_URL: http://vocero:3000
+      ZERNIO_KEY: ${ZERNIO_KEY:-}         # comentarios de Instagram por Zernio → respuesta privada con la tarjeta
+      ZERNIO_WEBHOOK_SECRET: ${ZERNIO_WEBHOOK_SECRET:-}
+      DOMINIO: ${DOMINIO}
     volumes:
       - ./medios:/medios:ro
       - ventas_datos:/datos

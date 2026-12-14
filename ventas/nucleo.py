@@ -112,7 +112,7 @@ class Productos:
             try:
                 man = json.loads(m.read_text(encoding="utf-8"))
                 pubs = man.get("publicaciones") or {}
-                if any(str((p or {}).get("id")) == str(media_id) for p in pubs.values()):
+                if any(str(media_id) in (str((p or {}).get("id")), str((p or {}).get("id_red"))) for p in pubs.values()):
                     t = json.loads((m.parent / "textos.json").read_text(encoding="utf-8"))
                     if t.get("link"):
                         return {"titulo": man.get("producto") or "este producto", "link": t["link"],
@@ -190,6 +190,14 @@ class Ventas:
         if not tiene_palabra(texto, (prod or {}).get("palabra")):
             return {"accion": "sin palabra clave"}
         mensaje = texto_privado(quien.get("username"), prod) if prod else TEXTO_SIN_PRODUCTO
+        ficha = self.asis.cat.por_link(prod.get("link")) if (prod and self.asis and getattr(self.asis, "cat", None)) else None
+        if ficha:  # 14-dic: la tarjeta completa (beneficios, precios, envío gratis y link con foto), no solo el link
+            from ventas.asistente import tarjeta
+            nombre = quien.get("username")
+            mensaje = (f"¡Hola{' ' + nombre if nombre else ''}! 👋 Gracias por comentar 💛 Aquí tienes toda la info:\n\n"
+                       + tarjeta(ficha) + "\n\n¿Te ayudo con el color o con algo más? Escríbeme por aquí 😊")
+        if hasattr(self.ig, "recordar"):
+            self.ig.recordar(v)
         estado = "enviado"
         try:
             self.ig.respuesta_privada(cid, mensaje)

@@ -64,6 +64,7 @@ grep -q '^VOCERO_AUTH=.' .env || echo "VOCERO_AUTH=$(openssl rand -base64 32)" >
 grep -q '^VOCERO_CIFRADO=.' .env || echo "VOCERO_CIFRADO=$(openssl rand -base64 32)" >> .env
 grep -q '^VOCERO_VERIFY=.' .env || echo "VOCERO_VERIFY=$(openssl rand -hex 32)" >> .env
 grep -q '^VOCERO_BOT_KEY=.' .env || echo "VOCERO_BOT_KEY=$(openssl rand -hex 32)" >> .env
+grep -q '^ZERNIO_WEBHOOK_SECRET=.' .env || echo "ZERNIO_WEBHOOK_SECRET=$(openssl rand -hex 32)" >> .env
 docker compose up -d --build trabajador herramientas memoria lectura ventas >/dev/null 2>&1
 docker compose up -d vocero_pg vocero >/dev/null 2>&1   # Vocero CRM (imagen publicada, no se construye)
 docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile >/dev/null 2>&1 || docker compose restart caddy >/dev/null 2>&1
