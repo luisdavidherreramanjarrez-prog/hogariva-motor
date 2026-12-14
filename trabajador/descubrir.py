@@ -189,10 +189,14 @@ def buscar_scrapecreators(consulta):
     if not llave:
         return []
     out = []
-    for ruta in ("/v1/tiktok/search/keyword", "/v1/tiktok/search/top"):
+    # 14-dic: 7 de cada 12 videos llegaban con más de 90 días: se piden solo los de los últimos 3 meses (si la API no
+    # acepta el filtro, se repite sin él)
+    intentos = [("/v1/tiktok/search/keyword", {"date_posted": "last-3-months"}), ("/v1/tiktok/search/keyword", {}),
+                ("/v1/tiktok/search/top", {"publish_time": "last-3-months"}), ("/v1/tiktok/search/top", {})]
+    for ruta, filtro in intentos:
         try:
             r = requests.get("https://api.scrapecreators.com" + ruta, headers={"x-api-key": llave}, timeout=60,
-                             params={"query": consulta, "region": "MX", "trim": "true"})
+                             params={"query": consulta, "region": "MX", "trim": "true", **filtro})
             d = r.json() if r.status_code == 200 else {}
         except Exception:
             d = {}
