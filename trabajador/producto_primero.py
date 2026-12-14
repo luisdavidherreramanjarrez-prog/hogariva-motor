@@ -8,8 +8,9 @@ Cómo:
  2. Busca cada uno en AliExpress con envío a Colombia y se queda con productos que se pueden vender:
     precio de 1,5 a 35 USD, que se venden (si AliExpress dice cuántos pedidos tiene, mínimo MIN_PEDIDOS) y
     bien calificados (si trae la nota). Nunca uno que ya se probó en los últimos 30 días o que ya está en la tienda.
- 3. Para el mejor producto de cada tipo busca videos de TikTok en español de los últimos 90 días y elige los 2 con más
-    vistas por día que todavía no se revisaron.
+ 3. Para el mejor producto de cada tipo busca videos de TikTok en español de los últimos 90 días (también "tiktok
+    shop": el UGC de creadoras que venden con el carrito va primero) y elige los 2 con más vistas por día que todavía
+    no se revisaron. Nunca videos de negocios físicos ni de artesanías (14-dic).
  4. Los manda a la validación de siempre (gestor) diciéndole QUÉ producto es (ae_pid). Ahí solo se mira:
     - que el video muestre ese producto o uno que hace lo mismo (si no, el video no sirve para venderlo),
     - que NO esté en Instagram (la única regla),
@@ -90,6 +91,29 @@ def orden(f):
     return -((f["pedidos"] or 0) * (f["nota"] or 4.5))
 
 
+# Luis (14-dic): llegaban videos de negocios físicos y de artesanías. Nada de tiendas con local, talleres ni cosas
+# hechas a mano: solo productos de proveedor que llegan por paquetería.
+NEGOCIO = re.compile(r"\b(visítanos|visitanos|nuestra tienda|nuestro local|local \d|ubicad[oa]s? en|dirección|direccion|"
+                     r"sucursal|almac[eé]n|ferreter[ií]a|muebler[ií]a|boutique|variedades|distribuidora|importadora|"
+                     r"hecho a mano|hechos a mano|hecha a mano|artesan[ií]a|artesanal|artesanales|manualidad(?:es)?|crochet|"
+                     r"tejid[oa]s?|amigurumi|macram[eé]|resina epoxi|personalizad[oa]s?|emprendimiento|emprendedora|"
+                     r"pedidos al|escr[ií]benos al|whatsapp \d|wa\.me|taller|carpinter[ií]a|handmade|diy)\b", re.I)
+# UGC de TikTok Shop: creadoras que muestran el producto en su casa y lo venden con el carrito (lo que hoy rompe en IG)
+UGC_SHOP = re.compile(r"(tiktok ?shop|tiktokshop|#?tiktokmademebuyit|tiktok me hizo comprarlo|carrito (amarillo|naranja)|"
+                      r"canasta naranja|link en (el )?carrito|en mi carrito|showcase|#?ugc|#?ad\b|#?publi)", re.I)
+
+
+def es_negocio(v):
+    """True si el video es de un negocio físico o de artesanías (por su texto o por el nombre de la cuenta)."""
+    autor = v.get("author") or {}
+    texto = " ".join(str(x or "") for x in (v.get("title"), autor.get("unique_id"), autor.get("nickname")))
+    return bool(NEGOCIO.search(texto.replace("_", " ")))
+
+
+def es_ugc_shop(v):
+    return bool(UGC_SHOP.search(str(v.get("title") or "")))
+
+
 def palabras(t):
     return {w for w in re.findall(r"[a-záéíóúñ]{4,}", str(t).lower()) if w not in _STOP}
 
@@ -111,8 +135,10 @@ def elegir_videos(videos, semilla, vistos, ahora=None, n=VIDEOS_POR_PRODUCTO):
             continue
         if clave and not (clave & palabras(v.get("title"))):
             continue  # el video tiene que hablar del producto (al menos una palabra del tipo de producto)
+        if es_negocio(v):
+            continue  # negocio físico o artesanía: no es lo que vendemos
         ids.add(vid)
-        out.append((vistas / dias, v))
+        out.append((vistas / dias * (2 if es_ugc_shop(v) else 1), v))  # el UGC de TikTok Shop va primero
     out.sort(key=lambda x: -x[0])
     return [v for _, v in out[:n]]
 
@@ -194,7 +220,8 @@ def main():
             descartes.append({"semilla": s, "motivo": f"ningún producto de AliExpress sirve ({len(fs)} vistos)"})
             continue
         prod = sorted(buenos, key=orden)[0]
-        videos = elegir_videos(descubrir.buscar(s), s, vistos)
+        # también el UGC de TikTok Shop (creadoras vendiendo con el carrito): es el formato que hoy rompe en Instagram
+        videos = elegir_videos(descubrir.buscar(s) + descubrir.buscar(s + " tiktok shop"), s, vistos)
         print(f"· {s}: {len(fs)} en AliExpress → {prod['nombre'][:50]} ({prod['pedidos']} pedidos) · {len(videos)} videos", flush=True)
         if not videos:
             descartes.append({"semilla": s, "producto": prod["nombre"][:60], "motivo": "sin video en español de los últimos 90 días"})
