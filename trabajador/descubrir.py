@@ -131,15 +131,18 @@ def links_ddg(consulta, maximo=40):
     except Exception:
         return []
     out = []
-    for q in (f"site:tiktok.com {consulta}", f"site:tiktok.com {consulta} tiktok shop", f"tiktok {consulta} reseña",
-              f"site:tiktok.com {consulta} casa"):
+    busquedas = [("videos", f"{consulta} tiktok"), ("videos", f"{consulta} tiktok shop"),
+                 ("text", f"site:tiktok.com {consulta}"), ("videos", f"{consulta} tiktok casa"),
+                 ("text", f"site:tiktok.com {consulta} tiktok shop"), ("text", f"tiktok {consulta} reseña")]
+    for tipo, q in busquedas:  # 14-dic: la búsqueda de VIDEOS de DuckDuckGo trae muchos más de TikTok que la de texto
         try:
             with DDGS() as d:
-                rs = list(d.text(q, region="es-es", max_results=50))
+                rs = list(d.videos(q, region="es-es", max_results=60) if tipo == "videos" else
+                          d.text(q, region="es-es", max_results=50))
         except Exception:
             continue
         for r in rs:
-            m = _LINK.search(str(r.get("href") or r.get("url") or ""))
+            m = _LINK.search(" ".join(str(r.get(k) or "") for k in ("content", "href", "url", "embed_url")))
             if m and m.group(0) not in out:
                 out.append(m.group(0))
         if len(out) >= maximo:
