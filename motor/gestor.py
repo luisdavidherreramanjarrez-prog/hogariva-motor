@@ -406,7 +406,9 @@ def procesar(tok, fx, url, ya_videos):
         paso(None, "🔎 Proveedor PARECIDO, la IA no lo pudo confirmar al 100%: compara tú la foto del proveedor con el video "
                    "antes de aprobar. " + (parecido.get("link") or ""))
         log(f"  🔎 proveedor parecido sin confirmar: {parecido.get('nombre', '')[:60]}")
-    if not elegido and not posible and res.get("video_ia") and mp4:
+    # 14-dic: el plan B del "más parecido" sirve para TODOS los videos (no solo los de IA): si no hay uno idéntico, se
+    # busca el que hace lo mismo con forma parecida y va a Revisar POR CONFIRMAR (nunca se aprueba solo)
+    if not elegido and not posible and mp4:
         # Plan B (Luis, 11-dic): en videos hechos con IA el producto exacto muchas veces NO existe. Se busca el producto
         # real más cercano (misma función y forma) y va a Revisar como POR CONFIRMAR: nunca se aprueba ni publica solo.
         try:
@@ -423,7 +425,8 @@ def procesar(tok, fx, url, ya_videos):
                     ok_p.append(c)
             mejor = None
             for i in range(0, len(imgs_p), 6):
-                k, pq_ = ia.elegir_parecido(mp4, imgs_p[i:i + 6], info.get("es") or "", info.get("funcion_es") or "")
+                k, pq_ = ia.elegir_parecido(mp4, imgs_p[i:i + 6], info.get("es") or "", info.get("funcion_es") or "",
+                                            video_ia=bool(res.get("video_ia")))
                 log(f"  plan B video IA, fotos {i + 1}-{i + len(imgs_p[i:i + 6])}: {'la ' + str(i + k + 1) if k is not None else 'ninguna'} · {pq_[:140]}")
                 if k is not None and (mejor is None or pq_.startswith("[alta]")):
                     mejor = (ok_p[i + k], pq_)
@@ -441,9 +444,10 @@ def procesar(tok, fx, url, ya_videos):
                 else:
                     elegido = c
                 if elegido:
-                    por_que, por_confirmar = "POR CONFIRMAR (video con IA, producto parecido): " + pq_, True
-                    paso(None, "🤖🔎 El video está hecho con IA y el producto exacto no existe en los proveedores. Encontré el "
-                               f"producto REAL más parecido en {elegido['fuente']}: {elegido.get('link', '')} · {pq_}. "
+                    por_que, por_confirmar = ("POR CONFIRMAR (producto parecido" + (", video con IA" if res.get("video_ia") else "") + "): " + pq_), True
+                    paso(None, ("🤖🔎 El video está hecho con IA y el producto exacto no existe en los proveedores. Encontré el "
+                               if res.get("video_ia") else "🔎 No hay uno idéntico en los proveedores. Encontré el ")
+                               + f"producto REAL más parecido en {elegido['fuente']}: {elegido.get('link', '')} · {pq_}. "
                                "Compáralo tú con el video: si sirve igual, apruébalo; en la edición se tapa lo que el real no tenga.")
                     log(f"  🤖🔎 plan B video IA: {elegido.get('nombre', '')[:60]}")
         except Exception as e:

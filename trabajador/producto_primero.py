@@ -75,6 +75,20 @@ def ficha(p):
             "nota": nota, "link": f"https://es.aliexpress.com/item/{pid}.html"}
 
 
+def error_ae(d):
+    """El error que devolvió AliExpress, en una frase (para saber POR QUÉ no trajo productos)."""
+    if not isinstance(d, dict):
+        return ""
+    e = d.get("error_response") or d.get("error")
+    if isinstance(e, dict) and e:
+        return str(e.get("msg") or e.get("sub_msg") or e.get("code") or "")[:100]
+    if e:
+        return str(e)[:100]
+    r = next((v for k, v in d.items() if k.endswith("_response") and isinstance(v, dict)), {})
+    rr = r.get("result") if isinstance(r.get("result"), dict) else r
+    return str(rr.get("msg") or rr.get("rsp_msg") or rr.get("message") or "")[:100]
+
+
 def sirve(f):
     """(True, '') si el producto se puede probar; si no, (False, por qué)."""
     if f["precio"] is not None and not (MIN_USD <= f["precio"] <= MAX_USD):
@@ -201,23 +215,39 @@ def main():
     semillas = datos.get("consultas") or semillas_del_dia(extra=ganadoras)
     elegidos, descartes, info = [], [], {}
     for s in semillas:
-        try:
-            lista, _ = aliexpress.buscar_texto(s, PAIS, 20)
-        except Exception as e:
-            descartes.append({"semilla": s, "motivo": f"AliExpress no respondió ({str(e)[:60]})"})
+        lista, crudo, pais_ok = [], {}, PAIS
+        for pais in (PAIS, "MX"):  # 14-dic: si con Colombia no trae nada, se busca con México (el envío a CO se revisa igual)
+            try:
+                lista, crudo = aliexpress.buscar_texto(s, pais, 20)
+            except Exception as e:
+                lista, crudo = [], {"error": str(e)[:80]}
+            if lista:
+                pais_ok = pais
+                break
+        if not lista:
+            err = error_ae(crudo)
+            descartes.append({"semilla": s, "motivo": "AliExpress no devolvió productos" + (f": {err}" if err else "")})
             continue
         fs = [f for f in (ficha(x) for x in lista or []) if f]
-        buenos = []
+        if not fs:
+            descartes.append({"semilla": s, "motivo": "AliExpress devolvió productos sin id o sin foto",
+                              "campos": sorted((lista[0] or {}).keys())[:25] if isinstance(lista[0], dict) else str(lista[0])[:80]})
+            continue
+        buenos, repetidos = [], 0
         for f in fs:
             if f["pid"] in probados or f["pid"] in tienda:
+                repetidos += 1
                 continue
             ok, por_que = sirve(f)
             if ok:
                 buenos.append(f)
             else:
-                descartes.append({"semilla": s, "producto": f["nombre"][:60], "motivo": por_que})
+                descartes.append({"semilla": s, "producto": f["nombre"][:60], "motivo": "AliExpress: " + re.sub(r"[\d.]+", "N", por_que),
+                                  "detalle": por_que})
         if not buenos:
-            descartes.append({"semilla": s, "motivo": f"ningún producto de AliExpress sirve ({len(fs)} vistos)"})
+            descartes.append({"semilla": s, "motivo": "todos ya probados o en la tienda" if repetidos == len(fs) else
+                              "ningún producto de AliExpress pasa precio, pedidos o nota",
+                              "detalle": f"{len(fs)} vistos · {repetidos} repetidos · país {pais_ok}"})
             continue
         prod = sorted(buenos, key=orden)[0]
         # también el UGC de TikTok Shop (creadoras vendiendo con el carrito): es el formato que hoy rompe en Instagram
