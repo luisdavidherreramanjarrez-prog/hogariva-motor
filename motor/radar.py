@@ -119,8 +119,12 @@ def redondear(v, cur):
 
 
 # Orden según la audiencia de Luis: México principal, luego Colombia, Chile, Ecuador, Perú, EE. UU., Venezuela y España
-PAISES = {"MX": ("México", "MXN"), "CO": ("Colombia", "COP"), "CL": ("Chile", "CLP"), "EC": ("Ecuador", "USD"), "PE": ("Perú", "PEN"),
-          "US": ("Estados Unidos", "USD"), "VE": ("Venezuela", "USD"), "AR": ("Argentina", "USD"), "ES": ("España", "EUR")}
+PAISES_TODOS = {"MX": ("México", "MXN"), "CO": ("Colombia", "COP"), "CL": ("Chile", "CLP"), "EC": ("Ecuador", "USD"), "PE": ("Perú", "PEN"),
+                "US": ("Estados Unidos", "USD"), "VE": ("Venezuela", "USD"), "AR": ("Argentina", "USD"), "ES": ("España", "EUR")}
+# Luis (14-dic): solo Colombia hasta tener una pasarela que cobre en la moneda de cada país. Para volver a abrir países:
+# PAISES_VENTA=CO,MX,CL... en el .env del servidor (sin tocar código).
+PAISES = {cc: PAISES_TODOS[cc] for cc in (os.environ.get("PAISES_VENTA") or "CO").upper().replace(" ", "").split(",")
+          if cc in PAISES_TODOS} or {"CO": PAISES_TODOS["CO"]}
 
 
 def tasas():
@@ -197,7 +201,7 @@ def cotizar(tok, p, fx):
         v2 = redondear(max((c1 + gan) / 0.96 * 1.5, (c2 + gan) / 0.96) * tasa, cur)
         p["paises"][cc] = {"nom": nom, "cur": cur, "envio": f[1]["fee"], "dias": f[1]["txt"], "venta": v1, "venta2": v2,
                            "gana1": round(v1 - c1 * tasa), "gana2": round(v2 - c2 * tasa)}
-    if len(p["paises"]) < MIN_PAISES:  # regla de Luis (10-dic): vendible en al menos 3 de los 9 países
+    if len(p["paises"]) < MIN_PAISES:  # vendible en todos los países activos (hoy solo Colombia)
         ULTIMO_MX[0] = (f"solo se puede vender en {len(p['paises'])} país(es) ({', '.join(x['nom'] for x in p['paises'].values()) or 'ninguno'}); "
                         f"el mínimo es {MIN_PAISES} con envío ≤12 USD y ≤35 días")
         return None
@@ -206,7 +210,7 @@ def cotizar(tok, p, fx):
     return p
 
 
-MIN_PAISES = 3
+MIN_PAISES = len(PAISES) if len(PAISES) < 3 else 3  # solo Colombia: tiene que llegar a Colombia
 
 
 def productos_cj(tok, kws):

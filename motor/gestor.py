@@ -267,13 +267,36 @@ def procesar(tok, fx, url, ya_videos):
                    "las promesas exageradas (alcance, horas, medidas) que no estén en la ficha del proveedor.")
         log("  · video con IA: se permite; verificación estricta del producto y promesas a tapar en edición")
     # 1) AliExpress es el proveedor principal (Blueprint 2.1/3.1). CJ solo si AliExpress no lo tiene o no sirve.
-    ae_p = None
-    try:
+    ae_p, pp_confirmar = None, False
+    pp = BUSQUEDA.get(str((re.search(r"/video/(\d+)", url) or [None, url[-30:]])[1])) or {}
+    if pp.get("ae_pid"):
+        # Búsqueda AL REVÉS (Luis, 14-dic): el producto de AliExpress ya está elegido y este video se buscó para él.
+        # Solo se mira que el video muestre ese producto o uno que hace lo mismo (si no, no sirve para venderlo).
         import ae_principal
-        caps_ae = tiktok.fotogramas(mp4) if mp4 else ([img_v] if img_v else [])
-        ae_p, ae_msg = ae_principal.buscar(mp4, caps_ae, v.get("cover"), info, fx, ia, log)
-    except Exception as e:
-        ae_p, ae_msg = None, f"falló la consulta ({str(e)[:80]})"
+        b_ae = ia.bajar_imagen(pp.get("ae_img")) if pp.get("ae_img") else None
+        k_pp, pq_pp = (ia.elegir_parecido(mp4, [b_ae], info.get("es") or "", info.get("funcion_es") or "", video_ia=False)
+                       if mp4 and b_ae else (None, "sin video o sin foto del proveedor"))
+        if k_pp is None and pq_pp not in ("la IA no respondió", "sin video o sin foto del proveedor"):
+            paso(False, f"El video muestra otro producto, no el de AliExpress que se buscó ({pq_pp}).")
+            res.update(estado="no pasó", proveedor=pp.get("ae_img") and f"https://es.aliexpress.com/item/{pp['ae_pid']}.html",
+                       motivo="El video no muestra el producto de AliExpress buscado: " + pq_pp)
+            log("  ✗ búsqueda al revés: el video es de otro producto")
+            return res, None
+        pp_confirmar = k_pp is None  # la IA no pudo mirar: va a Revisar para que Luis compare
+        p_ae, ae_msg = ae_principal.cotizar(pp["ae_pid"], fx, pp.get("ae_img", ""), pp.get("ae_nombre", ""))
+        if p_ae:
+            ae_p = {**p_ae, "prueba": "búsqueda al revés (producto primero): " + (pq_pp or "")}
+        else:
+            paso(False, f"El producto de AliExpress no se puede vender en Colombia: {ae_msg}.")
+            res.update(estado="no pasó", motivo="AliExpress: " + str(ae_msg))
+            return res, None
+    else:
+        try:
+            import ae_principal
+            caps_ae = tiktok.fotogramas(mp4) if mp4 else ([img_v] if img_v else [])
+            ae_p, ae_msg = ae_principal.buscar(mp4, caps_ae, v.get("cover"), info, fx, ia, log)
+        except Exception as e:
+            ae_p, ae_msg = None, f"falló la consulta ({str(e)[:80]})"
     if ae_p:
         paso(True, f"Lo encontré igual en AliExpress (proveedor principal): {ae_p['link']} · Ojo: los pedidos de AliExpress "
                    "todavía no salen solos; si se vende, el pedido se hace a mano en AliExpress.")
@@ -322,6 +345,7 @@ def procesar(tok, fx, url, ya_videos):
     # La IA compara el VIDEO completo contra las fotos, de a 6
     elegido, por_que, posible, sin_ia = None, "", None, 0
     parecido, prueba_parecido, por_confirmar = None, "", False  # la 1.ª IA dijo "igual" y la verificación no confirmó
+    por_confirmar = pp_confirmar
     if ae_p:
         elegido = {"pid": ae_p["pid"], "img": ae_p["img"], "nombre": ae_p["nombre"], "link": ae_p["link"], "fuente": "AliExpress"}
         por_que = ae_p.get("prueba", "")
@@ -460,10 +484,10 @@ def procesar(tok, fx, url, ya_videos):
             if ae_p:
                 ae_p = p
         if not p or not p["paises"]:
-            paso(False, "No se puede vender en 3 países: " + (radar.ULTIMO_MX[0] or "CJ no tiene envío certificado") + ".")
-            res.update(estado="rechazado", motivo=f"Está en CJ ({elegido['fuente']}) pero se puede vender en menos de 3 países "
+            paso(False, "No se puede vender en Colombia: " + (radar.ULTIMO_MX[0] or "sin envío certificado") + ".")
+            res.update(estado="rechazado", motivo=f"Está en {elegido['fuente']} pero no llega a Colombia "
                                                    "(envío ≤12 USD y ≤35 días)")
-            log("  ✗ está en CJ pero se vende en menos de 3 países")
+            log("  ✗ no llega a Colombia con envío ≤12 USD y ≤35 días")
             return res, None
         vid_id = (re.search(r"/video/(\d+)", url) or [None, url[-30:]])[1]
         if MANUAL:  # validación manual: sin escucha ni puntaje (no gasta IA en eso); Luis decide con el presupuesto
@@ -535,8 +559,11 @@ def procesar(tok, fx, url, ya_videos):
                      f"puntaje {fin['total']}/100 (mínimo {fp['min_puntaje_final']})" if fin["total"] < fp["min_puntaje_final"] else
                      f"solo {icp}% de mujeres 30+ hispanohablantes quieren comprar (mínimo {fp['min_intencion_icp']}%)"
                      if isinstance(icp, (int, float)) and icp < fp["min_intencion_icp"] else None)
-            falta = falta_con(fp)
-            carril = "estricto"
+            falta = None if fp.get("solo_instagram") else falta_con(fp)
+            carril = info_c.get("carril") or "estricto"
+            if fp.get("solo_instagram") and falta_con(fp):
+                paso(None, "📊 Comentarios y puntaje: " + falta_con(fp) + ". Ya no descarta (Luis, 14-dic: la única regla es "
+                           "que no esté en Instagram); se guarda para aprender qué importa.")
             if falta and fp.get("flexible") and int(info_c.get("cupo_flexible") or 0) > 0 and not falta_con({**fp, **fp["flexible"]}):
                 # Carril flexible (prueba A/B de Luis): no llega al estricto pero sí al flexible y hay cupo hoy
                 paso(None, f"🧪 Carril FLEXIBLE (prueba): no llega al estricto ({falta}) pero sí a los mínimos flexibles.")
@@ -572,7 +599,7 @@ def procesar(tok, fx, url, ya_videos):
             log(f"  no pude calcular las ofertas por país: {str(e)[:80]}")
         if p.get("aviso_promo"):
             paso(None, "💲 " + p["aviso_promo"] + ".")
-        paso(True, f"Se puede vender en {len(p['paises'])} de 9 países: "
+        paso(True, f"Se puede vender en {len(p['paises'])} de {len(radar.PAISES)} país(es): "
              + ", ".join(f"{x['nom']} ({x['envio']} USD, {x['dias']} días)" for x in p["paises"].values()) + "."
              + (f" No llega a: {', '.join(radar.PAISES[c][0] for c in p.get('sin_envio') or [])}." if p.get("sin_envio") else ""))
         try:

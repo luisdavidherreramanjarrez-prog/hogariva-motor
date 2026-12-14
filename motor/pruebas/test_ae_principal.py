@@ -19,34 +19,27 @@ def preparar(monkeypatch, envios):
     monkeypatch.setattr(ae_principal.time, "sleep", lambda s: None)
 
 
-def test_cotiza_9_paises_con_la_variante_mas_cara(monkeypatch):
-    preparar(monkeypatch, {cc: (3.0, 15, "AliExpress Standard") for cc in ae_principal.radar.PAISES})
+def test_solo_colombia_con_la_variante_mas_cara(monkeypatch):
+    # Luis, 14-dic: solo se vende en Colombia (radar.PAISES = CO salvo PAISES_VENTA en el servidor)
+    assert set(ae_principal.radar.PAISES) == {"CO"} and ae_principal.MIN_PAISES == 1
+    preparar(monkeypatch, {cc: (3.0, 15, "AliExpress Standard") for cc in ae_principal.radar.PAISES_TODOS})
     p, motivo = ae_principal.cotizar("100", FX)
     assert motivo is None and p["sku"] == "b" and p["costo"] == 5.0 and p["tiendas"] == 2350
-    assert set(p["paises"]) == set(ae_principal.radar.PAISES) and p["proveedor"] == "AliExpress"
-    mx = p["paises"]["MX"]
-    assert mx["gana1"] > 0 and mx["venta2"] > mx["venta"]
+    assert set(p["paises"]) == {"CO"} and p["proveedor"] == "AliExpress"
+    co = p["paises"]["CO"]
+    assert co["gana1"] > 0 and co["venta2"] > co["venta"]
 
 
-def test_menos_de_3_paises_no_sirve(monkeypatch):
-    preparar(monkeypatch, {"CO": (2.0, 12, "x")})
+def test_sin_envio_a_colombia_no_sirve(monkeypatch):
+    preparar(monkeypatch, {"MX": (2.0, 12, "x"), "CL": (3.0, 15, "x")})
     p, motivo = ae_principal.cotizar("100", FX)
-    assert p is None and "1 país" in motivo and "mínimo es 3" in motivo
+    assert p is None and "ninguno" in motivo
 
 
-def test_sin_mexico_pero_con_3_paises_si_sirve(monkeypatch):
-    preparar(monkeypatch, {"CO": (2.0, 12, "x"), "CL": (3.0, 15, "x"), "PE": (3.0, 15, "x")})
+def test_envio_caro_a_colombia_no_sirve(monkeypatch):
+    preparar(monkeypatch, {"CO": (20.0, 15, "x")})
     p, motivo = ae_principal.cotizar("100", FX)
-    assert motivo is None and "MX" not in p["paises"] and len(p["paises"]) == 3
-
-
-def test_pais_caro_se_marca_sin_tumbar(monkeypatch):
-    e = {cc: (3.0, 15, "x") for cc in ae_principal.radar.PAISES}
-    e["ES"] = (20.0, 15, "x")
-    e["VE"] = None
-    preparar(monkeypatch, e)
-    p, _ = ae_principal.cotizar("100", FX)
-    assert sorted(p["sin_envio"]) == ["ES", "VE"] and "MX" in p["paises"]
+    assert p is None
 
 
 def test_usa_el_precio_normal_no_el_de_promocion(monkeypatch):

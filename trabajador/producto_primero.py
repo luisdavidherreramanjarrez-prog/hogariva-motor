@@ -1,0 +1,227 @@
+"""Búsqueda AL REVÉS (Luis, 14-dic): primero el PRODUCTO de AliExpress, después su video.
+
+"El sistema está al revés: debe buscar un producto de AliExpress y luego, si pasa, buscar el video al producto.
+La única regla que queda es que no esté en Instagram." Y: "hazlo lo más flexible para que valide 4 al día".
+
+Cómo:
+ 1. Toma tipos de producto del nicho (las SEMILLAS de descubrir + la familia de lo que ya vendió), rotando.
+ 2. Busca cada uno en AliExpress con envío a Colombia y se queda con productos que se pueden vender:
+    precio de 1,5 a 35 USD, que se venden (si AliExpress dice cuántos pedidos tiene, mínimo MIN_PEDIDOS) y
+    bien calificados (si trae la nota). Nunca uno que ya se probó en los últimos 30 días o que ya está en la tienda.
+ 3. Para el mejor producto de cada tipo busca videos de TikTok en español de los últimos 90 días y elige los 2 con más
+    vistas por día que todavía no se revisaron.
+ 4. Los manda a la validación de siempre (gestor) diciéndole QUÉ producto es (ae_pid). Ahí solo se mira:
+    - que el video muestre ese producto o uno que hace lo mismo (si no, el video no sirve para venderlo),
+    - que NO esté en Instagram (la única regla),
+    - que llegue a Colombia con envío ≤12 USD y ≤35 días y deje la ganancia.
+    Los comentarios y el puntaje se miden igual, pero ya no descartan: se guardan para el aprendizaje.
+ 5. Para sola al llegar a 4 validados del día.
+"""
+import json
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(RAIZ))
+sys.path.insert(0, str(RAIZ / "motor"))
+
+PAIS = "CO"                  # Luis, 14-dic: solo Colombia hasta tener una pasarela global
+POR_VUELTA = 8               # tipos de producto por vuelta
+VIDEOS_POR_PRODUCTO = 2
+MIN_USD, MAX_USD = 1.5, 35.0
+MIN_PEDIDOS = 50             # solo si AliExpress trae el dato
+MIN_NOTA = 4.4               # sobre 5 (o 88% si viene en porcentaje); solo si viene
+MAX_DIAS_VIDEO = 90
+MIN_VISTAS_VIDEO = 3000
+DIAS_SIN_REPETIR = 30
+
+SQL = """CREATE TABLE IF NOT EXISTS bm.producto_primero (
+  pid text PRIMARY KEY, semilla text, nombre text, videos jsonb, fecha timestamptz NOT NULL DEFAULT now())"""
+
+_STOP = {"para", "con", "de", "del", "la", "el", "los", "las", "y", "en", "un", "una", "por", "sin", "al", "a",
+         "pcs", "piezas", "nuevo", "nueva", "2024", "2025", "2026", "multifuncional", "hogar", "casa"}
+
+
+def numero(x):
+    if x is None:
+        return None
+    m = re.search(r"\d+(?:[.,]\d+)?", str(x))
+    if not m:
+        return None
+    n = float(m.group().replace(",", "."))
+    if re.search(r"\d\s*[kK]", str(x)):
+        n *= 1000
+    return n
+
+
+def ficha(p):
+    """Producto de la búsqueda de AliExpress con lo que importa (None si no trae id o foto)."""
+    import aliexpress
+    pid = aliexpress._primero(p, "itemId", "product_id", "productId", "item_id")
+    img = aliexpress._primero(p, "itemMainPic", "product_main_image_url", "image_url", "imageUrl", "main_image")
+    if not pid or not img:
+        return None
+    img = ("https:" + img) if str(img).startswith("//") else str(img)
+    nota = numero(aliexpress._primero(p, "evaluateRate", "evaluate_rate", "score", "productScore", "averageStar"))
+    if nota is not None and nota > 5:
+        nota = nota / 20  # 96% → 4,8
+    return {"pid": str(pid), "img": img, "nombre": str(aliexpress._primero(p, "title", "product_title", "subject") or "")[:140],
+            "precio": numero(aliexpress._primero(p, "targetSalePrice", "target_sale_price", "salePrice", "sale_price")),
+            "pedidos": numero(aliexpress._primero(p, "orders", "lastest_volume", "salesCount", "volume", "sales")),
+            "nota": nota, "link": f"https://es.aliexpress.com/item/{pid}.html"}
+
+
+def sirve(f):
+    """(True, '') si el producto se puede probar; si no, (False, por qué)."""
+    if f["precio"] is not None and not (MIN_USD <= f["precio"] <= MAX_USD):
+        return False, f"cuesta {f['precio']} USD"
+    if f["pedidos"] is not None and f["pedidos"] < MIN_PEDIDOS:
+        return False, f"solo {int(f['pedidos'])} pedidos"
+    if f["nota"] is not None and f["nota"] < MIN_NOTA:
+        return False, f"nota {f['nota']:.1f}"
+    return True, ""
+
+
+def orden(f):
+    """Primero lo que más se vende y mejor calificado."""
+    return -((f["pedidos"] or 0) * (f["nota"] or 4.5))
+
+
+def palabras(t):
+    return {w for w in re.findall(r"[a-záéíóúñ]{4,}", str(t).lower()) if w not in _STOP}
+
+
+def elegir_videos(videos, semilla, vistos, ahora=None, n=VIDEOS_POR_PRODUCTO):
+    """Los n videos en español, de los últimos 90 días, con más vistas por día y que hablan del producto."""
+    from trabajador import descubrir
+    ahora = ahora or time.time()
+    clave = palabras(semilla)
+    out, ids = [], set()
+    for v in videos:
+        vid = str(v.get("video_id") or v.get("id") or "")
+        t = int(v.get("create_time") or 0)
+        vistas = int(v.get("play_count") or 0)
+        if not vid or vid in vistos or vid in ids or not t or vistas < MIN_VISTAS_VIDEO:
+            continue
+        dias = max(1.0, (ahora - t) / 86400)
+        if dias > MAX_DIAS_VIDEO or not descubrir.en_espanol(v):
+            continue
+        if clave and not (clave & palabras(v.get("title"))):
+            continue  # el video tiene que hablar del producto (al menos una palabra del tipo de producto)
+        ids.add(vid)
+        out.append((vistas / dias, v))
+    out.sort(key=lambda x: -x[0])
+    return [v for _, v in out[:n]]
+
+
+def ya_probados(db):
+    try:
+        return {r[0] for r in db.execute("SELECT pid FROM bm.producto_primero WHERE fecha > now() - %s::interval",
+                                         (f"{DIAS_SIN_REPETIR} days",)).fetchall()}
+    except Exception:
+        return set()
+
+
+def en_tienda():
+    """pids de AliExpress que ya están en la tienda o en el tablero (para no repetir)."""
+    pids = set()
+    try:
+        from trabajador import n8n_tablas
+        with n8n_tablas.conectar() as db:
+            for f in n8n_tablas.filas(db, "Candidatos supervisor", "proveedor_link IS NOT NULL", (), limite=3000):
+                m = re.search(r"/item/(\d+)", str(f.get("proveedor_link") or ""))
+                if m:
+                    pids.add(m.group(1))
+    except Exception as e:
+        print("no pude leer el tablero:", str(e)[:80])
+    return pids
+
+
+def semillas_del_dia(n=POR_VUELTA, extra=None, ahora=None):
+    """Tipos de producto de esta vuelta: rotan por día y por vuelta; lo que ya vendió va siempre primero."""
+    import random
+    from trabajador import descubrir
+    ahora = ahora or time.time()
+    rnd = random.Random(int(ahora // 86400) * 7 + int(ahora // 7200))
+    base = rnd.sample(descubrir.SEMILLAS, min(n, len(descubrir.SEMILLAS)))
+    return list(dict.fromkeys(list(extra or []) + base))[:n + len(extra or [])]
+
+
+def main():
+    import aliexpress
+    from trabajador import cola, descubrir, tendencias
+    datos = json.loads(os.environ.get("TAREA_DATOS") or "{}")
+    meta = tendencias.P.get("productos_dia") or 4
+    ya_hoy = descubrir.validados_hoy()
+    if ya_hoy >= meta and not datos.get("pedido_por"):
+        json.dump({"nota": f"meta del día cumplida: {ya_hoy} de {meta} productos validados hoy"}, open("resultado.json", "w"))
+        return
+    if not (aliexpress.APP_KEY and aliexpress.APP_SECRET):
+        json.dump({"nota": "faltan las llaves de AliExpress"}, open("resultado.json", "w"))
+        sys.exit(1)
+    with cola.conectar() as db:
+        db.execute(SQL)
+        probados = ya_probados(db)
+        try:
+            from trabajador import aprendizaje
+            ganadoras = aprendizaje.consultas_ganadoras(db)
+        except Exception:
+            ganadoras = []
+    tienda = en_tienda()
+    vistos = descubrir.ya_vistos()
+    semillas = datos.get("consultas") or semillas_del_dia(extra=ganadoras)
+    elegidos, descartes, info = [], [], {}
+    for s in semillas:
+        try:
+            lista, _ = aliexpress.buscar_texto(s, PAIS, 20)
+        except Exception as e:
+            descartes.append({"semilla": s, "motivo": f"AliExpress no respondió ({str(e)[:60]})"})
+            continue
+        fs = [f for f in (ficha(x) for x in lista or []) if f]
+        buenos = []
+        for f in fs:
+            if f["pid"] in probados or f["pid"] in tienda:
+                continue
+            ok, por_que = sirve(f)
+            if ok:
+                buenos.append(f)
+            else:
+                descartes.append({"semilla": s, "producto": f["nombre"][:60], "motivo": por_que})
+        if not buenos:
+            descartes.append({"semilla": s, "motivo": f"ningún producto de AliExpress sirve ({len(fs)} vistos)"})
+            continue
+        prod = sorted(buenos, key=orden)[0]
+        videos = elegir_videos(descubrir.buscar(s), s, vistos)
+        print(f"· {s}: {len(fs)} en AliExpress → {prod['nombre'][:50]} ({prod['pedidos']} pedidos) · {len(videos)} videos", flush=True)
+        if not videos:
+            descartes.append({"semilla": s, "producto": prod["nombre"][:60], "motivo": "sin video en español de los últimos 90 días"})
+            continue
+        urls = [descubrir.url_de(v) for v in videos if descubrir.url_de(v)]
+        for v in videos:
+            vistos.add(str(v.get("video_id") or v.get("id")))
+            info[str(v.get("video_id") or v.get("id"))] = {"ae_pid": prod["pid"], "ae_img": prod["img"], "ae_nombre": prod["nombre"],
+                                                          "semilla": s, "carril": "producto_primero"}
+        elegidos.append({"semilla": s, "producto": prod, "videos": urls})
+        with cola.conectar() as db:
+            db.execute("INSERT INTO bm.producto_primero (pid, semilla, nombre, videos) VALUES (%s,%s,%s,%s) "
+                       "ON CONFLICT (pid) DO UPDATE SET fecha = now(), videos = EXCLUDED.videos",
+                       (prod["pid"], s, prod["nombre"], json.dumps(urls)))
+        time.sleep(1)
+    links = [u for e in elegidos for u in e["videos"]]
+    r = {"nota": f"{len(semillas)} tipos de producto → {len(elegidos)} productos de AliExpress con video → {len(links)} videos a validar",
+         "elegidos": [{"semilla": e["semilla"], "producto": e["producto"]["nombre"], "link": e["producto"]["link"],
+                       "pedidos": e["producto"]["pedidos"], "videos": e["videos"]} for e in elegidos],
+         "descartes": descartes[:40]}
+    if links:
+        hoy = int(time.time() // 86400)
+        r["siguientes"] = [{"tipo": "validar_links", "clave": f"producto_primero:{hoy}:{','.join(sorted(l[-6:] for l in links))}",
+                            "datos": {"links": " ".join(links), "publicar": "no", "origen": "descubrir",
+                                      "busqueda_info": json.dumps(info)}}]
+    json.dump(r, open("resultado.json", "w"), ensure_ascii=False, default=str)
+
+
+if __name__ == "__main__":
+    main()

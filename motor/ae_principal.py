@@ -12,7 +12,7 @@ import radar
 
 MAX_DIAS = 35          # igual que CJ
 MAX_ENVIO = 12         # USD, igual que CJ
-MIN_PAISES = 3         # Luis, 10-dic: vendible en al menos 3 de los 9 países (México ya no es obligatorio)
+MIN_PAISES = radar.MIN_PAISES  # 14-dic: solo Colombia (radar.PAISES); antes 3 de 9
 COSTO_MAX = 60         # USD: más caro ya es ticket alto (otra línea)
 
 
@@ -44,7 +44,7 @@ def _ventas(det):
 
 def cotizar(pid, fx, img="", nombre=""):
     """Mismo formato que radar.cotizar. (p, None) o (None, motivo en palabras simples)."""
-    det = aliexpress.detalle(pid, "MX")
+    det = aliexpress.detalle(pid, "CO")
     skus = _skus(det)
     if not skus:
         return None, "AliExpress no muestra una variante con precio y existencias"
