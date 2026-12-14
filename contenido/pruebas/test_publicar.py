@@ -110,3 +110,53 @@ def test_instagram_con_inicio_de_sesion_de_instagram_y_historia(tmp_path, monkey
     posts = [(u, d) for m, u, d in meta.llamadas if u.endswith("/media")]
     assert all(u.startswith("https://graph.instagram.com/") and "/IG9/" in u for u, _ in posts)
     assert [d["media_type"] for _, d in posts] == ["REELS", "STORIES"]
+
+
+class ZernioFalso:
+    def __init__(self, cuentas=None, fallar_tiktok=False):
+        self.llamadas, self.fallar_tiktok = [], fallar_tiktok
+        self.cuentas = cuentas if cuentas is not None else [{"id": "IGZ", "platform": "instagram"}, {"id": "TTZ", "platform": "tiktok"}]
+
+    def request(self, metodo, url, **kw):
+        self.llamadas.append((metodo, url, kw.get("json"), kw.get("headers")))
+        if url.endswith("/accounts"):
+            return Resp({"accounts": self.cuentas})
+        if url.endswith("/posts"):
+            plat = kw["json"]["platforms"][0]["platform"]
+            if plat == "tiktok" and self.fallar_tiktok:
+                return Resp({"error": "TikTok account not business"}, 400)
+            return Resp({"post": {"id": "P" + plat[:2], "status": "published",
+                                  "platforms": [{"platform": plat, "platformPostId": "X1", "platformPostUrl": f"https://{plat}.com/p/1"}]}}, 201)
+        return Resp({"error": "ruta " + url}, 404)
+
+
+def test_zernio_publica_reel_historia_y_tiktok_una_sola_vez(tmp_path, monkeypatch):
+    _env(monkeypatch)
+    monkeypatch.setenv("ZERNIO_KEY", "sk_prueba")
+    c = _carpeta(tmp_path, ia=True)
+    z = ZernioFalso()
+    pubs = PUB.publicar(c, sesion=z)
+    assert pubs["instagram"]["estado"] == "publicado" and pubs["instagram"]["via"] == "zernio"
+    assert pubs["historia"]["estado"] == "publicado" and pubs["tiktok"]["estado"] == "publicado"
+    assert pubs["facebook"]["estado"] == "omitida"
+    posts = [x for x in z.llamadas if x[1].endswith("/posts")]
+    assert len(posts) == 3 and all(x[3].get("Idempotency-Key") and x[3]["Authorization"] == "Bearer sk_prueba" for x in posts)
+    reel = posts[0][2]
+    assert reel["mediaItems"][0]["url"].endswith("/reel-001/reel.mp4") and reel["publishNow"] is True
+    assert reel["platforms"][0]["platformOptions"]["isAiGenerated"] is True and "PRECIO" in reel["content"]
+    assert posts[1][2]["platforms"][0]["platformOptions"]["contentType"] == "story"
+    PUB.publicar(c, sesion=z)  # otra vez: no publica nada
+    assert len([x for x in z.llamadas if x[1].endswith("/posts")]) == 3
+
+
+def test_zernio_sin_tiktok_o_con_error_no_frena_instagram(tmp_path, monkeypatch):
+    _env(monkeypatch)
+    monkeypatch.setenv("ZERNIO_KEY", "sk_prueba")
+    pubs = PUB.publicar(_carpeta(tmp_path), sesion=ZernioFalso(fallar_tiktok=True))
+    assert pubs["instagram"]["estado"] == "publicado" and pubs["tiktok"]["estado"] == "omitida"
+    c2 = tmp_path / "otra"
+    c2.mkdir()
+    (c2 / "manifiesto.json").write_text(json.dumps({"estado": "listo"}))
+    (c2 / "textos.json").write_text(json.dumps({"descripcion": "x", "cta": "y", "hashtags": []}))
+    pubs = PUB.publicar(c2, sesion=ZernioFalso(cuentas=[]))
+    assert pubs["instagram"]["estado"] == "no configurada" and pubs["tiktok"]["estado"] == "omitida"

@@ -154,7 +154,10 @@ def resultado_video(insights, comentarios, palabra="PRECIO"):
     """insights: {reach, saved, shares, comments, views}; comentarios: textos. Éxito = leads por cada 1.000 alcanzadas."""
     alcance = int(insights.get("reach") or 0)
     p = (palabra or "PRECIO").lower()
-    leads = sum(1 for c in comentarios or [] if p in c.lower() or "precio" in c.lower() or "link" in c.lower())
+    if comentarios is None:  # sin el texto de los comentarios (Zernio): cada comentario cuenta como interesada
+        leads = int(insights.get("comments") or 0)
+    else:
+        leads = sum(1 for c in comentarios if p in c.lower() or "precio" in c.lower() or "link" in c.lower())
     return {"alcance": alcance, "vistas": int(insights.get("views") or 0), "guardados": int(insights.get("saved") or 0),
             "compartidos": int(insights.get("shares") or 0), "comentarios": int(insights.get("comments") or 0),
             "leads": leads, "leads_x_mil": round(leads * 1000 / alcance, 2) if alcance else 0.0}
@@ -381,7 +384,12 @@ def main():
             try:
                 fecha = datetime.strptime(pub.get("fecha", ""), "%Y-%m-%dT%H:%M:%S%z")
                 if datetime.now(timezone.utc) - fecha >= timedelta(hours=HORAS_VIDEO):
-                    r = ig_medir(pub["id"])
+                    if pub.get("via") == "zernio":  # publicado por Zernio: métricas de Zernio (sin texto de comentarios)
+                        sys.path.insert(0, str(RAIZ / "contenido"))
+                        import zernio
+                        r = (zernio.metricas(pub["id"]), None)
+                    else:
+                        r = ig_medir(pub["id"])
                     if r:
                         res = resultado_video(r[0], r[1], atr.get("_palabra"))
                         medidos += 1

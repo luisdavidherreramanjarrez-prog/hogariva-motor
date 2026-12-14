@@ -92,6 +92,8 @@ services:
       GEMINI_KEY: ${GEMINI_KEY:-}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}   # para pasarle a Luis lo que el asistente no sabe
       TELEGRAM_HOME_CHANNEL: ${TELEGRAM_HOME_CHANNEL:-}
+      BOT_API_KEY: ${VOCERO_BOT_KEY:-}    # 14-dic: Vocero CRM le pasa cada turno al asistente (firma) y él contesta
+      VOCERO_URL: http://vocero:3000
     volumes:
       - ./medios:/medios:ro
       - ventas_datos:/datos
@@ -127,6 +129,7 @@ services:
       MEDIOS_URL: https://${DOMINIO}/medios
       META_TOKEN: ${META_TOKEN:-}
       IG_USER_ID: ${IG_USER_ID:-}
+      ZERNIO_KEY: ${ZERNIO_KEY:-}        # 14-dic: publicar en Instagram (reel + historia) y TikTok por Zernio
       IG_TOKEN: ${IG_TOKEN:-}            # Instagram con inicio de sesión de Instagram: publicar reels e historias
       IG_ID: ${IG_ID:-}
       FB_PAGE_ID: ${FB_PAGE_ID:-}
@@ -223,6 +226,52 @@ services:
           memory: 2g
           cpus: "2.0"
 
+  # 14-dic (Luis): Vocero CRM — bandeja de Instagram, TikTok y WhatsApp con pipeline de ventas (MIT, gratis).
+  # Contesta NUESTRO asistente (ventas, /vocero/dispatch). Se abre en https://crm.hogariva.shop
+  vocero:
+    image: ghcr.io/kevinrivm/vocero-crm:${VOCERO_VERSION:-2.14.1}
+    restart: unless-stopped
+    depends_on:
+      vocero_pg:
+        condition: service_healthy
+    environment:
+      APP_BASE_URL: https://${DOMINIO_CRM:-crm.hogariva.shop}
+      DATABASE_URL: postgresql://postgres:${VOCERO_PG_CLAVE}@vocero_pg:5432/vocero
+      BETTER_AUTH_SECRET: ${VOCERO_AUTH}
+      ENCRYPTION_KEY: ${VOCERO_CIFRADO}
+      META_WEBHOOK_VERIFY_TOKEN: ${VOCERO_VERIFY}
+      META_GRAPH_API_VERSION: v25.0
+      CHANNELS: whatsapp,instagram,tiktok
+      BOT_API_KEY: ${VOCERO_BOT_KEY}
+      BRAIN_DISPATCH_URL: http://ventas:8100/vocero/dispatch
+      BRAIN_HEALTH_URL: http://ventas:8100/salud
+      AGENT_COALESCE_MS: "6000"
+    volumes:
+      - vocero_datos:/data
+    deploy:
+      resources:
+        limits:
+          memory: 768m
+
+  vocero_pg:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${VOCERO_PG_CLAVE}
+      POSTGRES_DB: vocero
+    volumes:
+      - vocero_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d vocero"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
@@ -234,6 +283,7 @@ services:
     environment:
       DOMINIO: ${DOMINIO}
       DOMINIO_EXTRA: ${DOMINIO_EXTRA:-}
+      DOMINIO_CRM: ${DOMINIO_CRM:-crm.hogariva.shop}
       CORREO: ${CORREO}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
@@ -248,3 +298,5 @@ volumes:
   caddy_datos:
   caddy_config:
   ventas_datos:
+  vocero_datos:
+  vocero_pg:

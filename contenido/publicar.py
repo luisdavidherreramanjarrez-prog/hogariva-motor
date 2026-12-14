@@ -20,6 +20,8 @@ Variables de entorno (dos formas de conectar Instagram; la nueva no necesita pá
   FB_PAGE_ID    id de la página de Facebook
   MEDIOS_URL    dirección pública donde se sirven las carpetas preparadas (https://...)
   GRAPH_VERSION versión de la API (por defecto v25.0)
+  ZERNIO_KEY    (14-dic, la forma principal) llave de Zernio: publica en Instagram (reel + historia) y TikTok sin app
+                propia de Meta. Si está, se usa Zernio; si no, la API de Meta de siempre.
 
 Uso:
   python -m contenido.publicar CARPETA [--solo instagram|facebook] [--prueba]
@@ -31,6 +33,9 @@ import time
 from pathlib import Path
 
 import requests
+
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 GRAPH = "https://graph.facebook.com"
 GRAPH_IG = "https://graph.instagram.com"
@@ -161,6 +166,45 @@ def publicar_facebook(meta, page_id, video_url, texto, esperar_max=600, cada=10)
     return {"id": vid, "enlace": f"https://www.facebook.com/reel/{vid}"}
 
 
+def publicar_por_zernio(carpeta, m, pubs, video_url, portada_url, texto, ia, solo=None, prueba=False, sesion=None):
+    """Instagram (reel + historia) y TikTok por Zernio. Mismas reglas: nunca dos veces, cada red por su lado."""
+    import zernio
+    try:
+        cuentas = zernio.cuentas(sesion) if not prueba else {"instagram": "prueba", "tiktok": "prueba"}
+    except zernio.ErrorZernio as e:
+        for plat in ("instagram", "historia", "tiktok"):
+            if (pubs.get(plat) or {}).get("estado") not in ("publicado", "omitida"):
+                pubs[plat] = {"estado": "error", "mensaje": str(e), "reintentar": e.pasajero, "via": "zernio"}
+        return pubs
+    for plat in ("instagram", "historia", "tiktok"):
+        red = "instagram" if plat == "historia" else plat
+        if solo and red != solo:
+            continue
+        previo = pubs.get(plat) or {}
+        if previo.get("estado") in ("publicado", "omitida"):
+            continue  # nunca dos veces
+        if not cuentas.get(red):
+            pubs[plat] = {"estado": "omitida" if red == "tiktok" else "no configurada", "via": "zernio",
+                          "motivo": f"no hay cuenta de {red} conectada en Zernio", "falta": [f"cuenta de {red} en Zernio"]}
+            continue
+        if plat == "historia" and (pubs.get("instagram") or {}).get("estado") != "publicado":
+            continue  # la historia sale después del reel
+        if prueba:
+            pubs[plat] = {"estado": "prueba", "video_url": video_url, "texto": texto, "ia": ia, "via": "zernio"}
+            continue
+        try:
+            r = zernio.publicar(red, cuentas[red], video_url, texto, ia=ia, historia=plat == "historia",
+                                portada_url=portada_url, sesion=sesion, clave=carpeta.name)
+            pubs[plat] = {"estado": "publicado", "fecha": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **r}
+        except zernio.ErrorZernio as e:
+            pubs[plat] = {"estado": "error", "mensaje": str(e), "reintentar": e.pasajero,
+                          "intentos": previo.get("intentos", 0) + 1, "via": "zernio"}
+            if plat in ("historia", "tiktok"):  # extras: si fallan no frenan el reel de Instagram
+                pubs[plat]["estado"] = "omitida"
+    pubs.setdefault("facebook", {"estado": "omitida", "motivo": "publicación por Zernio (Instagram y TikTok)"})
+    return pubs
+
+
 def publicar(carpeta, solo=None, prueba=False, sesion=None, espera=2.0, cada=10):
     carpeta = Path(carpeta)
     m = json.loads((carpeta / "manifiesto.json").read_text(encoding="utf-8"))
@@ -170,6 +214,11 @@ def publicar(carpeta, solo=None, prueba=False, sesion=None, espera=2.0, cada=10)
     base = c["MEDIOS_URL"].rstrip("/") + "/" + carpeta.name if c["MEDIOS_URL"] else ""
     video_url, portada_url = base + "/reel.mp4", base + "/portada.jpg"
     texto, ia = leyenda(t), bool(m.get("tiene_ia"))
+    if os.environ.get("ZERNIO_KEY", "").strip() and base:
+        # 14-dic: se publica por Zernio (Instagram + TikTok, sin app propia de Meta)
+        publicar_por_zernio(carpeta, m, pubs, video_url, portada_url, texto, ia, solo, prueba, sesion)
+        (carpeta / "manifiesto.json").write_text(json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
+        return pubs
     # Instagram con inicio de sesión de Instagram (IG_TOKEN + IG_ID) si está; si no, la forma vieja con la página
     if c["IG_TOKEN"] and c["IG_ID"]:
         meta_ig, ig_id, falta_ig = Meta(c["IG_TOKEN"], c["VERSION"], sesion, espera, host=GRAPH_IG), c["IG_ID"], []

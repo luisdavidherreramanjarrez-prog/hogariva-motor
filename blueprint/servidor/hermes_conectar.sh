@@ -58,7 +58,14 @@ if ! grep -q '^LECTURA_CLAVE=.' .env; then
   sed -i '/^LECTURA_CLAVE=/d' .env; echo "LECTURA_CLAVE=$(openssl rand -hex 24)" >> .env; NUEVA_LECTURA=1
 fi
 grep -q '^VERIFY_TOKEN=.' .env || echo "VERIFY_TOKEN=$(openssl rand -hex 16)" >> .env   # para el webhook de Meta
+# Vocero CRM (14-dic): secretos propios, generados una sola vez
+grep -q '^VOCERO_PG_CLAVE=.' .env || echo "VOCERO_PG_CLAVE=$(openssl rand -hex 24)" >> .env
+grep -q '^VOCERO_AUTH=.' .env || echo "VOCERO_AUTH=$(openssl rand -base64 32)" >> .env
+grep -q '^VOCERO_CIFRADO=.' .env || echo "VOCERO_CIFRADO=$(openssl rand -base64 32)" >> .env
+grep -q '^VOCERO_VERIFY=.' .env || echo "VOCERO_VERIFY=$(openssl rand -hex 32)" >> .env
+grep -q '^VOCERO_BOT_KEY=.' .env || echo "VOCERO_BOT_KEY=$(openssl rand -hex 32)" >> .env
 docker compose up -d --build trabajador herramientas memoria lectura ventas >/dev/null 2>&1
+docker compose up -d vocero_pg vocero >/dev/null 2>&1   # Vocero CRM (imagen publicada, no se construye)
 docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile >/dev/null 2>&1 || docker compose restart caddy >/dev/null 2>&1
 docker compose stop hermes >/dev/null 2>&1; rm -f hermes/gateway.sock hermes/state/*.sock hermes/gateway.pid
 docker compose up -d --force-recreate hermes >/dev/null 2>&1
