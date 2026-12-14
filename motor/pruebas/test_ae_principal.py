@@ -102,3 +102,22 @@ def test_busquedas_desde_foto(monkeypatch):
     import ia
     monkeypatch.setattr(ia, "_gemini", lambda m, p: '{"busquedas": ["foldable dish rack", "silicone drain rack"]}')
     assert ia.busquedas_desde_foto(b"x", "escurridor") == ["foldable dish rack", "silicone drain rack"]
+
+
+def test_token_vencido_se_renueva_y_reintenta(monkeypatch):
+    import aliexpress as ae
+    llamadas = []
+
+    class R:
+        def __init__(self, d):
+            self.d = d
+
+        def json(self):
+            return self.d
+    respuestas = [{"error_response": {"code": "IllegalAccessToken", "msg": "The specified access token is invalid or expired"}},
+                  {"ok": True}]
+    monkeypatch.setattr(ae, "token", lambda: "viejo")
+    monkeypatch.setattr(ae.requests, "post", lambda *a, **k: (llamadas.append(k), R(respuestas[len(llamadas) - 1]))[1])
+    monkeypatch.setattr(ae, "renovar", lambda: "nuevo")
+    assert ae.llamar("aliexpress.ds.text.search", {"keyWord": "x"}) == {"ok": True} and len(llamadas) == 2
+    assert ae._vencido(respuestas[0]) and not ae._vencido({"ok": True})
