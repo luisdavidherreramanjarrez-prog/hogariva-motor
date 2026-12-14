@@ -147,13 +147,15 @@ def elegir_videos(videos, semilla, vistos, ahora=None, n=VIDEOS_POR_PRODUCTO):
         dias = max(1.0, (ahora - t) / 86400)
         if dias > MAX_DIAS_VIDEO or not descubrir.en_espanol(v):
             continue
-        if clave and not (clave & palabras(v.get("title"))):
-            continue  # el video tiene que hablar del producto (al menos una palabra del tipo de producto)
+        # 14-dic: ya no se exige que el texto nombre el producto (muchos videos no lo dicen): la validación mira con IA que
+        # el video muestre ese producto o uno que hace lo mismo. Los que sí lo nombran van primero.
         if es_negocio(v):
             continue  # negocio físico o artesanía: no es lo que vendemos
         ids.add(vid)
-        out.append((vistas / dias * (2 if es_ugc_shop(v) else 1), v))  # el UGC de TikTok Shop va primero
-    out.sort(key=lambda x: -x[0])
+        nombra = bool(clave & palabras(v.get("title")))
+        # primero los que nombran el producto; los demás solo rellenan. Dentro de cada grupo, el UGC de TikTok Shop vale doble
+        out.append(((nombra, vistas / dias * (2 if es_ugc_shop(v) else 1)), v))
+    out.sort(key=lambda x: x[0], reverse=True)
     return [v for _, v in out[:n]]
 
 
