@@ -123,19 +123,28 @@ def _anota(fuente, n):
     FUENTES[fuente] = FUENTES.get(fuente, 0) + n
 
 
-def links_ddg(consulta, maximo=20):
-    """14-dic: buscador gratis (DuckDuckGo, sin llave) de videos de TikTok. Respaldo cuando tikwm y Google fallan."""
+def links_ddg(consulta, maximo=40):
+    """14-dic: buscador gratis (DuckDuckGo, sin llave) de videos de TikTok. Varias formas de buscar el mismo producto
+    (en el servidor fue la única fuente que respondió: 5 links con una sola búsqueda)."""
     try:
         from ddgs import DDGS
-        with DDGS() as d:
-            rs = list(d.text(f"site:tiktok.com {consulta}", region="es-es", max_results=40))
     except Exception:
         return []
     out = []
-    for r in rs:
-        m = _LINK.search(str(r.get("href") or r.get("url") or ""))
-        if m and m.group(0) not in out:
-            out.append(m.group(0))
+    for q in (f"site:tiktok.com {consulta}", f"site:tiktok.com {consulta} tiktok shop", f"tiktok {consulta} reseña",
+              f"site:tiktok.com {consulta} casa"):
+        try:
+            with DDGS() as d:
+                rs = list(d.text(q, region="es-es", max_results=50))
+        except Exception:
+            continue
+        for r in rs:
+            m = _LINK.search(str(r.get("href") or r.get("url") or ""))
+            if m and m.group(0) not in out:
+                out.append(m.group(0))
+        if len(out) >= maximo:
+            break
+        time.sleep(1)
     return out[:maximo]
 
 
@@ -147,13 +156,13 @@ def links_searchapi(consulta, maximo=20):
         if not llave or len(out) >= maximo:
             continue
         try:
-            r = requests.get(url, params={"engine": motor, "q": consulta + " tiktok", "hl": "es", "gl": "mx", "api_key": llave},
-                             timeout=45)
-            d = r.json() or {}
-            for o in (d.get("videos") or d.get("video_results") or []):
-                m = _LINK.search(str(o.get("link") or ""))
-                if m and m.group(0) not in out:
-                    out.append(m.group(0))
+            for params in ({"engine": motor, "q": consulta + " tiktok"}, {"engine": "google", "q": "site:tiktok.com " + consulta}):
+                r = requests.get(url, params={**params, "hl": "es", "gl": "mx", "api_key": llave}, timeout=45)
+                d = r.json() or {}
+                for o in (d.get("videos") or d.get("video_results") or d.get("organic_results") or []):
+                    m = _LINK.search(str(o.get("link") or ""))
+                    if m and m.group(0) not in out:
+                        out.append(m.group(0))
         except Exception:
             continue
     return out[:maximo]
@@ -211,10 +220,10 @@ def buscar(consulta, cuantos=30):
             nuevos = []
         _anota(nombre, len(nuevos))
         links += nuevos
-        if len(links) >= 15:
+        if len(links) >= 30:
             break
     out = []
-    for link in links[:15]:
+    for link in links[:25]:
         d = tiktok.tikwm_video(link)  # si tikwm está bloqueado, lo lee con yt-dlp o de la página de TikTok
         if d and d.get("play_count") is not None:
             out.append({**d, "video_id": str(d.get("id") or link.rsplit("/", 1)[-1]), "url": link})
