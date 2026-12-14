@@ -26,7 +26,7 @@ print(f"videos encontrados: {len(vs)} · elegibles (español, 90 días, 3.000+ v
 print("por fuente:", descubrir.FUENTES)
 print("por qué no sirvieron:", pp.POR_QUE)
 import os
-print("llaves de búsqueda:", {k: ("sí" if os.environ.get(k) else "no") for k in ("SERPER_KEY", "SEARCHAPI_KEY", "SERPAPI_KEY", "APIFY_TOKEN")})
+print("llaves de búsqueda:", {k: ("sí" if os.environ.get(k) else "no") for k in ("SERPER_KEY", "SEARCHAPI_KEY", "SERPAPI_KEY", "APIFY_TOKEN", "SCRAPECREATORS_KEY")})
 for v in el[:2]:
     print("  ", descubrir.url_de(v), "·", int(v.get("play_count") or 0), "vistas")
 PY

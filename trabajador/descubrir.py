@@ -159,6 +159,53 @@ def buscar_apify(consulta, cuantos=40):
     return out
 
 
+def _aweme(d):
+    """Un video en el formato interno de TikTok (aweme) → el formato de tikwm que usa el sistema."""
+    d = d.get("aweme_info") or d.get("item") or d
+    if not isinstance(d, dict):
+        return None
+    vid = str(d.get("aweme_id") or d.get("id") or "")
+    au = d.get("author") or {}
+    st = d.get("statistics") or d.get("stats") or {}
+    usuario = au.get("unique_id") or au.get("uniqueId") or ""
+    if not vid or not usuario:
+        return None
+    cov = ((d.get("video") or {}).get("cover") or {})
+    cov = (cov.get("url_list") or [""])[0] if isinstance(cov, dict) else str(cov or "")
+    return {"id": vid, "video_id": vid, "title": str(d.get("desc") or d.get("title") or ""),
+            "create_time": int(d.get("create_time") or d.get("createTime") or 0),
+            "play_count": int(st.get("play_count") or st.get("playCount") or 0),
+            "share_count": int(st.get("share_count") or st.get("shareCount") or 0),
+            "digg_count": int(st.get("digg_count") or st.get("diggCount") or 0),
+            "comment_count": int(st.get("comment_count") or st.get("commentCount") or 0),
+            "cover": cov, "region": str(d.get("region") or ""),
+            "author": {"unique_id": usuario, "nickname": au.get("nickname") or ""}, "fuente": "scrapecreators"}
+
+
+def buscar_scrapecreators(consulta):
+    """14-dic: búsqueda directa de TikTok por ScrapeCreators (pago por uso, los créditos no vencen; 1 crédito por
+    búsqueda). Sin SCRAPECREATORS_KEY no hace nada."""
+    llave = os.environ.get("SCRAPECREATORS_KEY", "").strip()
+    if not llave:
+        return []
+    out = []
+    for ruta in ("/v1/tiktok/search/keyword", "/v1/tiktok/search/top"):
+        try:
+            r = requests.get("https://api.scrapecreators.com" + ruta, headers={"x-api-key": llave}, timeout=60,
+                             params={"query": consulta, "region": "MX", "trim": "true"})
+            d = r.json() if r.status_code == 200 else {}
+        except Exception:
+            d = {}
+        lista = d.get("search_item_list") or d.get("aweme_list") or d.get("items") or d.get("data") or []
+        for x in lista if isinstance(lista, list) else []:
+            v = _aweme(x) if isinstance(x, dict) else None
+            if v and v["video_id"] not in {o["video_id"] for o in out}:
+                out.append(v)
+        if out:
+            break
+    return out
+
+
 def links_ddg(consulta, maximo=40):
     """14-dic: buscador gratis (DuckDuckGo, sin llave) de videos de TikTok. Varias formas de buscar el mismo producto
     (en el servidor fue la única fuente que respondió: 5 links con una sola búsqueda)."""
@@ -246,9 +293,12 @@ def buscar(consulta, cuantos=30):
     t = buscar_tikwm(consulta, cuantos)
     _anota("tikwm búsqueda", len(t))
     vs += t
-    a = buscar_apify(consulta)  # la fuente buena (si hay APIFY_TOKEN)
+    a = buscar_apify(consulta)  # las fuentes buenas (si hay llave)
     _anota("Apify (TikTok directo)", len(a))
     vs += a
+    sc = buscar_scrapecreators(consulta)
+    _anota("ScrapeCreators (TikTok directo)", len(sc))
+    vs += sc
     if len(vs) >= 40:
         return vs
     os.environ.setdefault("HG_CLAVE", "x")
