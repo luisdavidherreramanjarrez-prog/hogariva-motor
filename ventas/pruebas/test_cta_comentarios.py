@@ -74,3 +74,18 @@ def test_firma_de_zernio():
     c = b'{"event":"comment.received"}'
     f = hmac.new(b"sec", c, hashlib.sha256).hexdigest()
     assert zc.firma_ok(c, f, "sec") and not zc.firma_ok(c, f, "otro") and not zc.firma_ok(c, "", "sec")
+
+
+def test_encuentra_el_producto_aunque_lo_escriban_distinto(tmp_path):
+    f = tmp_path / "c.json"
+    f.write_text(json.dumps({"productos": [PROD, {"titulo": "Cubreasiento desechable para baño, práctico e higiénico",
+                                                   "url": "https://hogariva.shop/products/cubre", "precio_tienda": {"1": 69900, "2": 109900}},
+                                                  {"titulo": "Bolsas de compresión manual para ropa", "url": "u"}]}))
+    c = Catalogo(str(f))
+    for txt in ("hola tienen cubreasientos?", "el cubreacientos cuanto vale", "cubre asiento para el baño", "cubreasiento"):
+        assert "Cubreasiento" in (c.buscar(txt) or {}).get("titulo", ""), txt
+    assert "Protectores" in c.buscar("los protectores de estufa")["titulo"]
+    assert "Bolsas" in c.buscar("bolsas para la ropa")["titulo"]
+    assert c.buscar("hola buenas tardes, info porfa") is None
+    t = tarjeta(c.buscar("cubreasientos"))
+    assert "💰 Lleva 1: $69.900 · Lleva 2: $109.900" in t  # precio de la tienda aunque no haya revisión del proveedor

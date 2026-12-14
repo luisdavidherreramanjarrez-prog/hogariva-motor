@@ -29,6 +29,8 @@ Reglas que no se rompen:
 - Usa SOLO los datos de abajo. Nunca inventes precios, medidas, materiales, tiempos de envío, garantías ni promociones.
 - Si pregunta por un producto, su precio o cómo comprarlo, pon "mostrar_producto": true: el sistema le manda debajo la
   tarjeta con foto, precios, envío y el link. Tú no repitas el link ni los precios en "respuesta"; solo una frase cálida.
+- La lista de PRODUCTOS DE LA TIENDA es todo lo que vendemos HOY. Si lo que pide se parece a uno de la lista (aunque
+  lo escriba distinto o con errores), SÍ lo tenemos: nunca digas que no lo tenemos si está en la lista.
 - Si no sabes de qué producto habla, pregúntale con cariño cuál le interesó (puedes nombrar 2 o 3 de la lista).
 - Pasa a una persona (escalar=true) si: es una queja, un pedido ya hecho, un reembolso, un cambio, un problema con un
   pago, pide hablar con una persona, quiere comprar por mayor, o pregunta algo que NO está en los datos.
@@ -60,14 +62,32 @@ def tarjeta(p, nombre=""):
             ls.append(f"✅ {b['t']}")
     if p.get("incluye"):
         ls.append(f"📦 Recibes: {p['incluye']}")
-    if co.get("lleva1_local"):
-        l2 = co.get("lleva2_local")
-        ls.append(f"💰 Lleva 1: {_pesos(co['lleva1_local'])}" + (f" · Lleva 2: {_pesos(l2)}" if l2 else ""))
+    pt = p.get("precio_tienda") or {}
+    l1, l2 = co.get("lleva1_local") or pt.get("1"), co.get("lleva2_local") or pt.get("2")
+    if l1:
+        ls.append(f"💰 Lleva 1: {_pesos(l1)}" + (f" · Lleva 2: {_pesos(l2)}" if l2 else ""))
     ls.append("🚚 Envío GRATIS a toda Colombia" + (f" · llega en {co['dias']} días" if co.get("dias") else ""))
     if p.get("stock") == "parcial":
         ls.append("⚠️ Algunos colores se están agotando")
     ls.append(f"👉 Pídelo aquí: {p.get('url')}")
     return "\n".join(ls)
+
+
+_COMUNES = {"para", "como", "este", "esta", "esto", "tienen", "tiene", "quiero", "cuanto", "cuesta", "precio", "vale",
+            "hola", "buenas", "buenos", "dias", "tardes", "noches", "info", "informacion", "link", "gracias", "favor",
+            "porfa", "producto", "productos", "venden", "tienes", "hogar", "casa", "practico", "facil"}
+
+
+def _palabras(t):
+    import re
+    import unicodedata
+    t = unicodedata.normalize("NFD", str(t or "").lower()).encode("ascii", "ignore").decode()
+    out = set()
+    for w in re.findall(r"[a-z]{4,}", t):
+        w = w[:-2] if w.endswith("es") and len(w) > 6 else w[:-1] if w.endswith("s") and len(w) > 4 else w
+        if w not in _COMUNES:
+            out.add(w)
+    return out
 
 
 class Catalogo:
@@ -87,16 +107,22 @@ class Catalogo:
         return self._datos
 
     def buscar(self, texto):
-        """El producto que nombra la clienta (por palabras del título), o None."""
-        import re
-        w = {x for x in re.findall(r"[a-záéíóúñ]{4,}", str(texto).lower())}
-        mejor, puntos = None, 0
+        """El producto que nombra la clienta, aunque lo escriba distinto: plural, sin tilde, junto o con errores
+        ("cubreacientos" → "Cubreasiento desechable..."). None si no se parece a ninguno."""
+        import difflib
+        dichas = _palabras(texto)
+        mejor, puntos = None, 0.0
         for p in self.productos():
-            t = {x for x in re.findall(r"[a-záéíóúñ]{4,}", str(p.get("titulo") or "").lower())}
-            n = len(w & t)
-            if n > puntos:
-                mejor, puntos = p, n
-        return mejor if puntos >= 1 else None
+            titulo = _palabras(p.get("titulo"))
+            pts = 0.0
+            for w in dichas:
+                pts += max((1.0 if w == t else 0.9 if (len(w) >= 5 and (w in t or t in w)) else
+                            difflib.SequenceMatcher(None, w, t).ratio() if abs(len(w) - len(t)) <= 3 else 0)
+                           for t in titulo) if titulo else 0
+            pts = pts if pts >= 0.8 else 0
+            if pts > puntos:
+                mejor, puntos = p, pts
+        return mejor
 
     def por_link(self, link):
         link = str(link or "").split("?")[0].rstrip("/")
@@ -119,6 +145,9 @@ def _ficha(p):
     for x in p.get("paises") or []:
         ls.append(f"{x.get('pais')}: Lleva 1 {x.get('lleva1_local')} {x.get('moneda')}, Lleva 2 {x.get('lleva2_local')} "
                   f"{x.get('moneda')}" + (f", envío en {x['dias']} días" if x.get("dias") else ""))
+    if not p.get("paises") and p.get("precio_tienda"):
+        pt = p["precio_tienda"]
+        ls.append("Colombia: " + ", ".join(f"Lleva {k} ${int(v):,} COP".replace(",", ".") for k, v in sorted(pt.items())))
     for q in (p.get("faq") or [])[:6]:
         if isinstance(q, dict):
             ls.append(f"Pregunta frecuente: {q.get('p') or q.get('q') or ''} → {q.get('r') or q.get('a') or ''}")
@@ -190,10 +219,10 @@ class Asistente:
     def responder(self, texto, historial, lead=None, nombre=""):
         """{"respuesta", "escalar", "motivo"} para un mensaje nuevo. Si pregunta por un producto, va con su tarjeta."""
         prod = (self.cat.por_link((lead or {}).get("link")) if lead else None) or self.cat.buscar(texto)
-        otros = ", ".join(p.get("titulo", "") for p in self.cat.productos()[:15])
+        otros = "\n".join(f"- {p.get('titulo', '')}" for p in self.cat.productos())
         conv = "\n".join(f"{'Clienta' if s == 'entra' else 'Hogariva'}: {t}" for s, t in historial[-8:])
         prompt = (f"{REGLAS}\n\nDATOS DEL PRODUCTO QUE LE INTERESÓ:\n{_ficha(prod) or 'No se sabe cuál producto es.'}\n\n"
-                  f"OTROS PRODUCTOS DE LA TIENDA: {otros or 'sin lista'}\n\nCONVERSACIÓN HASTA AHORA:\n{conv or '(primer mensaje)'}\n\n"
+                  f"PRODUCTOS DE LA TIENDA (todo lo que vendemos hoy):\n{otros or 'sin lista'}\n\nCONVERSACIÓN HASTA AHORA:\n{conv or '(primer mensaje)'}\n\n"
                   f"MENSAJE NUEVO DE LA CLIENTA ({nombre or 'sin nombre'}): {texto}")
         o = self.llamar_ia(prompt)
         if not o:
