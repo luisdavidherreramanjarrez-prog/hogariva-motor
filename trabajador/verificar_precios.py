@@ -284,7 +284,14 @@ def ficha_catalogo(n, foto, pid=None):
         except ValueError:
             return None
     dias = DIAS.get(pid) or {}
-    return {"titulo": n.get("title"), "handle": n.get("handle"),
+    # 14-dic: el precio REAL de la tienda (COP) siempre va, aunque no se haya podido revisar el proveedor:
+    # así el asistente nunca dice "no lo tenemos" de un producto que está a la venta.
+    tienda = {}
+    for v in ((n.get("variants") or {}).get("nodes") or []):
+        m = re.search(r"Lleva (\d)", v.get("title") or "")
+        if m and v.get("price") and m.group(1) not in tienda:
+            tienda[m.group(1)] = float(v["price"])
+    return {"titulo": n.get("title"), "handle": n.get("handle"), "precio_tienda": tienda,
             "url": f"https://hogariva.shop/products/{n.get('handle')}" if n.get("handle") else "",
             "beneficios": js("ben") or [], "incluye": val("inc"), "faq": js("faq") or [],
             "unidades": val("uni"), "unidad": val("unid"), "precios": foto.get("precios") or {},
