@@ -1,0 +1,76 @@
+import hashlib
+import hmac
+import json
+
+from ventas import zernio_comentarios as zc
+from ventas.asistente import Asistente, Catalogo, tarjeta
+from ventas.nucleo import Almacen, Productos, Ventas
+
+PROD = {"titulo": "Protectores de aluminio para estufa", "handle": "protectores", "url": "https://hogariva.shop/products/protectores",
+        "beneficios": [{"t": "Se acabó restregar la estufa"}, {"t": "Cero grasa pegada"}], "incluye": "1 paquete de 20 protectores",
+        "paises": [{"cc": "CO", "pais": "Colombia", "moneda": "COP", "lleva1_local": 89900, "lleva2_local": 139900, "dias": "13 a 18"}]}
+
+
+def catalogo(tmp_path):
+    f = tmp_path / "catalogo.json"
+    f.write_text(json.dumps({"productos": [PROD]}))
+    return Catalogo(str(f))
+
+
+def test_tarjeta_como_la_de_hermes():
+    t = tarjeta(PROD)
+    assert t.startswith("✨ Protectores") and "✅ Se acabó restregar la estufa" in t and "📦 Recibes" in t
+    assert "💰 Lleva 1: $89.900 · Lleva 2: $139.900" in t and "13 a 18 días" in t and t.endswith(PROD["url"])
+
+
+def test_si_pregunta_el_precio_va_la_tarjeta_y_no_seco(tmp_path):
+    ia = lambda prompt: {"respuesta": "¡Hola Ana! Qué bueno que te gustó 💛 Es perfecto para tu cocina.", "mostrar_producto": False,
+                         "escalar": False}
+    a = Asistente(catalogo(tmp_path), llamar_ia=ia, avisar=lambda t: None)
+    r = a.responder("hola cuánto vale el protector de estufa?", [], None, "Ana")
+    assert "Qué bueno" in r["respuesta"] and "💰 Lleva 1" in r["respuesta"] and PROD["url"] in r["respuesta"]
+    r2 = a.responder("gracias, muy amable", [], None, "Ana")
+    assert "💰" not in r2["respuesta"]  # no se manda la tarjeta a todo
+
+
+def test_convertir_aviso_de_zernio():
+    ev = {"event": "comment.received", "account": {"id": "IGZ", "platform": "instagram"},
+          "comment": {"id": "C1", "text": "PRECIO", "postId": "P1", "platformPostId": "1789", "author": {"id": "u9", "username": "ana"}}}
+    v = zc.convertir(ev)
+    assert v["id"] == "C1" and v["text"] == "PRECIO" and v["from"]["username"] == "ana" and v["media"]["id"] == "1789"
+    assert v["_zernio"] == {"post": "P1", "post_red": "1789", "cuenta": "IGZ", "plataforma": "instagram"}
+
+
+class Sesion:
+    def __init__(self):
+        self.llamadas = []
+
+    def post(self, url, json=None, headers=None, timeout=None):
+        self.llamadas.append((url, json))
+        return type("R", (), {"status_code": 200, "content": b"{}", "json": lambda s: {}})()
+
+
+def test_comentario_con_precio_recibe_dm_con_tarjeta_y_respuesta_publica(tmp_path):
+    medios = tmp_path / "medios"
+    (medios / "reel1").mkdir(parents=True)
+    (medios / "reel1" / "manifiesto.json").write_text(json.dumps({"producto": PROD["titulo"], "publicaciones": {
+        "instagram": {"estado": "publicado", "id": "P1", "id_red": "1789", "via": "zernio"}}}))
+    (medios / "reel1" / "textos.json").write_text(json.dumps({"link": PROD["url"]}))
+    s = Sesion()
+    ig = zc.InstagramZernio(llave="sk", sesion=s)
+    v = Ventas(Almacen(), Productos(str(medios)), ig, asistente=Asistente(catalogo(tmp_path), llamar_ia=lambda p: None))
+    valor = zc.convertir({"event": "comment.received", "account": {"id": "IGZ", "platform": "instagram"},
+                          "comment": {"id": "C1", "text": "precio porfa", "postId": "P1", "platformPostId": "1789",
+                                      "author": {"id": "u9", "username": "ana"}}})
+    r = v._comentario(valor)
+    assert r["accion"] == "respuesta privada" and r["estado"] == "enviado"
+    dm = next(x for x in s.llamadas if x[0].endswith("/inbox/comments/P1/C1/private-reply"))
+    assert dm[1]["accountId"] == "IGZ" and "💰 Lleva 1" in dm[1]["message"] and "ana" in dm[1]["message"]
+    assert any(x[0].endswith("/inbox/comments/P1") and x[1]["commentId"] == "C1" for x in s.llamadas)
+    assert v._comentario(valor)["accion"] == "repetido"  # el mismo comentario nunca dos veces
+
+
+def test_firma_de_zernio():
+    c = b'{"event":"comment.received"}'
+    f = hmac.new(b"sec", c, hashlib.sha256).hexdigest()
+    assert zc.firma_ok(c, f, "sec") and not zc.firma_ok(c, f, "otro") and not zc.firma_ok(c, "", "sec")

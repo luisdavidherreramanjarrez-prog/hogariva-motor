@@ -16,6 +16,7 @@ from fastapi import FastAPI, Request, Response
 from ventas.asistente import Asistente, Catalogo, avisar_luis
 from ventas.nucleo import Almacen, Instagram, Productos, Ventas, firma_valida
 from ventas.vocero import CerebroVocero
+from ventas import zernio_comentarios as zc
 
 
 def crear_app(ventas=None, verify_token=None, app_secret=None, cerebro=None):
@@ -29,6 +30,38 @@ def crear_app(ventas=None, verify_token=None, app_secret=None, cerebro=None):
     if cerebro is None:
         cerebro = CerebroVocero(getattr(ventas, "asis", None), getattr(ventas, "a", None), avisar=avisar_luis)
     app = FastAPI(title="Hogariva · Ventas", docs_url=None, redoc_url=None)
+    secreto_z = os.environ.get("ZERNIO_WEBHOOK_SECRET", "")
+    ventas_z = Ventas(ventas.a, ventas.p, zc.InstagramZernio(), asistente=getattr(ventas, "asis", None)) \
+        if os.environ.get("ZERNIO_KEY") and hasattr(ventas, "a") else None
+
+    @app.post("/zernio/webhook")
+    async def zernio(request: Request):
+        """Comentarios de Instagram por Zernio: respuesta privada con la tarjeta del producto + respuesta pública."""
+        cuerpo = await request.body()
+        if not zc.firma_ok(cuerpo, request.headers.get("x-zernio-signature", ""), secreto_z):
+            return Response("firma inválida", status_code=401)
+        try:
+            ev = json.loads(cuerpo)
+        except ValueError:
+            return Response("json inválido", status_code=400)
+        if ev.get("event") != "comment.received" or ventas_z is None:
+            return {"ok": True, "hecho": "ignorado"}
+        valor = zc.convertir(ev)
+        if valor["_zernio"]["plataforma"] != "instagram" or not valor["id"]:
+            return {"ok": True, "hecho": "no es un comentario de Instagram"}
+        return {"ok": True, "hecho": ventas_z._comentario(valor)}
+
+    @app.on_event("startup")
+    def registrar_zernio():
+        dominio = os.environ.get("DOMINIO", "")
+        if os.environ.get("ZERNIO_KEY") and secreto_z and dominio:
+            import threading
+            def alta():
+                try:
+                    zc.registrar_webhook(f"https://{dominio}/zernio/webhook", secreto_z)
+                except Exception as e:
+                    print("no pude dar de alta el aviso de comentarios en Zernio:", str(e)[:150], flush=True)
+            threading.Thread(target=alta, daemon=True).start()
 
     @app.post("/vocero/dispatch")
     async def vocero(request: Request):

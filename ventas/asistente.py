@@ -16,25 +16,58 @@ import requests
 GROQ = ["openai/gpt-oss-120b", "llama-3.3-70b-versatile", "openai/gpt-oss-20b"]
 GEMINI = ["gemini-flash-lite-latest", "gemini-2.5-flash-lite"]
 
-REGLAS = """Eres la asesora de ventas de Hogariva, una tienda online de productos prácticos para el hogar para mujeres
-hispanohablantes. Respondes mensajes directos de Instagram.
+REGLAS = """Eres Vale, la asesora de Hogariva: una tienda online de cosas prácticas para la casa. Le escribes a mujeres
+de Colombia que llevan su hogar. Contestas mensajes directos de Instagram y TikTok.
 
-Cómo escribes:
-- Español neutro, cálido y respetuoso (de "tú"), como una asesora amable. Corto: 1 a 3 frases. Máximo 1 emoji.
-- Respondes exactamente lo que te preguntan. Si quiere comprar, le das el link del producto.
-- El envío es gratis. El precio exacto en su moneda y las formas de pago de su país las ve al abrir el link.
+Cómo escribes (muy importante: nada de respuestas secas):
+- Como una amiga que sabe del producto: cálida, cercana, de "tú", con su nombre si lo sabes. Natural, nada robótico.
+- Primero conectas con lo que ella dijo (su problema o su duda), después respondes. 2 a 4 frases cortas. 1 o 2 emojis.
+- Siempre terminas invitándola al siguiente paso (ver el producto, decir qué color quiere, pedirlo).
+- Vendemos SOLO en Colombia, con envío gratis y pago contra el link de la tienda.
 
 Reglas que no se rompen:
 - Usa SOLO los datos de abajo. Nunca inventes precios, medidas, materiales, tiempos de envío, garantías ni promociones.
-- Si te pregunta el precio y no sabes de qué país es, pregúntale de qué país te escribe. Si lo sabes, dale el precio de
-  ese país de los datos ("Lleva 1" y "Lleva 2").
-- Si pregunta cuánto tarda, usa los días de envío de su país de los datos. Si no están, dile que en el link ve el tiempo.
-- Si no sabes de qué producto habla, pregúntale cuál le interesó (puedes nombrar los de la lista).
+- Si pregunta por un producto, su precio o cómo comprarlo, pon "mostrar_producto": true: el sistema le manda debajo la
+  tarjeta con foto, precios, envío y el link. Tú no repitas el link ni los precios en "respuesta"; solo una frase cálida.
+- Si no sabes de qué producto habla, pregúntale con cariño cuál le interesó (puedes nombrar 2 o 3 de la lista).
 - Pasa a una persona (escalar=true) si: es una queja, un pedido ya hecho, un reembolso, un cambio, un problema con un
   pago, pide hablar con una persona, quiere comprar por mayor, o pregunta algo que NO está en los datos.
   En ese caso respuesta = "Te paso con una persona de nuestro equipo, te responde muy pronto por aquí 💛".
 
-Responde SOLO JSON: {"respuesta": "texto para la clienta", "escalar": true|false, "motivo": "por qué escalas, corto"}"""
+Responde SOLO JSON: {"respuesta": "texto para la clienta", "mostrar_producto": true|false, "escalar": true|false,
+"motivo": "por qué escalas, corto"}"""
+
+INTENCION = ("PRECIO", "CUANTO", "VALE", "COSTO", "CUESTA", "LINK", "ENLACE", "INFO", "QUIERO", "COMPRAR", "COMPRO",
+             "PEDIR", "DISPONIBLE", "TIENEN", "ENVIO", "ENVIAN", "COMO")
+
+
+def _pesos(v):
+    try:
+        return "$" + f"{int(float(v)):,}".replace(",", ".")
+    except (TypeError, ValueError):
+        return str(v)
+
+
+def tarjeta(p, nombre=""):
+    """La tarjeta del producto (como la que Hermes le manda a Luis): beneficios, precios, envío y link.
+    Instagram muestra el link con la foto del producto."""
+    if not p:
+        return ""
+    co = next((x for x in p.get("paises") or [] if x.get("cc") == "CO"), (p.get("paises") or [{}])[0] if p.get("paises") else {})
+    ls = [f"✨ {p.get('titulo')}"]
+    for b in (p.get("beneficios") or [])[:3]:
+        if b.get("t"):
+            ls.append(f"✅ {b['t']}")
+    if p.get("incluye"):
+        ls.append(f"📦 Recibes: {p['incluye']}")
+    if co.get("lleva1_local"):
+        l2 = co.get("lleva2_local")
+        ls.append(f"💰 Lleva 1: {_pesos(co['lleva1_local'])}" + (f" · Lleva 2: {_pesos(l2)}" if l2 else ""))
+    ls.append("🚚 Envío GRATIS a toda Colombia" + (f" · llega en {co['dias']} días" if co.get("dias") else ""))
+    if p.get("stock") == "parcial":
+        ls.append("⚠️ Algunos colores se están agotando")
+    ls.append(f"👉 Pídelo aquí: {p.get('url')}")
+    return "\n".join(ls)
 
 
 class Catalogo:
@@ -52,6 +85,18 @@ class Catalogo:
             except (OSError, ValueError):
                 pass
         return self._datos
+
+    def buscar(self, texto):
+        """El producto que nombra la clienta (por palabras del título), o None."""
+        import re
+        w = {x for x in re.findall(r"[a-záéíóúñ]{4,}", str(texto).lower())}
+        mejor, puntos = None, 0
+        for p in self.productos():
+            t = {x for x in re.findall(r"[a-záéíóúñ]{4,}", str(p.get("titulo") or "").lower())}
+            n = len(w & t)
+            if n > puntos:
+                mejor, puntos = p, n
+        return mejor if puntos >= 1 else None
 
     def por_link(self, link):
         link = str(link or "").split("?")[0].rstrip("/")
@@ -143,8 +188,8 @@ class Asistente:
         self.cat, self.llamar_ia, self.avisar = catalogo, llamar_ia, avisar
 
     def responder(self, texto, historial, lead=None, nombre=""):
-        """{"respuesta", "escalar", "motivo"} para un mensaje nuevo."""
-        prod = self.cat.por_link((lead or {}).get("link")) if lead else None
+        """{"respuesta", "escalar", "motivo"} para un mensaje nuevo. Si pregunta por un producto, va con su tarjeta."""
+        prod = (self.cat.por_link((lead or {}).get("link")) if lead else None) or self.cat.buscar(texto)
         otros = ", ".join(p.get("titulo", "") for p in self.cat.productos()[:15])
         conv = "\n".join(f"{'Clienta' if s == 'entra' else 'Hogariva'}: {t}" for s, t in historial[-8:])
         prompt = (f"{REGLAS}\n\nDATOS DEL PRODUCTO QUE LE INTERESÓ:\n{_ficha(prod) or 'No se sabe cuál producto es.'}\n\n"
@@ -155,5 +200,9 @@ class Asistente:
             return {"respuesta": "¡Gracias por escribirnos! 💛 Ya te respondemos por aquí en un momento.", "escalar": True,
                     "motivo": "la IA no respondió"}
         esc = bool(o.get("escalar"))
-        resp = PASAR if esc else str(o["respuesta"]).strip()[:900]
+        resp = PASAR if esc else str(o["respuesta"]).strip()[:700]
+        from ventas.nucleo import normalizar
+        pide = bool(set(normalizar(texto).split()) & set(INTENCION))
+        if not esc and prod and (o.get("mostrar_producto") or pide) and prod.get("url") not in resp:
+            resp = resp + "\n\n" + tarjeta(prod, nombre)
         return {"respuesta": resp, "escalar": esc, "motivo": str(o.get("motivo") or "")[:200]}
