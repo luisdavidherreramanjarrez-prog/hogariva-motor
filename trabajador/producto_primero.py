@@ -132,6 +132,9 @@ def palabras(t):
     return {w for w in re.findall(r"[a-záéíóúñ]{4,}", str(t).lower()) if w not in _STOP}
 
 
+POR_QUE = {}  # por qué se descartaron los videos en esta vuelta (para el diagnóstico)
+
+
 def elegir_videos(videos, semilla, vistos, ahora=None, n=VIDEOS_POR_PRODUCTO):
     """Los n videos en español, de los últimos 90 días, con más vistas por día y que hablan del producto."""
     from trabajador import descubrir
@@ -142,14 +145,23 @@ def elegir_videos(videos, semilla, vistos, ahora=None, n=VIDEOS_POR_PRODUCTO):
         vid = str(v.get("video_id") or v.get("id") or "")
         t = int(v.get("create_time") or 0)
         vistas = int(v.get("play_count") or 0)
-        if not vid or vid in vistos or vid in ids or not t or vistas < MIN_VISTAS_VIDEO:
+        if not vid or vid in vistos or vid in ids:
+            POR_QUE["ya visto"] = POR_QUE.get("ya visto", 0) + 1
+            continue
+        if not t or vistas < MIN_VISTAS_VIDEO:
+            POR_QUE["menos de 3.000 vistas"] = POR_QUE.get("menos de 3.000 vistas", 0) + 1
             continue
         dias = max(1.0, (ahora - t) / 86400)
-        if dias > MAX_DIAS_VIDEO or not descubrir.en_espanol(v):
+        if dias > MAX_DIAS_VIDEO:
+            POR_QUE["más de 90 días"] = POR_QUE.get("más de 90 días", 0) + 1
+            continue
+        if not descubrir.en_espanol(v):
+            POR_QUE["no está en español"] = POR_QUE.get("no está en español", 0) + 1
             continue
         # 14-dic: ya no se exige que el texto nombre el producto (muchos videos no lo dicen): la validación mira con IA que
         # el video muestre ese producto o uno que hace lo mismo. Los que sí lo nombran van primero.
         if es_negocio(v):
+            POR_QUE["negocio o artesanía"] = POR_QUE.get("negocio o artesanía", 0) + 1
             continue  # negocio físico o artesanía: no es lo que vendemos
         ids.add(vid)
         nombra = bool(clave & palabras(v.get("title")))

@@ -21,9 +21,10 @@ for s in ("organizador de nevera", "dispensador de jabón"):
             print(f"  ej: {f['nombre'][:45]} · precio {f['precio']} · pedidos {f['pedidos']} · nota {f['nota']} · {pp.sirve(f)[1] or 'sirve'}")
 print("== TikTok ==")
 vs = descubrir.buscar("organizador de nevera")
-el = pp.elegir_videos(vs, "organizador de nevera", set())
-print(f"videos encontrados: {len(vs)} · elegibles (español, 90 días, del producto, sin negocios): {len(el)}")
+el = pp.elegir_videos(vs, "organizador de nevera", set(), n=50)
+print(f"videos encontrados: {len(vs)} · elegibles (español, 90 días, 3.000+ vistas, sin negocios): {len(el)}")
 print("por fuente:", descubrir.FUENTES)
+print("por qué no sirvieron:", pp.POR_QUE)
 import os
 print("llaves de búsqueda:", {k: ("sí" if os.environ.get(k) else "no") for k in ("SERPER_KEY", "SEARCHAPI_KEY", "SERPAPI_KEY", "APIFY_TOKEN")})
 for v in el[:2]:
