@@ -46,3 +46,26 @@ def test_idioma(monkeypatch):
     assert not vdp.idioma_ok({"url": "u"})
     monkeypatch.setattr(vdp, "_pedir", lambda ruta, **p: {"transcript": ""})
     assert vdp.idioma_ok({"url": "u"})  # sin voz: sirve con nuestros textos
+
+
+def test_emparejar_reparte_videos_entre_productos(monkeypatch):
+    import ia
+    monkeypatch.setattr(ia, "GEMINI_VISION", ["m"])
+    monkeypatch.setattr(ia, "_gemini", lambda m, partes, json_mode=True:
+                        '{"pares": [{"v": 1, "p": 2, "seguro": true}, {"v": 3, "p": 1, "seguro": false}, {"v": 9, "p": 1}]}')
+    r = vdp.emparejar([b"p0", b"p1"], [b"v0", b"v1", b"v2"])
+    assert r == {0: (1, "igual"), 2: (0, "probable")}
+
+
+def test_videos_por_grupo_sin_llave_usa_tiktok(monkeypatch):
+    import ia
+    from trabajador import descubrir
+    monkeypatch.delenv("SCRAPECREATORS_KEY", raising=False)
+    ahora = int(time.time())
+    vs = [{"video_id": str(i), "title": "mira esto para la casa", "create_time": ahora - 86400, "play_count": 5000 + i,
+           "cover": f"c{i}", "author": {"unique_id": "a"}} for i in range(3)]
+    monkeypatch.setattr(descubrir, "buscar", lambda q: vs)
+    monkeypatch.setattr(ia, "bajar_imagen", lambda u: b"x")
+    monkeypatch.setattr(vdp, "emparejar", lambda provs, objs, que="": {0: (1, "igual"), 2: (1, "probable")})
+    r = vdp.videos_por_grupo([{"pid": "A", "img": "a"}, {"pid": "B", "img": "b"}], "organizador", set(), 3)
+    assert list(r) == ["B"] and len(r["B"]) == 2 and r["B"][0]["mismo"] == "igual"

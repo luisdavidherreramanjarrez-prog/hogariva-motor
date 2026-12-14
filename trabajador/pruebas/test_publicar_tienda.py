@@ -121,6 +121,8 @@ def test_armar_con_colores():
     assert rojo1["sku"] == "AE-1005013424873447-11" and rojo1["file"]["originalSource"] == "https://img/r.jpg"
     assert e["variants"][4]["sku"] == "AE-1005013424873447-22-X2" and "file" not in e["variants"][4]
     assert len({v["price"] for v in e["variants"][::3]}) == 1  # mismo precio en todos los colores
+    # Shopify exige que la foto de la variante también esté en las fotos del producto (error del N° 177)
+    assert "https://img/r.jpg" in [f["originalSource"] for f in e["files"]]
 
 
 def test_productos_por_proveedor_detecta_duplicado_aunque_cambie_el_nombre():

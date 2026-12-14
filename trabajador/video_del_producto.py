@@ -285,3 +285,109 @@ def videos_del_producto(prod, vistos, n=3):
     if len(vs) < n:
         vs += [v for v in de_tiktok(img, qs.get("es") or [], vistos) if v["video_id"] not in {x["video_id"] for x in vs}]
     return ordenar(vs)[:n], qs
+
+
+# ---------- Por GRUPO (Luis, 14-dic): muchos productos novedosos de un tipo, un solo montón de videos ----------
+# "Agrupa muchos que traigan una mejora, que solucionen un problema, que traigan algo nuevo al mercado: esos son a los
+# que más videos les hacen. Les buscas videos, mínimo uno; si tiene más, mucho mejor. Validas que no esté en Instagram
+# y listo: 4 o 5 al día con gran facilidad."
+# Se busca UNA vez por tipo de producto (TikTok + TikTok Shop) y la IA reparte los videos entre los productos de
+# AliExpress del grupo comparando fotos. Así se prueban muchos productos sin gastar créditos por cada uno.
+PROMPT_PARES = """Las imágenes P1 a P{k} son fotos de productos de un proveedor. Las imágenes V1 a V{m} son {que}.
+Para cada V que muestre EXACTAMENTE uno de los productos P (misma forma, mismo diseño, mismos detalles; puede verse en
+uso, de otro ángulo, con otra luz o en otro color), di cuál. Un producto que solo hace lo mismo pero se ve distinto NO
+cuenta. Las imágenes van en orden: primero P1..P{k}, después V1..V{m}.
+Responde SOLO JSON {{"pares": [{{"v": número de V, "p": número de P, "seguro": true o false}}]}}."""
+
+
+def emparejar(provs, objetivos, que="portadas de videos de TikTok"):
+    """provs: fotos de AliExpress; objetivos: portadas o fotos de TikTok Shop. → {j_objetivo: (i_prov, 'igual'|'probable')}"""
+    import ia
+    P = [(i, b) for i, b in enumerate(provs) if b]
+    O = [(j, b) for j, b in enumerate(objetivos) if b]
+    out = {}
+    if not P or not O:
+        return out
+    b64 = lambda b: {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(b).decode()}}
+    for a in range(0, len(P), 4):
+        ps = P[a:a + 4]
+        for c in range(0, len(O), 8):
+            os_ = [x for x in O[c:c + 8] if x[0] not in out]
+            if not os_:
+                continue
+            partes = [{"text": PROMPT_PARES.format(k=len(ps), m=len(os_), que=que)}] + [b64(b) for _, b in ps] + [b64(b) for _, b in os_]
+            o = None
+            for mdl in ia.GEMINI_VISION:
+                o = ia.limpiar_json(ia._gemini(mdl, partes))
+                if isinstance(o, dict) and isinstance(o.get("pares"), list):
+                    break
+                o = None
+            if o is None:
+                continue
+            for x in o["pares"]:
+                try:
+                    v, p = int(x.get("v")) - 1, int(x.get("p")) - 1
+                except (TypeError, ValueError, AttributeError):
+                    continue
+                if 0 <= v < len(os_) and 0 <= p < len(ps):
+                    out[os_[v][0]] = (ps[p][0], "igual" if x.get("seguro") else "probable")
+    return out
+
+
+PROMPT_INGLES = """Traduce este tipo de producto del hogar a 2 búsquedas cortas en inglés como se buscaría en TikTok Shop
+(2 a 5 palabras): "{s}". Responde SOLO JSON {{"en": ["...", "..."]}}."""
+
+
+def videos_por_grupo(cands, semilla, vistos, n=3):
+    """cands: productos de AliExpress del mismo tipo. → {pid: [videos del mismo producto]} (mejores primero)."""
+    from trabajador import descubrir
+    import ia
+    fotos = [ia.bajar_imagen(c["img"]) for c in cands]
+    res = {c["pid"]: [] for c in cands}
+
+    def poner(i, v):
+        lista = res[cands[i]["pid"]]
+        if v["video_id"] not in {x["video_id"] for x in lista}:
+            lista.append(v)
+
+    # 1) TikTok Shop: productos de la tienda iguales a los nuestros → videos UGC de sus afiliadas
+    if llave():
+        o = ia.texto(PROMPT_INGLES.format(s=semilla)) or {}
+        en = [str(x)[:60] for x in (o.get("en") if isinstance(o, dict) else None) or []][:2]
+        tienda = []
+        for region, qs in (("MX", [semilla]), ("US", en)):
+            for q in qs:
+                for p in shop_buscar(q, region)[:12]:
+                    if p["id"] not in {t["id"] for t in tienda}:
+                        tienda.append(p)
+        _anota("productos en TikTok Shop", len(tienda))
+        pares = emparejar(fotos, [ia.bajar_imagen(p["img"]) for p in tienda], "fotos de productos de TikTok Shop")
+        _anota("iguales en TikTok Shop", len(pares))
+        revisados = 0
+        for j, (i, tipo) in sorted(pares.items(), key=lambda x: (x[1][1] != "igual", -tienda[x[0]]["vendidos"]))[:5]:
+            for v in sorted(shop_videos(tienda[j]["url"], tienda[j]["region"]), key=lambda v: -v["play_count"])[:4]:
+                if v["video_id"] in vistos or not _basico(v):
+                    continue
+                if v["region"] == "US":
+                    if revisados >= MAX_TRANSCRIPCIONES * 2:
+                        continue
+                    revisados += 1
+                    if not idioma_ok(v):
+                        _anota("TikTok Shop: habla en inglés")
+                        continue
+                poner(i, {**v, "mismo": tipo, "shop_producto": tienda[j]["url"]})
+    # 2) TikTok: un solo montón de videos del tipo de producto; la IA dice de cuál producto es cada portada
+    vs, ids = [], set()
+    for q in (semilla, semilla + " tiktok shop"):
+        for v in descubrir.buscar(q):
+            vid = str(v.get("video_id") or v.get("id") or "")
+            if vid and vid not in ids and vid not in vistos:
+                ids.add(vid)
+                vs.append(v)
+    _anota("videos de TikTok del tipo", len(vs))
+    vs = sorted([v for v in vs if _basico(v) and v.get("cover")], key=lambda v: -int(v.get("play_count") or 0))[:32]
+    pares = emparejar(fotos, [ia.bajar_imagen(v["cover"]) for v in vs])
+    _anota("portadas de uno de nuestros productos", len(pares))
+    for j, (i, tipo) in pares.items():
+        poner(i, {**vs[j], "mismo": tipo})
+    return {pid: ordenar(l)[:n] for pid, l in res.items() if l}

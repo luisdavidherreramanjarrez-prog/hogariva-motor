@@ -30,8 +30,10 @@ sys.path.insert(0, str(RAIZ / "motor"))
 
 PAIS = "CO"                  # Luis, 14-dic: solo Colombia hasta tener una pasarela global
 POR_VUELTA = 8               # tipos de producto por vuelta
-VIDEOS_POR_PRODUCTO = 3
-CANDIDATOS_POR_TIPO = 3     # productos novedosos por tipo que se intentan hasta encontrarle video
+VIDEOS_POR_PRODUCTO = 2      # a validación (mínimo 1; más, mejor)
+MAX_PRODUCTOS_VUELTA = 10   # para no ahogar la validación
+CANDIDATOS_POR_TIPO = 8     # productos novedosos por tipo: se agrupan y se les buscan videos a todos juntos
+MAX_POR_TIPO = 4            # productos por tipo que pasan a validación (los que más videos tienen)
 MIN_USD, MAX_USD = 1.5, 35.0
 MIN_PEDIDOS = 50             # solo si AliExpress trae el dato
 MIN_NOTA = 4.4               # sobre 5 (o 88% si viene en porcentaje); solo si viene
@@ -99,8 +101,9 @@ def sirve(f):
 PROMPT_NOVEDOSOS = """Vendemos en Colombia a señoras de más de 30 que cuidan su casa (cocina, limpieza, organización,
 baño, lavandería, dormitorio, decoración, mascotas, bienestar). Estos son productos de AliExpress buscados como "{semilla}":
 {lista}
-Elige hasta {n} que sean NOVEDOSOS (que den un "¡wow, no sabía que eso existía!", que resuelvan un problema de la casa
-de forma ingeniosa) y que estén dentro del nicho o cerca. NO elijas productos básicos que se consiguen en cualquier
+Elige hasta {n} que sean NOVEDOSOS: que traigan una MEJORA, que SOLUCIONEN un problema de la casa de forma ingeniosa o
+que traigan algo NUEVO al mercado (los que dan un "¡wow, no sabía que eso existía!": a esos les hacen muchos videos).
+Que estén dentro del nicho o cerca. NO elijas productos básicos que se consiguen en cualquier
 tienda del barrio (un trapo, un balde, un gancho común) ni cosas fuera del hogar.
 Responde SOLO JSON {{"elegidos": [números, del más novedoso al menos]}}."""
 
@@ -283,37 +286,41 @@ def main():
                               "ningún producto de AliExpress pasa precio, pedidos o nota",
                               "detalle": f"{len(fs)} vistos · {repetidos} repetidos · país {pais_ok}"})
             continue
-        # Luis (14-dic): primero el producto NOVEDOSO; después su video, buscado para que sea EL MISMO producto
-        # (TikTok Shop con UGC de afiliadas primero, luego TikTok con portada comparada contra la foto de AliExpress)
+        # Luis (14-dic): se AGRUPAN muchos productos novedosos del tipo y se les buscan videos a todos juntos (TikTok Shop +
+        # TikTok); la IA reparte cada video al producto que muestra. Mínimo 1 video; más, mejor.
         from trabajador import video_del_producto as vdp
-        prod, videos = None, []
-        for cand in novedosos(buenos, s):
-            vs, qs = vdp.videos_del_producto(cand, vistos, VIDEOS_POR_PRODUCTO)
-            print(f"· {s}: {cand['nombre'][:50]} · {len(vs)} videos del mismo producto · {vdp.DETALLE}", flush=True)
-            for k, n in vdp.DETALLE.items():
-                POR_QUE[k] = POR_QUE.get(k, 0) + n
-            vdp.DETALLE.clear()
-            if vs:
-                prod, videos = cand, vs
-                break
-            with cola.conectar() as db:  # no se vuelve a intentar en 30 días
+        cands = novedosos(buenos, s)
+        por_pid = vdp.videos_por_grupo(cands, s, vistos, VIDEOS_POR_PRODUCTO)
+        print(f"· {s}: {len(cands)} novedosos → {len(por_pid)} con video del mismo producto · {vdp.DETALLE}", flush=True)
+        for k, n in vdp.DETALLE.items():
+            POR_QUE[k] = POR_QUE.get(k, 0) + n
+        vdp.DETALLE.clear()
+        sin_video = [c for c in cands if c["pid"] not in por_pid]
+        with cola.conectar() as db:  # los que no tuvieron video no se repiten en 30 días
+            for c in sin_video:
                 db.execute("INSERT INTO bm.producto_primero (pid, semilla, nombre, videos) VALUES (%s,%s,%s,'[]') "
-                           "ON CONFLICT (pid) DO UPDATE SET fecha = now()", (cand["pid"], s, cand["nombre"]))
-        if not videos:
-            descartes.append({"semilla": s, "motivo": "ningún producto novedoso tiene video del mismo producto"})
+                           "ON CONFLICT (pid) DO UPDATE SET fecha = now()", (c["pid"], s, c["nombre"]))
+        if not por_pid:
+            descartes.append({"semilla": s, "motivo": "ningún producto novedoso tiene video del mismo producto",
+                              "detalle": f"{len(cands)} novedosos probados"})
             continue
-        urls = [descubrir.url_de(v) for v in videos if descubrir.url_de(v)]
-        for v in videos:
-            vistos.add(str(v.get("video_id") or v.get("id")))
-            info[str(v.get("video_id") or v.get("id"))] = {"ae_pid": prod["pid"], "ae_img": prod["img"], "ae_nombre": prod["nombre"],
-                                                          "semilla": s, "carril": "producto_primero",
-                                                          "fuente": v.get("fuente"), "mismo": v.get("mismo"),
-                                                          "shop_producto": v.get("shop_producto")}
-        elegidos.append({"semilla": s, "producto": prod, "videos": urls})
-        with cola.conectar() as db:
-            db.execute("INSERT INTO bm.producto_primero (pid, semilla, nombre, videos) VALUES (%s,%s,%s,%s) "
-                       "ON CONFLICT (pid) DO UPDATE SET fecha = now(), videos = EXCLUDED.videos",
-                       (prod["pid"], s, prod["nombre"], json.dumps(urls)))
+        con_video = sorted([c for c in cands if c["pid"] in por_pid], key=lambda c: -len(por_pid[c["pid"]]))[:MAX_POR_TIPO]
+        for prod in con_video[:max(0, MAX_PRODUCTOS_VUELTA - len(elegidos))]:
+            videos = por_pid[prod["pid"]]
+            urls = [v.get("url") or descubrir.url_de(v) for v in videos if v.get("url") or descubrir.url_de(v)]
+            for v in videos:
+                vistos.add(str(v.get("video_id") or v.get("id")))
+                info[str(v.get("video_id") or v.get("id"))] = {"ae_pid": prod["pid"], "ae_img": prod["img"], "ae_nombre": prod["nombre"],
+                                                              "semilla": s, "carril": "producto_primero",
+                                                              "fuente": v.get("fuente"), "mismo": v.get("mismo"),
+                                                              "shop_producto": v.get("shop_producto")}
+            elegidos.append({"semilla": s, "producto": prod, "videos": urls})
+            with cola.conectar() as db:
+                db.execute("INSERT INTO bm.producto_primero (pid, semilla, nombre, videos) VALUES (%s,%s,%s,%s) "
+                           "ON CONFLICT (pid) DO UPDATE SET fecha = now(), videos = EXCLUDED.videos",
+                           (prod["pid"], s, prod["nombre"], json.dumps(urls)))
+        if len(elegidos) >= MAX_PRODUCTOS_VUELTA:
+            break
         time.sleep(1)
     links = [u for e in elegidos for u in e["videos"]]
     r = {"nota": f"{len(semillas)} tipos de producto → {len(elegidos)} productos de AliExpress con video → {len(links)} videos a validar",

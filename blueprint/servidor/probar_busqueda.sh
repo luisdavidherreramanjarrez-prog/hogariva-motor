@@ -25,13 +25,12 @@ print("llave ScrapeCreators:", "sí" if os.environ.get("SCRAPECREATORS_KEY") els
 from trabajador import video_del_producto as vdp
 lista, _ = aliexpress.buscar_texto("organizador de nevera", "CO", 20)
 fs = [f for f in (pp.ficha(x) for x in lista or []) if f]
-for f in pp.novedosos(fs, "organizador de nevera", 2):
-    t = time.time()
-    vs, qs = vdp.videos_del_producto(f, set(), 3)
-    print(f"- {f['nombre'][:60]}")
-    print(f"  buscado como: {qs}")
-    print(f"  {len(vs)} videos del mismo producto en {int(time.time() - t)} s · detalle: {vdp.DETALLE}")
-    for v in vs:
-        print(f"   {v.get('fuente')} · {v.get('mismo')} · {int(v.get('play_count') or 0)} vistas · {v.get('url') or descubrir.url_de(v)}")
-    vdp.DETALLE.clear()
+cands = pp.novedosos(fs, "organizador de nevera")
+print(f"{len(cands)} novedosos: " + " | ".join(c["nombre"][:35] for c in cands))
+t = time.time()
+por = vdp.videos_por_grupo(cands, "organizador de nevera", set(), 2)
+print(f"{len(por)} productos con video del mismo producto en {int(time.time() - t)} s · detalle: {vdp.DETALLE}")
+for c in cands:
+    for v in por.get(c["pid"], []):
+        print(f"  {c['nombre'][:40]} · {v.get('fuente')} · {v.get('mismo')} · {int(v.get('play_count') or 0)} vistas · {v.get('url') or descubrir.url_de(v)}")
 PY
