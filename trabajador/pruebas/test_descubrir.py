@@ -47,6 +47,8 @@ def test_si_tikwm_esta_bloqueado_usa_google(monkeypatch):
     falso = types.SimpleNamespace(tikwm_video=lambda u: {"id": u.rsplit("/", 1)[-1], "play_count": 1000,
                                                          "author": {"unique_id": u.split("@")[1].split("/")[0]}})
     monkeypatch.setitem(sys.modules, "tiktok", falso)
+    monkeypatch.setattr(descubrir, "links_ddg", lambda q: [])  # en el servidor hay internet: la prueba no sale a buscar
+    monkeypatch.setattr(descubrir, "links_searchapi", lambda q: [])
     vs = descubrir.buscar("organizador cocina")
     assert [v["video_id"] for v in vs] == ["111", "222"]
     assert descubrir.url_de(vs[1]) == "https://www.tiktok.com/@bea/video/222"
@@ -70,3 +72,18 @@ def test_hashtags_traen_volumen(monkeypatch):
     monkeypatch.setattr(descubrir.time, "sleep", lambda s: None)
     assert [h["id"] for h in descubrir.hashtags("organizador")] == ["2", "3"]
     assert len(descubrir.videos_hashtag("2")) == 45
+
+
+def test_duckduckgo_completa_cuando_google_no_trae(monkeypatch):
+    import sys
+    import types
+    monkeypatch.delenv("SERPER_KEY", raising=False)
+    monkeypatch.setattr(descubrir, "hashtags", lambda q: [])
+    monkeypatch.setattr(descubrir, "buscar_tikwm", lambda q, c: [])
+    monkeypatch.setattr(descubrir, "links_ddg", lambda q: ["https://www.tiktok.com/@ana/video/333"])
+    monkeypatch.setattr(descubrir, "links_searchapi", lambda q: [])
+    monkeypatch.setitem(sys.modules, "tiktok", types.SimpleNamespace(
+        tikwm_video=lambda u: {"id": u.rsplit("/", 1)[-1], "play_count": 5000, "author": {"unique_id": "ana"}}))
+    descubrir.FUENTES.clear()
+    vs = descubrir.buscar("organizador cocina")
+    assert [v["video_id"] for v in vs] == ["333"] and descubrir.FUENTES["DuckDuckGo"] == 1
