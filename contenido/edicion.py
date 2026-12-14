@@ -338,7 +338,9 @@ def rotulos(duracion, gancho, paises, descuento, palabra, carpeta):
         s = _chip(lineas, OSCURO + (225,), carpeta / "bienvenida.png")
         poner("bienvenida", s, 0.32, duracion * (0.60 if corto else 0.75), duracion)
     if palabra:
-        s = _chip([(f"Comenta {palabra}", 58, blanco), ("y te mando el link", 36, (255, 235, 225, 255))],
+        # Luis (14-dic): dos caminos para comprar, en el mismo rótulo: comentar o ir al link del perfil
+        s = _chip([(f"Comenta {palabra}", 58, blanco), ("y te mando el link", 36, (255, 235, 225, 255)),
+                   ("o pídelo en el link de mi perfil", 34, blanco)],
                   NARANJA + (245,), carpeta / "cta.png")
         poner("cta", s, 0.44, max(0, duracion - max(2.5, min(3.0, duracion * 0.2))), duracion)
     return out
@@ -417,6 +419,6 @@ def verificar(reel, transcribir):
 def textos_dm(producto, palabra, descuento, url):
     """Caption + texto exacto del DM para la automatización comentario → DM de Meta."""
     oferta = f" Si llevas 2 tienes precio de bienvenida −{descuento} % durante 30 minutos desde que entras." if descuento else ""
-    return {"cta": f"Comenta {palabra} y te mando el link 👇",
+    return {"cta": f"Comenta {palabra} y te mando el link 👇 o pídelo en el link de mi perfil 🛒",
             "dm": f"¡Hola! 😊 Aquí tienes el link de {producto}: {url}{oferta} Envío gratis.",
             "palabra": palabra}

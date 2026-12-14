@@ -361,7 +361,7 @@ def textos_de_respaldo(producto):
     return {
         "portada": " ".join(titulo.split()[:5]),
         "descripcion": desc,
-        "cta": f"Comenta {PALABRA_CLAVE} y te mando el link 👇",
+        "cta": f"Comenta {PALABRA_CLAVE} y te mando el link 👇 o pídelo en el link de mi perfil 🛒",
         "hashtags": ["#hogar", "#organizacion", "#hogariva"],
         "origen": "plantilla",
     }
