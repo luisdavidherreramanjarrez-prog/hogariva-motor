@@ -49,6 +49,7 @@ def test_si_tikwm_esta_bloqueado_usa_google(monkeypatch):
     monkeypatch.setitem(sys.modules, "tiktok", falso)
     monkeypatch.setattr(descubrir, "links_ddg", lambda q: [])  # en el servidor hay internet: la prueba no sale a buscar
     monkeypatch.setattr(descubrir, "buscar_apify", lambda q: [])
+    monkeypatch.setattr(descubrir, "buscar_scrapecreators", lambda q: [])
     monkeypatch.setattr(descubrir, "links_searchapi", lambda q: [])
     vs = descubrir.buscar("organizador cocina")
     assert [v["video_id"] for v in vs] == ["111", "222"]
@@ -83,6 +84,7 @@ def test_duckduckgo_completa_cuando_google_no_trae(monkeypatch):
     monkeypatch.setattr(descubrir, "buscar_tikwm", lambda q, c: [])
     monkeypatch.setattr(descubrir, "links_ddg", lambda q: ["https://www.tiktok.com/@ana/video/333"])
     monkeypatch.setattr(descubrir, "buscar_apify", lambda q: [])
+    monkeypatch.setattr(descubrir, "buscar_scrapecreators", lambda q: [])
     monkeypatch.setattr(descubrir, "links_searchapi", lambda q: [])
     monkeypatch.setitem(sys.modules, "tiktok", types.SimpleNamespace(
         tikwm_video=lambda u: {"id": u.rsplit("/", 1)[-1], "play_count": 5000, "author": {"unique_id": "ana"}}))
@@ -108,3 +110,19 @@ def test_apify_trae_videos_con_sus_numeros(monkeypatch):
     assert descubrir.url_de(vs[0]) == "https://www.tiktok.com/@ana/video/555"
     monkeypatch.delenv("APIFY_TOKEN")
     assert descubrir.buscar_apify("x") == []
+
+
+def test_scrapecreators_formato_tiktok(monkeypatch):
+    monkeypatch.setenv("SCRAPECREATORS_KEY", "k")
+
+    class R:
+        status_code = 200
+
+        def json(self):
+            return {"search_item_list": [{"aweme_info": {"aweme_id": "777", "desc": "organizador de nevera #tiktokshop",
+                                                           "create_time": 1800000000, "statistics": {"play_count": 45000},
+                                                           "author": {"unique_id": "bea"}}}]}
+    monkeypatch.setattr(descubrir.requests, "get", lambda *a, **k: R())
+    vs = descubrir.buscar_scrapecreators("organizador de nevera")
+    assert vs[0]["video_id"] == "777" and vs[0]["play_count"] == 45000
+    assert descubrir.url_de(vs[0]) == "https://www.tiktok.com/@bea/video/777"

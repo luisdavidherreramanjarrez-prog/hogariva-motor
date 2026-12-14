@@ -126,6 +126,7 @@ services:
       IG_BUSCADOR_CLAVE: ${IG_BUSCADOR_CLAVE:-}
       GROQ_KEY: ${GROQ_KEY:-}
       APIFY_TOKEN: ${APIFY_TOKEN:-}
+      SCRAPECREATORS_KEY: ${SCRAPECREATORS_KEY:-}   # 14-dic: búsqueda directa de TikTok (pago por uso)
       ALIEXPRESS_APP_KEY: ${ALIEXPRESS_APP_KEY:-}
       ALIEXPRESS_APP_SECRET: ${ALIEXPRESS_APP_SECRET:-}
       MEDIOS_DIR: /medios
