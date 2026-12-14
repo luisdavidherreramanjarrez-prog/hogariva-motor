@@ -181,6 +181,23 @@ def reintentar_videos(dias: int = 7, producto: str = "") -> dict:
 
 
 @mcp.tool()
+def reintentar_publicacion(numero: int) -> dict:
+    """Vuelve a intentar subir a Shopify un producto que Luis YA aprobó y cuya publicación falló (mensaje "NO se pudo
+    publicar en Shopify: Nº ..."). Úsala cuando Luis diga "publica el Nº X" y el producto ya está aprobado. Solo reintenta
+    los que fallaron; no aprueba nada nuevo ni toca los que ya están en la tienda."""
+    with _bm() as db:
+        r = _filas(db, "DELETE FROM bm.publicados_servidor WHERE candidato_id = %s AND coalesce(resultado->>'ok', 'false') <> 'true' "
+                       "RETURNING producto, resultado->>'error' AS error_anterior", (int(numero),))
+        ya = _filas(db, "SELECT producto FROM bm.publicados_servidor WHERE candidato_id = %s", (int(numero),))
+        if ya:
+            return {"nota": f"El Nº {numero} ya se publicó bien en la tienda; no hay nada que reintentar.", **ya[0]}
+        tid = cola.encolar(db, "publicar_tienda", {"motivo": f"reintento del Nº {numero}", "pedido_por": "hermes"})
+    return {"tarea": tid, "reintento": bool(r), **(r[0] if r else {}),
+            "nota": "En unos minutos llega a Telegram si quedó publicado o por qué no. Solo se publica si está APROBADO "
+                    "y fue aprobado en las últimas 48 horas."}
+
+
+@mcp.tool()
 def revalidar_sin_proveedor(dias: int = 14, maximo: int = 15) -> dict:
     """Vuelve a validar los videos que NO pasaron por "sin proveedor igual al video" en los últimos días, con la
     búsqueda de proveedor nueva (producto recortado, Yandex, CJ con recorte). El producto existía; el sistema no lo

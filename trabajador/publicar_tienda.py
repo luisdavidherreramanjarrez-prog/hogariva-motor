@@ -258,7 +258,10 @@ def main():
     with cola.conectar() as db:
         db.execute("CREATE TABLE IF NOT EXISTS bm.publicados_servidor (candidato_id bigint PRIMARY KEY, producto text, "
                    "resultado jsonb, fecha timestamptz DEFAULT now())")
-        hechos = {r[0] for r in db.execute("SELECT candidato_id FROM bm.publicados_servidor")}
+        # 14-dic (N° 177): un fallo ya no queda para siempre: se reintenta solo cada 6 horas (el arreglo puede haber
+        # llegado entre tanto) y Hermes puede pedir el reintento ya (herramienta reintentar_publicacion)
+        hechos = {r[0] for r in db.execute("SELECT candidato_id FROM bm.publicados_servidor WHERE "
+                                           "coalesce(resultado->>'ok', 'false') = 'true' OR fecha > now() - interval '6 hours'")}
     with n8n_tablas.conectar() as n8n:
         filas = n8n_tablas.filas(n8n, "Candidatos supervisor",
                                  "upper(estado) IN ('APROBADO', 'PUBLICADO') AND \"updatedAt\" > now() - make_interval(hours => %s) "
@@ -314,7 +317,8 @@ def main():
             res = {"ok": False, "error": f"{type(e).__name__}: {str(e)[:200]}"}
         with cola.conectar() as db:
             db.execute("INSERT INTO bm.publicados_servidor (candidato_id, producto, resultado) VALUES (%s, %s, %s) "
-                       "ON CONFLICT (candidato_id) DO NOTHING", (int(f["id"]), nombre, json.dumps(res, ensure_ascii=False)))
+                       "ON CONFLICT (candidato_id) DO UPDATE SET resultado = EXCLUDED.resultado, fecha = now()",
+                       (int(f["id"]), nombre, json.dumps(res, ensure_ascii=False)))
         if res.get("ya_estaba"):
             notas.append(f"Nº {f['id']} ya estaba en la tienda")
             continue
