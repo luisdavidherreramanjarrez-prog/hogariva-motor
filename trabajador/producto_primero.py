@@ -31,7 +31,7 @@ sys.path.insert(0, str(RAIZ / "motor"))
 
 PAIS = "CO"                  # Luis, 14-dic: solo Colombia hasta tener una pasarela global
 POR_VUELTA = 8               # tipos de producto por vuelta
-VIDEOS_POR_PRODUCTO = 2
+VIDEOS_POR_PRODUCTO = 3
 MIN_USD, MAX_USD = 1.5, 35.0
 MIN_PEDIDOS = 50             # solo si AliExpress trae el dato
 MIN_NOTA = 4.4               # sobre 5 (o 88% si viene en porcentaje); solo si viene

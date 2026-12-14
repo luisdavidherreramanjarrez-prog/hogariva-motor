@@ -33,6 +33,10 @@ def texto(tipo, ok, r, mensaje=""):
             rel = " · (relleno de testeo: quedó cerca)" if x.get("relleno") else ""
             if x.get("intencion") is not None:
                 rel = f" · {x['intencion']}% de {x.get('comentarios')} comentarios quieren comprar" + rel
+            if x.get("videos") is not None:  # búsqueda al revés: producto de AliExpress + sus videos
+                ped = f" · {x['pedidos']:,} pedidos".replace(",", ".") if x.get("pedidos") else ""
+                lineas.append(f"• {str(x.get('producto'))[:90]}{ped} · {len(x.get('videos') or [])} videos")
+                continue
             lineas.append(f"• {x.get('producto')} · tendencia {x.get('e1')} · viralidad {x.get('e3')}{ae}{rel}\n  {x.get('url')}")
         return "\n".join(lineas)
     if tipo == "validar_links" and ok:

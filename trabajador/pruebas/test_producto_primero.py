@@ -30,7 +30,7 @@ def test_elige_videos_en_espanol_recientes_y_del_producto():
           v(3, "Organizador de nevera para la cocina", 200, 9000000),   # muy viejo
           v(4, "Mira esto para la casa", 5, 500000),                    # no habla del producto
           v(5, "This fridge organizer is great for the home", 5, 500000)]  # inglés
-    out = pp.elegir_videos(vs, "organizador de nevera", vistos={"99"}, ahora=ahora)
+    out = pp.elegir_videos(vs, "organizador de nevera", vistos={"99"}, ahora=ahora, n=2)
     assert [x["video_id"] for x in out] == ["2", "1"]  # 11.250 vistas por día antes que 9.000
     # si los que nombran el producto ya se vieron, rellena con los que no lo nombran (la IA revisa después que sea el producto)
     assert [x["video_id"] for x in pp.elegir_videos(vs, "organizador de nevera", vistos={"1", "2"}, ahora=ahora)] == ["4"]

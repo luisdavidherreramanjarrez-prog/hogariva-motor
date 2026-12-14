@@ -283,21 +283,20 @@ def procesar(tok, fx, url, ya_videos):
         b_ae = ia.bajar_imagen(pp.get("ae_img")) if pp.get("ae_img") else None
         k_pp, pq_pp = (ia.elegir_parecido(mp4, [b_ae], info.get("es") or "", info.get("funcion_es") or "", video_ia=False)
                        if mp4 and b_ae else (None, "sin video o sin foto del proveedor"))
-        if k_pp is None and pq_pp not in ("la IA no respondió", "sin video o sin foto del proveedor"):
-            paso(False, f"El video muestra otro producto, no el de AliExpress que se buscó ({pq_pp}).")
-            res.update(estado="no pasó", proveedor=pp.get("ae_img") and f"https://es.aliexpress.com/item/{pp['ae_pid']}.html",
-                       motivo="El video no muestra el producto de AliExpress buscado: " + pq_pp)
-            log("  ✗ búsqueda al revés: el video es de otro producto")
-            return res, None
-        pp_confirmar = k_pp is None  # la IA no pudo mirar: va a Revisar para que Luis compare
-        p_ae, ae_msg = ae_principal.cotizar(pp["ae_pid"], fx, pp.get("ae_img", ""), pp.get("ae_nombre", ""))
-        if p_ae:
-            ae_p = {**p_ae, "prueba": "búsqueda al revés (producto primero): " + (pq_pp or "")}
+        otro = k_pp is None and pq_pp not in ("la IA no respondió", "sin video o sin foto del proveedor")
+        if otro:
+            # Luis (14-dic): "no valida la mayoría". El video casi siempre es de un producto PARECIDO, no del mismo.
+            # En vez de botarlo, se busca en AliExpress el producto que SÍ sale en el video (búsqueda normal + plan B).
+            paso(None, f"El video muestra otro producto ({pq_pp}). Busco en AliExpress el que sale en el video.")
+            log("  ↻ búsqueda al revés: el video es de otro producto → busco el del video")
         else:
-            paso(False, f"El producto de AliExpress no se puede vender en Colombia: {ae_msg}.")
-            res.update(estado="no pasó", motivo="AliExpress: " + str(ae_msg))
-            return res, None
-    else:
+            pp_confirmar = k_pp is None  # la IA no pudo mirar: va a Revisar para que Luis compare
+            p_ae, ae_msg = ae_principal.cotizar(pp["ae_pid"], fx, pp.get("ae_img", ""), pp.get("ae_nombre", ""))
+            if p_ae:
+                ae_p = {**p_ae, "prueba": "búsqueda al revés (producto primero): " + (pq_pp or "")}
+            else:
+                paso(None, f"El producto de AliExpress que se buscó no se puede vender en Colombia ({ae_msg}). Busco otro igual.")
+    if not ae_p:
         try:
             import ae_principal
             caps_ae = tiktok.fotogramas(mp4) if mp4 else ([img_v] if img_v else [])
