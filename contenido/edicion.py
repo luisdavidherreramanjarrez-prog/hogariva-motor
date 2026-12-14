@@ -287,6 +287,78 @@ def _chip(lineas, fondo, ruta, iconos=None, ancho_min=0):
     return img.size
 
 
+CREMA_C, CARBON_C, TERRACOTA_C = (247, 241, 232), (46, 39, 36), (180, 88, 59)
+
+
+def _icono(tipo, d, cx, cy, r, color_circulo, color_trazo, k):
+    """Íconos dibujados (la fuente no trae emojis): burbuja de comentario o flecha hacia el perfil."""
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=color_circulo)
+    if tipo == "comentario":
+        w, h = r * 1.05, r * 0.78
+        d.rounded_rectangle([cx - w / 2, cy - h / 2 - r * 0.08, cx + w / 2, cy + h / 2 - r * 0.08], radius=int(h * 0.35),
+                            fill=color_trazo)
+        d.polygon([(cx - w * 0.18, cy + h / 2 - r * 0.12), (cx - w * 0.36, cy + h / 2 + r * 0.22),
+                   (cx + w * 0.02, cy + h / 2 - r * 0.12)], fill=color_trazo)
+        for i in (-1, 0, 1):  # los tres puntitos
+            px, py, pr = cx + i * w * 0.26, cy - r * 0.08, max(2, int(r * 0.07))
+            d.ellipse([px - pr, py - pr, px + pr, py + pr], fill=color_circulo)
+    else:  # flecha hacia arriba: "el link está en mi perfil"
+        a = r * 0.42
+        g = max(3, int(r * 0.13))
+        d.polygon([(cx, cy - a), (cx - a * 0.85, cy - a * 0.05), (cx + a * 0.85, cy - a * 0.05)], fill=color_trazo)
+        d.rounded_rectangle([cx - g, cy - a * 0.2, cx + g, cy + a], radius=g, fill=color_trazo)
+
+
+def tarjeta_cta(tipo, palabra, ruta, ancho=760):
+    """Tarjeta CTA moderna (14-dic): 'comentario' (terracota) o 'perfil' (crema). Se dibuja al doble y se reduce
+    para bordes suaves, con sombra."""
+    from PIL import Image, ImageDraw, ImageFilter, ImageFont
+    k = 2
+    W = ancho * k
+    fb = lambda t: ImageFont.truetype(str(FUENTE), t * k)
+    if tipo == "comentario":
+        fondo, texto, sub, circ, trazo = TERRACOTA_C, (255, 255, 255), (250, 226, 214), CREMA_C, TERRACOTA_C
+        lineas = [("COMENTA", fb(26), sub, 6 * k), (palabra.upper(), fb(66), texto, 0), ("y te envío el link por DM", fb(28), sub, 0)]
+    else:
+        fondo, texto, sub, circ, trazo = CREMA_C, CARBON_C, (110, 98, 92), TERRACOTA_C, CREMA_C
+        lineas = [("O PÍDELO YA", fb(24), TERRACOTA_C, 6 * k), ("Link en mi perfil", fb(46), texto, 0),
+                  ("compra directo en hogariva.shop", fb(26), sub, 0)]
+    pad, r_ic, sep = 34 * k, 46 * k, 11 * k
+    x_texto = (34 + 92 + 28) * k
+    for i, (t, f, c, esp) in enumerate(lineas):  # palabra larga: se achica para que no se salga de la tarjeta
+        tam = f.size
+        while f.getlength(t) + esp * len(t) > W - x_texto - pad and tam > 20 * k:
+            tam -= 2 * k
+            f = ImageFont.truetype(str(FUENTE), tam)
+        lineas[i] = (t, f, c, esp)
+    altos = [f.getbbox(t)[3] - f.getbbox(t)[1] for t, f, _, _ in lineas]
+    H = max(sum(altos) + sep * (len(lineas) - 1) + 2 * pad, 2 * r_ic + 2 * pad)
+    sombra = 18 * k
+    img = Image.new("RGBA", (W + 2 * sombra, H + 2 * sombra), (0, 0, 0, 0))
+    sh = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    ImageDraw.Draw(sh).rounded_rectangle([sombra, sombra + 6 * k, sombra + W, sombra + H + 6 * k], radius=36 * k, fill=(0, 0, 0, 90))
+    img = Image.alpha_composite(img, sh.filter(ImageFilter.GaussianBlur(10 * k)))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([sombra, sombra, sombra + W, sombra + H], radius=36 * k, fill=fondo + (250,))
+    cx, cy = sombra + pad + r_ic, sombra + H / 2
+    _icono(tipo, d, cx, cy, r_ic, circ, trazo, k)
+    x0 = cx + r_ic + 28 * k
+    y = sombra + (H - (sum(altos) + sep * (len(lineas) - 1))) / 2
+    for (t, f, c, esp), a in zip(lineas, altos):
+        b = f.getbbox(t)
+        if esp:  # etiqueta con letras separadas
+            x = x0
+            for ch in t:
+                d.text((x, y - b[1]), ch, font=f, fill=c)
+                x += f.getlength(ch) + esp
+        else:
+            d.text((x0, y - b[1]), t, font=f, fill=c)
+        y += a + sep
+    img = img.resize((img.width // k, img.height // k), Image.LANCZOS)
+    img.save(ruta)
+    return img.size
+
+
 def banderas(paises, carpeta):
     """PNG de flagcdn (gratis): ffmpeg no dibuja bien los emojis de banderas."""
     import requests
@@ -338,9 +410,12 @@ def rotulos(duracion, gancho, paises, descuento, palabra, carpeta):
         s = _chip(lineas, OSCURO + (225,), carpeta / "bienvenida.png")
         poner("bienvenida", s, 0.32, duracion * (0.60 if corto else 0.75), duracion)
     if palabra:
-        s = _chip([(f"Comenta {palabra}", 58, blanco), ("y te mando el link", 36, (255, 235, 225, 255))],
-                  NARANJA + (245,), carpeta / "cta.png")
-        poner("cta", s, 0.44, max(0, duracion - max(2.5, min(3.0, duracion * 0.2))), duracion)
+        # Luis (14-dic): dos caminos para comprar, en dos tarjetas separadas: comentar y el link del perfil
+        ini = max(0, duracion - max(2.5, min(3.5, duracion * 0.22)))
+        s1 = tarjeta_cta("comentario", palabra, carpeta / "cta.png")
+        poner("cta", s1, 0.42, ini, duracion)
+        s2 = tarjeta_cta("perfil", palabra, carpeta / "cta_perfil.png")
+        poner("cta_perfil", s2, 0.42 + (s1[1] + 6) / ALTO, min(duracion, ini + 0.6), duracion)
     return out
 
 
@@ -417,6 +492,6 @@ def verificar(reel, transcribir):
 def textos_dm(producto, palabra, descuento, url):
     """Caption + texto exacto del DM para la automatización comentario → DM de Meta."""
     oferta = f" Si llevas 2 tienes precio de bienvenida −{descuento} % durante 30 minutos desde que entras." if descuento else ""
-    return {"cta": f"Comenta {palabra} y te mando el link 👇",
+    return {"cta": f"Comenta {palabra} y te mando el link 👇 o pídelo en el link de mi perfil 🛒",
             "dm": f"¡Hola! 😊 Aquí tienes el link de {producto}: {url}{oferta} Envío gratis.",
             "palabra": palabra}
