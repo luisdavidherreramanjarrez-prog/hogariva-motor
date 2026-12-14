@@ -37,7 +37,8 @@ def test_linea_de_tiempo_del_plan(tmp_path, monkeypatch):
     assert rs["gancho"][3:5] == (0, 3.0)
     assert rs["envio"][3:5] == (11.0, 16.0)          # 55 % a 80 %
     assert rs["bienvenida"][3:5] == (15.0, 20)       # 75 % al final
-    assert rs["cta"][3:5] == (17.0, 20)              # últimos 3 s
+    assert rs["cta"][3:5] == (16.5, 20)              # últimos 3,5 s (dos tarjetas)
+    assert rs["cta_perfil"][3:5] == (17.1, 20)       # la del perfil entra 0,6 s después
     assert all(Path(r[0]).exists() for r in rs.values())
     assert rs["cta"][1] + 10 < 1080 * 0.85           # fuera de la zona de botones de la derecha
 
