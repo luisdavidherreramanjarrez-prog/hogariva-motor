@@ -360,6 +360,23 @@ def emparejar(provs, objetivos, que="portadas de videos de TikTok"):
     return out
 
 
+MAX_CONFIRMAR = 24  # pares que se confirman uno a uno por tipo de producto
+
+
+def confirmar(img_prov, img_obj):
+    """14-dic: la comparación en grupo (muchas fotos en una pregunta) se equivocaba: emparejó videos de tacones, camisas
+    y papel tapiz con un protector de estufa. Cada par propuesto se confirma 1 a 1 (foto del proveedor vs portada) y
+    solo pasa si la IA dice "igual"."""
+    import ia
+    if not img_prov or not img_obj:
+        return False
+    try:
+        r = ia.comparar_fotos(img_prov, img_obj) or {}
+    except Exception:
+        return False
+    return r.get("mismo") == "igual" and not r.get("tienda")
+
+
 PROMPT_INGLES = """Traduce este tipo de producto del hogar a 2 búsquedas cortas en inglés como se buscaría en TikTok Shop
 (2 a 5 palabras): "{s}". Responde SOLO JSON {{"en": ["...", "..."]}}."""
 
@@ -387,7 +404,9 @@ def videos_por_grupo(cands, semilla, vistos, n=3):
                     if p["id"] not in {t["id"] for t in tienda}:
                         tienda.append(p)
         _anota("productos en TikTok Shop", len(tienda))
-        pares = emparejar(fotos, [ia.bajar_imagen(p["img"]) for p in tienda], "fotos de productos de TikTok Shop")
+        fotos_t = [ia.bajar_imagen(p["img"]) for p in tienda]
+        pares = emparejar(fotos, fotos_t, "fotos de productos de TikTok Shop")
+        pares = {j: (i, "igual") for j, (i, t) in list(pares.items())[:MAX_CONFIRMAR // 2] if confirmar(fotos[i], fotos_t[j])}
         _anota("iguales en TikTok Shop", len(pares))
         revisados = 0
         for j, (i, tipo) in sorted(pares.items(), key=lambda x: (x[1][1] != "igual", -tienda[x[0]]["vendidos"]))[:5]:
@@ -412,8 +431,11 @@ def videos_por_grupo(cands, semilla, vistos, n=3):
                 vs.append(v)
     _anota("videos de TikTok del tipo", len(vs))
     vs = sorted([v for v in vs if _basico(v) and v.get("cover")], key=lambda v: -int(v.get("play_count") or 0))[:32]
-    pares = emparejar(fotos, [ia.bajar_imagen(v["cover"]) for v in vs])
-    _anota("portadas de uno de nuestros productos", len(pares))
+    portadas = [ia.bajar_imagen(v["cover"]) for v in vs]
+    propuestos = emparejar(fotos, portadas)
+    pares = {j: (i, "igual") for j, (i, t) in list(propuestos.items())[:MAX_CONFIRMAR] if confirmar(fotos[i], portadas[j])}
+    _anota("portadas propuestas por la IA", len(propuestos))
+    _anota("portadas confirmadas 1 a 1", len(pares))
     for j, (i, tipo) in pares.items():
         poner(i, {**vs[j], "mismo": tipo})
     return {pid: ordenar(l)[:n] for pid, l in res.items() if l}
