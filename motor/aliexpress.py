@@ -98,17 +98,61 @@ def token():
     return None
 
 
-def llamar(metodo, params):
+def _vencido(d):
+    t = json.dumps(d)[:2000].lower() if isinstance(d, dict) else ""
+    return "illegalaccesstoken" in t or "access token is invalid or expired" in t or "invalid session" in t
+
+
+def renovar():
+    """14-dic: el token se venció y TODO lo de AliExpress fallaba en silencio (búsqueda y validación). Se renueva con el
+    refresh_token; si tampoco sirve, se le manda a Luis el link para autorizar de nuevo (1 vez cada 6 horas)."""
+    global _TOKEN
+    _TOKEN = None
+    t = (_n8n_leer() or {}).get("token") or {}
+    if t.get("refresh"):
+        d = _sistema("/auth/token/refresh", {"refresh_token": t["refresh"]})
+        tok = _guardar_resp(d)
+        if tok:
+            print("AliExpress: token renovado ✓ (estaba vencido)")
+            _TOKEN = tok
+            return tok
+        print("AliExpress: no pude renovar →", json.dumps(d)[:300])
+    avisar_autorizar()
+    return None
+
+
+def avisar_autorizar():
+    marca = os.path.join(os.environ.get("MEDIOS_DIR", "/medios"), ".ae_aviso_autorizar")
+    try:
+        if os.path.exists(marca) and time.time() - os.path.getmtime(marca) < 6 * 3600:
+            return
+        tok, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_HOME_CHANNEL")
+        if tok and chat:
+            requests.post(f"https://api.telegram.org/bot{tok}/sendMessage", timeout=20, json={
+                "chat_id": chat, "disable_web_page_preview": True,
+                "text": "🔑 AliExpress: la autorización de tu cuenta se venció y no se pudo renovar sola. Sin eso no se buscan "
+                        "productos ni se validan.\n\n1) Abre este link (en el navegador donde tienes AliExpress abierto):\n"
+                        + link_autorizar() + "\n2) Inicia sesión y toca Autorizar.\nListo: el sistema toma el permiso solo."})
+            open(marca, "w").write(str(time.time()))
+    except Exception as e:
+        print("no pude avisar para autorizar AliExpress:", str(e)[:80])
+
+
+def llamar(metodo, params, _reintento=True):
     tok = token()
     if not tok:
+        avisar_autorizar()
         return {"error": "sin token"}
     p = {"method": metodo, "app_key": APP_KEY, "session": tok, "sign_method": "sha256",
          "timestamp": str(int(time.time() * 1000)), "simplify": "true", **{k: v for k, v in params.items() if v is not None}}
     p["sign"] = _firmar(p)
     try:
-        return requests.post(SYNC, data=p, timeout=60).json()
+        d = requests.post(SYNC, data=p, timeout=60).json()
     except Exception as e:
         return {"error": str(e)}
+    if _reintento and _vencido(d) and renovar():
+        return llamar(metodo, params, _reintento=False)
+    return d
 
 
 def _primero(d, *llaves):
