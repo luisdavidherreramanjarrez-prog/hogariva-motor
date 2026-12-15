@@ -44,9 +44,14 @@ def test_franjas_lunes_a_sabado_y_domingo_no(monkeypatch):
     assert "domingo" in semana.publicar()["nota"]
 
 
-def test_proponer_solo_los_lunes_salvo_que_luis_lo_pida(monkeypatch):
+def test_proponer_solo_domingo_y_lunes_salvo_que_luis_lo_pida(monkeypatch):
     monkeypatch.setattr(semana, "ahora_co", lambda: dt.datetime(2026, 12, 15, 6, 0))  # martes
-    assert "lunes" in semana.proponer()["nota"]
+    assert "domingo" in semana.proponer()["nota"]
+
+
+def test_el_domingo_se_prepara_la_semana_que_viene():
+    assert semana.semana_objetivo(dt.datetime(2026, 12, 20, 14, 0)) == semana.semana_de(dt.datetime(2026, 12, 21, 6, 0))
+    assert semana.semana_objetivo(dt.datetime(2026, 12, 15, 14, 0)) == semana.semana_de(dt.datetime(2026, 12, 15, 6, 0))
 
 
 def test_mensaje_de_la_propuesta():
@@ -105,12 +110,14 @@ def test_proponer_completo_con_datos_falsos(monkeypatch):
     from trabajador import avisar as av
     monkeypatch.setattr(av, "enviar", lambda m: enviados.append(m))
     monkeypatch.setattr(av, "enviar_ficha", lambda f, t, b: fichas.append((f, t, b)))
+    monkeypatch.setattr(semana, "en_instagram", lambda url: "libre")
     r = semana.proponer(forzar=True)
     c = r["candidatos"][0]
-    assert c["pasa"] and len(c["videos"]) >= 6 and c["intencion"] == 15
+    assert c["pasa"] and len(c["videos"]) >= 6 and c["intencion"] == 15 and c["libres"] == 6
     assert any("INSERT INTO bm.semana_candidatos" in q for q, _ in db.sql)
     foto, txt, botones = fichas[0]
     assert foto == "https://ae/1.jpg" and "DESMENUZADOR DE POLLO" in txt and "▰" in txt and "$69.900" in txt
+    assert "NO están en Instagram" in txt
     assert len(txt) <= 1024 and sum(len(f) for f in botones) == 7  # 6 videos + proveedor
     assert len(enviados) == 2  # encabezado y cómo elegir
 
