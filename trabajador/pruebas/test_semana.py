@@ -133,3 +133,13 @@ def test_solo_salen_los_reels_de_la_semana(tmp_path, monkeypatch):
 def test_chequeo_solo_sabado(monkeypatch):
     monkeypatch.setattr(semana, "ahora_co", lambda: dt.datetime(2026, 12, 15, 9, 0))
     assert "sábados" in semana.chequeo()["nota"]
+
+
+def test_sin_tiempo_no_sigue_revisando_instagram(monkeypatch):
+    from trabajador import semana
+    revisados = []
+    monkeypatch.setattr(semana, "en_instagram", lambda url: revisados.append(url) or "libre")
+    monkeypatch.setattr(semana, "_INICIO", semana.time.time() - 100_000)
+    c = {"videos": [{"video_id": str(i), "url": f"u{i}", "vistas": 1} for i in range(8)]}
+    semana.verificar_instagram(c, None)
+    assert revisados == [] and c["libres"] == 0

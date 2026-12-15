@@ -109,20 +109,35 @@ def ejecutar(tipo, datos):
     script, minutos, _ = TIPOS[tipo]
     salida = RAIZ / "resultado.json"
     salida.unlink(missing_ok=True)
+    # 15-dic: lo que escribe el script se ve EN VIVO en el registro (docker compose logs trabajador), no solo al final
+    p = subprocess.Popen([sys.executable, script], cwd=RAIZ, env=variables(tipo, datos),
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    lineas = []
+
+    def leer():
+        for linea in p.stdout:
+            lineas.append(linea)
+            print(f"  [{tipo}] {linea.rstrip()}"[:300], flush=True)
+
+    hilo = threading.Thread(target=leer, daemon=True)
+    hilo.start()
     try:
-        p = subprocess.run([sys.executable, script], cwd=RAIZ, env=variables(tipo, datos),
-                           capture_output=True, text=True, timeout=minutos * 60)
+        p.wait(timeout=minutos * 60)
     except subprocess.TimeoutExpired:
-        return False, {}, f"tardó más de {minutos} min"
+        p.kill()
+        p.wait()
+        return False, {"registro": "".join(lineas)[-4000:]}, f"tardó más de {minutos} min"
+    hilo.join(timeout=5)
+    p.stdout_texto = "".join(lineas)
     resultado = {}
     if salida.exists():
         try:
             resultado = json.loads(salida.read_text(encoding="utf-8"))
         except ValueError:
             pass
-    resultado["registro"] = (p.stdout + p.stderr)[-4000:]
+    resultado["registro"] = p.stdout_texto[-4000:]
     resultado["codigo"] = p.returncode
-    return p.returncode == 0, resultado, (p.stderr or p.stdout)[-500:]
+    return p.returncode == 0, resultado, p.stdout_texto[-500:]
 
 
 def reintentos_google(tipo, datos, resultado):
@@ -221,10 +236,12 @@ def limpiar_tipos_viejos(db):
 def recuperar_huerfanas(db):
     """Al arrancar: las tareas que un trabajador anterior dejó "en curso" (se reinició el contenedor, por ejemplo
     al actualizar) vuelven a la cola de una vez, sin esperar a que venza su plazo y sin contar como intento fallido.
-    Hay un solo trabajador, así que todo lo "en curso" de otro nombre está huérfano."""
+    Hay un solo trabajador y esto corre cuando recién arranca, así que TODO lo "en curso" está huérfano,
+    también lo que quedó con su mismo nombre (15-dic: si el contenedor se reinicia sin recrearse, el nombre no cambia
+    y la búsqueda de la semana quedaba "en curso" sin que nadie la corriera)."""
     r = db.execute("UPDATE tareas SET estado = 'pendiente', proximo_intento = now(), intentos = greatest(intentos - 1, 0), "
-                   "tomada_por = NULL, tomada_hasta = NULL WHERE estado = 'en_curso' AND coalesce(tomada_por, '') <> %s "
-                   "RETURNING id, tipo", (WORKER,)).fetchall()
+                   "tomada_por = NULL, tomada_hasta = NULL WHERE estado = 'en_curso' "
+                   "RETURNING id, tipo").fetchall()
     for tid, tipo in r:
         print(f"tarea {tid} {tipo}: retomada después de un reinicio", flush=True)
     return len(r)
