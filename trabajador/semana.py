@@ -53,6 +53,9 @@ CONSULTAS = [
     "invento para la casa", "lo mejor que compré para mi casa", "carrito naranja cocina", "carrito naranja limpieza",
     "carrito naranja hogar", "cosas útiles para el hogar tiktok shop", "producto viral para la cocina",
     "esto me cambió la vida limpieza", "organizador que me cambió la vida",
+    # 15-dic (Luis): productos tendencia 2026
+    "productos tendencia 2026 hogar", "productos virales 2026 cocina", "tiktok me hizo comprarlo hogar",
+    "lo más vendido en tiktok shop hogar",
 ]
 PIDE = re.compile(r"(d[oó]nde|link|enlace|precio|cu[aá]nto|lo quiero|la quiero|quiero uno|quiero una|lo necesito|"
                   r"necesito uno|necesito una|me lo compro|lo voy a (comprar|pedir)|venden|env[ií]an|"
@@ -459,7 +462,12 @@ def preparar_lista(db, sem):
             print("tiempo: paso a revisar Instagram con los productos que ya tengo", flush=True)
             break
         ancla = p["anclas"][0]
+        n_gan, _ = ganadores(p)
+        if n_gan < MIN_GANADORES:
+            print(f"  – {p.get('producto')}: solo {n_gan} videos ganadores (un ganador tiene {MIN_GANADORES}+), se salta", flush=True)
+            continue
         c = {k: p.get(k) for k in ("producto", "busqueda", "problema", "novedad", "valor", "icp", "facil", "marca")}
+        c["ganadores"] = n_gan
         # 15-dic: primero se MIRA el video ancla (mejor frame + recorte) y se busca el proveedor; con ese recorte
         # se confirman los demás videos del mismo modelo
         c["proveedor"] = proveedor(c, ancla, fx)
@@ -488,7 +496,6 @@ def preparar_lista(db, sem):
                         "intencion": v.get("intencion"), "autor": (v.get("author") or {}).get("unique_id"),
                         "titulo": str(v.get("title") or "")[:200], "cover": v.get("cover"),
                         "t": int(v.get("create_time") or 0)} for v in videos]
-        valor_precio(c)
         c["foto"] = (c["proveedor"].get("img") if c["proveedor"].get("encontrado") else None) or ancla.get("cover")
         c["puntaje"] = puntaje(c)
         c["pasa"], c["motivos"] = pasa(c)
@@ -511,7 +518,7 @@ def terminar_lista(db, sem, candidatos, refs, n_anclas, fuente="videos virales")
         if not queda_tiempo():
             print("tiempo: mando la lista con lo revisado hasta ahora", flush=True)
             break
-        if not (c.get("proveedor") or {}).get("encontrado"):
+        if not (c.get("proveedor") or {}).get("encontrado") or c.get("libres") is not None:
             continue
         verificar_instagram(c, refs.get(c["producto"]) or ia.bajar_imagen(c["proveedor"].get("img")))
         c["pasa"], c["motivos"] = pasa(c)
@@ -536,8 +543,28 @@ FUENTE = os.environ.get("SEMANA_FUENTE", "shop")
 CONSULTAS_SHOP = ["organizador cocina", "accesorios cocina", "utensilios cocina", "gadgets cocina", "limpieza hogar",
                   "productos limpieza", "trapeador", "organizador baño", "accesorios baño", "lavandería",
                   "organizador closet", "almacenamiento hogar", "dispensador", "hogar novedades", "mascotas accesorios",
-                  "decoración hogar"]
+                  "decoración hogar",
+                  # 15-dic (Luis): productos tendencia 2026
+                  "tendencia 2026 hogar", "viral tiktok hogar", "lo más vendido hogar", "novedades cocina 2026",
+                  "tiktok me hizo comprarlo"]
 MAX_SHOP = int(os.environ.get("SEMANA_MAX_SHOP", "20"))
+# 15-dic (Luis): "un producto ganador tiene varios videos ganadores". Prueba a mano: el desmenuzador de pollo tiene 10
+# videos en español de 100 mil+ en UNA sola búsqueda; el raspador y el delantal (que no pasaron) tenían 1. Antes de
+# gastar en proveedor e Instagram, el producto debe tener al menos MIN_GANADORES videos ganadores.
+MIN_GANADORES = int(os.environ.get("SEMANA_MIN_GANADORES", "15"))  # Luis: 15, porque varios ya estarán en Instagram
+MAX_CONTAR = int(os.environ.get("SEMANA_MAX_CONTAR", "40"))  # productos de TikTok Shop a los que se les cuentan los videos
+
+
+def ganadores(p):
+    """Cuántos videos distintos de 100 mil+ en español tiene el producto (2 búsquedas, por su nombre y como lo
+    busca la señora). Devuelve (n, videos)."""
+    vistos, out = set(), []
+    for q in list(dict.fromkeys(x for x in (p.get("busqueda"), p.get("producto")) if x))[:2]:
+        for v in buscar(q, orden="relevance", fecha="all-time"):
+            if v["video_id"] not in vistos and es_valido(v, MIN_VIDEO):
+                vistos.add(v["video_id"])
+                out.append(v)
+    return len(out), out
 PROMPT_SHOP = """Foto de un producto de TikTok Shop México. Título: "{titulo}".
 Vendemos en Colombia productos para el HOGAR a señoras de más de 30 (cocina, limpieza, organización, baño, lavandería,
 dormitorio, decoración, mascotas). Responde SOLO JSON:
@@ -560,15 +587,19 @@ def productos_shop():
     return prods
 
 
-def candidato_shop(x, usados, fx):
+def videos_ganadores_shop(x):
+    from trabajador import video_del_producto as vdp
+    return [v for v in vdp.shop_videos(x["url"], "MX") if es_valido(v, MIN_VIDEO)]
+
+
+def candidato_shop(x, usados, fx, vids=None):
     """Un producto de TikTok Shop → candidato con el mismo formato de la lista (o (None, motivo))."""
     import ia
     import ojos
     import tiktok
-    from trabajador import video_del_producto as vdp
-    vids = [v for v in vdp.shop_videos(x["url"], "MX") if es_valido(v, MIN_VIDEO)]
-    if len(vids) < VIDEOS_PRODUCTO:
-        return None, f"solo {len(vids)} videos de afiliadas de 100 mil+ en español"
+    vids = list(vids) if vids is not None else videos_ganadores_shop(x)
+    if len(vids) < MIN_GANADORES:
+        return None, f"solo {len(vids)} videos de afiliadas de 100 mil+ en español (un ganador tiene {MIN_GANADORES}+)"
     img = ia.bajar_imagen(x["img"])
     o = ojos.ver(PROMPT_SHOP.format(titulo=x["titulo"][:200]), [img] if img else [], max_tokens=600, modelo=ia.CLAUDE_BARATO[0])
     if isinstance(o, list) and o and isinstance(o[0], dict):
@@ -591,6 +622,7 @@ def candidato_shop(x, usados, fx):
     c["intencion"] = round(sum(m["pide"] for m in con) / len(con)) if con else 0
     c["quejas"] = round(sum(m["quejas"] for m in con) / len(con)) if con else 0
     c["shop"] = {"url": x["url"], "vendidos": x["vendidos"], "titulo": x["titulo"][:120]}
+    c["ganadores"] = len(vids)
     vids.sort(key=lambda v: (-(v.get("intencion") if v.get("intencion") is not None else 3), -int(v.get("play_count") or 0)))
     c["videos"] = [{"video_id": v["video_id"], "url": url_de(v), "vistas": int(v.get("play_count") or 0),
                     "intencion": v.get("intencion"), "autor": (v.get("author") or {}).get("unique_id"),
@@ -605,7 +637,6 @@ def candidato_shop(x, usados, fx):
     if r.get("rasgos"):
         c["rasgos"] = r["rasgos"]
     c["proveedor"] = {k2: v2 for k2, v2 in r.items() if k2 not in ("busquedas_en", "busquedas_es", "es_producto", "hogar", "marca")}
-    valor_precio(c)
     c["foto"] = (c["proveedor"].get("img") if c["proveedor"].get("encontrado") else None) or x["img"]
     c["puntaje"] = puntaje(c)
     c["pasa"], c["motivos"] = pasa(c)
@@ -613,6 +644,10 @@ def candidato_shop(x, usados, fx):
 
 
 def preparar_lista_shop(db, sem, max_productos=None):
+    """15-dic (Luis): 1) validar el producto por la CANTIDAD de videos ganadores (entre más mejor); 2) a los
+    validados, el proveedor con los ojos; 3) Instagram video por video; 4) cuando 2 productos tienen 6 videos
+    que no están en Instagram, la búsqueda se detiene."""
+    import ia
     usados = ya_usados(db)
     try:
         import radar
@@ -621,28 +656,44 @@ def preparar_lista_shop(db, sem, max_productos=None):
         fx = {}
     prods = productos_shop()
     print(f"productos de hogar en TikTok Shop México: {len(prods)}", flush=True)
-    candidatos, refs, revisados = [], {}, 0
-    for x in prods[:max_productos or MAX_SHOP]:
-        if candidatos and (time.time() - _INICIO) > LIMITE_MIN * 60 * 0.6:
-            print("tiempo: paso a revisar Instagram con los productos que ya tengo", flush=True)
+    # 1) validar: videos ganadores de cada producto (1 crédito cada uno)
+    contados = []
+    for x in prods[:max_productos or MAX_CONTAR]:
+        x["_vids"] = videos_ganadores_shop(x)
+        if len(x["_vids"]) >= MIN_GANADORES:
+            contados.append(x)
+    contados.sort(key=lambda x: -len(x["_vids"]))
+    print(f"validados (≥{MIN_GANADORES} videos ganadores): {len(contados)} · "
+          + ", ".join(f"{x['titulo'][:25]} ({len(x['_vids'])})" for x in contados[:8]), flush=True)
+    candidatos, refs, listos = [], {}, 0
+    for x in contados:
+        if listos >= PRODUCTOS_SEMANA:
+            print(f"ya hay {PRODUCTOS_SEMANA} productos con 6 videos libres: se detiene la búsqueda", flush=True)
             break
-        revisados += 1
+        if not queda_tiempo():
+            print("tiempo: mando lo que hay", flush=True)
+            break
         try:
-            res, motivo = candidato_shop(x, usados, fx)
+            res, motivo = candidato_shop(x, usados, fx, vids=x["_vids"])
         except Exception as e:
             res, motivo = None, f"falló: {str(e)[:80]}"
         if not res:
-            print(f"  – {x['titulo'][:50]} ({x['vendidos']:,} vendidos): {motivo}", flush=True)
+            print(f"  – {x['titulo'][:50]} ({len(x['_vids'])} ganadores): {motivo}", flush=True)
             continue
         c, ref = res
-        refs[c["producto"]] = ref
         usados.add(clave_producto(c["producto"]))
         candidatos.append(c)
+        refs[c["producto"]] = ref
         pv = c["proveedor"]
-        print(f"· {c['producto']} ({x['vendidos']:,} vendidos): {len(c['videos'])} videos · intención {c['intencion']}% · "
-              f"puntaje {c['puntaje']} · proveedor {'sí ' + str(pv.get('venta')) if pv.get('encontrado') else 'no'} · "
-              f"{'PASA' if c['pasa'] else 'no: ' + ', '.join(c['motivos'])}", flush=True)
-    return terminar_lista(db, sem, candidatos, refs, revisados, fuente="TikTok Shop")
+        if pv.get("encontrado") and c["pasa"]:
+            # 3) Instagram video por video hasta tener 6 libres
+            verificar_instagram(c, ref or ia.bajar_imagen(pv.get("img")))
+            c["pasa"], c["motivos"] = pasa(c)
+        listos += bool(c["pasa"])
+        print(f"· {c['producto']} ({len(x['_vids'])} ganadores · {x['vendidos']:,} vendidos): proveedor "
+              f"{'sí ' + str(pv.get('venta')) if pv.get('encontrado') else 'no'} · libres en IG {c.get('libres')} · "
+              f"{'✅ VALIDADO' if c['pasa'] else 'no: ' + ', '.join(c['motivos'])}", flush=True)
+    return terminar_lista(db, sem, candidatos, refs, len(contados), fuente="TikTok Shop")
 
 
 def mensaje_propuesta(cs, n_anclas):
@@ -670,7 +721,9 @@ def tarjeta(i, c):
     top = max((v["vistas"] for v in c["videos"]), default=0)
     pv = c.get("proveedor") or {}
     est = "✅ PASA" if c["pasa"] else "⚠️ Le falta: " + ", ".join(c["motivos"])
-    ls = [f"🏆 {i} · {c['producto'].upper()}", f"⭐ Puntaje {c['puntaje']}/100 · {est}", "━━━━━━━━━━━━━━",
+    ls = [f"🏆 {i} · {c['producto'].upper()}", f"⭐ Puntaje {c['puntaje']}/100 · {est}",
+          *([f"🔥 {c['ganadores']} videos ganadores en TikTok" + (f" · {c['shop']['vendidos']:,} vendidos en TikTok Shop".replace(",", ".")
+             if c.get("shop") else "")] if c.get("ganadores") else []), "━━━━━━━━━━━━━━",
           f"🎬 {len(c['videos'])} videos del mismo modelo · el mejor {top / 1e6:.1f} M",
           (f"✅ {c['libres']} videos revisados: NO están en Instagram" if c.get("libres") is not None
            else "🔎 Instagram: se revisa al elegirlo"),
