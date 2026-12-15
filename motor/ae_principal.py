@@ -31,6 +31,24 @@ def _skus(det):
     return out
 
 
+def variantes(det):
+    """[(sku_id, precio, "nombre de la variante")] para que la IA elija la que corresponde al video."""
+    skus = aliexpress._primero(det, "ae_item_sku_info_d_t_o", "ae_item_sku_info_dtos") or []
+    if isinstance(skus, dict):
+        skus = aliexpress._primero(skus, "ae_item_sku_info_d_t_o") or [skus]
+    precios = dict(_skus(det))
+    out = []
+    for s in skus if isinstance(skus, list) else []:
+        sid = str(s.get("sku_id"))
+        if sid not in precios:
+            continue
+        props = (s.get("ae_sku_property_dtos") or {}).get("ae_sku_property_d_t_o") or []
+        nom = " · ".join(f"{a.get('sku_property_name') or ''}: {a.get('property_value_definition_name') or a.get('sku_property_value') or ''}"
+                         for a in props if isinstance(a, dict))
+        out.append((sid, precios[sid], nom.strip() or "única"))
+    return out
+
+
 def _fotos(det, img):
     base = aliexpress._primero(det, "ae_multimedia_info_dto", "multimedia_info") or {}
     urls = str(aliexpress._primero(base, "image_urls") or "").split(";")
@@ -42,14 +60,19 @@ def _ventas(det):
     return int(ae_colombia._num(v) or 0)
 
 
-def cotizar(pid, fx, img="", nombre=""):
-    """Mismo formato que radar.cotizar. (p, None) o (None, motivo en palabras simples)."""
-    det = aliexpress.detalle(pid, "CO")
+def cotizar(pid, fx, img="", nombre="", sku_elegido=None, det=None):
+    """Mismo formato que radar.cotizar. (p, None) o (None, motivo en palabras simples).
+    sku_elegido (15-dic): la variante que corresponde al video (la elige la IA); si no, la más cara."""
+    det = det or aliexpress.detalle(pid, "CO")
     skus = _skus(det)
     if not skus:
         return None, "AliExpress no muestra una variante con precio y existencias"
     precios = sorted({round(x[1], 2) for x in skus})
     sku, costo = max(skus, key=lambda x: x[1])  # costo conservador: la variante más cara (como en CJ)
+    elegida = next((x for x in skus if x[0] == str(sku_elegido)), None) if sku_elegido else None
+    if elegida:
+        # 15-dic: la "más cara" de una cinta era el paquete de 36 rollos (43 USD → venta 296.900 COP)
+        sku, costo = elegida
     if costo > COSTO_MAX:
         return None, f"cuesta {costo} USD (más de {COSTO_MAX}: es ticket alto)"
     p = {"pid": str(pid), "sku": sku, "costo": costo, "precio": precios[0], "nombre": nombre, "img": img,
@@ -62,8 +85,9 @@ def cotizar(pid, fx, img="", nombre=""):
         p["aviso_promo"] = (f"AliExpress muestra hoy una promoción desde {min(promos)} USD, pero se calculó con el precio normal "
                             f"({costo} USD) porque las promociones y el descuento de nuevo comprador se acaban")
     if len(precios) > 1:
-        p["rango_costo"] = f"{precios[0]}-{precios[-1]} USD ({len(skus)} variantes; se usa la más cara)"
-        if precios[-1] >= 3 * precios[0]:
+        p["rango_costo"] = (f"{precios[0]}-{precios[-1]} USD ({len(skus)} variantes; "
+                            + ("se usa la del video)" if elegida else "se usa la más cara)"))
+        if precios[-1] >= 3 * precios[0] and not elegida:
             p["alerta_costo"] = (f"Las variantes cuestan entre {precios[0]} y {precios[-1]} USD: revisa en AliExpress cuál "
                                  "es la del video antes de publicar")
     for cc, (nom, cur) in radar.PAISES.items():

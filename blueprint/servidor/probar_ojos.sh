@@ -18,7 +18,10 @@ except Exception:
 print("Claude:", "sí" if ia.ANTHROPIC_KEY else "NO (se usará Gemini)", "· gastado este mes:", ia.gasto_mes(), "USD")
 for q in os.environ["BUSQUEDAS"].split("|"):
     t = time.time()
-    vids = [v for v in semana.buscar(q.strip()) if semana.es_valido(v, semana.MIN_VIDEO)]
+    # el video más visto QUE HABLE del producto (el más visto a secas a veces es otra cosa)
+    pal = [w for w in q.lower().split() if len(w) > 3]
+    vids = [v for v in semana.buscar(q.strip(), orden="relevance") if semana.es_valido(v, semana.MIN_VIDEO)
+            and any(w in str(v.get("title") or "").lower() for w in pal)]
     if not vids:
         print(f"\n== {q}: no encontré videos"); continue
     v = max(vids, key=lambda v: int(v.get("play_count") or 0))

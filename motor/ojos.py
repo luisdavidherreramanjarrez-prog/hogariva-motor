@@ -290,9 +290,15 @@ def encontrar(mp4, titulo="", fx=None, cotizar=True):
         return {**base, "encontrado": True, "link": f["link"], "img": f["img"], "nombre": f["nombre"],
                 "pedidos": f.get("pedidos"), "nota": f.get("nota"), "por_que": pq}
     import ae_principal
+    import aliexpress
     motivo = "el mismo modelo existe pero no llega a Colombia"
     for f, pq in mismos[:5]:
-        p, msg = ae_principal.cotizar(f["pid"], fx or {}, f["img"], f["nombre"])
+        try:
+            det = aliexpress.detalle(f["pid"], "CO")
+        except Exception:
+            det = None
+        sku = elegir_variante(o, ae_principal.variantes(det)) if det else None
+        p, msg = ae_principal.cotizar(f["pid"], fx or {}, f["img"], f["nombre"], sku_elegido=sku, det=det)
         co = (p or {}).get("paises", {}).get("CO")
         if not co:
             motivo = f"el mismo modelo existe pero {msg or 'no llega a Colombia'}"
@@ -302,6 +308,31 @@ def encontrar(mp4, titulo="", fx=None, cotizar=True):
                 "costo": p["costo"], "envio": co["envio"], "dias": co["dias"], "venta": co["venta"], "gana": co["gana1"],
                 "venta2": co["venta2"], "gana2": co["gana2"]}
     return {**base, "encontrado": False, "motivo": motivo}
+
+
+PROMPT_VARIANTE = """En un video se vende este producto: {producto}. Rasgos: {rasgos}.
+En AliExpress el mismo producto tiene estas variantes (número · nombre · precio USD):
+{lista}
+¿Cuál variante es la que vende UNA unidad igual a la del video? (el color da igual; si hay paquetes de varias
+unidades, elige el de 1 unidad o el más chico que tenga sentido vender a una señora). Si ninguna sirve, n = 0.
+Responde SOLO JSON: {{"n": 1}}"""
+
+
+def elegir_variante(o, vs):
+    """La variante del video (no la más cara: en una cinta era el paquete de 36 rollos). Devuelve sku_id o None."""
+    if not vs:
+        return None
+    if len(vs) == 1:
+        return vs[0][0]
+    lista = "\n".join(f"{i} · {nom[:90]} · {precio}" for i, (_, precio, nom) in enumerate(vs[:40], 1))
+    t = ia._claude(ia.CLAUDE_BARATO[0], PROMPT_VARIANTE.format(producto=o.get("producto"), rasgos=str(o.get("rasgos") or "")[:200],
+                                                               lista=lista), max_tokens=100, diario=False)
+    r = ia.limpiar_json(t) if t else None
+    try:
+        n = int((r or {}).get("n"))
+    except Exception:
+        return None
+    return vs[n - 1][0] if 1 <= n <= len(vs[:40]) else None
 
 
 def mismos_videos(referencia, producto, rasgos, portadas):
