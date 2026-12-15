@@ -747,8 +747,9 @@ def preparar_semana(sem):
             # 15-dic: se publica con el MISMO proveedor de la tarjeta (el que encontraron los ojos), no uno nuevo
             pv = (datos or {}).get("proveedor") or {}
             vid = (re.search(r"/video/(\d+)", mejor[0]) or [None, ""])[1]
-            info = ({vid: {"ae_pid": pv.get("pid"), "ae_img": pv.get("img"), "ae_nombre": pv.get("nombre"),
-                           "ae_sku": pv.get("sku")}} if pv.get("encontrado") and pv.get("pid") and vid else {})
+            pid = pv.get("pid") or (re.search(r"/item/(\d+)", str(pv.get("link") or "")) or [None, None])[1]
+            info = ({vid: {"ae_pid": pid, "ae_img": pv.get("img"), "ae_nombre": pv.get("nombre"),
+                           "ae_sku": pv.get("sku")}} if pv.get("encontrado") and pid and vid else {})
             cola.encolar(db, "validar_links", {"links": mejor[0], "publicar": "si", "origen": "manual",
                                                **({"busqueda_info": json.dumps(info)} if info else {})},
                          clave=f"semana:validar:{sem}:{orden}")
