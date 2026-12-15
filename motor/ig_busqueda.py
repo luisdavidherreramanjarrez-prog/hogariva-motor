@@ -129,6 +129,13 @@ def buscar(consultas, hashtags=(), por_consulta=30):
         except Exception as e:
             ESTADO["nota"] = f"la búsqueda '{q}' falló: {str(e)[:60]}"
         time.sleep(2)
+    # 15-dic: el chequeo del sábado mostró "0 reels" con la búsqueda por palabras (Instagram cambió esa respuesta). Si no
+    # trae nada, se busca por hashtag con las mismas palabras (#organizadordecocina), que sí devuelve reels.
+    if not out:
+        import unicodedata
+        extra = ["".join(ch for ch in unicodedata.normalize("NFD", x.lower()) if ch.isalnum() and unicodedata.category(ch) != "Mn")
+                 for x in consultas if x]
+        hashtags = list(dict.fromkeys(list(hashtags) + [h for h in extra if 4 <= len(h) <= 40]))
     for h in [x.lstrip("#") for x in hashtags if x][:2]:
         try:
             for m in c.hashtag_medias_reels_v1(h, amount=por_consulta):
@@ -139,7 +146,7 @@ def buscar(consultas, hashtags=(), por_consulta=30):
         except Exception as e:
             ESTADO["nota"] = f"el hashtag #{h} falló: {str(e)[:60]}"
         time.sleep(2)
-    ESTADO["nota"] = ESTADO["nota"] or f"{len(out)} reels revisados dentro de Instagram"
+    ESTADO["nota"] = f"{len(out)} reels revisados dentro de Instagram" if out else (ESTADO["nota"] or "0 reels revisados dentro de Instagram")
     return out
 
 

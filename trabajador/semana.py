@@ -793,9 +793,11 @@ def chequeo(forzar=False):
         pruebas["IA (Gemini)"] = (False, str(e)[:80])
     try:  # cuenta de búsqueda de Instagram
         import ig_busqueda
-        ig_busqueda.buscar(["organizador de cocina"], [], por_consulta=5)
+        ig_busqueda.ESTADO["nota"] = ""
+        r = ig_busqueda.buscar(["organizador de cocina"], [], por_consulta=5)
         nota = ig_busqueda.ESTADO.get("nota") or ""
-        pruebas["Instagram (cuenta de búsqueda)"] = ("dentro de Instagram" in nota, nota[:90])
+        # 15-dic: "0 reels" contaba como bien; ahora tiene que traer reels de verdad
+        pruebas["Instagram (cuenta de búsqueda)"] = (bool(r), nota[:90] + ("" if r else " (no encuentra nada: revisar)"))
     except Exception as e:
         pruebas["Instagram (cuenta de búsqueda)"] = (False, str(e)[:80])
     try:  # publicación (Zernio)
