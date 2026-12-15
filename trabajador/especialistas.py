@@ -64,8 +64,16 @@ def buscador(db):
     except Exception as ex:
         return False, f"no pude leer el sistema de la semana: {str(ex)[:80]}", ""
     t = semana.ahora_co()
+    pend = _uno(db, "SELECT count(*) FROM bm.tareas WHERE tipo = 'semana_proponer' AND estado IN ('pendiente','en_espera','en_curso')")
+    if not e["propuestos"] and t.weekday() == 6 and t.hour >= 20 and not pend:
+        # domingo de noche sin lista (falló la de las 2 p. m.): se lanza otra y se avisa, para que el lunes sí llegue
+        cola.encolar(db, "semana_proponer", {"motivo": "especialista: el domingo no quedó lista"},
+                     clave=f"especialista:domingo:{e['semana']}:{t.hour}")
+        from trabajador import avisar
+        avisar.enviar("⚠️ La lista de productos del domingo no quedó lista; la estoy preparando otra vez para que el lunes "
+                      "a las 6 a. m. te llegue.")
+        return False, "domingo sin lista", "relancé la preparación de la lista"
     if not e["propuestos"]:
-        pend = _uno(db, "SELECT count(*) FROM bm.tareas WHERE tipo = 'semana_proponer' AND estado IN ('pendiente','en_espera','en_curso')")
         if t.weekday() == 0 and t.hour >= 8 and not pend:
             cola.encolar(db, "semana_proponer", {"forzar": True, "motivo": "especialista: el lunes no salió la lista"},
                          clave=f"especialista:proponer:{e['semana']}:{t.hour}")
