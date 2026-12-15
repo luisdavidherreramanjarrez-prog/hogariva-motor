@@ -643,6 +643,16 @@ def terminar_lista(db, sem, candidatos, refs, n_anclas, fuente="videos virales")
         print(f"  Instagram {c['producto']}: {c['libres']} videos libres", flush=True)
     print("lista lista: guardando y mandando", flush=True)
     candidatos.sort(key=lambda c: (not c["pasa"], -c["puntaje"]))
+    if not candidatos:
+        # 15-dic: una búsqueda vacía (ScrapeCreators sin créditos) BORRÓ la lista buena de la semana. Nunca más:
+        # si no hay nada nuevo, la lista que había se queda.
+        print("búsqueda vacía: la lista anterior de la semana se conserva", flush=True)
+        return {"nota": f"{fuente}: no encontré productos nuevos; la lista anterior se conserva", "candidatos": [],
+                "anclas": n_anclas}
+    if not any(c.get("pasa") for c in candidatos) and db.execute(
+            "SELECT 1 FROM bm.semana_candidatos WHERE semana=%s AND (datos->>'pasa')::boolean LIMIT 1", (sem,)).fetchone():
+        print("ninguno nuevo pasa y la lista anterior sí tenía: se conserva la anterior", flush=True)
+        return {"nota": f"{fuente}: ninguno nuevo pasa; la lista anterior se conserva", "candidatos": [], "anclas": n_anclas}
     db.execute("DELETE FROM bm.semana_candidatos WHERE semana = %s", (sem,))
     for i, c in enumerate(candidatos[:PROPONER], 1):
         db.execute("INSERT INTO bm.semana_candidatos (semana, numero, producto, datos) VALUES (%s,%s,%s,%s)",
@@ -776,6 +786,9 @@ def preparar_lista_shop(db, sem, max_productos=None):
         fx = {}
     prods = productos_shop()
     print(f"productos de hogar en TikTok Shop México: {len(prods)}", flush=True)
+    if not prods:
+        avisar("⚠️ TikTok Shop no devolvió ningún producto. Lo más probable: ScrapeCreators se quedó sin créditos "
+               "(o falló su conexión). Revisa el saldo en app.scrapecreators.com. La lista que ya tenías se conserva.")
     # 15-dic (Luis): los validados que quedaron sin revisar la búsqueda anterior van PRIMERO en esta
     pend = pendientes(db)
     if pend:
@@ -846,6 +859,9 @@ def guardar_pendientes(db, xs):
 
 def mensaje_propuesta(cs, n_anclas):
     """Lista para Luis: un mensaje por producto con TODOS sus videos (link, vistas e intención de compra)."""
+    if not cs and not n_anclas:
+        return ("🗓️ Productos de la semana: la búsqueda no trajo NADA (0 videos). Eso casi siempre es ScrapeCreators sin "
+                "créditos o caído, no falta de productos. La lista que ya tenías se conserva.")
     if not cs:
         return (f"🗓️ Productos de la semana: revisé {n_anclas} videos de 1 M+ y ninguno es un producto de hogar nuevo para "
                 "nosotros. Lo intento de nuevo mañana a la misma hora.")

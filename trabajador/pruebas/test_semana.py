@@ -215,3 +215,22 @@ def test_certificado_solo_es_libre_con_pruebas_de_revision():
     est, cert = semana.certificar([], bueno)
     txt = semana.certificado_producto(1, {"producto": "moledor", "videos": [{"url": "u", "cert": {"estado": est, **cert}}]})
     assert "LIBRE" in txt and "34 reels" in txt
+
+
+def test_busqueda_vacia_no_borra_la_lista_de_la_semana():
+    from trabajador import semana
+
+    class DB:
+        def __init__(self): self.sql = []
+        def execute(self, q, p=()):
+            self.sql.append(q)
+            class R:
+                def fetchone(_): return (1,)
+            return R()
+
+    db = DB()
+    r = semana.terminar_lista(db, "2026-W51", [], {}, 0, fuente="TikTok Shop")
+    assert r["candidatos"] == [] and not any("DELETE" in q for q in db.sql)
+    r = semana.terminar_lista(db, "2026-W51", [{"producto": "x", "pasa": False, "puntaje": 10, "proveedor": {}}], {}, 5)
+    assert not any("DELETE" in q for q in db.sql)  # ninguno nuevo pasa y la anterior sí: se conserva
+    assert "NADA" in semana.mensaje_propuesta([], 0)
