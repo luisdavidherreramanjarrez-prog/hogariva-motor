@@ -57,13 +57,25 @@ def _sku_mas_barato(det):
     for s in skus if isinstance(skus, list) else []:
         # Precio REAL de compra: el normal (sku_price), no el de promoción ni el "descuento de bienvenida" de nuevo
         # comprador, que se acaban (ej. 3.888 COP con descuento vs 69.238 COP normal). Se usa el MAYOR de los dos.
-        precio = max([x for x in (_num(s.get("offer_sale_price")), _num(s.get("sku_price"))) if x] or [None])
+        precio = precio_real(s)
         stock = s.get("sku_available_stock")
         if precio is None or (stock is not None and int(_num(stock) or 0) <= 0):
             continue
         if mejor is None or precio < mejor[1]:
             mejor = (str(s.get("sku_id")), precio)
     return mejor
+
+
+def precio_real(s):
+    """Lo que de verdad se paga por una variante (15-dic).
+    AliExpress muestra un precio "normal" inflado (tachado) y el de hoy con descuento, casi siempre la mitad
+    (desmenuzador: hoy 16,21 · normal 32,43). Antes se usaba SIEMPRE el normal y los productos salían al doble.
+    Se usa el de hoy, salvo cuando es tan bajo (< 35 % del normal) que es el descuento de bienvenida de comprador
+    nuevo o una oferta relámpago que se acaba (0,96 vs 17,10): ahí se usa el normal."""
+    hoy, normal = _num(s.get("offer_sale_price")), _num(s.get("sku_price"))
+    if hoy and normal:
+        return hoy if hoy >= 0.35 * normal else normal
+    return hoy or normal or None
 
 
 def precio_cop(costo_usd, envio_usd, cop):

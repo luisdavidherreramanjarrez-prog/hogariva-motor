@@ -22,9 +22,8 @@ def _skus(det):
         skus = aliexpress._primero(skus, "ae_item_sku_info_d_t_o") or [skus]
     out = []
     for s in skus if isinstance(skus, list) else []:
-        # Precio REAL de compra: el normal (sku_price), no el de promoción ni el "descuento de bienvenida" de nuevo
-        # comprador, que se acaban (ej. 3.888 COP con descuento vs 69.238 COP normal). Se usa el MAYOR de los dos.
-        precio = max([x for x in (ae_colombia._num(s.get("offer_sale_price")), ae_colombia._num(s.get("sku_price"))) if x] or [None])
+        # Precio REAL de compra (15-dic): el de hoy, salvo descuento de bienvenida u oferta relámpago (ae_colombia.precio_real)
+        precio = ae_colombia.precio_real(s)
         stock = s.get("sku_available_stock")
         if precio and not (stock is not None and int(ae_colombia._num(stock) or 0) <= 0):
             out.append((str(s.get("sku_id")), precio))

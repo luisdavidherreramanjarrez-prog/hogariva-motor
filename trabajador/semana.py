@@ -185,7 +185,9 @@ def identificar(v):
     import ia
     import ojos
     img = ia.bajar_imagen(v.get("cover")) if v.get("cover") else None
-    o = ojos.ver(PROMPT_ANCLA.format(texto=str(v.get("title") or "")[:200]), [img] if img else [], max_tokens=600)
+    # 15-dic: decir "qué producto es" mirando la portada es fácil: Haiku (20 veces más barato que Sonnet)
+    o = ojos.ver(PROMPT_ANCLA.format(texto=str(v.get("title") or "")[:200]), [img] if img else [], max_tokens=600,
+                 modelo=ia.CLAUDE_BARATO[0])
     if isinstance(o, list) and o and isinstance(o[0], dict):
         o = o[0]
     return o if isinstance(o, dict) and o.get("producto") else None
@@ -285,7 +287,38 @@ def pasa(c):
         motivos.append(f"solo {c['libres']} videos que no están en Instagram")
     if c.get("proveedor") and not c["proveedor"].get("encontrado"):
         motivos.append("sin proveedor que llegue a Colombia")
+    vp = (c.get("proveedor") or {}).get("valor_precio")
+    if vp is not None and float(vp) < MIN_VALOR_PRECIO:
+        motivos.append(f"caro para lo que es ({vp}/10)")
     return not motivos, motivos
+
+
+MIN_VALOR_PRECIO = 6
+PROMPT_VALOR_PRECIO = """Foto: {producto}, de AliExpress. Rasgos: {rasgos}.
+En Colombia se vendería a {venta} pesos (Lleva 1, envío gratis) a señoras de más de 30 que compran por TikTok/Instagram.
+Mirando el material, el tamaño, la calidad que aparenta y lo que resuelve: ¿lo pagaría sin sentir que es caro para lo
+que es? 1 = nadie pagaría eso, 10 = se ve que vale más. Sé exigente: plástico delgado o pequeño que cuesta como algo
+grande o duradero es caro.
+Responde SOLO JSON: {{"valor_precio": 1-10, "por_que": "máx 15 palabras"}}"""
+
+
+def valor_precio(c):
+    """15-dic (Luis): "lo veo muy caro, tiene percepción de valor baja por los materiales, el tamaño". La IA mira el
+    producto del proveedor CON el precio final de venta (antes calificaba el valor sin saber el precio)."""
+    import ia
+    import ojos
+    pv = c.get("proveedor") or {}
+    if not pv.get("encontrado") or not pv.get("venta"):
+        return
+    img = ia.bajar_imagen(pv.get("img"))
+    o = ojos.ver(PROMPT_VALOR_PRECIO.format(producto=c.get("producto"), rasgos=str(c.get("rasgos") or "")[:200],
+                                            venta=cop(pv["venta"])), [img] if img else [], max_tokens=200)
+    if isinstance(o, dict) and o.get("valor_precio") is not None:
+        try:
+            pv["valor_precio"] = int(o["valor_precio"])
+            pv["valor_por_que"] = str(o.get("por_que") or "")[:100]
+        except Exception:
+            pass
 
 
 def ya_usados(db):
@@ -449,6 +482,7 @@ def preparar_lista(db, sem):
                         "intencion": v.get("intencion"), "autor": (v.get("author") or {}).get("unique_id"),
                         "titulo": str(v.get("title") or "")[:200], "cover": v.get("cover"),
                         "t": int(v.get("create_time") or 0)} for v in videos]
+        valor_precio(c)
         c["foto"] = (c["proveedor"].get("img") if c["proveedor"].get("encontrado") else None) or ancla.get("cover")
         c["puntaje"] = puntaje(c)
         c["pasa"], c["motivos"] = pasa(c)
@@ -521,6 +555,7 @@ def tarjeta(i, c):
         ls += [f"📦 AliExpress: {pv['costo']} USD + envío {pv['envio']} USD{ped}",
                f"🚚 Llega a Colombia en {pv['dias']} días",
                f"💰 Lleva 1: {cop(pv['venta'])} → ganas {cop(pv['gana'])}",
+               *([f"⚖️ Vale lo que cuesta: {pv['valor_precio']}/10 · {pv.get('valor_por_que') or ''}"] if pv.get("valor_precio") is not None else []),
                f"💰 Lleva 2: {cop(pv['venta2'])} → ganas {cop(pv['gana2'])}"]
     else:
         ls.append(f"📦 Proveedor: {pv.get('motivo') or 'se busca al elegirlo'}")
