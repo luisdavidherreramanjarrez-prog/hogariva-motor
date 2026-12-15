@@ -103,3 +103,13 @@ def test_cierra_tareas_del_sistema_viejo_al_arrancar():
     db = DB()
     assert cola.limpiar_tipos_viejos(db) == 4
     assert "NOT (tipo = ANY" in db.sql[0][0] and "descubrir" not in db.sql[0][1][0]
+
+
+def test_ejecutar_muestra_el_avance_en_vivo_y_guarda_lo_escrito_si_se_pasa_del_tiempo(tmp_path, monkeypatch, capsys):
+    (tmp_path / "motor").mkdir()
+    (tmp_path / "motor" / "vigilante.py").write_text("import time\nprint('paso 1', flush=True)\ntime.sleep(30)")
+    monkeypatch.setattr(cola, "RAIZ", tmp_path)
+    monkeypatch.setitem(cola.TIPOS, "vigilante", ("motor/vigilante.py", 0.03, {}))
+    ok, res, msg = cola.ejecutar("vigilante", {})
+    assert not ok and "tardó" in msg and "paso 1" in res["registro"]
+    assert "[vigilante] paso 1" in capsys.readouterr().out

@@ -345,17 +345,26 @@ def en_instagram(url):
         return None
 
 
+# 15-dic: la búsqueda tiene 240 min; a los LIMITE_MIN se deja de revisar y se manda lo que haya (nunca se pierde todo)
+LIMITE_MIN = int(os.environ.get("SEMANA_LIMITE_MIN", "170"))
+_INICIO = time.time()
+
+
+def queda_tiempo():
+    return (time.time() - _INICIO) < LIMITE_MIN * 60
+
+
 def verificar_instagram(c, img_ancla):
     """Revisa los videos del candidato en Instagram hasta tener 6 libres; si faltan, busca más del mismo modelo."""
     libres = sum(1 for v in c["videos"] if v.get("instagram") == "libre")
     for ronda in range(2):
         for v in c["videos"]:
-            if libres >= VIDEOS_PRODUCTO:
+            if libres >= VIDEOS_PRODUCTO or not queda_tiempo():
                 break
             if v.get("instagram") is None:
                 v["instagram"] = en_instagram(v["url"])
                 libres += v["instagram"] == "libre"
-        if libres >= VIDEOS_PRODUCTO or ronda:
+        if libres >= VIDEOS_PRODUCTO or ronda or not queda_tiempo():
             break
         vistos = {v["video_id"] for v in c["videos"]}
         for v in mas_videos(c, img_ancla, vistos, faltan=VIDEOS_PRODUCTO - libres + 2):
@@ -406,6 +415,9 @@ def preparar_lista(db, sem):
         fx = {}
     candidatos = []
     for p in ordenados[:MAX_PRODUCTOS]:
+        if candidatos and (time.time() - _INICIO) > LIMITE_MIN * 60 * 0.55:
+            print("tiempo: paso a revisar Instagram con los productos que ya tengo", flush=True)
+            break
         ancla = p["anclas"][0]
         img_ancla = ia.bajar_imagen(ancla.get("cover"))
         vistos, videos = set(), []
@@ -442,6 +454,9 @@ def preparar_lista(db, sem):
     for c in candidatos:
         if revisados >= PROPONER:
             break
+        if not queda_tiempo():
+            print("tiempo: mando la lista con lo revisado hasta ahora", flush=True)
+            break
         if not (c.get("proveedor") or {}).get("encontrado"):
             continue
         ancla = c["videos"][0] if c["videos"] else {}
@@ -449,6 +464,7 @@ def preparar_lista(db, sem):
         c["pasa"], c["motivos"] = pasa(c)
         revisados += 1
         print(f"  Instagram {c['producto']}: {c['libres']} videos libres", flush=True)
+    print("lista lista: guardando y mandando", flush=True)
     candidatos.sort(key=lambda c: (not c["pasa"], -c["puntaje"]))
     db.execute("DELETE FROM bm.semana_candidatos WHERE semana = %s", (sem,))
     for i, c in enumerate(candidatos[:PROPONER], 1):

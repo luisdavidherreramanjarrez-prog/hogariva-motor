@@ -109,20 +109,35 @@ def ejecutar(tipo, datos):
     script, minutos, _ = TIPOS[tipo]
     salida = RAIZ / "resultado.json"
     salida.unlink(missing_ok=True)
+    # 15-dic: lo que escribe el script se ve EN VIVO en el registro (docker compose logs trabajador), no solo al final
+    p = subprocess.Popen([sys.executable, script], cwd=RAIZ, env=variables(tipo, datos),
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    lineas = []
+
+    def leer():
+        for linea in p.stdout:
+            lineas.append(linea)
+            print(f"  [{tipo}] {linea.rstrip()}"[:300], flush=True)
+
+    hilo = threading.Thread(target=leer, daemon=True)
+    hilo.start()
     try:
-        p = subprocess.run([sys.executable, script], cwd=RAIZ, env=variables(tipo, datos),
-                           capture_output=True, text=True, timeout=minutos * 60)
+        p.wait(timeout=minutos * 60)
     except subprocess.TimeoutExpired:
-        return False, {}, f"tardó más de {minutos} min"
+        p.kill()
+        p.wait()
+        return False, {"registro": "".join(lineas)[-4000:]}, f"tardó más de {minutos} min"
+    hilo.join(timeout=5)
+    p.stdout_texto = "".join(lineas)
     resultado = {}
     if salida.exists():
         try:
             resultado = json.loads(salida.read_text(encoding="utf-8"))
         except ValueError:
             pass
-    resultado["registro"] = (p.stdout + p.stderr)[-4000:]
+    resultado["registro"] = p.stdout_texto[-4000:]
     resultado["codigo"] = p.returncode
-    return p.returncode == 0, resultado, (p.stderr or p.stdout)[-500:]
+    return p.returncode == 0, resultado, p.stdout_texto[-500:]
 
 
 def reintentos_google(tipo, datos, resultado):
