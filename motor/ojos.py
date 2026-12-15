@@ -265,12 +265,17 @@ def comparar(o, fichas):
     return out
 
 
-def encontrar(mp4, titulo="", fx=None, cotizar=True):
-    """Todo el método. Devuelve {"encontrado": bool, ...} con el producto visto y el proveedor (cotizado a Colombia)."""
+def encontrar(mp4, titulo="", fx=None, cotizar=True, foto_extra=None):
+    """Todo el método. Devuelve {"encontrado": bool, ...} con el producto visto y el proveedor (cotizado a Colombia).
+    foto_extra: foto limpia del producto (la de TikTok Shop) que se suma a los recortes del video."""
     ULTIMO.clear()
     o = identificar(mp4, titulo)
     if not o:
         return {"encontrado": False, "motivo": "no pude ver el producto en el video"}
+    if foto_extra:
+        fe = ia.a_jpeg(foto_extra)
+        if fe:
+            o["recortes"] = [fe] + (o.get("recortes") or [])[:2]
     ULTIMO.update(producto=o["producto"], rasgos=o.get("rasgos"), busquedas=(o.get("busquedas_en") or []) + (o.get("busquedas_es") or []))
     base = {k: o.get(k) for k in ("producto", "rasgos", "busquedas_en", "busquedas_es", "es_producto", "hogar", "marca")}
     base["recorte"] = (o.get("recortes") or [None])[0]
