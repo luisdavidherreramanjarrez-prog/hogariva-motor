@@ -595,7 +595,7 @@ def candidato_shop(x, usados, fx):
     c["videos"] = [{"video_id": v["video_id"], "url": url_de(v), "vistas": int(v.get("play_count") or 0),
                     "intencion": v.get("intencion"), "autor": (v.get("author") or {}).get("unique_id"),
                     "titulo": str(v.get("title") or "")[:200], "cover": v.get("cover"),
-                    "t": int(v.get("create_time") or 0)} for v in vids[:14]]
+                    "t": int(v.get("create_time") or 0)} for v in vids[:30]]  # hasta 30: de ahí salen los 6 que no estén en Instagram
     # proveedor: los ojos miran el video más visto Y la foto limpia de TikTok Shop
     mejor = max(vids, key=lambda v: int(v.get("play_count") or 0))
     mp4 = tiktok.bajar_mp4(url_de(mejor))
