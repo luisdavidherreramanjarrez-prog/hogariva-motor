@@ -236,10 +236,12 @@ def limpiar_tipos_viejos(db):
 def recuperar_huerfanas(db):
     """Al arrancar: las tareas que un trabajador anterior dejó "en curso" (se reinició el contenedor, por ejemplo
     al actualizar) vuelven a la cola de una vez, sin esperar a que venza su plazo y sin contar como intento fallido.
-    Hay un solo trabajador, así que todo lo "en curso" de otro nombre está huérfano."""
+    Hay un solo trabajador y esto corre cuando recién arranca, así que TODO lo "en curso" está huérfano,
+    también lo que quedó con su mismo nombre (15-dic: si el contenedor se reinicia sin recrearse, el nombre no cambia
+    y la búsqueda de la semana quedaba "en curso" sin que nadie la corriera)."""
     r = db.execute("UPDATE tareas SET estado = 'pendiente', proximo_intento = now(), intentos = greatest(intentos - 1, 0), "
-                   "tomada_por = NULL, tomada_hasta = NULL WHERE estado = 'en_curso' AND coalesce(tomada_por, '') <> %s "
-                   "RETURNING id, tipo", (WORKER,)).fetchall()
+                   "tomada_por = NULL, tomada_hasta = NULL WHERE estado = 'en_curso' "
+                   "RETURNING id, tipo").fetchall()
     for tid, tipo in r:
         print(f"tarea {tid} {tipo}: retomada después de un reinicio", flush=True)
     return len(r)

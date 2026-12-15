@@ -70,7 +70,7 @@ def test_recupera_tareas_huerfanas_al_arrancar():
             return R()
     db = DB()
     assert c.recuperar_huerfanas(db) == 1
-    assert "en_curso" in db.sql[0][0] and db.sql[0][1] == (c.WORKER,)
+    assert "en_curso" in db.sql[0][0] and "tomada_por, '') <>" not in db.sql[0][0]
 
 
 def test_panel_tienda_se_refresca_solo():
