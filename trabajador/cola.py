@@ -47,6 +47,11 @@ TIPOS = {
     "seguimiento":        ("trabajador/seguimiento.py", 15, {}),  # guía de AliExpress → despacho en Shopify   # clasifica productos nuevos + menú Categorías
     "destacadas":         ("trabajador/subnichos.py", 10, {}),   # aviso diario: historias → destacadas
     "ficha_producto":     ("trabajador/ficha_producto.py", 20, {}),
+    # 15-dic (Luis): SISTEMA NUEVO. 2 productos ganadores por semana, 6 videos de TikTok cada uno, 2 reels al día
+    # (lunes a sábado). Luis elige los 2 productos; lo demás es automático. Ver trabajador/semana.py
+    "semana_proponer":    ("trabajador/semana.py", 120, {}),
+    "semana_preparar":    ("trabajador/semana.py", 60, {}),
+    "semana_publicar":    ("trabajador/semana.py", 10, {}),
 }
 ESPERAR = 75  # código de salida "todavía no se puede (falta un permiso o un dato)": se espera sin contar como error
 
@@ -57,12 +62,17 @@ MAX_REINTENTOS_GOOGLE = 3
 # Trabajos fijos (hora UTC). vigilante.yml corría 11:07 UTC = 6:07 Bogotá.
 # 10:00 UTC (5 a. m. Colombia): la búsqueda automática nueva (descubrir.py, por velocidad) deja candidatos listos antes del resumen de las 7 a. m. (decisión del 7-dic: las dos vías)
 # descubrir corre 4 veces al día (5 a. m., 9 a. m., 1 p. m. y 5 p. m. Colombia) y para solo al llegar a 4 validados del día
-PROGRAMADAS = [("vigilante", 11, 7), ("aprender", 10, 30), ("descubrir", 10, 0), ("retro", 10, 45),
-               ("destacadas", 14, 5), ("descubrir", 12, 0), ("descubrir", 14, 0), ("descubrir", 16, 0), ("descubrir", 18, 0), ("descubrir", 22, 0),
-               ("verificar_precios", 11, 20), ("aprendizaje", 11, 40)]
-PRIMERA = {("vigilante", 11), ("aprender", 10), ("descubrir", 10), ("retro", 10)}
+PROGRAMADAS = [("vigilante", 11, 7), ("aprender", 10, 30), ("retro", 10, 45),
+               ("destacadas", 14, 5), ("verificar_precios", 11, 20), ("aprendizaje", 11, 40),
+               # 15-dic: sistema de la semana. La búsqueda diaria vieja (descubrir) queda apagada: no se borra, se puede
+               # volver a prender agregándola aquí. Propuesta de productos: lunes 6 a. m. Colombia (el script revisa el día).
+               # Reels: 11:30 a. m. y 5:30 p. m. Colombia, lunes a sábado (salen ~30 min después, ya editados).
+               ("semana_proponer", 11, 0), ("semana_publicar", 16, 30), ("semana_publicar", 22, 30)]
+PRIMERA = {("vigilante", 11), ("aprender", 10), ("retro", 10)}
 # Trabajos cada N minutos
-PERIODICAS = [("vigilar_cadena", 10), ("medir_videos", 360), ("memoria_visual", 360), ("finanzas", 60), ("pedidos_ae", 15), ("vigilancia", 5), ("avisar_fichas", 3), ("publicar_tienda", 5), ("ficha_producto", 60), ("panel_tienda", 180), ("subnichos", 60), ("seguimiento", 60), ("especialistas", 15)]
+# 15-dic: vigilar_cadena (un reel por cada producto aprobado, a cualquier hora) queda apagada: ahora los reels los
+# saca el sistema de la semana, exactamente 2 al día. Se puede volver a prender agregándola aquí.
+PERIODICAS = [("semana_preparar", 30), ("medir_videos", 360), ("memoria_visual", 360), ("finanzas", 60), ("pedidos_ae", 15), ("vigilancia", 5), ("avisar_fichas", 3), ("publicar_tienda", 5), ("ficha_producto", 60), ("panel_tienda", 180), ("subnichos", 60), ("seguimiento", 60), ("especialistas", 15)]
 
 
 def conectar():

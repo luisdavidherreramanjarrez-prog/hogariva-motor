@@ -56,23 +56,29 @@ def _reintentar(db, tipos, horas=6):
 # Cada uno: revisar(db) -> (ok, detalle, arreglo_hecho). Si arregló algo, cuenta como ok con nota.
 
 def buscador(db):
-    """Búsqueda al revés: que corra, que no se caiga y que llegue a 4 validados por día."""
-    from trabajador import cola, descubrir
-    ult = _uno(db, "SELECT max(actualizado) FROM bm.tareas WHERE tipo = 'descubrir' AND estado = 'hecha'")
-    horas = _uno(db, "SELECT extract(epoch FROM now() - max(actualizado)) / 3600 FROM bm.tareas "
-                     "WHERE tipo = 'descubrir' AND estado = 'hecha'")
-    hoy = descubrir.validados_hoy()
-    pend = _uno(db, "SELECT count(*) FROM bm.tareas WHERE tipo = 'descubrir' AND estado IN ('pendiente','en_espera','en_curso')")
-    det = f"{hoy}/4 validados hoy · última búsqueda hace {horas:.1f} h" if horas is not None else f"{hoy}/4 · nunca terminó una búsqueda"
-    if ult is None or horas > 5:
-        arreglo = ""
-        if not pend:
-            cola.encolar(db, "descubrir", {"motivo": "especialista: la búsqueda llevaba mucho sin terminar"})
-            arreglo = "lancé una búsqueda nueva"
-        n = _reintentar(db, ["descubrir"])
-        if n:
-            arreglo += f" · reintenté {n} búsqueda(s) caídas"
-        return False, det, arreglo.strip(" ·")
+    """15-dic: sistema de la semana. Que haya productos propuestos desde el lunes, que los 2 elegidos queden listos
+    (Instagram revisado + en la tienda) y que salgan los 2 reels de cada día (lunes a sábado)."""
+    from trabajador import cola, semana
+    try:
+        e = semana.estado()
+    except Exception as ex:
+        return False, f"no pude leer el sistema de la semana: {str(ex)[:80]}", ""
+    t = semana.ahora_co()
+    if not e["propuestos"]:
+        pend = _uno(db, "SELECT count(*) FROM bm.tareas WHERE tipo = 'semana_proponer' AND estado IN ('pendiente','en_espera','en_curso')")
+        if t.weekday() == 0 and t.hour >= 8 and not pend:
+            cola.encolar(db, "semana_proponer", {"forzar": True, "motivo": "especialista: el lunes no salió la lista"},
+                         clave=f"especialista:proponer:{e['semana']}:{t.hour}")
+            return False, "es lunes y no hay productos propuestos", "lancé la búsqueda de productos de la semana"
+        return True, "esperando la lista del lunes", ""
+    if not e["elegidos"]:
+        return True, f"{len(e['propuestos'])} productos propuestos · esperando que Luis elija 2", ""
+    listos = [p for p in e["elegidos"] if p["estado"] == "listo"]
+    hoy = _uno(db, "SELECT count(*) FROM bm.semana_videos WHERE franja LIKE %s", (f"{t:%Y-%m-%d}:%",)) or 0
+    det = f"{len(listos)}/2 productos listos · {hoy} reel(s) hoy"
+    if len(listos) < 2:
+        n = _reintentar(db, ["semana_preparar", "validar_links"])
+        return len(listos) > 0, det, (f"reintenté {n} tarea(s)" if n else "")
     return True, det, ""
 
 
@@ -153,7 +159,7 @@ def aprendizaje(db):
 
 
 EQUIPO = [
-    ("Buscador de productos", "producto_primero.py · AliExpress · TikTok", buscador, ["descubrir"]),
+    ("Buscador de productos", "semana.py · TikTok · productos ganadores", buscador, ["semana_proponer", "semana_preparar", "semana_publicar"]),
     ("Validador", "gestor.py · Instagram · IA de video", validador, ["validar_links"]),
     ("Tienda Shopify", "Shopify · precios · stock · panel", tienda, ["verificar_precios", "panel_tienda", "publicar_tienda"]),
     ("Editor de videos", "preparar.py · ffmpeg · rótulos", editor, ["preparar_video"]),

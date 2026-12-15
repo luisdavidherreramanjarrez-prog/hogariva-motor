@@ -122,3 +122,13 @@ def test_pestana_pedidos():
           {"pedido_id": "7", "pedido": "#999", "ae_pedido": "81", "guia": "LP1", "despachado": True}]
     h = revisar.pagina([], "pedidos", base="/r/", extra={"pedidos": ps})
     assert "<span>Pedidos</span> <b>2</b>" in h and 'name="ae"' in h and "Esperando guía" in h and "guía LP1" in h
+
+
+def test_pestana_semana():
+    from herramientas import revisar
+    e = {"semana": "2026-W51", "propuestos": [{"numero": 1, "producto": "Desmenuzador", "puntaje": 78, "intencion": 12,
+                                                "quejas": 2, "pasa": True, "motivos": [], "videos": 7}],
+         "elegidos": [{"orden": 1, "producto": "Desmenuzador", "link": None, "estado": "validando",
+                       "videos": {"pendiente/libre": 3, "pendiente/sin revisar": 4}}]}
+    h = revisar.pagina([], "semana", extra={"semana": e})
+    assert "Validando proveedor" in h and "3 videos libres" in h and "elegir 1 y 3" in h

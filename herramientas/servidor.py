@@ -139,6 +139,33 @@ def encolar_tarea(tipo: str, links: str = "", motivo: str = "") -> dict:
 
 
 @mcp.tool()
+def productos_semana() -> dict:
+    """SISTEMA DE LA SEMANA (15-dic): los productos ganadores propuestos esta semana (número, puntaje, videos, intención
+    de compra, quejas y si pasan los filtros), los 2 que eligió Luis y cómo va cada uno (videos revisados en Instagram,
+    si ya está en la tienda, reels publicados). Úsala cuando Luis pregunte por los productos o los reels de la semana."""
+    from trabajador import semana
+    return semana.estado()
+
+
+@mcp.tool()
+def elegir_productos_semana(numeros: str) -> dict:
+    """Luis elige los 2 productos de la semana con los números de la lista que le llegó ("elegir 1 y 3").
+    ÚSALA SOLO cuando Luis lo diga con los números. Desde ahí todo es automático: revisa Instagram video por video,
+    valida el proveedor, publica el producto en la tienda y saca 2 reels al día (lunes a sábado)."""
+    from trabajador import semana
+    return semana.elegir(numeros)
+
+
+@mcp.tool()
+def proponer_productos_semana() -> dict:
+    """Busca YA los productos ganadores de la semana (normalmente corre solo los lunes a las 6 a. m.) y se los manda
+    a Luis por Telegram en 30 a 60 minutos. Úsala cuando Luis lo pida."""
+    with _bm() as db:
+        tid = cola.encolar(db, "semana_proponer", {"forzar": True, "pedido_por": "hermes"})
+    return {"id": tid, "nota": "Buscando los productos ganadores; en 30 a 60 minutos llega la lista a Telegram."}
+
+
+@mcp.tool()
 def lo_que_aprendi() -> dict:
     """Lo que el sistema ha aprendido: de las decisiones de Luis (qué aprueba y qué rechaza) y de lo que pasó
     (retro_semana: qué videos crecieron y por qué, dónde se caen los productos, errores que se repiten, y cómo se

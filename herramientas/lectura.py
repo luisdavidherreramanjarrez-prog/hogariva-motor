@@ -108,8 +108,9 @@ if len(REVISAR) >= 32:
                      if r.get("ok") else "No guardé: " + str(r.get("error")))
             return RedirectResponse(f"/revisar/{REVISAR}/?v=pedidos&aviso={quote(aviso)}", status_code=303)
         elif q.get("t") == "buscar":
-            r = await asyncio.to_thread(s.encolar_tarea, "descubrir", "", "desde el panel")
-            aviso = f"Listo: arrancó la búsqueda automática (tarea #{r['id']})." if r.get("id") else "No pude arrancarla: " + str(r.get("error"))
+            r = await asyncio.to_thread(s.proponer_productos_semana)
+            aviso = (f"Listo: estoy buscando los productos ganadores de la semana (tarea #{r['id']}). La lista llega a Telegram "
+                     "y a la pestaña Semana en 30 a 60 minutos.") if r.get("id") else "No pude arrancarla: " + str(r.get("error"))
         else:
             aviso = "Acción desconocida"
         return RedirectResponse(f"/revisar/{REVISAR}/?v=mandar&aviso={quote(aviso)}", status_code=303)
@@ -156,7 +157,7 @@ def datos_tienda():
     try:
         with s._bm() as db:
             extra["tareas"] = s._filas(db, "SELECT id, tipo, estado::text AS estado, creada, left(coalesce(resultado->>'nota', ''), 160) AS nota "
-                                           "FROM tareas WHERE tipo IN ('validar_links', 'descubrir') AND creada > now() - interval '3 days' "
+                                           "FROM tareas WHERE tipo IN ('validar_links', 'descubrir', 'semana_proponer', 'semana_publicar') AND creada > now() - interval '3 days' "
                                            "ORDER BY id DESC LIMIT 12")
     except Exception:
         extra["tareas"] = []
@@ -166,6 +167,11 @@ def datos_tienda():
                                             "WHERE actualizado > now() - interval '60 days' ORDER BY despachado, actualizado DESC LIMIT 60")
     except Exception:
         extra["pedidos"] = []
+    try:
+        from trabajador import semana
+        extra["semana"] = semana.estado()
+    except Exception as e:
+        extra["semana"] = {"error": f"el sistema de la semana todavía no ha corrido: {str(e)[:80]}"}
     try:
         g = s.gasto_ia()
         extra.update(gasto_ia=g.get("mes_usd"), tope_ia=g.get("tope_usd", 4))
