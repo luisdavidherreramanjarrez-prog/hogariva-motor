@@ -52,6 +52,8 @@ def texto(tipo, ok, r, mensaje=""):
             lineas.append("Abajo te mando cada producto con su foto, proveedor, presupuesto y botones para decidir. También están en el panel → Revisar.")
         return "\n".join(lineas)
     if tipo == "publicar_video" and ok:
+        if str(r.get("nota") or "").startswith("no se publica"):
+            return None  # 15-dic: los reels viejos que se saltan no merecen aviso (y no decir "publicado" si no salió)
         return "📲 Video publicado: " + str(r.get("nota") or "")[:200]
     return None
 

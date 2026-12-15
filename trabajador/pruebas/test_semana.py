@@ -109,3 +109,9 @@ def test_solo_salen_los_reels_de_la_semana(tmp_path, monkeypatch):
     env = {**os.environ, "TAREA_DATOS": json.dumps({"carpeta": "viejo"}), "MEDIOS_DIR": str(tmp_path)}
     subprocess.run([sys.executable, str(RAIZ / "contenido" / "cadena_publicar.py")], cwd=tmp_path, env=env, check=True)
     assert "sistema de la semana" in json.loads(salida.read_text())["nota"]
+
+
+def test_no_dice_publicado_si_no_se_publico():
+    from trabajador import avisar
+    assert avisar.texto("publicar_video", True, {"nota": "no se publica: ahora solo salen los 2 reels diarios"}) is None
+    assert "publicado" in avisar.texto("publicar_video", True, {"nota": "publicación: {'instagram': 'publicado'}"})
