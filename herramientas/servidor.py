@@ -116,13 +116,13 @@ def registrar_pedido_ae(pedido: str, ae_pedido: str) -> dict:
 
 @mcp.tool()
 def encolar_tarea(tipo: str, links: str = "", motivo: str = "") -> dict:
-    """Crea una tarea en la cola. Tipos permitidos: validar_links (links de TikTok separados por espacio), descubrir
-    (búsqueda al revés: producto de AliExpress primero y después su video; única regla: que no esté en Instagram), especialistas (ronda del equipo ya), aprendizaje (bitácora de resultados ya), retro (qué aprendió el sistema esta semana;
+    """Crea una tarea en la cola. Tipos permitidos: validar_links (links de TikTok separados por espacio), especialistas (ronda del equipo ya), aprendizaje (bitácora de resultados ya), retro (qué aprendió el sistema esta semana;
     se le manda a Luis), vigilante o verificar_precios (revisa costo, envío y stock de HOY de cada producto de la tienda,
     sube el precio si gana menos de $50.000 en algún país, marca Agotado lo que no hay y actualiza el panel "En la
-    tienda"; corre sola cada día y el panel se refresca cada 3 horas). La búsqueda vieja (radar) está apagada: no la ofrezcas.
+    tienda"; corre sola cada día y el panel se refresca cada 3 horas). La búsqueda vieja se eliminó: los productos salen del
+    sistema de la semana (proponer_productos_semana).
     No publica en Shopify (publicar=no): lo publicado lo decide Luis. Explica el motivo."""
-    permitidos = {"validar_links", "descubrir", "vigilante", "retro", "verificar_precios", "especialistas", "aprendizaje"}
+    permitidos = {"validar_links", "vigilante", "retro", "verificar_precios", "especialistas", "aprendizaje"}
     if tipo not in permitidos:
         return {"error": f"tipo no permitido; usa uno de {sorted(permitidos)}"}
     datos = {"motivo": motivo[:200], "pedido_por": "hermes"}
@@ -231,58 +231,6 @@ def reintentar_publicacion(numero: int) -> dict:
     return {"tarea": tid, "reintento": bool(r), **(r[0] if r else {}),
             "nota": "En unos minutos llega a Telegram si quedó publicado o por qué no. Solo se publica si está APROBADO "
                     "y fue aprobado en las últimas 48 horas."}
-
-
-@mcp.tool()
-def revalidar_sin_proveedor(dias: int = 14, maximo: int = 15) -> dict:
-    """Vuelve a validar los videos que NO pasaron por "sin proveedor igual al video" en los últimos días, con la
-    búsqueda de proveedor nueva (producto recortado, Yandex, CJ con recorte). El producto existía; el sistema no lo
-    encontró. Llegan a Revisar como validación manual: Luis decide. No publica nada."""
-    import json as _json
-    from trabajador import n8n_tablas
-    dias, maximo = max(1, min(int(dias), 30)), max(1, min(int(maximo), 30))
-    with n8n_tablas.conectar() as db:
-        fs = n8n_tablas.filas(db, "Candidatos supervisor", "upper(estado) = 'NO PASÓ' AND \"createdAt\" > now() - make_interval(days => %s)",
-                              (dias,), limite=500)
-    links = []
-    for f in fs:
-        try:
-            eg = _json.loads(f.get("detalle") or "{}").get("estado_gestor")
-        except Exception:
-            eg = None
-        v = str(f.get("video") or "").strip()
-        if (eg == "sin proveedor" or "sin proveedor" in str(f.get("motivo_rechazo") or "").lower()
-                or "ningún proveedor" in str(f.get("motivo_rechazo") or "").lower()) and "tiktok.com" in v and v not in links:
-            links.append(v)
-    links = links[:maximo]
-    if not links:
-        return {"encolados": 0, "nota": f"no hay videos sin proveedor en {dias} días"}
-    import hashlib
-    from trabajador import cola
-    ids = []
-    with _bm() as db:  # de a 4 links por tarea: cada una termina en ~20 min, entrega sus tarjetas y no choca con el límite de 90
-        for i in range(0, len(links), 4):
-            tanda = links[i:i + 4]
-            ids.append(cola.encolar(db, "validar_links", {"links": " ".join(tanda), "publicar": "no", "reanalizar": "si",
-                                                          "origen": "revalidacion"},
-                                    clave="revalidar_sp:" + hashlib.sha1(" ".join(tanda).encode()).hexdigest()[:16]))
-    tid = [x for x in ids if x]
-    return {"encolados": len(links), "tareas": tid,
-            "nota": "Se validan otra vez con la búsqueda de proveedor nueva; los que pasen llegan a Revisar."}
-
-
-@mcp.tool()
-def busqueda_nueva(dias: int = 3) -> dict:
-    """Lo que encontró la búsqueda v2: productos en tendencia (E1) con su video ganador y la predicción de viralidad (E3),
-    y cuánto ha acertado esa predicción midiendo los videos cada 24 h (si hay pocos medidos, dilo)."""
-    from trabajador import tendencias
-    with _bm() as db:
-        db.execute(tendencias.SQL)
-        elegidos = _filas(db, "SELECT DISTINCT ON (video_id) producto, e1::float AS e1, prediccion::float AS e3, vistas, url, tomada FROM bm.video_fotos "
-                              "WHERE prediccion IS NOT NULL AND tomada > now() - make_interval(days => %s) "
-                              "ORDER BY video_id, tomada", (max(1, min(int(dias), 30)),))
-        return {"elegidos": sorted(elegidos, key=lambda x: -(float(x["e1"] or 0) + float(x["e3"] or 0)))[:15],
-                "acierto": tendencias.acierto(db)}
 
 
 @mcp.tool()

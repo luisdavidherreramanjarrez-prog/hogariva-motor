@@ -47,7 +47,9 @@ def _errores(db, procesos, horas=3, n=5):
 def _reintentar(db, tipos, horas=6):
     """Vuelve a la cola las tareas muertas por fallas pasajeras (las de 'error' son de datos: esas no)."""
     r = db.execute("UPDATE bm.tareas SET estado = 'pendiente', intentos = 0, proximo_intento = now() "
-                   "WHERE tipo = ANY(%s) AND estado = 'muerta' AND actualizado > now() - %s::interval RETURNING id",
+                   "WHERE tipo = ANY(%s) AND estado = 'muerta' AND actualizado > now() - %s::interval "
+                   # 15-dic: nunca revivir lo del sistema viejo (se cerró a propósito para no gastar créditos)
+                   "AND coalesce(datos->>'origen', '') <> 'descubrir' RETURNING id",
                    (list(tipos), f"{horas} hours")).fetchall()
     return len(r)
 

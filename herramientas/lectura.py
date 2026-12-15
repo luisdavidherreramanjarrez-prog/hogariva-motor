@@ -21,7 +21,7 @@ lectura = FastMCP("hogariva-lectura", host="0.0.0.0", port=8301, stateless_http=
                   instructions="Sistema Hogariva de Luis, solo lectura. Datos reales; si algo no está, dilo. "
                                "Para cambiar algo, Luis usa Telegram (Hermes) o el panel.")
 
-SOLO_LECTURA = [s.estado_general, s.errores_recientes, s.tarea, s.lo_que_aprendi, s.cadena_videos, s.busqueda_nueva,
+SOLO_LECTURA = [s.estado_general, s.errores_recientes, s.tarea, s.lo_que_aprendi, s.cadena_videos, s.productos_semana,
                 s.paquete_venta, s.gasto_ia, s.finanzas_productos, s.candidatos_pendientes, s.revisar_webs]
 for f in SOLO_LECTURA:
     lectura.add_tool(f)
@@ -157,7 +157,7 @@ def datos_tienda():
     try:
         with s._bm() as db:
             extra["tareas"] = s._filas(db, "SELECT id, tipo, estado::text AS estado, creada, left(coalesce(resultado->>'nota', ''), 160) AS nota "
-                                           "FROM tareas WHERE tipo IN ('validar_links', 'descubrir', 'semana_proponer', 'semana_publicar') AND creada > now() - interval '3 days' "
+                                           "FROM tareas WHERE tipo IN ('validar_links', 'semana_proponer', 'semana_publicar') AND creada > now() - interval '3 days' "
                                            "ORDER BY id DESC LIMIT 12")
     except Exception:
         extra["tareas"] = []

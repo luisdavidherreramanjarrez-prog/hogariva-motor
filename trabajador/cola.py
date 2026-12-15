@@ -15,15 +15,14 @@ TIPOS = {
     "validar_links":      ("motor/gestor.py", 90, {"links": "LINKS", "publicar": "PUBLICAR",
                                                    "reanalizar": "REANALIZAR", "intento": "INTENTO",
                                                    "busqueda_info": "BUSQUEDA_INFO", "origen": "ORIGEN"}),
-    "radar":              ("motor/radar.py", 60, {"busqueda": "BUSQUEDA"}),
     "vigilante":          ("motor/vigilante.py", 30, {}),
     "paises":             ("motor/paises.py", 30, {"productos": "PRODUCTOS"}),
     "aliexpress":         ("motor/aliexpress.py", 30, {}),
     "fotos":              ("motor/fotos.py", 30, {"fotos": "FOTOS", "pids": "PIDS"}),
     "cj_fotos":           ("motor/cj_fotos.py", 30, {"pids": "PIDS"}),
     "verificar_producto": ("motor/verificar_producto.py", 30, {"productos": "PRODUCTOS"}),
-    # Cadena automática: aprobado → video preparado → publicado en IG/FB → leads (servicio ventas)
-    "vigilar_cadena":     ("trabajador/cadena.py", 5, {}),
+    # (15-dic) vigilar_cadena, radar, descubrir y descubrir_videos se ELIMINARON (sistema viejo que gastaba créditos).
+    # Los reels los saca el sistema de la semana (semana.py).
     "preparar_video":     ("contenido/cadena_video.py", 30, {"video": "VIDEO", "producto": "PRODUCTO", "link": "LINK"}),
     "publicar_video":     ("contenido/cadena_publicar.py", 20, {"carpeta": "CARPETA"}),
     "aprender":           ("trabajador/aprender.py", 10, {}),
@@ -31,9 +30,6 @@ TIPOS = {
     "especialistas":      ("trabajador/especialistas.py", 10, {}),  # 14-dic: equipo de agentes dueños de cada área
     "retro":              ("trabajador/retro.py", 10, {"avisar": "AVISAR"}),
     "avisar_fichas":      ("trabajador/avisar_fichas.py", 5, {}),
-    # 14-dic (Luis): la búsqueda va AL REVÉS: producto de AliExpress primero y después su video
-    "descubrir":          ("trabajador/producto_primero.py", 120, {}),
-    "descubrir_videos":   ("trabajador/descubrir.py", 60, {}),   # la de antes (video primero), por si se quiere comparar
     "medir_videos":       ("trabajador/medir_videos.py", 15, {}),
     "memoria_visual":     ("trabajador/memoria_visual.py", 30, {}),
     "finanzas":           ("trabajador/finanzas.py", 15, {}),
@@ -65,16 +61,13 @@ MAX_REINTENTOS_GOOGLE = 3
 # descubrir corre 4 veces al día (5 a. m., 9 a. m., 1 p. m. y 5 p. m. Colombia) y para solo al llegar a 4 validados del día
 PROGRAMADAS = [("vigilante", 11, 7), ("aprender", 10, 30), ("retro", 10, 45),
                ("destacadas", 14, 5), ("verificar_precios", 11, 20), ("aprendizaje", 11, 40),
-               # 15-dic: sistema de la semana. La búsqueda diaria vieja (descubrir) queda apagada: no se borra, se puede
-               # volver a prender agregándola aquí. Propuesta de productos: lunes 6 a. m. Colombia (el script revisa el día).
-               # Reels: 11:30 a. m. y 5:30 p. m. Colombia, lunes a sábado (salen ~30 min después, ya editados).
+               # 15-dic: sistema de la semana (la búsqueda diaria vieja se eliminó). Reels: 11:30 a. m. y 5:30 p. m.
+               # Colombia, lunes a sábado (salen ~30 min después, ya editados).
                # 15-dic (Luis): "llegar el lunes y encontrar opciones ya validadas": el domingo 2 p. m. Colombia se prepara
                # la lista completa (proveedor, presupuesto e Instagram revisado) y el lunes 6 a. m. llega a Telegram.
                ("semana_chequeo", 14, 0), ("semana_proponer", 19, 0), ("semana_proponer", 11, 0), ("semana_publicar", 16, 30), ("semana_publicar", 22, 30)]
 PRIMERA = {("vigilante", 11), ("aprender", 10), ("retro", 10)}
 # Trabajos cada N minutos
-# 15-dic: vigilar_cadena (un reel por cada producto aprobado, a cualquier hora) queda apagada: ahora los reels los
-# saca el sistema de la semana, exactamente 2 al día. Se puede volver a prender agregándola aquí.
 PERIODICAS = [("semana_preparar", 30), ("medir_videos", 360), ("memoria_visual", 360), ("finanzas", 60), ("pedidos_ae", 15), ("vigilancia", 5), ("avisar_fichas", 3), ("publicar_tienda", 5), ("ficha_producto", 60), ("panel_tienda", 180), ("subnichos", 60), ("seguimiento", 60), ("especialistas", 15)]
 
 
@@ -211,6 +204,20 @@ def encolar_siguientes(db, siguientes):
         encolar(db, tipo, x.get("datos") or {}, x.get("clave"), en)
 
 
+def limpiar_tipos_viejos(db):
+    """15-dic (Luis: "elimina el sistema viejo, se me gastan los créditos"): las tareas pendientes de tipos que ya no
+    existen (búsqueda vieja, radar, cadena vieja) se cierran al arrancar para que nunca vuelvan a correr."""
+    r = db.execute("UPDATE tareas SET estado = 'muerta', tomada_por = NULL, tomada_hasta = NULL "
+                   "WHERE estado IN ('pendiente', 'en_espera', 'en_curso', 'error') AND NOT (tipo = ANY(%s)) RETURNING id",
+                   (list(TIPOS),)).fetchall()
+    # y las validaciones que dejó en cola la búsqueda vieja
+    r2 = db.execute("UPDATE tareas SET estado = 'muerta' WHERE tipo = 'validar_links' AND datos->>'origen' = 'descubrir' "
+                    "AND estado IN ('pendiente', 'en_espera', 'error') RETURNING id").fetchall()
+    if r or r2:
+        print(f"{len(r) + len(r2)} tarea(s) del sistema viejo cerradas", flush=True)
+    return len(r) + len(r2)
+
+
 def recuperar_huerfanas(db):
     """Al arrancar: las tareas que un trabajador anterior dejó "en curso" (se reinició el contenedor, por ejemplo
     al actualizar) vuelven a la cola de una vez, sin esperar a que venza su plazo y sin contar como intento fallido.
@@ -229,6 +236,7 @@ def bucle():
         try:
             with conectar() as db:
                 if not recuperadas:
+                    limpiar_tipos_viejos(db)
                     recuperar_huerfanas(db)
                     recuperadas = True
                 while True:
