@@ -29,6 +29,7 @@ import ia  # noqa: E402
 MODELO = ia.CLAUDE_FINO[0]
 MAX_FRAMES = 30
 CANDIDATOS = 12
+MIN_STOCK = 50  # 15-dic: el desmenuzador más barato tenía 5 unidades
 ULTIMO = {}  # lo último que pasó (para el diagnóstico y las pruebas)
 
 
@@ -295,7 +296,10 @@ def encontrar(mp4, titulo="", fx=None, cotizar=True):
     import ae_principal
     import aliexpress
     motivo = "el mismo modelo existe pero no llega a Colombia"
-    for f, pq in mismos[:5]:
+    # 15-dic (Luis): "si se gastan las unidades de ese proveedor seguramente haya otros con más stock".
+    # Se cotizan hasta 6 del MISMO modelo; gana el más barato con stock ≥ MIN_STOCK y los demás quedan de RESPALDO.
+    buenos = []
+    for f, pq in mismos[:6]:
         try:
             det = aliexpress.detalle(f["pid"], "CO")
         except Exception:
@@ -306,11 +310,17 @@ def encontrar(mp4, titulo="", fx=None, cotizar=True):
         if not co:
             motivo = f"el mismo modelo existe pero {msg or 'no llega a Colombia'}"
             continue
-        return {**base, "encontrado": True, "link": f["link"], "img": f["img"], "nombre": f["nombre"],
-                "pedidos": f.get("pedidos"), "nota": f.get("nota"), "por_que": pq,
-                "costo": p["costo"], "envio": co["envio"], "dias": co["dias"], "venta": co["venta"], "gana": co["gana1"],
-                "venta2": co["venta2"], "gana2": co["gana2"]}
-    return {**base, "encontrado": False, "motivo": motivo}
+        buenos.append({"pid": f["pid"], "sku": p.get("sku"), "link": f["link"], "img": f["img"], "nombre": f["nombre"], "pedidos": f.get("pedidos"),
+                       "nota": f.get("nota"), "por_que": pq, "stock": p.get("stock"), "costo": p["costo"],
+                       "envio": co["envio"], "dias": co["dias"], "venta": co["venta"], "gana": co["gana1"],
+                       "venta2": co["venta2"], "gana2": co["gana2"]})
+    if not buenos:
+        return {**base, "encontrado": False, "motivo": motivo}
+    con_stock = [b for b in buenos if (b["stock"] or 0) >= MIN_STOCK]
+    elegido = min(con_stock or buenos, key=lambda b: b["venta"])
+    respaldo = [{k: b[k] for k in ("pid", "sku", "link", "costo", "stock", "pedidos")} for b in sorted(buenos, key=lambda b: b["venta"])
+                if b is not elegido][:3]
+    return {**base, "encontrado": True, **elegido, "respaldo": respaldo}
 
 
 PROMPT_VARIANTE = """En un video se vende este producto: {producto}. Rasgos: {rasgos}.

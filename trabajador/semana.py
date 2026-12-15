@@ -554,6 +554,8 @@ def tarjeta(i, c):
         ped = f" · {int(pv['pedidos']):,} pedidos".replace(",", ".") if pv.get("pedidos") else ""
         ls += [f"📦 AliExpress: {pv['costo']} USD + envío {pv['envio']} USD{ped}",
                f"🚚 Llega a Colombia en {pv['dias']} días",
+               *([f"🏬 Existencias: {pv['stock']} · respaldo: {len(pv.get('respaldo') or [])} proveedores más"]
+                 if pv.get("stock") is not None else []),
                f"💰 Lleva 1: {cop(pv['venta'])} → ganas {cop(pv['gana'])}",
                *([f"⚖️ Vale lo que cuesta: {pv['valor_precio']}/10 · {pv.get('valor_por_que') or ''}"] if pv.get("valor_precio") is not None else []),
                f"💰 Lleva 2: {cop(pv['venta2'])} → ganas {cop(pv['gana2'])}"]
@@ -742,7 +744,14 @@ def preparar_semana(sem):
         mejor = db.execute("SELECT url FROM bm.semana_videos WHERE semana=%s AND orden=%s AND estado='pendiente' "
                            "ORDER BY instagram='libre' DESC, coalesce(intencion, 3) DESC, vistas DESC LIMIT 1", (sem, orden)).fetchone()
         if estado == "preparando" and mejor:
-            cola.encolar(db, "validar_links", {"links": mejor[0], "publicar": "si", "origen": "manual"},
+            # 15-dic: se publica con el MISMO proveedor de la tarjeta (el que encontraron los ojos), no uno nuevo
+            pv = (datos or {}).get("proveedor") or {}
+            vid = (re.search(r"/video/(\d+)", mejor[0]) or [None, ""])[1]
+            pid = pv.get("pid") or (re.search(r"/item/(\d+)", str(pv.get("link") or "")) or [None, None])[1]
+            info = ({vid: {"ae_pid": pid, "ae_img": pv.get("img"), "ae_nombre": pv.get("nombre"),
+                           "ae_sku": pv.get("sku")}} if pv.get("encontrado") and pid and vid else {})
+            cola.encolar(db, "validar_links", {"links": mejor[0], "publicar": "si", "origen": "manual",
+                                               **({"busqueda_info": json.dumps(info)} if info else {})},
                          clave=f"semana:validar:{sem}:{orden}")
             db.execute("UPDATE bm.semana_productos SET estado='validando' WHERE semana=%s AND orden=%s", (sem, orden))
             notas.append(f"{producto}: validando proveedor")

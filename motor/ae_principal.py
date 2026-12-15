@@ -30,6 +30,18 @@ def _skus(det):
     return out
 
 
+def stock_de(det, sku):
+    """Unidades disponibles de la variante (None si AliExpress no lo dice)."""
+    skus = aliexpress._primero(det, "ae_item_sku_info_d_t_o", "ae_item_sku_info_dtos") or []
+    if isinstance(skus, dict):
+        skus = aliexpress._primero(skus, "ae_item_sku_info_d_t_o") or [skus]
+    for s in skus if isinstance(skus, list) else []:
+        if str(s.get("sku_id")) == str(sku):
+            n = ae_colombia._num(s.get("sku_available_stock"))
+            return int(n) if n is not None else None
+    return None
+
+
 def variantes(det):
     """[(sku_id, precio, "nombre de la variante")] para que la IA elija la que corresponde al video."""
     skus = aliexpress._primero(det, "ae_item_sku_info_d_t_o", "ae_item_sku_info_dtos") or []
@@ -76,7 +88,7 @@ def cotizar(pid, fx, img="", nombre="", sku_elegido=None, det=None):
         return None, f"cuesta {costo} USD (más de {COSTO_MAX}: es ticket alto)"
     p = {"pid": str(pid), "sku": sku, "costo": costo, "precio": precios[0], "nombre": nombre, "img": img,
          "imgs": _fotos(det, img), "tiendas": _ventas(det), "paises": {}, "sin_envio": [], "proveedor": "AliExpress",
-         "link": f"https://es.aliexpress.com/item/{pid}.html"}
+         "link": f"https://es.aliexpress.com/item/{pid}.html", "stock": stock_de(det, sku)}
     promos = [ae_colombia._num(x.get("offer_sale_price")) for x in (aliexpress._primero(det, "ae_item_sku_info_d_t_o") or [])
               if isinstance(x, dict)] if isinstance(aliexpress._primero(det, "ae_item_sku_info_d_t_o"), list) else []
     promos = [x for x in promos if x]
