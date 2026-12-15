@@ -53,6 +53,9 @@ CONSULTAS = [
     "invento para la casa", "lo mejor que compré para mi casa", "carrito naranja cocina", "carrito naranja limpieza",
     "carrito naranja hogar", "cosas útiles para el hogar tiktok shop", "producto viral para la cocina",
     "esto me cambió la vida limpieza", "organizador que me cambió la vida",
+    # 15-dic (Luis): productos tendencia 2026
+    "productos tendencia 2026 hogar", "productos virales 2026 cocina", "tiktok me hizo comprarlo hogar",
+    "lo más vendido en tiktok shop hogar",
 ]
 PIDE = re.compile(r"(d[oó]nde|link|enlace|precio|cu[aá]nto|lo quiero|la quiero|quiero uno|quiero una|lo necesito|"
                   r"necesito uno|necesito una|me lo compro|lo voy a (comprar|pedir)|venden|env[ií]an|"
@@ -540,12 +543,15 @@ FUENTE = os.environ.get("SEMANA_FUENTE", "shop")
 CONSULTAS_SHOP = ["organizador cocina", "accesorios cocina", "utensilios cocina", "gadgets cocina", "limpieza hogar",
                   "productos limpieza", "trapeador", "organizador baño", "accesorios baño", "lavandería",
                   "organizador closet", "almacenamiento hogar", "dispensador", "hogar novedades", "mascotas accesorios",
-                  "decoración hogar"]
+                  "decoración hogar",
+                  # 15-dic (Luis): productos tendencia 2026
+                  "tendencia 2026 hogar", "viral tiktok hogar", "lo más vendido hogar", "novedades cocina 2026",
+                  "tiktok me hizo comprarlo"]
 MAX_SHOP = int(os.environ.get("SEMANA_MAX_SHOP", "20"))
 # 15-dic (Luis): "un producto ganador tiene varios videos ganadores". Prueba a mano: el desmenuzador de pollo tiene 10
 # videos en español de 100 mil+ en UNA sola búsqueda; el raspador y el delantal (que no pasaron) tenían 1. Antes de
 # gastar en proveedor e Instagram, el producto debe tener al menos MIN_GANADORES videos ganadores.
-MIN_GANADORES = int(os.environ.get("SEMANA_MIN_GANADORES", "10"))
+MIN_GANADORES = int(os.environ.get("SEMANA_MIN_GANADORES", "15"))  # Luis: 15, porque varios ya estarán en Instagram
 MAX_CONTAR = int(os.environ.get("SEMANA_MAX_CONTAR", "40"))  # productos de TikTok Shop a los que se les cuentan los videos
 
 

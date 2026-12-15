@@ -94,7 +94,7 @@ def test_proponer_completo_con_datos_falsos(monkeypatch):
                 "cover": f"c{i}", "region": "MX", "author": {"unique_id": f"u{i}"}}
     def buscar(q, orden="most-liked", fecha="last-6-months"):
         if q == "desmenuzador de pollo":
-            return [video(i, 200_000 + i) for i in range(10, 22)]
+            return [video(i, 200_000 + i) for i in range(10, 27)]
         return [video(1, 5_000_000)]
     monkeypatch.setattr(semana, "buscar", buscar)
     monkeypatch.setattr(semana, "identificar", lambda v: {"producto": "Desmenuzador de pollo", "busqueda": "desmenuzador de pollo",
@@ -160,7 +160,7 @@ def test_candidato_de_tiktok_shop_usa_sus_videos_de_afiliadas(monkeypatch):
     import ojos
     import tiktok
     vids = [{"video_id": str(i), "url": f"https://www.tiktok.com/@a{i}/video/{i}", "play_count": 300_000 + i * 300_000, "title": "lo amo",
-             "author": {"unique_id": f"a{i}"}} for i in range(12)]
+             "author": {"unique_id": f"a{i}"}} for i in range(16)]
     monkeypatch.setattr(vdp, "shop_videos", lambda url, region: vids)
     monkeypatch.setattr(semana, "es_valido", lambda v, m: True)
     monkeypatch.setattr(ia, "bajar_imagen", lambda u: b"img")
@@ -173,7 +173,7 @@ def test_candidato_de_tiktok_shop_usa_sus_videos_de_afiliadas(monkeypatch):
         "costo": 9, "envio": 2, "dias": "11-16", "venta2": 179900, "gana2": 90000, "recorte": b"r"})
     monkeypatch.setattr(semana, "valor_precio", lambda c: None)
     (c, ref), motivo = semana.candidato_shop({"url": "u", "img": "i", "titulo": "rallador", "vendidos": 5000}, set(), {})
-    assert motivo is None and ref == b"r" and len(c["videos"]) == 12 and c["intencion"] == 15 and c["ganadores"] == 12
+    assert motivo is None and ref == b"r" and len(c["videos"]) == 16 and c["intencion"] == 15 and c["ganadores"] == 16
     assert c["proveedor"]["encontrado"] and c["shop"]["vendidos"] == 5000 and c["pasa"]
 
 
