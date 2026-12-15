@@ -89,6 +89,12 @@ def semana_de(d=None):
     return f"{y}-W{w:02d}"
 
 
+def semana_objetivo(d=None):
+    """La semana para la que se preparan los productos: el domingo ya se trabaja para la semana que empieza mañana."""
+    d = d or ahora_co()
+    return semana_de(d + dt.timedelta(days=1)) if d.weekday() == 6 else semana_de(d)
+
+
 def sin_tildes(t):
     return "".join(c for c in unicodedata.normalize("NFD", str(t or "").lower()) if unicodedata.category(c) != "Mn")
 
@@ -188,6 +194,72 @@ def identificar(v):
     return None
 
 
+def mas_videos(p, img_ancla, vistos, faltan=8):
+    """15-dic: la primera lista salió con solo 4 videos por producto. Se busca el MISMO modelo con varias frases
+    (nombre, búsqueda de la señora, "+ tiktok shop", "+ reseña") y en dos órdenes, hasta completar."""
+    from trabajador import video_del_producto as vdp
+    import ia
+    out = []
+    frases = list(dict.fromkeys(x for x in (p.get("busqueda"), p.get("producto"),
+                                            f"{p.get('producto')} tiktok shop", f"{p.get('busqueda') or p.get('producto')} reseña") if x))
+    for q in frases:
+        for orden in ("most-liked", "relevance"):
+            if len(out) >= faltan:
+                return out
+            for v in buscar(q, orden=orden, fecha="all-time"):
+                if len(out) >= faltan:
+                    break
+                if v["video_id"] in vistos or not es_valido(v, MIN_VIDEO):
+                    continue
+                vistos.add(v["video_id"])
+                if vdp.confirmar(img_ancla, ia.bajar_imagen(v.get("cover"))):
+                    out.append(v)
+    return out
+
+
+def proveedor(c, img_ancla, fx):
+    """15-dic (Luis): la lista debe mostrar el proveedor. Se busca en AliExpress por la imagen del video y por el
+    nombre, se confirma que la foto sea el MISMO producto y se cotiza para Colombia (costo, envío, días, precio y
+    ganancia con la misma fórmula de la tienda)."""
+    try:
+        import aliexpress
+        import ae_principal
+        import ia
+        from trabajador import producto_primero as pp, video_del_producto as vdp
+    except Exception as e:
+        return {"encontrado": False, "motivo": f"no pude abrir AliExpress: {str(e)[:60]}"}
+    fichas, ids = [], set()
+    try:
+        lista, _ = aliexpress.buscar_imagen(None, "CO", 20, imagen_bytes=img_ancla) if img_ancla else ([], {})
+    except Exception:
+        lista = []
+    for q in [None] + [c.get("producto"), c.get("busqueda")]:
+        if q:
+            try:
+                lista, _ = aliexpress.buscar_texto(q, "CO", 20)
+            except Exception:
+                lista = []
+        for f in (pp.ficha(x) for x in lista or []):
+            if f and f["pid"] not in ids:
+                ids.add(f["pid"])
+                fichas.append(f)
+        lista = []
+    fichas.sort(key=lambda f: -(f.get("pedidos") or 0))
+    motivo = "no encontré en AliExpress el mismo modelo"
+    for f in fichas[:10]:
+        if not vdp.confirmar(img_ancla, ia.bajar_imagen(f["img"])):
+            continue
+        p, msg = ae_principal.cotizar(f["pid"], fx, f["img"], f["nombre"])
+        co = (p or {}).get("paises", {}).get("CO")
+        if not co:
+            motivo = f"el mismo modelo existe pero {msg or 'no llega a Colombia'}"
+            continue
+        return {"encontrado": True, "link": f["link"], "img": f["img"], "nombre": f["nombre"], "pedidos": f.get("pedidos"),
+                "nota": f.get("nota"), "costo": p["costo"], "envio": co["envio"], "dias": co["dias"],
+                "venta": co["venta"], "gana": co["gana1"], "venta2": co["venta2"], "gana2": co["gana2"]}
+    return {"encontrado": False, "motivo": motivo}
+
+
 def puntaje(c):
     """Calificación final 0-100: los 5 parámetros de Luis + videos + intención de compra."""
     p = sum(float(c.get(k) or 0) for k in ("problema", "novedad", "valor", "icp", "facil")) / 50  # 0-1
@@ -208,6 +280,10 @@ def pasa(c):
         motivos.append(f"quejas {c.get('quejas')}%")
     if c.get("marca"):
         motivos.append("es de marca")
+    if c.get("libres") is not None and c["libres"] < VIDEOS_PRODUCTO:
+        motivos.append(f"solo {c['libres']} videos que no están en Instagram")
+    if c.get("proveedor") and not c["proveedor"].get("encontrado"):
+        motivos.append("sin proveedor que llegue a Colombia")
     return not motivos, motivos
 
 
@@ -226,11 +302,77 @@ def ya_usados(db):
 
 
 def proponer(forzar=False):
-    if not forzar and ahora_co().weekday() != 0:
-        return {"nota": "solo se proponen productos los lunes (o cuando Luis lo pide)"}
+    """Domingo 2 p. m.: prepara la lista COMPLETA (proveedor, presupuesto y videos revisados en Instagram) sin avisar.
+    Lunes 6 a. m.: se la manda a Luis. Cuando Luis la pide (forzar): la prepara y la manda de una."""
+    dia = ahora_co().weekday()
+    if not forzar and dia not in (0, 6):
+        return {"nota": "la lista se prepara el domingo y llega el lunes a las 6 a. m. (o cuando Luis la pide)"}
+    db = conectar()
+    sem = semana_objetivo()
+    if not forzar and dia == 0:  # lunes: mandar lo que se dejó listo el domingo
+        guardados = [r[0] for r in db.execute("SELECT datos FROM bm.semana_candidatos WHERE semana=%s ORDER BY numero",
+                                              (sem,)).fetchall()]
+        if guardados:
+            enviar_lista(guardados)
+            return {"nota": f"lista del domingo enviada: {len(guardados)} productos"}
+    r = preparar_lista(db, sem)
+    if forzar or dia == 0:
+        enviar_lista(r["candidatos"], r["anclas"])
+    return {k: v for k, v in r.items() if k != "anclas"}
+
+
+def enviar_lista(cs, n_anclas=0):
+    if cs:
+        try:
+            enviar_tarjetas(cs)
+            return
+        except Exception as e:  # si las fichas con foto fallan, va la lista en texto
+            print("no pude mandar las fichas:", str(e)[:100], flush=True)
+            for m in mensajes_propuesta(cs):
+                avisar(m)
+    else:
+        avisar(mensaje_propuesta([], n_anclas))
+
+
+def en_instagram(url):
+    """'libre' si el video no está en Instagram, 'en_instagram' si ya está, None si no se pudo revisar."""
+    import tiktok
+    autor = (re.search(r"@([^/]+)/", url) or [None, ""])[1]
+    try:
+        return "en_instagram" if tiktok.video_en_instagram({"url": url, "autor": autor, "titulo": "", "cover": ""}) else "libre"
+    except Exception as e:
+        print("no pude revisar Instagram:", str(e)[:100], flush=True)
+        return None
+
+
+def verificar_instagram(c, img_ancla):
+    """Revisa los videos del candidato en Instagram hasta tener 6 libres; si faltan, busca más del mismo modelo."""
+    libres = sum(1 for v in c["videos"] if v.get("instagram") == "libre")
+    for ronda in range(2):
+        for v in c["videos"]:
+            if libres >= VIDEOS_PRODUCTO:
+                break
+            if v.get("instagram") is None:
+                v["instagram"] = en_instagram(v["url"])
+                libres += v["instagram"] == "libre"
+        if libres >= VIDEOS_PRODUCTO or ronda:
+            break
+        vistos = {v["video_id"] for v in c["videos"]}
+        for v in mas_videos(c, img_ancla, vistos, faltan=VIDEOS_PRODUCTO - libres + 2):
+            r = intencion(comentarios(v))
+            c["videos"].append({"video_id": v["video_id"], "url": url_de(v), "vistas": int(v.get("play_count") or 0),
+                                "intencion": r["pide"], "autor": (v.get("author") or {}).get("unique_id"),
+                                "titulo": str(v.get("title") or "")[:200], "cover": v.get("cover"),
+                                "t": int(v.get("create_time") or 0)})
+    c["libres"] = libres
+    c["videos"].sort(key=lambda v: (v.get("instagram") != "libre", -(v.get("intencion") if v.get("intencion") is not None else 3),
+                                    -v["vistas"]))
+    return libres
+
+
+def preparar_lista(db, sem):
     from trabajador import video_del_producto as vdp
     import ia
-    db = conectar()
     usados = ya_usados(db)
     # 1) anclas: videos de hogar en español de 1 M+
     anclas, ids = [], set()
@@ -256,7 +398,12 @@ def proponer(forzar=False):
         p["anclas"].append(v)
     ordenados = sorted(productos.values(), key=lambda p: -sum(float(p.get(x) or 0) for x in ("problema", "novedad", "valor", "icp", "facil")))
     print(f"productos del nicho: {len(ordenados)}", flush=True)
-    # 3) videos del mismo modelo + 4) intención en comentarios
+    # 3) videos del mismo modelo + 4) intención en comentarios + 5) proveedor en AliExpress para Colombia
+    try:
+        import radar
+        fx = radar.tasas()
+    except Exception:
+        fx = {}
     candidatos = []
     for p in ordenados[:MAX_PRODUCTOS]:
         ancla = p["anclas"][0]
@@ -265,13 +412,7 @@ def proponer(forzar=False):
         for v in p["anclas"]:
             vistos.add(v["video_id"])
             videos.append(v)
-        for orden in ("most-liked", "relevance"):
-            for v in buscar(p.get("busqueda") or p["producto"], orden=orden, fecha="all-time"):
-                if v["video_id"] in vistos or not es_valido(v, MIN_VIDEO):
-                    continue
-                vistos.add(v["video_id"])
-                if len(videos) < 14 and vdp.confirmar(img_ancla, ia.bajar_imagen(v.get("cover"))):
-                    videos.append(v)
+        videos += mas_videos(p, img_ancla, vistos, faltan=14 - len(videos))
         videos.sort(key=lambda v: -int(v.get("play_count") or 0))
         medidos = []
         for v in videos[:COMENTARIOS_POR_PRODUCTO]:
@@ -288,41 +429,123 @@ def proponer(forzar=False):
                         "intencion": v.get("intencion"), "autor": (v.get("author") or {}).get("unique_id"),
                         "titulo": str(v.get("title") or "")[:200], "cover": v.get("cover"),
                         "t": int(v.get("create_time") or 0)} for v in videos]
+        c["proveedor"] = proveedor(c, img_ancla, fx)
+        c["foto"] = (c["proveedor"].get("img") if c["proveedor"].get("encontrado") else None) or ancla.get("cover")
         c["puntaje"] = puntaje(c)
         c["pasa"], c["motivos"] = pasa(c)
         candidatos.append(c)
         print(f"· {c['producto']}: {len(c['videos'])} videos · intención {c['intencion']}% · puntaje {c['puntaje']} · "
               f"{'PASA' if c['pasa'] else 'no: ' + ', '.join(c['motivos'])}", flush=True)
     candidatos.sort(key=lambda c: (not c["pasa"], -c["puntaje"]))
-    sem = semana_de()
+    # 6) los mejores con proveedor: se revisan sus videos en Instagram (lo lento, por eso va el domingo)
+    revisados = 0
+    for c in candidatos:
+        if revisados >= PROPONER:
+            break
+        if not (c.get("proveedor") or {}).get("encontrado"):
+            continue
+        ancla = c["videos"][0] if c["videos"] else {}
+        verificar_instagram(c, ia.bajar_imagen(ancla.get("cover")) if ancla.get("cover") else None)
+        c["pasa"], c["motivos"] = pasa(c)
+        revisados += 1
+        print(f"  Instagram {c['producto']}: {c['libres']} videos libres", flush=True)
+    candidatos.sort(key=lambda c: (not c["pasa"], -c["puntaje"]))
     db.execute("DELETE FROM bm.semana_candidatos WHERE semana = %s", (sem,))
     for i, c in enumerate(candidatos[:PROPONER], 1):
         db.execute("INSERT INTO bm.semana_candidatos (semana, numero, producto, datos) VALUES (%s,%s,%s,%s)",
                    (sem, i, c["producto"], json.dumps(c, ensure_ascii=False)))
-    avisar(mensaje_propuesta(candidatos[:PROPONER], len(anclas)))
     return {"nota": f"{len(anclas)} anclas · {len(candidatos)} productos revisados · "
-                    f"{sum(1 for c in candidatos if c['pasa'])} pasan", "candidatos": candidatos[:PROPONER]}
+                    f"{sum(1 for c in candidatos if c['pasa'])} pasan", "candidatos": candidatos[:PROPONER],
+            "anclas": len(anclas)}
 
 
 def mensaje_propuesta(cs, n_anclas):
+    """Lista para Luis: un mensaje por producto con TODOS sus videos (link, vistas e intención de compra)."""
     if not cs:
         return (f"🗓️ Productos de la semana: revisé {n_anclas} videos de 1 M+ y ninguno es un producto de hogar nuevo para "
                 "nosotros. Lo intento de nuevo mañana a la misma hora.")
-    ls = ["🗓️ PRODUCTOS GANADORES DE LA SEMANA (elige 2):"]
+    return "\n\n".join(mensajes_propuesta(cs))
+
+
+def barra(n, total=10):
+    n = max(0, min(total, int(round(float(n or 0)))))
+    return "▰" * n + "▱" * (total - n)
+
+
+def cop(x):
+    try:
+        return "$" + f"{int(round(float(x))):,}".replace(",", ".")
+    except (TypeError, ValueError):
+        return "—"
+
+
+def tarjeta(i, c):
+    """Ficha visual de un producto para Telegram: (foto, texto ≤1024, botones con los videos y el proveedor)."""
+    top = max((v["vistas"] for v in c["videos"]), default=0)
+    pv = c.get("proveedor") or {}
+    est = "✅ PASA" if c["pasa"] else "⚠️ Le falta: " + ", ".join(c["motivos"])
+    ls = [f"🏆 {i} · {c['producto'].upper()}", f"⭐ Puntaje {c['puntaje']}/100 · {est}", "━━━━━━━━━━━━━━",
+          f"🎬 {len(c['videos'])} videos del mismo modelo · el mejor {top / 1e6:.1f} M",
+          (f"✅ {c['libres']} videos revisados: NO están en Instagram" if c.get("libres") is not None
+           else "🔎 Instagram: se revisa al elegirlo"),
+          f"🛒 {c['intencion']}% piden comprarlo · 😠 quejas {c['quejas']}%", "━━━━━━━━━━━━━━",
+          f"🔧 Problema   {barra(c.get('problema'))} {c.get('problema')}",
+          f"✨ Novedad    {barra(c.get('novedad'))} {c.get('novedad')}",
+          f"💎 Valor      {barra(c.get('valor'))} {c.get('valor')}",
+          f"👩 ICP        {barra(c.get('icp'))} {c.get('icp')}",
+          f"👀 Resultado  {barra(c.get('facil'))} {c.get('facil')}", "━━━━━━━━━━━━━━"]
+    if pv.get("encontrado"):
+        ped = f" · {int(pv['pedidos']):,} pedidos".replace(",", ".") if pv.get("pedidos") else ""
+        ls += [f"📦 AliExpress: {pv['costo']} USD + envío {pv['envio']} USD{ped}",
+               f"🚚 Llega a Colombia en {pv['dias']} días",
+               f"💰 Lleva 1: {cop(pv['venta'])} → ganas {cop(pv['gana'])}",
+               f"💰 Lleva 2: {cop(pv['venta2'])} → ganas {cop(pv['gana2'])}"]
+    else:
+        ls.append(f"📦 Proveedor: {pv.get('motivo') or 'se busca al elegirlo'}")
+    botones = []
+    for j, v in enumerate([v for v in c["videos"] if v.get("instagram") != "en_instagram"][:6], 1):
+        vis = f"{v['vistas'] / 1e6:.1f}M" if v["vistas"] >= 1e6 else f"{v['vistas'] // 1000}mil"
+        it = f" · {v['intencion']}%" if v.get("intencion") is not None else ""
+        botones.append({"text": f"▶️ {j} · {vis}{it}", "url": v["url"]})
+    filas = [botones[k:k + 2] for k in range(0, len(botones), 2)]
+    if pv.get("encontrado"):
+        filas.append([{"text": "🛒 Ver proveedor en AliExpress", "url": pv["link"]}])
+    return c.get("foto"), "\n".join(ls)[:1024], filas
+
+
+def enviar_tarjetas(cs):
+    from trabajador import avisar as a
+    a.enviar("🗓️ PRODUCTOS GANADORES DE LA SEMANA\nAbajo va cada uno con sus videos (botones ▶️ con vistas y % que pide "
+             "comprarlo) y su proveedor para Colombia. Elige 2.")
+    for i, c in enumerate(cs, 1):
+        foto, txt, botones = tarjeta(i, c)
+        a.enviar_ficha(foto, txt, botones)
+        time.sleep(1)
+    a.enviar("👉 Responde a Hermes, por ejemplo: \"elegir 1 y 3\".\nLuego todo es automático: completo 6 videos por "
+             "producto, reviso Instagram video por video, publico el producto en la tienda y saco 2 reels al día "
+             "(lunes a sábado, 11:30 a. m. y 5:30 p. m.).")
+
+
+def mensajes_propuesta(cs):
+    out = ["🗓️ PRODUCTOS GANADORES DE LA SEMANA (elige 2). Abajo va cada uno con todos sus videos.\n"
+           "La revisión de Instagram se hace video por video apenas eliges (los que ya estén allá se descartan solos)."]
     for i, c in enumerate(cs, 1):
         top = max((v["vistas"] for v in c["videos"]), default=0)
-        ls.append(f"\n{i}. {'✅' if c['pasa'] else '⚠️'} {c['producto']} · puntaje {c['puntaje']}/100\n"
-                  f"   {len(c['videos'])} videos del mismo modelo · el mejor {top / 1e6:.1f} M vistas\n"
-                  f"   {c['intencion']}% de comentarios piden comprarlo · quejas {c['quejas']}%\n"
-                  f"   problema {c.get('problema')} · novedad {c.get('novedad')} · valor {c.get('valor')} · "
-                  f"ICP {c.get('icp')} · resultado visible {c.get('facil')}")
+        ls = [f"{i}. {'✅' if c['pasa'] else '⚠️'} {c['producto']} · puntaje {c['puntaje']}/100",
+              f"{len(c['videos'])} videos del mismo modelo · el mejor {top / 1e6:.1f} M vistas",
+              f"{c['intencion']}% de comentarios piden comprarlo · quejas {c['quejas']}%",
+              f"problema {c.get('problema')} · novedad {c.get('novedad')} · valor {c.get('valor')} · "
+              f"ICP {c.get('icp')} · resultado visible {c.get('facil')}"]
         if not c["pasa"]:
-            ls.append("   Le falta: " + ", ".join(c["motivos"]))
-        if c["videos"]:
-            ls.append("   ▶️ " + c["videos"][0]["url"])
-    ls.append("\nResponde a Hermes, por ejemplo: \"elegir 1 y 3\". Lo demás es automático: valido el proveedor, publico "
-              "el producto en la tienda y saco 2 reels al día (lunes a sábado).")
-    return "\n".join(ls)
+            ls.append("Le falta: " + ", ".join(c["motivos"]))
+        for j, v in enumerate(c["videos"][:9], 1):
+            it = f" · {v['intencion']}% piden" if v.get("intencion") is not None else ""
+            ls.append(f"  {j}) {v['vistas'] / 1e6:.1f} M{it}: {v['url']}" if v["vistas"] >= 1e6
+                      else f"  {j}) {v['vistas'] // 1000} mil{it}: {v['url']}")
+        out.append("\n".join(ls))
+    out.append("Responde a Hermes, por ejemplo: \"elegir 1 y 3\". Lo demás es automático: completo 6 videos por producto, "
+               "reviso Instagram, valido el proveedor, publico el producto en la tienda y saco 2 reels al día (lunes a sábado).")
+    return out
 
 
 # ---------- ELEGIR ----------
@@ -331,7 +554,7 @@ def elegir(numeros):
     if len(nums) != PRODUCTOS_SEMANA:
         return {"error": f"necesito {PRODUCTOS_SEMANA} números de la lista (por ejemplo: 1 y 3)"}
     db = conectar()
-    sem = semana_de()
+    sem = semana_objetivo()
     filas = {r[0]: r[1] for r in db.execute("SELECT numero, datos FROM bm.semana_candidatos WHERE semana = %s", (sem,)).fetchall()}
     if not filas:
         return {"error": "esta semana todavía no hay productos propuestos; pide 'propón los productos de la semana ahora'"}
@@ -346,8 +569,11 @@ def elegir(numeros):
         db.execute("INSERT INTO bm.semana_productos (semana, orden, producto, datos) VALUES (%s,%s,%s,%s)",
                    (sem, orden, c["producto"], json.dumps(c, ensure_ascii=False)))
         for v in c["videos"]:
-            db.execute("INSERT INTO bm.semana_videos (semana, orden, video_id, url, vistas, intencion) VALUES (%s,%s,%s,%s,%s,%s) "
-                       "ON CONFLICT DO NOTHING", (sem, orden, v["video_id"], v["url"], v["vistas"], v.get("intencion")))
+            ig = v.get("instagram")
+            db.execute("INSERT INTO bm.semana_videos (semana, orden, video_id, url, vistas, intencion, instagram, estado) "
+                       "VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                       (sem, orden, v["video_id"], v["url"], v["vistas"], v.get("intencion"), ig,
+                        "descartado" if ig == "en_instagram" else "pendiente"))
         elegidos.append(c["producto"])
     from trabajador import cola
     cola.encolar(db, "semana_preparar", {}, clave=f"semana_preparar:elegir:{sem}:{int(time.time())}")
@@ -381,6 +607,21 @@ def revisar_instagram(db, sem, orden, maximo=4):
         libres += 0 if pruebas else 1
         print(f"  {url} → {estado}", flush=True)
     return libres
+
+
+def rellenar(db, sem, orden, datos, vistos):
+    import ia
+    ancla = (datos.get("videos") or [{}])[0]
+    img = ia.bajar_imagen(ancla.get("cover")) if ancla.get("cover") else None
+    nuevos = mas_videos(datos, img, vistos, faltan=VIDEOS_PRODUCTO + 3 - len(vistos)) if img else []
+    for v in nuevos:
+        r = intencion(comentarios(v))
+        db.execute("INSERT INTO bm.semana_videos (semana, orden, video_id, url, vistas, intencion) VALUES (%s,%s,%s,%s,%s,%s) "
+                   "ON CONFLICT DO NOTHING", (sem, orden, v["video_id"], url_de(v), int(v.get("play_count") or 0), r["pide"]))
+    datos["rellenado"] = True
+    db.execute("UPDATE bm.semana_productos SET datos=%s WHERE semana=%s AND orden=%s", (json.dumps(datos, ensure_ascii=False), sem, orden))
+    print(f"  {datos.get('producto')}: {len(nuevos)} videos más del mismo modelo", flush=True)
+    return len(nuevos)
 
 
 def candidato_de(video_ids):
@@ -417,14 +658,25 @@ def aprobar(cid):
 
 
 def preparar():
+    notas = []
+    for sem in dict.fromkeys([semana_de(), semana_objetivo()]):
+        notas.append(preparar_semana(sem))
+    return {"nota": " | ".join(n for n in notas if n) or "nada que preparar"}
+
+
+def preparar_semana(sem):
     from trabajador import cola
     db = conectar()
-    sem = semana_de()
     prods = db.execute("SELECT orden, producto, datos, link, candidato_id, estado FROM bm.semana_productos WHERE semana=%s "
                        "AND estado <> 'listo' ORDER BY orden", (sem,)).fetchall()
     notas = []
     for orden, producto, datos, link, cid, estado in prods:
         ids = [r[0] for r in db.execute("SELECT video_id FROM bm.semana_videos WHERE semana=%s AND orden=%s", (sem, orden)).fetchall()]
+        # a0) si el producto tiene menos de 6 videos, se buscan más del mismo modelo (una vez)
+        if len(ids) < VIDEOS_PRODUCTO and not (datos or {}).get("rellenado"):
+            rellenar(db, sem, orden, datos or {}, set(ids))
+            ids = [r[0] for r in db.execute("SELECT video_id FROM bm.semana_videos WHERE semana=%s AND orden=%s",
+                                            (sem, orden)).fetchall()]
         # a) Instagram, video por video
         libres = revisar_instagram(db, sem, orden)
         # b) validar el producto con su mejor video libre (una sola vez)
@@ -464,7 +716,7 @@ def preparar():
                 avisar(f"✅ {producto} listo para la semana: en la tienda ({link}) y con {libres} videos que no están en "
                        "Instagram. Los reels salen solos (11:30 a. m. y 5:30 p. m., lunes a sábado).")
         notas.append(f"{producto}: {libres} videos libres · {'en tienda' if link else 'esperando tienda'}")
-    return {"nota": " | ".join(notas) or "nada que preparar"}
+    return " | ".join(notas)
 
 
 # ---------- PUBLICAR ----------
@@ -514,9 +766,11 @@ def publicar(forzar_franja=None):
 # ---------- estado (Hermes y panel) ----------
 def estado():
     db = conectar()
-    sem = semana_de()
+    sem = semana_objetivo()
     cands = [dict(numero=r[0], **{k: r[1].get(k) for k in ("producto", "puntaje", "intencion", "quejas", "pasa", "motivos")},
-                  videos=len(r[1].get("videos") or []))
+                  videos=len(r[1].get("videos") or []),
+                  links=[{"url": v.get("url"), "vistas": v.get("vistas"), "intencion": v.get("intencion")}
+                         for v in (r[1].get("videos") or [])[:9]])
              for r in db.execute("SELECT numero, datos FROM bm.semana_candidatos WHERE semana=%s ORDER BY numero", (sem,)).fetchall()]
     prods = []
     for orden, producto, link, estado_p in db.execute(

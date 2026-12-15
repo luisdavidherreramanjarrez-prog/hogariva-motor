@@ -44,9 +44,14 @@ def test_franjas_lunes_a_sabado_y_domingo_no(monkeypatch):
     assert "domingo" in semana.publicar()["nota"]
 
 
-def test_proponer_solo_los_lunes_salvo_que_luis_lo_pida(monkeypatch):
+def test_proponer_solo_domingo_y_lunes_salvo_que_luis_lo_pida(monkeypatch):
     monkeypatch.setattr(semana, "ahora_co", lambda: dt.datetime(2026, 12, 15, 6, 0))  # martes
-    assert "lunes" in semana.proponer()["nota"]
+    assert "domingo" in semana.proponer()["nota"]
+
+
+def test_el_domingo_se_prepara_la_semana_que_viene():
+    assert semana.semana_objetivo(dt.datetime(2026, 12, 20, 14, 0)) == semana.semana_de(dt.datetime(2026, 12, 21, 6, 0))
+    assert semana.semana_objetivo(dt.datetime(2026, 12, 15, 14, 0)) == semana.semana_de(dt.datetime(2026, 12, 15, 6, 0))
 
 
 def test_mensaje_de_la_propuesta():
@@ -55,6 +60,7 @@ def test_mensaje_de_la_propuesta():
          "videos": [{"vistas": 5_500_000, "url": "https://www.tiktok.com/@a/video/1"}]}
     m = semana.mensaje_propuesta([c], 20)
     assert "1. ✅ Desmenuzador de pollo" in m and "5.5 M" in m and "elegir 1 y 3" in m
+    assert "1) 5.5 M: https://www.tiktok.com/@a/video/1" in m  # todos los videos con su link
 
 
 def test_puntaje_premia_intencion_y_videos():
@@ -96,11 +102,24 @@ def test_proponer_completo_con_datos_falsos(monkeypatch):
     monkeypatch.setattr(ia, "bajar_imagen", lambda u: b"x")
     monkeypatch.setattr(vdp, "confirmar", lambda a, b: True)
     monkeypatch.setattr(semana, "comentarios", lambda v: ["dónde lo compro"] * 3 + ["jaja"] * 17)
+    monkeypatch.setattr(semana, "proveedor", lambda c, img, fx: {"encontrado": True, "link": "https://es.aliexpress.com/item/1.html",
+                                                                  "img": "https://ae/1.jpg", "costo": 6.5, "envio": 3.2,
+                                                                  "dias": "10-15", "venta": 69900, "gana": 52000,
+                                                                  "venta2": 119900, "gana2": 90000, "pedidos": 2300})
+    fichas = []
+    from trabajador import avisar as av
+    monkeypatch.setattr(av, "enviar", lambda m: enviados.append(m))
+    monkeypatch.setattr(av, "enviar_ficha", lambda f, t, b: fichas.append((f, t, b)))
+    monkeypatch.setattr(semana, "en_instagram", lambda url: "libre")
     r = semana.proponer(forzar=True)
     c = r["candidatos"][0]
-    assert c["pasa"] and len(c["videos"]) >= 6 and c["intencion"] == 15
+    assert c["pasa"] and len(c["videos"]) >= 6 and c["intencion"] == 15 and c["libres"] == 6
     assert any("INSERT INTO bm.semana_candidatos" in q for q, _ in db.sql)
-    assert enviados and "Desmenuzador de pollo" in enviados[0]
+    foto, txt, botones = fichas[0]
+    assert foto == "https://ae/1.jpg" and "DESMENUZADOR DE POLLO" in txt and "▰" in txt and "$69.900" in txt
+    assert "NO están en Instagram" in txt
+    assert len(txt) <= 1024 and sum(len(f) for f in botones) == 7  # 6 videos + proveedor
+    assert len(enviados) == 2  # encabezado y cómo elegir
 
 
 def test_solo_salen_los_reels_de_la_semana(tmp_path, monkeypatch):

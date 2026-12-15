@@ -49,7 +49,7 @@ TIPOS = {
     "ficha_producto":     ("trabajador/ficha_producto.py", 20, {}),
     # 15-dic (Luis): SISTEMA NUEVO. 2 productos ganadores por semana, 6 videos de TikTok cada uno, 2 reels al día
     # (lunes a sábado). Luis elige los 2 productos; lo demás es automático. Ver trabajador/semana.py
-    "semana_proponer":    ("trabajador/semana.py", 120, {}),
+    "semana_proponer":    ("trabajador/semana.py", 240, {}),  # domingo: lista completa con Instagram revisado
     "semana_preparar":    ("trabajador/semana.py", 60, {}),
     "semana_publicar":    ("trabajador/semana.py", 10, {}),
 }
@@ -67,7 +67,9 @@ PROGRAMADAS = [("vigilante", 11, 7), ("aprender", 10, 30), ("retro", 10, 45),
                # 15-dic: sistema de la semana. La búsqueda diaria vieja (descubrir) queda apagada: no se borra, se puede
                # volver a prender agregándola aquí. Propuesta de productos: lunes 6 a. m. Colombia (el script revisa el día).
                # Reels: 11:30 a. m. y 5:30 p. m. Colombia, lunes a sábado (salen ~30 min después, ya editados).
-               ("semana_proponer", 11, 0), ("semana_publicar", 16, 30), ("semana_publicar", 22, 30)]
+               # 15-dic (Luis): "llegar el lunes y encontrar opciones ya validadas": el domingo 2 p. m. Colombia se prepara
+               # la lista completa (proveedor, presupuesto e Instagram revisado) y el lunes 6 a. m. llega a Telegram.
+               ("semana_proponer", 19, 0), ("semana_proponer", 11, 0), ("semana_publicar", 16, 30), ("semana_publicar", 22, 30)]
 PRIMERA = {("vigilante", 11), ("aprender", 10), ("retro", 10)}
 # Trabajos cada N minutos
 # 15-dic: vigilar_cadena (un reel por cada producto aprobado, a cualquier hora) queda apagada: ahora los reels los
