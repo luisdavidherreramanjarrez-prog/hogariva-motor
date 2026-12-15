@@ -353,16 +353,43 @@ def recortar_producto(img, nombre):
     return None
 
 
+def a_jpeg(datos):
+    """15-dic: las portadas de TikTok llegan en WebP o HEIC y se mandaban a la IA como "image/jpeg"; Gemma y los
+    otros modelos respondían 400 "Unable to process input image". Ahora toda foto se pasa a JPEG de verdad.
+    Si no es una imagen (una página de error, por ejemplo), devuelve None."""
+    if not datos:
+        return None
+    if datos[:3] == b"\xff\xd8\xff":
+        return datos
+    try:
+        import io
+        from PIL import Image
+        try:
+            import pillow_heif
+            pillow_heif.register_heif_opener()
+        except Exception:
+            pass
+        im = Image.open(io.BytesIO(datos))
+        im = im.convert("RGB")
+        if max(im.size) > 1600:
+            im.thumbnail((1600, 1600))
+        sal = io.BytesIO()
+        im.save(sal, "JPEG", quality=88)
+        return sal.getvalue()
+    except Exception:
+        return None
+
+
 def bajar_imagen(url):
     if str(url).startswith("data:image"):
         try:
-            return base64.b64decode(url.split(",", 1)[1])
+            return a_jpeg(base64.b64decode(url.split(",", 1)[1]))
         except Exception:
             return None
     try:
-        r = requests.get(url, timeout=20, headers={"User-Agent": "Mozilla/5.0"})
+        r = requests.get(url, timeout=20, headers={"User-Agent": "Mozilla/5.0", "Accept": "image/jpeg,image/*;q=0.8"})
         if r.status_code == 200 and len(r.content) > 500:
-            return r.content
+            return a_jpeg(r.content)
     except Exception:
         pass
     return None
