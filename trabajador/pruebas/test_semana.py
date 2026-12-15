@@ -183,3 +183,21 @@ def test_shop_con_pocos_videos_no_sigue(monkeypatch):
     monkeypatch.setattr(semana, "es_valido", lambda v, m: False)
     res, motivo = semana.candidato_shop({"url": "u", "img": "i", "titulo": "x", "vendidos": 1}, set(), {})
     assert res is None and "solo 0 videos" in motivo
+
+
+def test_los_validados_sin_revisar_quedan_para_la_proxima_busqueda():
+    from trabajador import semana
+
+    class DB:
+        def __init__(self): self.sql = []
+        def execute(self, q, p=()):
+            self.sql.append((q, p))
+            class R:
+                def fetchall(_): return [({"id": "7", "titulo": "rallador", "url": "u", "img": "i", "vendidos": 900},)]
+            return R()
+
+    db = DB()
+    assert semana.pendientes(db)[0]["id"] == "7"
+    semana.guardar_pendientes(db, [{"id": "9", "titulo": "x", "url": "u", "img": "i", "vendidos": 1, "_vids": [1]}])
+    q, p = db.sql[-1]
+    assert "INSERT INTO bm.semana_pendientes" in q and p[0] == "9" and "_vids" not in p[1]

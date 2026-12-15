@@ -656,9 +656,15 @@ def preparar_lista_shop(db, sem, max_productos=None):
         fx = {}
     prods = productos_shop()
     print(f"productos de hogar en TikTok Shop México: {len(prods)}", flush=True)
+    # 15-dic (Luis): los validados que quedaron sin revisar la búsqueda anterior van PRIMERO en esta
+    pend = pendientes(db)
+    if pend:
+        ids = {x["id"] for x in pend}
+        prods = pend + [x for x in prods if x["id"] not in ids]
+        print(f"pendientes de la búsqueda anterior: {len(pend)} (van primero)", flush=True)
     # 1) validar: videos ganadores de cada producto (1 crédito cada uno)
     contados = []
-    for x in prods[:max_productos or MAX_CONTAR]:
+    for x in prods[:(max_productos or MAX_CONTAR) + len(pend)]:
         x["_vids"] = videos_ganadores_shop(x)
         if len(x["_vids"]) >= MIN_GANADORES:
             contados.append(x)
@@ -666,6 +672,7 @@ def preparar_lista_shop(db, sem, max_productos=None):
     print(f"validados (≥{MIN_GANADORES} videos ganadores): {len(contados)} · "
           + ", ".join(f"{x['titulo'][:25]} ({len(x['_vids'])})" for x in contados[:8]), flush=True)
     candidatos, refs, listos = [], {}, 0
+    hechos = set()
     for x in contados:
         if listos >= PRODUCTOS_SEMANA:
             print(f"ya hay {PRODUCTOS_SEMANA} productos con 6 videos libres: se detiene la búsqueda", flush=True)
@@ -673,6 +680,7 @@ def preparar_lista_shop(db, sem, max_productos=None):
         if not queda_tiempo():
             print("tiempo: mando lo que hay", flush=True)
             break
+        hechos.add(x["id"])
         try:
             res, motivo = candidato_shop(x, usados, fx, vids=x["_vids"])
         except Exception as e:
@@ -693,7 +701,27 @@ def preparar_lista_shop(db, sem, max_productos=None):
         print(f"· {c['producto']} ({len(x['_vids'])} ganadores · {x['vendidos']:,} vendidos): proveedor "
               f"{'sí ' + str(pv.get('venta')) if pv.get('encontrado') else 'no'} · libres en IG {c.get('libres')} · "
               f"{'✅ VALIDADO' if c['pasa'] else 'no: ' + ', '.join(c['motivos'])}", flush=True)
+    if hechos:  # los revisados salen de pendientes; los que no se alcanzaron quedan para la próxima
+        db.execute("DELETE FROM bm.semana_pendientes WHERE id = ANY(%s)", (list(hechos),))
+    guardar_pendientes(db, [x for x in contados if x["id"] not in hechos])
     return terminar_lista(db, sem, candidatos, refs, len(contados), fuente="TikTok Shop")
+
+
+def pendientes(db):
+    """Validados (15+ ganadores) que la búsqueda anterior no alcanzó a revisar (últimos 30 días)."""
+    db.execute("CREATE TABLE IF NOT EXISTS bm.semana_pendientes (id text PRIMARY KEY, datos jsonb, guardado timestamptz DEFAULT now())")
+    rows = db.execute("SELECT datos FROM bm.semana_pendientes WHERE guardado > now() - interval '30 days' "
+                      "ORDER BY guardado").fetchall()
+    return [r[0] for r in rows if isinstance(r[0], dict) and r[0].get("id")]
+
+
+def guardar_pendientes(db, xs):
+    for x in xs:
+        d = {k: x.get(k) for k in ("id", "titulo", "url", "img", "vendidos", "region")}
+        db.execute("INSERT INTO bm.semana_pendientes (id, datos) VALUES (%s, %s) ON CONFLICT (id) DO UPDATE SET datos=EXCLUDED.datos",
+                   (d["id"], json.dumps(d, ensure_ascii=False)))
+    if xs:
+        print(f"quedan {len(xs)} productos validados para la próxima búsqueda", flush=True)
 
 
 def mensaje_propuesta(cs, n_anclas):
