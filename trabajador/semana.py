@@ -984,6 +984,8 @@ def elegir(numeros):
                    (sem, orden, c["producto"], json.dumps(c, ensure_ascii=False)))
         for v in c["videos"]:
             ig = v.get("instagram")
+            if ig == "libre" and not (v.get("cert") or {}).get("estado") == "libre":
+                ig = None  # 15-dic: "libre" sin certificado (revisión vieja): se vuelve a revisar con la certificación
             db.execute("INSERT INTO bm.semana_videos (semana, orden, video_id, url, vistas, intencion, instagram, estado) "
                        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
                        (sem, orden, v["video_id"], v["url"], v["vistas"], v.get("intencion"), ig,
