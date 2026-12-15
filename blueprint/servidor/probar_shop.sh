@@ -1,7 +1,7 @@
 #!/bin/bash
 # Prueba rápida de "TikTok Shop primero" (15-dic): toma los productos de hogar más vendidos de TikTok Shop México,
 # usa sus videos de afiliadas y les busca proveedor con los ojos. Muestra el embudo completo. No guarda ni publica.
-# Uso: bash /opt/hogariva/.repo/blueprint/servidor/probar_shop.sh        (revisa 8 productos, ~20-30 min con Instagram)
+# Uso: bash /opt/hogariva/.repo/blueprint/servidor/probar_shop.sh        (cuenta videos de 40 productos y valida hasta tener 2; ~20-40 min)
 #      bash /opt/hogariva/.repo/blueprint/servidor/probar_shop.sh 12
 cd /opt/hogariva
 docker compose exec -T -e PYTHONUNBUFFERED=1 -e N="${1:-8}" trabajador python -u - <<'PY'
@@ -20,35 +20,42 @@ with semana.conectar() as db:
 prods = semana.productos_shop()
 print(f"productos de hogar en TikTok Shop México: {len(prods)} (los más vendidos primero)")
 n, completos, con_prov, pasan = int(os.environ["N"]), 0, 0, 0
-for x in prods[:n]:
+# 1) validar: cuántos videos ganadores tiene cada producto (entre más mejor)
+for x in prods[:semana.MAX_CONTAR]:
+    x["_vids"] = semana.videos_ganadores_shop(x)
+cont = sorted([x for x in prods[:semana.MAX_CONTAR] if len(x["_vids"]) >= semana.MIN_GANADORES], key=lambda x: -len(x["_vids"]))
+print(f"de {min(len(prods), semana.MAX_CONTAR)} productos, {len(cont)} tienen {semana.MIN_GANADORES}+ videos ganadores:")
+for x in cont[:15]:
+    print(f"   {len(x['_vids']):3} videos · {x['vendidos']:,} vendidos · {x['titulo'][:60]}")
+# 2) proveedor y 3) Instagram, en orden, hasta 2 validados
+for x in cont[:n]:
+    if pasan >= 2:
+        print("\nya hay 2 productos validados: se detiene"); break
     t = time.time()
     try:
-        res, motivo = semana.candidato_shop(x, usados, fx)
+        res, motivo = semana.candidato_shop(x, usados, fx, vids=x["_vids"])
     except Exception as e:
         res, motivo = None, f"falló: {str(e)[:80]}"
-    print(f"\n== {x['titulo'][:70]} · {x['vendidos']:,} vendidos")
+    print(f"\n== {x['titulo'][:70]} · {len(x['_vids'])} videos ganadores · {x['vendidos']:,} vendidos")
     if not res:
         print(f"   ✗ {motivo}  ({time.time() - t:.0f} s)"); continue
     c, ref = res
     completos += 1
     pv = c["proveedor"]
-    print(f"   {c['producto']} · {len(c['videos'])} videos de afiliadas · intención {c['intencion']}% · quejas {c['quejas']}% · puntaje {c['puntaje']}")
-    for v in c["videos"][:3]:
-        print(f"     video {v['vistas']:,} vistas · {v['url']}")
+    print(f"   {c['producto']} · intención {c['intencion']}% · quejas {c['quejas']}% · puntaje {c['puntaje']}")
     if pv.get("encontrado"):
         con_prov += 1
-        print(f"   ✅ proveedor: {pv['link']} · costo {pv['costo']} USD · venta {pv['venta']:,} · gana {pv['gana']:,} · "
-              f"existencias {pv.get('stock')} · vale lo que cuesta {pv.get('valor_precio')}/10")
-        # lo que de verdad hay que validar: 6 videos del producto que NO estén en Instagram
-        semana.verificar_instagram(c, ref)
-        c["pasa"], c["motivos"] = semana.pasa(c)
-        print(f"   📸 Instagram: {c['libres']} de {sum(1 for v in c['videos'] if v.get('instagram'))} revisados NO están en Instagram")
-        for v in [v for v in c["videos"] if v.get("instagram") == "libre"][:6]:
-            print(f"     libre · {v['vistas']:,} vistas · {v['url']}")
+        print(f"   ✅ proveedor: {pv['link']} · costo {pv['costo']} USD · venta {pv['venta']:,} · gana {pv['gana']:,} · existencias {pv.get('stock')}")
+        if c["pasa"]:
+            semana.verificar_instagram(c, ref)
+            c["pasa"], c["motivos"] = semana.pasa(c)
+            print(f"   📸 Instagram: {c['libres']} videos NO están en Instagram")
+            for v in [v for v in c["videos"] if v.get("instagram") == "libre"][:6]:
+                print(f"     libre · {v['vistas']:,} vistas · {v['url']}")
     else:
         print(f"   ❌ proveedor: {pv.get('motivo')}")
-    print(f"   {'PASA' if c['pasa'] else 'no pasa: ' + ', '.join(c['motivos'])}  ({time.time() - t:.0f} s)")
+    print(f"   {'✅ VALIDADO' if c['pasa'] else 'no pasa: ' + ', '.join(c['motivos'])}  ({time.time() - t:.0f} s)")
     pasan += bool(c["pasa"])
-print(f"\nRESUMEN: {n} productos · {completos} con 6+ videos · {con_prov} con proveedor · {pasan} pasan "
-      f"(con Instagram revisado) · {time.time() - t0:.0f} s · gasto Claude del mes {ia.gasto_mes()} USD")
+print(f"\nRESUMEN: {len(cont)} con {semana.MIN_GANADORES}+ videos ganadores · {completos} revisados · {con_prov} con proveedor · "
+      f"{pasan} validados con 6 videos libres de Instagram · {time.time() - t0:.0f} s · gasto Claude del mes {ia.gasto_mes()} USD")
 PY
