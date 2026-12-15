@@ -15,6 +15,12 @@ ESPERAR = 75
 
 def main():
     d = json.loads(os.environ.get("TAREA_DATOS") or "{}")
+    # 15-dic (Luis): solo se publican los reels del sistema de la semana (2 al día). Los que quedaron esperando de la
+    # cadena vieja (8 esperaban la app de Meta) NO salen: si no, se publicarían todos juntos el mismo día.
+    if not d.get("semana") and os.environ.get("SOLO_SEMANA", "si").lower().startswith("s"):
+        json.dump({"nota": "no se publica: ahora solo salen los 2 reels diarios del sistema de la semana"},
+                  open("resultado.json", "w"), ensure_ascii=False)
+        return
     carpeta = MEDIOS / d.get("carpeta", "")
     if not (carpeta / "manifiesto.json").exists():
         json.dump({"nota": "no existe la carpeta del video"}, open("resultado.json", "w"))
