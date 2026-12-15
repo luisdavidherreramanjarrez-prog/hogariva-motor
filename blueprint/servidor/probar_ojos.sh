@@ -41,6 +41,18 @@ for q in os.environ["BUSQUEDAS"].split("|"):
         print(f"  ✅ PROVEEDOR: {r['nombre'][:70]} · {r.get('pedidos')} pedidos\n     {r['link']}")
         if r.get("venta"):
             print(f"     costo {r['costo']} USD + envío {r['envio']} · {r['dias']} días · venta {r['venta']:,} COP · gana {r['gana']:,}")
+        # variantes con sus 2 precios (el real de hoy y el "normal"/tachado) para ver de dónde sale el costo
+        import aliexpress
+        pid = r["link"].rsplit("/", 1)[-1].split(".")[0]
+        det = aliexpress.detalle(pid, "CO")
+        skus = aliexpress._primero(det, "ae_item_sku_info_d_t_o", "ae_item_sku_info_dtos") or []
+        if isinstance(skus, dict):
+            skus = aliexpress._primero(skus, "ae_item_sku_info_d_t_o") or [skus]
+        print("     variantes (nombre · precio de hoy · precio normal/tachado · existencias):")
+        for sk in (skus if isinstance(skus, list) else [])[:12]:
+            props = (sk.get("ae_sku_property_dtos") or {}).get("ae_sku_property_d_t_o") or []
+            nom = " · ".join(str(a.get("property_value_definition_name") or a.get("sku_property_value") or "") for a in props)
+            print(f"      - {nom[:45]:45} · {sk.get('offer_sale_price')} · {sk.get('sku_price')} · {sk.get('sku_available_stock')}")
     else:
         print(f"  ❌ {r.get('motivo')}")
     print(f"  ({time.time() - t:.0f} s)")
