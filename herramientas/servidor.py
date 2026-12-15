@@ -166,6 +166,15 @@ def proponer_productos_semana() -> dict:
 
 
 @mcp.tool()
+def chequeo_semana() -> dict:
+    """Prueba YA todas las piezas que usa la lista de productos (TikTok, AliExpress, IA, Instagram, Zernio) y manda el
+    resultado a Luis por Telegram. Corre sola los sábados; úsala cuando Luis lo pida."""
+    with _bm() as db:
+        tid = cola.encolar(db, "semana_chequeo", {"forzar": True, "pedido_por": "hermes"})
+    return {"id": tid, "nota": "Probando cada pieza; en 2 a 5 minutos llega el resultado a Telegram."}
+
+
+@mcp.tool()
 def lo_que_aprendi() -> dict:
     """Lo que el sistema ha aprendido: de las decisiones de Luis (qué aprueba y qué rechaza) y de lo que pasó
     (retro_semana: qué videos crecieron y por qué, dónde se caen los productos, errores que se repiten, y cómo se

@@ -763,6 +763,56 @@ def publicar(forzar_franja=None):
     return {"nota": f"reel de {p[0]} en preparación ({v[1]})"}
 
 
+# ---------- CHEQUEO PREVIO (sábado) ----------
+def chequeo(forzar=False):
+    """15-dic (Luis): "imagínate esperar una semana y que no se validen por algún problema". El sábado 9 a. m. se
+    prueba cada pieza que usa la lista del domingo; si algo falla, Luis lo sabe con un día de margen para arreglarlo."""
+    if not forzar and ahora_co().weekday() != 5:
+        return {"nota": "el chequeo previo corre los sábados"}
+    pruebas = {}
+    try:  # TikTok (ScrapeCreators): 1 búsqueda real
+        from trabajador import video_del_producto as vdp
+        vs = buscar("organizador de cocina")
+        quedan = vdp.DETALLE.get("créditos que quedan")
+        pruebas["TikTok (ScrapeCreators)"] = (bool(vs) and (quedan is None or quedan >= 150),
+                                              f"{len(vs)} videos · {quedan if quedan is not None else '?'} créditos"
+                                              + (" (recarga: la lista usa unos 100)" if quedan is not None and quedan < 150 else ""))
+    except Exception as e:
+        pruebas["TikTok (ScrapeCreators)"] = (False, str(e)[:80])
+    try:  # AliExpress: token vigente y búsqueda para Colombia
+        import aliexpress
+        lista, _ = aliexpress.buscar_texto("organizador de cocina", "CO", 5)
+        pruebas["AliExpress"] = (bool(lista), f"{len(lista)} productos" if lista else "no respondió (¿token vencido? corre ae_autorizar.sh)")
+    except Exception as e:
+        pruebas["AliExpress"] = (False, str(e)[:80])
+    try:  # IA de visión (Gemini)
+        import ia
+        o = ia.limpiar_json(next((r for r in (ia._gemini(m, [{"text": 'Responde SOLO JSON {"ok": true}'}]) for m in ia.GEMINI_VISION) if r), None))
+        pruebas["IA (Gemini)"] = (bool(o), "responde" if o else "no respondió (cupo o llave)")
+    except Exception as e:
+        pruebas["IA (Gemini)"] = (False, str(e)[:80])
+    try:  # cuenta de búsqueda de Instagram
+        import ig_busqueda
+        ig_busqueda.buscar(["organizador de cocina"], [], por_consulta=5)
+        nota = ig_busqueda.ESTADO.get("nota") or ""
+        pruebas["Instagram (cuenta de búsqueda)"] = ("dentro de Instagram" in nota, nota[:90])
+    except Exception as e:
+        pruebas["Instagram (cuenta de búsqueda)"] = (False, str(e)[:80])
+    try:  # publicación (Zernio)
+        sys.path.insert(0, str(RAIZ / "contenido"))
+        import zernio
+        cs = zernio.cuentas()
+        pruebas["Publicación (Zernio)"] = (bool(cs.get("instagram")), "Instagram" + (" + TikTok" if cs.get("tiktok") else " (TikTok sin conectar)"))
+    except Exception as e:
+        pruebas["Publicación (Zernio)"] = (False, str(e)[:80])
+    malas = [k for k, (ok, _) in pruebas.items() if not ok]
+    ls = ["🧪 Chequeo del sábado (antes de la lista del domingo):"] + [f"{'✅' if ok else '❌'} {k}: {d}" for k, (ok, d) in pruebas.items()]
+    ls.append("Todo listo: el domingo 2 p. m. se prepara la lista y el lunes 6 a. m. te llega." if not malas else
+              "⚠️ Hay que arreglar lo marcado con ❌ antes del domingo 2 p. m. Mándale esta captura a Claude.")
+    avisar("\n".join(ls))
+    return {"nota": "chequeo: " + ("todo bien" if not malas else "fallan " + ", ".join(malas)), "pruebas": {k: list(v) for k, v in pruebas.items()}}
+
+
 # ---------- estado (Hermes y panel) ----------
 def estado():
     db = conectar()
@@ -791,6 +841,8 @@ def main():
         r = preparar()
     elif modo == "publicar":
         r = publicar()
+    elif modo == "chequeo":
+        r = chequeo(forzar=bool(d.get("forzar")))
     else:
         r = estado()
     json.dump(r, open("resultado.json", "w"), ensure_ascii=False, default=str)

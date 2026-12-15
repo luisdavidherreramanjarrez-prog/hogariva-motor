@@ -52,6 +52,7 @@ TIPOS = {
     "semana_proponer":    ("trabajador/semana.py", 240, {}),  # domingo: lista completa con Instagram revisado
     "semana_preparar":    ("trabajador/semana.py", 60, {}),
     "semana_publicar":    ("trabajador/semana.py", 10, {}),
+    "semana_chequeo":     ("trabajador/semana.py", 20, {}),   # sábado: prueba cada pieza antes de la lista del domingo
 }
 ESPERAR = 75  # código de salida "todavía no se puede (falta un permiso o un dato)": se espera sin contar como error
 
@@ -69,7 +70,7 @@ PROGRAMADAS = [("vigilante", 11, 7), ("aprender", 10, 30), ("retro", 10, 45),
                # Reels: 11:30 a. m. y 5:30 p. m. Colombia, lunes a sábado (salen ~30 min después, ya editados).
                # 15-dic (Luis): "llegar el lunes y encontrar opciones ya validadas": el domingo 2 p. m. Colombia se prepara
                # la lista completa (proveedor, presupuesto e Instagram revisado) y el lunes 6 a. m. llega a Telegram.
-               ("semana_proponer", 19, 0), ("semana_proponer", 11, 0), ("semana_publicar", 16, 30), ("semana_publicar", 22, 30)]
+               ("semana_chequeo", 14, 0), ("semana_proponer", 19, 0), ("semana_proponer", 11, 0), ("semana_publicar", 16, 30), ("semana_publicar", 22, 30)]
 PRIMERA = {("vigilante", 11), ("aprender", 10), ("retro", 10)}
 # Trabajos cada N minutos
 # 15-dic: vigilar_cadena (un reel por cada producto aprobado, a cualquier hora) queda apagada: ahora los reels los

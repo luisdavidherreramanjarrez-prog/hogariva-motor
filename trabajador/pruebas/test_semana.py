@@ -128,3 +128,8 @@ def test_solo_salen_los_reels_de_la_semana(tmp_path, monkeypatch):
     env = {**os.environ, "TAREA_DATOS": json.dumps({"carpeta": "viejo"}), "MEDIOS_DIR": str(tmp_path)}
     subprocess.run([sys.executable, str(RAIZ / "contenido" / "cadena_publicar.py")], cwd=tmp_path, env=env, check=True)
     assert "sistema de la semana" in json.loads(salida.read_text())["nota"]
+
+
+def test_chequeo_solo_sabado(monkeypatch):
+    monkeypatch.setattr(semana, "ahora_co", lambda: dt.datetime(2026, 12, 15, 9, 0))
+    assert "sábados" in semana.chequeo()["nota"]
