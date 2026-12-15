@@ -18,7 +18,10 @@ except Exception:
 print("Claude:", "sí" if ia.ANTHROPIC_KEY else "NO (se usará Gemini)", "· gastado este mes:", ia.gasto_mes(), "USD")
 for q in os.environ["BUSQUEDAS"].split("|"):
     t = time.time()
-    vids = [v for v in semana.buscar(q.strip()) if semana.es_valido(v, semana.MIN_VIDEO)]
+    # el video más visto QUE HABLE del producto (el más visto a secas a veces es otra cosa)
+    pal = [w for w in q.lower().split() if len(w) > 3]
+    vids = [v for v in semana.buscar(q.strip(), orden="relevance") if semana.es_valido(v, semana.MIN_VIDEO)
+            and any(w in str(v.get("title") or "").lower() for w in pal)]
     if not vids:
         print(f"\n== {q}: no encontré videos"); continue
     v = max(vids, key=lambda v: int(v.get("play_count") or 0))
@@ -38,6 +41,18 @@ for q in os.environ["BUSQUEDAS"].split("|"):
         print(f"  ✅ PROVEEDOR: {r['nombre'][:70]} · {r.get('pedidos')} pedidos\n     {r['link']}")
         if r.get("venta"):
             print(f"     costo {r['costo']} USD + envío {r['envio']} · {r['dias']} días · venta {r['venta']:,} COP · gana {r['gana']:,}")
+        # variantes con sus 2 precios (el real de hoy y el "normal"/tachado) para ver de dónde sale el costo
+        import aliexpress
+        pid = r["link"].rsplit("/", 1)[-1].split(".")[0]
+        det = aliexpress.detalle(pid, "CO")
+        skus = aliexpress._primero(det, "ae_item_sku_info_d_t_o", "ae_item_sku_info_dtos") or []
+        if isinstance(skus, dict):
+            skus = aliexpress._primero(skus, "ae_item_sku_info_d_t_o") or [skus]
+        print("     variantes (nombre · precio de hoy · precio normal/tachado · existencias):")
+        for sk in (skus if isinstance(skus, list) else [])[:12]:
+            props = (sk.get("ae_sku_property_dtos") or {}).get("ae_sku_property_d_t_o") or []
+            nom = " · ".join(str(a.get("property_value_definition_name") or a.get("sku_property_value") or "") for a in props)
+            print(f"      - {nom[:45]:45} · {sk.get('offer_sale_price')} · {sk.get('sku_price')} · {sk.get('sku_available_stock')}")
     else:
         print(f"  ❌ {r.get('motivo')}")
     print(f"  ({time.time() - t:.0f} s)")

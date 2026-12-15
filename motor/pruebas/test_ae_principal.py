@@ -121,3 +121,11 @@ def test_token_vencido_se_renueva_y_reintenta(monkeypatch):
     monkeypatch.setattr(ae, "renovar", lambda: "nuevo")
     assert ae.llamar("aliexpress.ds.text.search", {"keyWord": "x"}) == {"ok": True} and len(llamadas) == 2
     assert ae._vencido(respuestas[0]) and not ae._vencido({"ok": True})
+
+
+def test_usa_la_variante_del_video_si_la_ia_la_eligio(monkeypatch):
+    # 15-dic: la "más cara" de una cinta era el paquete de 36 rollos; la IA elige la de 1 unidad como en el video
+    preparar(monkeypatch, {"CO": (2.0, 15, "x")})
+    p, motivo = ae_principal.cotizar("100", FX, sku_elegido="a")
+    assert motivo is None and p["sku"] == "a" and p["costo"] == 4.1 and "del video" in p["rango_costo"]
+    assert [v[0] for v in ae_principal.variantes(DET)] == ["a", "b"]
