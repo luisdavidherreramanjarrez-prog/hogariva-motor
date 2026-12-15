@@ -47,6 +47,7 @@ def origen(f, d):
 # ---------- íconos de línea (sin emojis en la interfaz) ----------
 _IC = {
     "inicio": '<path d="M3.5 11L12 4l8.5 7"/><path d="M5.5 9.5V20h13V9.5"/>',
+    "semana": '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4M16 3v4M4 10h16"/>',
     "manual": '<path d="M8 13V5.5a1.5 1.5 0 013 0V11"/><path d="M11 10.5V4a1.5 1.5 0 013 0v6.5"/><path d="M14 10.5V6a1.5 1.5 0 013 0v7c0 4-2.5 7-6.5 7-2.5 0-4-1-5.5-3l-2.3-3.4a1.5 1.5 0 012.3-1.9L8 13"/>',
     "automatico": '<rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 12h.01M15 12h.01M9.5 15.5h5"/>',
     "videos": '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4.5-2.5z"/>',
@@ -370,7 +371,43 @@ def pedidos(base, filas, aviso=""):
     return ok + out
 
 
-TAREAS_NOMBRE = {"validar_links": "Validar links", "descubrir": "Búsqueda automática"}
+TAREAS_NOMBRE = {"validar_links": "Validar links", "descubrir": "Búsqueda automática (vieja)",
+                 "semana_proponer": "Productos de la semana", "semana_preparar": "Preparar la semana", "semana_publicar": "Reel del día"}
+
+
+ESTADO_PROD = {"preparando": ("q", "Revisando Instagram"), "validando": ("a", "Validando proveedor"), "listo": ("g", "Listo: reels en marcha"),
+               "sin_proveedor": ("r", "Sin proveedor: elige otro")}
+
+
+def semana_html(est):
+    """Pestaña Semana: lo propuesto, lo elegido y cómo va cada producto (videos libres, en tienda, reels)."""
+    est = est or {}
+    if est.get("error"):
+        return f'<p class="vacio">{_e(est["error"])}</p>'
+    el = ""
+    for p in est.get("elegidos") or []:
+        cls, nom = ESTADO_PROD.get(p.get("estado"), ("q", p.get("estado")))
+        vs = p.get("videos") or {}
+        libres = sum(n for k, n in vs.items() if k.endswith("/libre"))
+        usados = sum(n for k, n in vs.items() if k.startswith("en_cola"))
+        en_ig = sum(n for k, n in vs.items() if k.endswith("/en_instagram"))
+        sin = sum(n for k, n in vs.items() if k.endswith("/sin revisar"))
+        link = f'<a href="{_e(p.get("link"))}" target="_blank">Ver en la tienda</a>' if p.get("link") else '<span class="mu">Aún no está en la tienda</span>'
+        el += (f'<article class="card"><h3>{p.get("orden")}. {_e(p.get("producto"))} <span class="bd {cls}">{_e(nom)}</span></h3>'
+               f'<p>{libres} videos libres · {usados} ya publicados · {en_ig} descartados por estar en Instagram · '
+               f'{sin} sin revisar</p><div class="lks">{link}</div></article>')
+    pr = ""
+    for c in est.get("propuestos") or []:
+        ok = "✅" if c.get("pasa") else "⚠️"
+        falta = f' · le falta: {_e(", ".join(c.get("motivos") or []))}' if not c.get("pasa") else ""
+        pr += (f'<tr><th>{c.get("numero")}. {ok} {_e(c.get("producto"))}</th><td>{_e(c.get("puntaje"))}/100</td>'
+               f'<td>{_e(c.get("videos"))} videos</td><td>{_e(c.get("intencion"))}% piden · quejas {_e(c.get("quejas"))}%{falta}</td></tr>')
+    pr = (f'<div class="tw"><table><thead><tr><th>Producto</th><th>Puntaje</th><th>Videos</th><th>Intención</th></tr></thead>'
+          f'<tbody>{pr}</tbody></table></div><p class="mu sm">Para elegir, dile a Hermes en Telegram: "elegir 1 y 3".</p>') if pr \
+        else '<p class="mu">Todavía no hay lista esta semana (sale el lunes a las 6 a.m., o pídela en Mandar videos).</p>'
+    return (f'<article class="card"><h4>Semana {_e(est.get("semana"))}: los 2 productos</h4></article>'
+            + (el or '<p class="mu">Todavía no elegiste los 2 productos.</p>')
+            + f'<article class="card"><h4>Propuestos esta semana</h4>{pr}</article>')
 ESTADO_TAREA = {"pendiente": ("q", "En cola"), "en_curso": ("a", "Trabajando"), "hecha": ("g", "Terminada"),
                 "en_espera": ("q", "Esperando"), "error": ("r", "Falló, se reintenta"), "muerta": ("r", "Falló")}
 
@@ -391,18 +428,20 @@ def mandar(base, extra, aviso=""):
 <textarea name="links" placeholder="Pega aquí uno o varios links de TikTok (hasta 10), uno por línea" required></textarea>
 <div class="bs"><button class="b si">{ic("mandar", 16)} Mandar a validar</button></div></form>
 <p class="mu sm">En 10 a 30 minutos aparecen en la pestaña Manual, con proveedor, Instagram y presupuesto por país.</p></article>
-<article class="card"><h4>Búsqueda automática</h4><p>Corre sola 4 veces al día (5 a.m., 9 a.m., 1 p.m. y 5 p.m.). Si quieres más
-productos ya, arráncala ahora.</p><form action="{base}accion" method="get"><input type="hidden" name="t" value="buscar">
-<div class="bs"><button class="b si">{ic("buscar", 16)} Buscar ahora</button></div></form>
-<p class="mu sm">Tarda unos 30 minutos. Lo que pase aparece en la pestaña Automático.</p></article></div>
+<article class="card"><h4>Productos ganadores de la semana</h4><p>La lista sale sola los lunes a las 6 a.m. Si la quieres
+ya, pídela ahora.</p><form action="{base}accion" method="get"><input type="hidden" name="t" value="buscar">
+<div class="bs"><button class="b si">{ic("buscar", 16)} Buscar productos ahora</button></div></form>
+<p class="mu sm">Tarda de 30 a 60 minutos. La lista llega a Telegram y a la pestaña Semana.</p></article></div>
 <article class="card"><h4>Lo último que pediste</h4>{hist}</article>"""
 
 
 ESTADOS = {"PENDIENTE": ("q", "Por revisar"), "APROBADO": ("g", "Aprobado"), "PUBLICADO": ("g", "Publicado"),
            "RECHAZADO": ("r", "Rechazado"), "NO PASÓ": ("r", "No pasó"), "ENCARGADO": ("a", "Encargado a CJ")}
-PESTANAS = (("inicio", "Inicio"), ("mandar", "Mandar videos"), ("manual", "Manual"), ("automatico", "Automático"), ("videos", "Videos listos"),
+PESTANAS = (("inicio", "Inicio"), ("semana", "Semana"), ("mandar", "Mandar videos"), ("manual", "Manual"), ("automatico", "Automático"), ("videos", "Videos listos"),
             ("publicados", "En la tienda"), ("pedidos", "Pedidos"), ("nopaso", "No pasaron"), ("rechazados", "Rechazados"))
 NOTAS = {"inicio": "Cómo va todo, de un vistazo.",
+         "semana": "Sistema de la semana: 2 productos ganadores, 6 videos de TikTok cada uno, 2 reels al día (lunes a sábado). "
+                   "Tú eliges los 2 productos; lo demás es automático.",
          "mandar": "Pega links de TikTok para validarlos, o arranca la búsqueda automática ahora.",
          "pedidos": "Ventas de productos de AliExpress. Cuando hagas el pedido allá, pega su número aquí: la guía pasa sola a "
                     "Shopify y la clienta recibe el aviso de envío. Los de CJ los maneja la app de CJ.",
@@ -466,9 +505,10 @@ def pagina(filas, vista="inicio", decidir=None, base="", videos=None, q="", tien
     tienda = list(tienda or [])
     grupos["publicados"] = tienda if tienda else aprobados
     grupos["pedidos"] = [p for p in (extra or {}).get("pedidos") or [] if not p.get("despachado")]
+    grupos["semana"] = []
     vista = vista if vista in grupos else "inicio"
     tabs = "".join(f'<a href="{base}?v={k}" class="{"on" if k == vista and not q else ""}">{ic(k, 17)}<span>{t}</span>'
-                   + (f' <b>{len(grupos[k])}</b>' if k not in ("inicio", "mandar") and (k != "pedidos" or grupos[k]) else "") + "</a>" for k, t in PESTANAS)
+                   + (f' <b>{len(grupos[k])}</b>' if k not in ("inicio", "mandar", "semana") and (k != "pedidos" or grupos[k]) else "") + "</a>" for k, t in PESTANAS)
     caja = (f'<form class="bus" action="{base}" method="get">{ic("buscar", 18)}<input type="search" name="q" value="{_e(q)}" '
             f'placeholder="Buscar por nombre, Nº, link de TikTok o AliExpress, motivo…"><button>Buscar</button></form>')
     if q:
@@ -479,6 +519,9 @@ def pagina(filas, vista="inicio", decidir=None, base="", videos=None, q="", tien
     elif vista == "inicio":
         nota = NOTAS[vista]
         cuerpo = tablero(grupos, filas, tienda, ventas, extra)
+    elif vista == "semana":
+        nota = NOTAS[vista]
+        cuerpo = semana_html((extra or {}).get("semana"))
     elif vista == "mandar":
         nota = NOTAS[vista]
         cuerpo = mandar(base, extra, aviso)

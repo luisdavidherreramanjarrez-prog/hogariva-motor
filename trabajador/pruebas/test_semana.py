@@ -1,0 +1,103 @@
+import datetime as dt
+import os
+import sys
+from pathlib import Path
+
+os.environ.setdefault("HG_CLAVE", "x")
+RAIZ = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(RAIZ)); sys.path.insert(0, str(RAIZ / "motor"))
+
+from trabajador import semana  # noqa: E402
+
+
+def test_intencion_cuenta_pedidos_compradores_y_quejas():
+    r = semana.intencion(["dónde lo compro?", "precio", "lo quiero ya", "jaja qué bueno", "lo compré y no sirve",
+                          "yo lo tengo y me encanta", "", "", "", ""])
+    assert r["pide"] == 30 and r["compradores"] == 2 and r["quejas"] == 10
+
+
+def test_mismo_producto_por_nombre():
+    a, b = semana.clave_producto("Desmenuzador de pollo"), semana.clave_producto("Desmenuzador de pollo rápido y fácil")
+    assert semana.parecido(a, b)
+    assert not semana.parecido(a, semana.clave_producto("Dispensador de aceite 2 en 1"))
+
+
+def test_pasa_solo_con_los_filtros_de_luis():
+    v = lambda vistas, i=10: {"vistas": vistas, "intencion": i}
+    bueno = {"videos": [v(2_000_000)] + [v(150_000)] * 5, "intencion": 12, "quejas": 2, "marca": False}
+    assert semana.pasa(bueno)[0]
+    assert not semana.pasa({**bueno, "videos": [v(900_000)] + [v(150_000)] * 5})[0]   # sin video de 1 M
+    assert not semana.pasa({**bueno, "videos": bueno["videos"][:4]})[0]                 # menos de 6 videos
+    assert not semana.pasa({**bueno, "intencion": 2})[0]                                # nadie lo pide
+    assert not semana.pasa({**bueno, "quejas": 8})[0]                                   # muchas quejas
+
+
+def test_franjas_lunes_a_sabado_y_domingo_no(monkeypatch):
+    monkeypatch.setattr(semana, "ahora_co", lambda: dt.datetime(2026, 12, 15, 11, 30))  # martes
+    assert semana.franja() == 0
+    monkeypatch.setattr(semana, "ahora_co", lambda: dt.datetime(2026, 12, 15, 17, 30))
+    assert semana.franja() == 1
+    monkeypatch.setattr(semana, "ahora_co", lambda: dt.datetime(2026, 12, 15, 21, 0))
+    assert semana.franja() is None
+    monkeypatch.setattr(semana, "ahora_co", lambda: dt.datetime(2026, 12, 20, 11, 30))  # domingo
+    assert semana.franja() is None
+    assert "domingo" in semana.publicar()["nota"]
+
+
+def test_proponer_solo_los_lunes_salvo_que_luis_lo_pida(monkeypatch):
+    monkeypatch.setattr(semana, "ahora_co", lambda: dt.datetime(2026, 12, 15, 6, 0))  # martes
+    assert "lunes" in semana.proponer()["nota"]
+
+
+def test_mensaje_de_la_propuesta():
+    c = {"producto": "Desmenuzador de pollo", "puntaje": 78, "pasa": True, "motivos": [], "intencion": 12, "quejas": 2,
+         "problema": 7, "novedad": 6, "valor": 7, "icp": 9, "facil": 9,
+         "videos": [{"vistas": 5_500_000, "url": "https://www.tiktok.com/@a/video/1"}]}
+    m = semana.mensaje_propuesta([c], 20)
+    assert "1. ✅ Desmenuzador de pollo" in m and "5.5 M" in m and "elegir 1 y 3" in m
+
+
+def test_puntaje_premia_intencion_y_videos():
+    base = {"problema": 7, "novedad": 6, "valor": 7, "icp": 9, "facil": 9, "videos": [{}] * 6, "intencion": 15}
+    assert semana.puntaje(base) > semana.puntaje({**base, "intencion": 2}) > semana.puntaje({**base, "intencion": 2, "videos": [{}]})
+
+
+class _DB:
+    def __init__(self): self.sql = []
+    def execute(self, q, p=()):
+        self.sql.append((q, p))
+        class R:
+            def fetchall(_): return []
+            def fetchone(_): return None
+        return R()
+
+
+def test_proponer_completo_con_datos_falsos(monkeypatch):
+    import ia
+    from trabajador import video_del_producto as vdp
+    db = _DB()
+    enviados = []
+    monkeypatch.setattr(semana, "conectar", lambda: db)
+    monkeypatch.setattr(semana, "ya_usados", lambda db: set())
+    monkeypatch.setattr(semana, "avisar", lambda m: enviados.append(m))
+    monkeypatch.setattr(semana.time, "sleep", lambda s: None)
+    t = 1_790_000_000
+    def video(i, vistas, titulo="mira esto para la cocina, no sabía que lo necesitaba"):
+        return {"video_id": str(i), "id": str(i), "title": titulo, "play_count": vistas, "create_time": t,
+                "cover": f"c{i}", "region": "MX", "author": {"unique_id": f"u{i}"}}
+    def buscar(q, orden="most-liked", fecha="last-6-months"):
+        if q == "desmenuzador de pollo":
+            return [video(i, 200_000 + i) for i in range(10, 17)]
+        return [video(1, 5_000_000)]
+    monkeypatch.setattr(semana, "buscar", buscar)
+    monkeypatch.setattr(semana, "identificar", lambda v: {"producto": "Desmenuzador de pollo", "busqueda": "desmenuzador de pollo",
+                                                          "es_producto": True, "hogar": True, "marca": False, "problema": 7,
+                                                          "novedad": 6, "valor": 7, "icp": 9, "facil": 9})
+    monkeypatch.setattr(ia, "bajar_imagen", lambda u: b"x")
+    monkeypatch.setattr(vdp, "confirmar", lambda a, b: True)
+    monkeypatch.setattr(semana, "comentarios", lambda v: ["dónde lo compro"] * 3 + ["jaja"] * 17)
+    r = semana.proponer(forzar=True)
+    c = r["candidatos"][0]
+    assert c["pasa"] and len(c["videos"]) >= 6 and c["intencion"] == 15
+    assert any("INSERT INTO bm.semana_candidatos" in q for q, _ in db.sql)
+    assert enviados and "Desmenuzador de pollo" in enviados[0]

@@ -26,19 +26,20 @@ def test_reintento_google_solo_links_marcados():
 def test_programar_vigilante_una_vez_al_dia():
     db = DB()
     cola.programar(db, dt.datetime(2026, 12, 9, 9, 50))
-    assert [q[1][1].split(":")[0] for q in db.sql] == ["vigilar_cadena", "medir_videos", "memoria_visual", "finanzas", "pedidos_ae", "vigilancia", "avisar_fichas", "publicar_tienda", "ficha_producto", "panel_tienda", "subnichos", "seguimiento", "especialistas"]  # antes de las 10:00 solo lo periódico
+    assert [q[1][1].split(":")[0] for q in db.sql] == ["semana_preparar", "medir_videos", "memoria_visual", "finanzas", "pedidos_ae", "vigilancia", "avisar_fichas", "publicar_tienda", "ficha_producto", "panel_tienda", "subnichos", "seguimiento", "especialistas"]  # antes de las 10:00 solo lo periódico
     db.sql.clear()
     cola.programar(db, dt.datetime(2026, 12, 9, 11, 7))
     claves = [q[1][1] for q in db.sql]
-    assert {"vigilante:diario:2026-12-09", "aprender:diario:2026-12-09", "descubrir:diario:2026-12-09"} <= set(claves)
+    assert {"vigilante:diario:2026-12-09", "aprender:diario:2026-12-09", "semana_proponer:diario:2026-12-09:11"} <= set(claves)
+    assert not any(c.startswith("descubrir:") for c in claves)  # 15-dic: la búsqueda diaria vieja quedó apagada
 
 
-def test_busqueda_varias_vueltas_al_dia():
+def test_dos_reels_al_dia_del_sistema_de_la_semana():
     db = DB()
-    cola.programar(db, dt.datetime(2026, 12, 9, 22, 5))
+    cola.programar(db, dt.datetime(2026, 12, 9, 22, 35))
     claves = {q[1][1] for q in db.sql}
-    assert {"descubrir:diario:2026-12-09", "descubrir:diario:2026-12-09:14", "descubrir:diario:2026-12-09:18",
-            "descubrir:diario:2026-12-09:22"} <= claves
+    assert {"semana_publicar:diario:2026-12-09:16", "semana_publicar:diario:2026-12-09:22"} <= claves
+    assert not any(c.startswith("vigilar_cadena") for c in claves)
 
 
 def test_encolar_rechaza_tipo_desconocido():
@@ -82,7 +83,7 @@ def test_panel_tienda_se_refresca_solo():
 
 def test_mas_vueltas_de_busqueda_y_estanque_que_rota(monkeypatch):
     from trabajador import cola, descubrir
-    assert sum(1 for t, *_ in cola.PROGRAMADAS if t == "descubrir") == 6
+    assert sum(1 for t, *_ in cola.PROGRAMADAS if t == "descubrir") == 0  # 15-dic: apagada (sistema de la semana)
     monkeypatch.setattr(descubrir.time, "time", lambda: 1797000000.0)
     a = descubrir.consultas_del_dia(hoy=100)
     b = descubrir.consultas_del_dia(hoy=101)

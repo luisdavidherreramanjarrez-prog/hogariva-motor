@@ -116,8 +116,9 @@ def main():
             return
         r = {"nota": f"video listo: {m.get('pasos')}", "carpeta": carpeta}
         avisar_listo(carpeta, m, salida)
+    # 15-dic: los reels del sistema de la semana ya llegan en su franja (11:30 / 5:30): se publican apenas están listos
     r["siguientes"] = [{"tipo": "publicar_video", "clave": f"cm:publicar:{carpeta}", "datos": {"carpeta": carpeta},
-                        "en_horario": True}]
+                        **({} if d.get("inmediato") else {"en_horario": True})}]
     json.dump(r, open("resultado.json", "w"), ensure_ascii=False)
 
 

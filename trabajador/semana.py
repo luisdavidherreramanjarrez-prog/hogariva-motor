@@ -1,0 +1,546 @@
+"""Sistema nuevo (Luis, 15-dic): 2 PRODUCTOS GANADORES POR SEMANA, 6 videos de TikTok por producto, 2 reels al día.
+
+"Primero debe ser un producto validado: con varios videos ganadores, mucha intención de compra y dentro del nicho.
+Son 6 videos por producto que salen de TikTok, 2 productos por semana, 2 publicaciones al día; el domingo no se publica.
+Todo automatizado: yo solo superviso, apruebo y veo mejoras."
+
+Tres pasos (MODO):
+
+PROPONER (lunes 6 a. m. Colombia, o cuando Luis lo pida):
+  1. Busca en TikTok (ScrapeCreators, región México, español) videos de hogar con 1 M de vistas o más: las "anclas".
+  2. La IA mira cada ancla y dice qué producto es, si es del nicho y lo califica (problema, novedad, valor percibido,
+     tamaño del ICP, qué tan fácil se ve el resultado).
+  3. Por producto busca más videos del MISMO modelo (portada comparada 1 a 1 con la del ancla) de 100 mil vistas o más.
+  4. Lee los comentarios de los mejores: % que piden comprarlo, compradores y quejas.
+  5. Pasa si: 1 video de 1 M+, 6 videos de 100 mil+, 5 %+ de intención y menos de 5 % de quejas.
+  6. Manda a Telegram los 5 mejores. Luis responde a Hermes "elegir 1 y 3".
+ELEGIR (Hermes, con los números que dice Luis): guarda los 2 productos con sus videos ordenados por intención.
+PREPARAR (cada 30 min, no gasta nada si no hay qué hacer):
+  - Revisa que cada video NO esté en Instagram (la misma revisión de la validación) y deja los 6 mejores.
+  - Valida el producto (proveedor AliExpress, envío a Colombia, precio) con su mejor video y, como Luis ya lo eligió,
+    sale publicado en la tienda solo. Si el proveedor queda "por confirmar", llega la tarjeta a Luis para que decida.
+  - Cuando está en la tienda guarda su link.
+PUBLICAR (lunes a sábado, 11:30 a. m. y 5:30 p. m. Colombia; el domingo no):
+  - 11:30 → el siguiente video del producto 1; 5:30 → el del producto 2. Se edita (2 CTA) y se publica de una.
+"""
+import datetime as dt
+import json
+import os
+import re
+import sys
+import time
+import unicodedata
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(RAIZ))
+sys.path.insert(0, str(RAIZ / "motor"))
+
+MIN_ANCLA = 1_000_000       # el producto tiene al menos 1 video de 1 M de vistas
+MIN_VIDEO = 100_000         # los otros videos: 100 mil vistas o más
+VIDEOS_PRODUCTO = 6         # videos de TikTok por producto en la semana
+MIN_INTENCION = 5           # % de comentarios que piden el producto (promedio de los medidos)
+MAX_QUEJAS = 5              # % de comentarios de compradores que se quejan
+PROPONER = 5                # productos que se le proponen a Luis
+PRODUCTOS_SEMANA = 2
+MAX_ANCLAS = 24             # anclas que la IA identifica por vuelta
+MAX_PRODUCTOS = 8           # productos a los que se les buscan videos (los mejor calificados)
+COMENTARIOS_POR_PRODUCTO = 6
+HORAS_PUBLICAR = (11, 17)   # hora Colombia de cada franja: producto 1 y producto 2 (los reels salen ~30 min después)
+
+CONSULTAS = [
+    "no sabía que necesitaba esto cocina", "no sabía que existía esto para la casa", "el que inventó esto se merece un aumento",
+    "invento para la casa", "lo mejor que compré para mi casa", "carrito naranja cocina", "carrito naranja limpieza",
+    "carrito naranja hogar", "cosas útiles para el hogar tiktok shop", "producto viral para la cocina",
+    "esto me cambió la vida limpieza", "organizador que me cambió la vida",
+]
+PIDE = re.compile(r"(d[oó]nde|link|enlace|precio|cu[aá]nto|lo quiero|la quiero|quiero uno|quiero una|lo necesito|"
+                  r"necesito uno|necesito una|me lo compro|lo voy a (comprar|pedir)|venden|env[ií]an|"
+                  r"c[oó]mo (lo )?(compro|pido|consigo)|el dato)", re.I)
+COMPRO = re.compile(r"(lo compr[eé]|la compr[eé]|ya lo (ped|compr|tengo)|yo lo tengo|lo tengo y|me lleg[oó])", re.I)
+QUEJA = re.compile(r"(no sirve|no funciona|no hace nada|mentira|estafa|se rompi|se rompe|dif[ií]cil de lavar|"
+                   r"complicado (de )?lavar|no vale la pena|perd[ií] (mi|el) dinero|p[eé]sim|devolv)", re.I)
+
+SQL = """
+CREATE TABLE IF NOT EXISTS bm.semana_candidatos (
+  semana text NOT NULL, numero int NOT NULL, producto text, datos jsonb, creado timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (semana, numero));
+CREATE TABLE IF NOT EXISTS bm.semana_productos (
+  semana text NOT NULL, orden int NOT NULL, producto text, datos jsonb, link text, candidato_id bigint,
+  estado text NOT NULL DEFAULT 'preparando', nota text, creado timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (semana, orden));
+CREATE TABLE IF NOT EXISTS bm.semana_videos (
+  semana text NOT NULL, orden int NOT NULL, video_id text NOT NULL, url text, vistas bigint, intencion int,
+  instagram text, estado text NOT NULL DEFAULT 'pendiente', publicado timestamptz, franja text,
+  PRIMARY KEY (semana, video_id));
+ALTER TABLE bm.semana_videos ADD COLUMN IF NOT EXISTS franja text;
+"""
+
+
+# ---------- utilidades ----------
+def ahora_co():
+    return dt.datetime.utcnow() - dt.timedelta(hours=5)
+
+
+def semana_de(d=None):
+    """Semana de lunes a domingo (hora Colombia), por ejemplo 2026-W51."""
+    d = d or ahora_co()
+    y, w, _ = d.isocalendar()
+    return f"{y}-W{w:02d}"
+
+
+def sin_tildes(t):
+    return "".join(c for c in unicodedata.normalize("NFD", str(t or "").lower()) if unicodedata.category(c) != "Mn")
+
+
+VACIAS = {"de", "para", "la", "el", "con", "y", "en", "del", "los", "las", "un", "una", "tu", "su", "por", "sin", "al"}
+
+
+def clave_producto(t):
+    pal = [w.rstrip("s") for w in re.findall(r"[a-z0-9]+", sin_tildes(t)) if w not in VACIAS and len(w) > 2]
+    return " ".join(sorted(set(pal))[:6])
+
+
+def parecido(a, b):
+    """Mismo producto por nombre: comparten la mayoría de las palabras (de la más corta)."""
+    x, y = set(str(a).split()), set(str(b).split())
+    return bool(x and y) and len(x & y) >= max(1, round(0.6 * min(len(x), len(y))))
+
+
+def url_de(v):
+    return v.get("url") or f"https://www.tiktok.com/@{(v.get('author') or {}).get('unique_id')}/video/{v.get('video_id')}"
+
+
+def avisar(msg):
+    try:
+        from trabajador import avisar as a
+        return a.enviar(msg)
+    except Exception:
+        return False
+
+
+def conectar():
+    from trabajador import cola
+    db = cola.conectar()
+    db.execute(SQL)
+    return db
+
+
+# ---------- TikTok (ScrapeCreators) ----------
+def buscar(q, orden="most-liked", fecha="last-6-months"):
+    from trabajador import descubrir, video_del_producto as vdp
+    d = vdp._pedir("/v1/tiktok/search/keyword", query=q, region="MX", sort_by=orden, date_posted=fecha, trim="true")
+    lista = d.get("search_item_list") or d.get("aweme_list") or d.get("items") or []
+    out = []
+    for x in lista if isinstance(lista, list) else []:
+        v = descubrir._aweme(x) if isinstance(x, dict) else None
+        if v:
+            out.append(v)
+    return out
+
+
+def comentarios(v):
+    from trabajador import video_del_producto as vdp
+    d = vdp._pedir("/v1/tiktok/video/comments", url=url_de(v), trim="true")
+    return [str(c.get("text") or "") for c in d.get("comments") or [] if isinstance(c, dict)]
+
+
+def intencion(textos):
+    n = max(1, len(textos))
+    compradores = [t for t in textos if COMPRO.search(t)]
+    quejas = [t for t in textos if QUEJA.search(t)]
+    return {"leidos": len(textos), "pide": round(100 * sum(1 for t in textos if PIDE.search(t)) / n),
+            "compradores": len(compradores), "quejas": round(100 * len(quejas) / n)}
+
+
+def es_valido(v, minimo):
+    from trabajador import descubrir, producto_primero as pp
+    return int(v.get("play_count") or 0) >= minimo and descubrir.en_espanol(v) and not pp.es_negocio(v)
+
+
+# ---------- IA: qué producto es y cómo califica ----------
+PROMPT_ANCLA = """Esta es la portada de un video de TikTok con este texto: "{texto}".
+Vendemos en Colombia productos para el HOGAR a señoras de más de 30 (cocina, limpieza, organización, baño, lavandería,
+dormitorio, decoración, mascotas). Responde SOLO JSON:
+{{"producto": "nombre común en español, 2 a 5 palabras (ej. desmenuzador de pollo)",
+  "busqueda": "cómo lo buscaría una señora en TikTok, 2 a 5 palabras",
+  "es_producto": true si el video muestra UN producto físico que se puede comprar,
+  "hogar": true si es del nicho hogar o muy cerca,
+  "marca": true si es un producto de marca conocida (no genérico de fábrica),
+  "problema": 1-10 qué tan grande es el problema que resuelve,
+  "novedad": 1-10 qué tan nuevo es (10 = nadie lo ha visto),
+  "valor": 1-10 valor percibido frente a su precio,
+  "icp": 1-10 qué tantas señoras lo necesitan,
+  "facil": 1-10 qué tan fácil se ve el resultado en video}}"""
+
+
+def identificar(v):
+    import base64
+    import ia
+    img = ia.bajar_imagen(v.get("cover")) if v.get("cover") else None
+    partes = [{"text": PROMPT_ANCLA.format(texto=str(v.get("title") or "")[:200])}]
+    if img:
+        partes.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(img).decode()}})
+    for m in ia.GEMINI_VISION:
+        o = ia.limpiar_json(ia._gemini(m, partes))
+        if isinstance(o, dict) and o.get("producto"):
+            return o
+    return None
+
+
+def puntaje(c):
+    """Calificación final 0-100: los 5 parámetros de Luis + videos + intención de compra."""
+    p = sum(float(c.get(k) or 0) for k in ("problema", "novedad", "valor", "icp", "facil")) / 50  # 0-1
+    vids = min(1.0, len(c.get("videos") or []) / VIDEOS_PRODUCTO)
+    inte = min(1.0, float(c.get("intencion") or 0) / 15)
+    return round(100 * (0.4 * p + 0.3 * inte + 0.3 * vids))
+
+
+def pasa(c):
+    motivos = []
+    if not any(int(v.get("vistas") or 0) >= MIN_ANCLA for v in c.get("videos") or []):
+        motivos.append("ningún video de 1 M")
+    if len(c.get("videos") or []) < VIDEOS_PRODUCTO:
+        motivos.append(f"solo {len(c.get('videos') or [])} videos del mismo modelo")
+    if float(c.get("intencion") or 0) < MIN_INTENCION:
+        motivos.append(f"intención {c.get('intencion')}%")
+    if float(c.get("quejas") or 0) >= MAX_QUEJAS:
+        motivos.append(f"quejas {c.get('quejas')}%")
+    if c.get("marca"):
+        motivos.append("es de marca")
+    return not motivos, motivos
+
+
+def ya_usados(db):
+    """Productos de semanas anteriores (no se repiten) y lo que ya está en la tienda."""
+    hechos = {clave_producto(r[0]) for r in db.execute("SELECT producto FROM bm.semana_productos").fetchall() if r[0]}
+    try:  # lo que ya está en la tienda o se validó en los últimos 60 días (por nombre)
+        from trabajador import n8n_tablas
+        with n8n_tablas.conectar() as n8:
+            for t in ("Productos publicados", "Candidatos supervisor"):
+                hechos |= {clave_producto(f.get("producto")) for f in n8n_tablas.filas(
+                    n8, t, '"createdAt" > now() - interval \'60 days\'', limite=2000) if f.get("producto")}
+    except Exception as e:
+        print("no pude leer la tienda:", str(e)[:80], flush=True)
+    return hechos
+
+
+def proponer(forzar=False):
+    if not forzar and ahora_co().weekday() != 0:
+        return {"nota": "solo se proponen productos los lunes (o cuando Luis lo pide)"}
+    from trabajador import video_del_producto as vdp
+    import ia
+    db = conectar()
+    usados = ya_usados(db)
+    # 1) anclas: videos de hogar en español de 1 M+
+    anclas, ids = [], set()
+    for q in CONSULTAS:
+        for v in buscar(q):
+            if v["video_id"] not in ids and es_valido(v, MIN_ANCLA):
+                ids.add(v["video_id"])
+                anclas.append(v)
+        time.sleep(0.5)
+    anclas.sort(key=lambda v: -int(v.get("play_count") or 0))
+    print(f"anclas de 1 M+: {len(anclas)}", flush=True)
+    # 2) la IA identifica y califica
+    productos = {}
+    for v in anclas[:MAX_ANCLAS]:
+        o = identificar(v)
+        if not o or not o.get("es_producto") or not o.get("hogar"):
+            continue
+        k = clave_producto(o["producto"])
+        if not k or any(parecido(k, u) for u in usados):
+            continue
+        k = next((x for x in productos if parecido(k, x)), k)  # mismo producto con otro nombre: se junta
+        p = productos.setdefault(k, {**o, "anclas": []})
+        p["anclas"].append(v)
+    ordenados = sorted(productos.values(), key=lambda p: -sum(float(p.get(x) or 0) for x in ("problema", "novedad", "valor", "icp", "facil")))
+    print(f"productos del nicho: {len(ordenados)}", flush=True)
+    # 3) videos del mismo modelo + 4) intención en comentarios
+    candidatos = []
+    for p in ordenados[:MAX_PRODUCTOS]:
+        ancla = p["anclas"][0]
+        img_ancla = ia.bajar_imagen(ancla.get("cover"))
+        vistos, videos = set(), []
+        for v in p["anclas"]:
+            vistos.add(v["video_id"])
+            videos.append(v)
+        for orden in ("most-liked", "relevance"):
+            for v in buscar(p.get("busqueda") or p["producto"], orden=orden, fecha="all-time"):
+                if v["video_id"] in vistos or not es_valido(v, MIN_VIDEO):
+                    continue
+                vistos.add(v["video_id"])
+                if len(videos) < 14 and vdp.confirmar(img_ancla, ia.bajar_imagen(v.get("cover"))):
+                    videos.append(v)
+        videos.sort(key=lambda v: -int(v.get("play_count") or 0))
+        medidos = []
+        for v in videos[:COMENTARIOS_POR_PRODUCTO]:
+            r = intencion(comentarios(v))
+            v["intencion"], v["quejas"], v["compradores"] = r["pide"], r["quejas"], r["compradores"]
+            medidos.append(r)
+        con = [m for m in medidos if m["leidos"] >= 10]
+        c = {k: p.get(k) for k in ("producto", "busqueda", "problema", "novedad", "valor", "icp", "facil", "marca")}
+        c["intencion"] = round(sum(m["pide"] for m in con) / len(con)) if con else 0
+        c["quejas"] = round(sum(m["quejas"] for m in con) / len(con)) if con else 0
+        # los videos que se usarían: primero los que más venden (intención), luego vistas
+        videos.sort(key=lambda v: (-(v.get("intencion") if v.get("intencion") is not None else 3), -int(v.get("play_count") or 0)))
+        c["videos"] = [{"video_id": v["video_id"], "url": url_de(v), "vistas": int(v.get("play_count") or 0),
+                        "intencion": v.get("intencion"), "autor": (v.get("author") or {}).get("unique_id"),
+                        "titulo": str(v.get("title") or "")[:200], "cover": v.get("cover"),
+                        "t": int(v.get("create_time") or 0)} for v in videos]
+        c["puntaje"] = puntaje(c)
+        c["pasa"], c["motivos"] = pasa(c)
+        candidatos.append(c)
+        print(f"· {c['producto']}: {len(c['videos'])} videos · intención {c['intencion']}% · puntaje {c['puntaje']} · "
+              f"{'PASA' if c['pasa'] else 'no: ' + ', '.join(c['motivos'])}", flush=True)
+    candidatos.sort(key=lambda c: (not c["pasa"], -c["puntaje"]))
+    sem = semana_de()
+    db.execute("DELETE FROM bm.semana_candidatos WHERE semana = %s", (sem,))
+    for i, c in enumerate(candidatos[:PROPONER], 1):
+        db.execute("INSERT INTO bm.semana_candidatos (semana, numero, producto, datos) VALUES (%s,%s,%s,%s)",
+                   (sem, i, c["producto"], json.dumps(c, ensure_ascii=False)))
+    avisar(mensaje_propuesta(candidatos[:PROPONER], len(anclas)))
+    return {"nota": f"{len(anclas)} anclas · {len(candidatos)} productos revisados · "
+                    f"{sum(1 for c in candidatos if c['pasa'])} pasan", "candidatos": candidatos[:PROPONER]}
+
+
+def mensaje_propuesta(cs, n_anclas):
+    if not cs:
+        return (f"🗓️ Productos de la semana: revisé {n_anclas} videos de 1 M+ y ninguno es un producto de hogar nuevo para "
+                "nosotros. Lo intento de nuevo mañana a la misma hora.")
+    ls = ["🗓️ PRODUCTOS GANADORES DE LA SEMANA (elige 2):"]
+    for i, c in enumerate(cs, 1):
+        top = max((v["vistas"] for v in c["videos"]), default=0)
+        ls.append(f"\n{i}. {'✅' if c['pasa'] else '⚠️'} {c['producto']} · puntaje {c['puntaje']}/100\n"
+                  f"   {len(c['videos'])} videos del mismo modelo · el mejor {top / 1e6:.1f} M vistas\n"
+                  f"   {c['intencion']}% de comentarios piden comprarlo · quejas {c['quejas']}%\n"
+                  f"   problema {c.get('problema')} · novedad {c.get('novedad')} · valor {c.get('valor')} · "
+                  f"ICP {c.get('icp')} · resultado visible {c.get('facil')}")
+        if not c["pasa"]:
+            ls.append("   Le falta: " + ", ".join(c["motivos"]))
+        if c["videos"]:
+            ls.append("   ▶️ " + c["videos"][0]["url"])
+    ls.append("\nResponde a Hermes, por ejemplo: \"elegir 1 y 3\". Lo demás es automático: valido el proveedor, publico "
+              "el producto en la tienda y saco 2 reels al día (lunes a sábado).")
+    return "\n".join(ls)
+
+
+# ---------- ELEGIR ----------
+def elegir(numeros):
+    nums = [int(x) for x in re.findall(r"\d+", str(numeros))][:PRODUCTOS_SEMANA]
+    if len(nums) != PRODUCTOS_SEMANA:
+        return {"error": f"necesito {PRODUCTOS_SEMANA} números de la lista (por ejemplo: 1 y 3)"}
+    db = conectar()
+    sem = semana_de()
+    filas = {r[0]: r[1] for r in db.execute("SELECT numero, datos FROM bm.semana_candidatos WHERE semana = %s", (sem,)).fetchall()}
+    if not filas:
+        return {"error": "esta semana todavía no hay productos propuestos; pide 'propón los productos de la semana ahora'"}
+    faltan = [n for n in nums if n not in filas]
+    if faltan:
+        return {"error": f"no existe el número {faltan[0]} en la lista de esta semana"}
+    db.execute("DELETE FROM bm.semana_videos WHERE semana = %s", (sem,))
+    db.execute("DELETE FROM bm.semana_productos WHERE semana = %s", (sem,))
+    elegidos = []
+    for orden, n in enumerate(nums, 1):
+        c = filas[n]
+        db.execute("INSERT INTO bm.semana_productos (semana, orden, producto, datos) VALUES (%s,%s,%s,%s)",
+                   (sem, orden, c["producto"], json.dumps(c, ensure_ascii=False)))
+        for v in c["videos"]:
+            db.execute("INSERT INTO bm.semana_videos (semana, orden, video_id, url, vistas, intencion) VALUES (%s,%s,%s,%s,%s,%s) "
+                       "ON CONFLICT DO NOTHING", (sem, orden, v["video_id"], v["url"], v["vistas"], v.get("intencion")))
+        elegidos.append(c["producto"])
+    from trabajador import cola
+    cola.encolar(db, "semana_preparar", {}, clave=f"semana_preparar:elegir:{sem}:{int(time.time())}")
+    return {"semana": sem, "elegidos": elegidos,
+            "nota": "Listo. Ahora reviso Instagram video por video, valido el proveedor y publico los productos en la "
+                    "tienda; los reels salen lunes a sábado a las 11:30 a. m. y 5:30 p. m."}
+
+
+# ---------- PREPARAR ----------
+def revisar_instagram(db, sem, orden, maximo=4):
+    """Revisa hasta `maximo` videos pendientes de revisar (es la parte lenta: ~1-2 min por video)."""
+    import tiktok
+    filas = db.execute("SELECT video_id, url FROM bm.semana_videos WHERE semana=%s AND orden=%s AND instagram IS NULL "
+                       "ORDER BY coalesce(intencion, 3) DESC, vistas DESC LIMIT %s", (sem, orden, maximo)).fetchall()
+    libres = db.execute("SELECT count(*) FROM bm.semana_videos WHERE semana=%s AND orden=%s AND instagram='libre'",
+                        (sem, orden)).fetchone()[0]
+    for vid, url in filas:
+        if libres >= VIDEOS_PRODUCTO:
+            db.execute("UPDATE bm.semana_videos SET instagram='sobra', estado='sobra' WHERE semana=%s AND video_id=%s", (sem, vid))
+            continue
+        autor = (re.search(r"@([^/]+)/", url) or [None, ""])[1]
+        v = {"url": url, "autor": autor, "titulo": "", "cover": ""}
+        try:
+            pruebas = tiktok.video_en_instagram(v)
+        except Exception as e:
+            print("no pude revisar Instagram:", str(e)[:100], flush=True)
+            continue
+        estado = "en_instagram" if pruebas else "libre"
+        db.execute("UPDATE bm.semana_videos SET instagram=%s, estado=%s WHERE semana=%s AND video_id=%s",
+                   (estado, "descartado" if pruebas else "pendiente", sem, vid))
+        libres += 0 if pruebas else 1
+        print(f"  {url} → {estado}", flush=True)
+    return libres
+
+
+def candidato_de(video_ids):
+    from trabajador import n8n_tablas
+    with n8n_tablas.conectar() as db:
+        fs = n8n_tablas.filas(db, "Candidatos supervisor", "fecha >= to_char(now() - interval '10 days', 'YYYY-MM-DD')", limite=300)
+    for f in fs:
+        if any(i in str(f.get("video") or "") for i in video_ids):
+            return f
+    return None
+
+
+def link_publicado(video_ids):
+    from trabajador import n8n_tablas
+    with n8n_tablas.conectar() as db:
+        fs = n8n_tablas.filas(db, "Productos publicados", '"createdAt" > now() - interval \'10 days\'', limite=300)
+    for f in fs:
+        if any(i in str(f.get("video") or "") for i in video_ids) and str(f.get("link_tienda") or "").startswith("http"):
+            return f["link_tienda"]
+    return None
+
+
+def aprobar(cid):
+    """Luis ya eligió el producto: se aprueba igual que con el botón del panel."""
+    import requests
+    clave = os.environ.get("HG_CLAVE", "")
+    if not clave:
+        return False
+    try:
+        return requests.get(f"http://n8n:5678/webhook/hogariva-decidir-{clave}", params={"id": int(cid), "a": "aprobar", "v": 0},
+                            timeout=180).ok
+    except Exception:
+        return False
+
+
+def preparar():
+    from trabajador import cola
+    db = conectar()
+    sem = semana_de()
+    prods = db.execute("SELECT orden, producto, datos, link, candidato_id, estado FROM bm.semana_productos WHERE semana=%s "
+                       "AND estado <> 'listo' ORDER BY orden", (sem,)).fetchall()
+    notas = []
+    for orden, producto, datos, link, cid, estado in prods:
+        ids = [r[0] for r in db.execute("SELECT video_id FROM bm.semana_videos WHERE semana=%s AND orden=%s", (sem, orden)).fetchall()]
+        # a) Instagram, video por video
+        libres = revisar_instagram(db, sem, orden)
+        # b) validar el producto con su mejor video libre (una sola vez)
+        mejor = db.execute("SELECT url FROM bm.semana_videos WHERE semana=%s AND orden=%s AND estado='pendiente' "
+                           "ORDER BY instagram='libre' DESC, coalesce(intencion, 3) DESC, vistas DESC LIMIT 1", (sem, orden)).fetchone()
+        if estado == "preparando" and mejor:
+            cola.encolar(db, "validar_links", {"links": mejor[0], "publicar": "si", "origen": "manual"},
+                         clave=f"semana:validar:{sem}:{orden}")
+            db.execute("UPDATE bm.semana_productos SET estado='validando' WHERE semana=%s AND orden=%s", (sem, orden))
+            notas.append(f"{producto}: validando proveedor")
+            continue
+        # c) aprobado → en la tienda → guardar link
+        if not cid:
+            f = candidato_de(ids)
+            if f:
+                cid = int(f["id"])
+                db.execute("UPDATE bm.semana_productos SET candidato_id=%s WHERE semana=%s AND orden=%s", (cid, sem, orden))
+                est = str(f.get("estado") or "").upper()
+                if est == "PENDIENTE":
+                    ok = aprobar(cid)
+                    notas.append(f"{producto}: aprobado (lo elegiste tú) {'✓' if ok else '— no pude, apruébalo en Revisar'}")
+                elif est == "RECHAZADO":
+                    db.execute("UPDATE bm.semana_productos SET estado='sin_proveedor', nota=%s WHERE semana=%s AND orden=%s",
+                               (str(f.get("motivo_ia") or "")[:300], sem, orden))
+                    avisar(f"⚠️ {producto}: la validación no encontró cómo venderlo en Colombia "
+                           f"({str(f.get('motivo_ia') or '')[:200]}). Elige otro de la lista: dile a Hermes 'cambiar {orden} por N'.")
+                    continue
+        if not link:
+            link = link_publicado(ids)
+            if link:
+                db.execute("UPDATE bm.semana_productos SET link=%s WHERE semana=%s AND orden=%s", (link, sem, orden))
+        if link and libres >= 1:
+            pend = db.execute("SELECT count(*) FROM bm.semana_videos WHERE semana=%s AND orden=%s AND instagram IS NULL",
+                              (sem, orden)).fetchone()[0]
+            if libres >= VIDEOS_PRODUCTO or pend == 0:
+                db.execute("UPDATE bm.semana_productos SET estado='listo' WHERE semana=%s AND orden=%s", (sem, orden))
+                avisar(f"✅ {producto} listo para la semana: en la tienda ({link}) y con {libres} videos que no están en "
+                       "Instagram. Los reels salen solos (11:30 a. m. y 5:30 p. m., lunes a sábado).")
+        notas.append(f"{producto}: {libres} videos libres · {'en tienda' if link else 'esperando tienda'}")
+    return {"nota": " | ".join(notas) or "nada que preparar"}
+
+
+# ---------- PUBLICAR ----------
+def franja(h=None):
+    """0 = producto 1 (mañana), 1 = producto 2 (tarde). None fuera de franja o domingo."""
+    t = ahora_co()
+    if t.weekday() == 6:
+        return None
+    h = t.hour if h is None else h
+    for i, hp in enumerate(HORAS_PUBLICAR):
+        if hp <= h < hp + 3:
+            return i
+    return None
+
+
+def publicar(forzar_franja=None):
+    i = forzar_franja if forzar_franja is not None else franja()
+    if i is None:
+        return {"nota": "domingo o fuera de horario: no se publica"}
+    db = conectar()
+    sem = semana_de()
+    marca = f"{ahora_co():%Y-%m-%d}:{i}"
+    if db.execute("SELECT 1 FROM bm.semana_videos WHERE franja=%s", (marca,)).fetchone():
+        return {"nota": "esta franja ya tiene su reel"}  # nunca 2 reels en la misma franja
+    orden = i + 1
+    p = db.execute("SELECT producto, link FROM bm.semana_productos WHERE semana=%s AND orden=%s", (sem, orden)).fetchone()
+    if not p or not p[1]:
+        # si ese producto no está listo, la franja la usa el otro (nunca se pierde un reel)
+        otro = db.execute("SELECT orden, producto, link FROM bm.semana_productos WHERE semana=%s AND link IS NOT NULL "
+                          "ORDER BY orden LIMIT 1", (sem,)).fetchone()
+        if not otro:
+            return {"nota": "todavía no hay producto de la semana en la tienda"}
+        orden, p = otro[0], (otro[1], otro[2])
+    v = db.execute("SELECT video_id, url FROM bm.semana_videos WHERE semana=%s AND orden=%s AND estado='pendiente' "
+                   "AND instagram='libre' ORDER BY coalesce(intencion, 3) DESC, vistas DESC LIMIT 1", (sem, orden)).fetchone()
+    if not v:
+        avisar(f"⚠️ {p[0]}: ya no quedan videos libres esta semana. Mándale a Hermes un video tuyo (Flow) o elige otro producto.")
+        return {"nota": f"{p[0]}: sin videos libres"}
+    from trabajador import cola
+    cola.encolar(db, "preparar_video", {"video": v[1], "link": p[1], "producto": p[0], "inmediato": True},
+                 clave=f"semana:reel:{v[0]}")
+    db.execute("UPDATE bm.semana_videos SET estado='en_cola', publicado=now(), franja=%s WHERE semana=%s AND video_id=%s",
+               (marca, sem, v[0]))
+    return {"nota": f"reel de {p[0]} en preparación ({v[1]})"}
+
+
+# ---------- estado (Hermes y panel) ----------
+def estado():
+    db = conectar()
+    sem = semana_de()
+    cands = [dict(numero=r[0], **{k: r[1].get(k) for k in ("producto", "puntaje", "intencion", "quejas", "pasa", "motivos")},
+                  videos=len(r[1].get("videos") or []))
+             for r in db.execute("SELECT numero, datos FROM bm.semana_candidatos WHERE semana=%s ORDER BY numero", (sem,)).fetchall()]
+    prods = []
+    for orden, producto, link, estado_p in db.execute(
+            "SELECT orden, producto, link, estado FROM bm.semana_productos WHERE semana=%s ORDER BY orden", (sem,)).fetchall():
+        vs = db.execute("SELECT estado, instagram, count(*) FROM bm.semana_videos WHERE semana=%s AND orden=%s "
+                        "GROUP BY 1, 2", (sem, orden)).fetchall()
+        prods.append({"orden": orden, "producto": producto, "link": link, "estado": estado_p,
+                      "videos": {f"{e}/{ig or 'sin revisar'}": n for e, ig, n in vs}})
+    return {"semana": sem, "propuestos": cands, "elegidos": prods}
+
+
+def main():
+    modo = os.environ.get("MODO") or os.environ.get("TIPO_TAREA", "").replace("semana_", "")
+    d = json.loads(os.environ.get("TAREA_DATOS") or "{}")
+    if modo == "proponer":
+        r = proponer(forzar=bool(d.get("forzar")))
+    elif modo == "preparar":
+        r = preparar()
+    elif modo == "publicar":
+        r = publicar()
+    else:
+        r = estado()
+    json.dump(r, open("resultado.json", "w"), ensure_ascii=False, default=str)
+
+
+if __name__ == "__main__":
+    main()
