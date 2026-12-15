@@ -101,3 +101,11 @@ def test_proponer_completo_con_datos_falsos(monkeypatch):
     assert c["pasa"] and len(c["videos"]) >= 6 and c["intencion"] == 15
     assert any("INSERT INTO bm.semana_candidatos" in q for q, _ in db.sql)
     assert enviados and "Desmenuzador de pollo" in enviados[0]
+
+
+def test_solo_salen_los_reels_de_la_semana(tmp_path, monkeypatch):
+    import json, subprocess
+    salida = tmp_path / "resultado.json"
+    env = {**os.environ, "TAREA_DATOS": json.dumps({"carpeta": "viejo"}), "MEDIOS_DIR": str(tmp_path)}
+    subprocess.run([sys.executable, str(RAIZ / "contenido" / "cadena_publicar.py")], cwd=tmp_path, env=env, check=True)
+    assert "sistema de la semana" in json.loads(salida.read_text())["nota"]
