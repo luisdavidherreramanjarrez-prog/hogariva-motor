@@ -132,3 +132,16 @@ def test_pestana_semana():
                        "videos": {"pendiente/libre": 3, "pendiente/sin revisar": 4}}]}
     h = revisar.pagina([], "semana", extra={"semana": e})
     assert "Validando proveedor" in h and "3 videos libres" in h and "elegir 1 y 3" in h
+
+
+def test_semana_muestra_el_analisis_y_el_certificado():
+    from herramientas import revisar
+    est = {"semana": "2026-W51", "propuestos": [{
+        "numero": 1, "producto": "moledor eléctrico", "puntaje": 82, "pasa": True, "motivos": [], "intencion": 30, "quejas": 0,
+        "problema": 7, "novedad": 6, "valor": 4, "icp": 8, "facil": 9, "ganadores": 11,
+        "razones": {"valor": "plástico delgado y motor pequeño para 107.900"}, "veredicto": "Vende por el efecto wow.",
+        "proveedor": {"encontrado": True, "link": "https://es.aliexpress.com/item/1.html", "costo": 13.4, "stock": 12, "respaldo": 3},
+        "links": [{"url": "https://www.tiktok.com/@a/video/1", "vistas": 5400000, "intencion": 62, "instagram": "libre",
+                   "certificado": "34 reels revisados dentro de Instagram"}]}], "elegidos": []}
+    h = revisar.semana_html(est)
+    assert "plástico delgado" in h and "Vende por el efecto wow" in h and "34 reels" in h and "certificado" in h

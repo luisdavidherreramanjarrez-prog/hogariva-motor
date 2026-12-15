@@ -397,17 +397,40 @@ def semana_html(est):
                f'<p>{libres} videos libres · {usados} ya publicados · {en_ig} descartados por estar en Instagram · '
                f'{sin} sin revisar</p><div class="lks">{link}</div></article>')
     pr = ""
+    nombres = (("problema", "Problema"), ("novedad", "Novedad"), ("valor", "Valor"), ("icp", "ICP"), ("facil", "Resultado"))
+    ig_nom = {"libre": "🔒 libre (certificado)", "en_instagram": "❌ ya está en Instagram", "dudoso": "⚠️ dudoso",
+              "sin_certificar": "❔ sin certificar", None: "sin revisar"}
     for c in est.get("propuestos") or []:
-        ok = "✅" if c.get("pasa") else "⚠️"
-        falta = f' · le falta: {_e(", ".join(c.get("motivos") or []))}' if not c.get("pasa") else ""
-        pr += (f'<tr><th>{c.get("numero")}. {ok} {_e(c.get("producto"))}</th><td>{_e(c.get("puntaje"))}/100</td>'
-               f'<td>{_e(c.get("videos"))} videos</td><td>{_e(c.get("intencion"))}% piden · quejas {_e(c.get("quejas"))}%{falta}</td></tr>')
-    pr = (f'<div class="tw"><table><thead><tr><th>Producto</th><th>Puntaje</th><th>Videos</th><th>Intención</th></tr></thead>'
-          f'<tbody>{pr}</tbody></table></div><p class="mu sm">Para elegir, dile a Hermes en Telegram: "elegir 1 y 3".</p>') if pr \
+        ok = "✅ Validado" if c.get("pasa") else "⚠️ Le falta: " + ", ".join(c.get("motivos") or [])
+        raz = c.get("razones") or {}
+        params = "".join(f'<tr><th>{n} <b>{_e(c.get(k))}/10</b></th><td>{_e(raz.get(k) or "")}</td></tr>' for k, n in nombres)
+        pv = c.get("proveedor") or {}
+        if pv.get("encontrado"):
+            prov = (f'<p><a href="{_e(pv.get("link"))}" target="_blank">Proveedor en AliExpress</a> · costo {_e(pv.get("costo"))} USD + '
+                    f'envío {_e(pv.get("envio"))} · llega en {_e(pv.get("dias"))} días · existencias {_e(pv.get("stock"))} · '
+                    f'{_e(pv.get("respaldo"))} de respaldo<br>Lleva 1: {_e(pv.get("venta"))} COP → ganas {_e(pv.get("gana"))} · '
+                    f'Lleva 2: {_e(pv.get("venta2"))} → ganas {_e(pv.get("gana2"))}</p>')
+        else:
+            prov = f'<p class="mu">Proveedor: {_e(pv.get("motivo") or "sin buscar")}</p>'
+        vids = "".join(f'<li><a href="{_e(v.get("url"))}" target="_blank">{_e(v.get("vistas"))} vistas</a> · '
+                       f'{_e(v.get("intencion"))}% piden · {_e(ig_nom.get(v.get("instagram"), v.get("instagram")))}'
+                       + (f'<br><small class="mu">{_e(v.get("certificado"))}</small>' if v.get("certificado") else "") + '</li>'
+                       for v in c.get("links") or [])
+        shop = c.get("shop") or {}
+        extra = (f' · {_e(shop.get("vendidos"))} vendidos en <a href="{_e(shop.get("url"))}" target="_blank">TikTok Shop</a>'
+                 if shop.get("url") else "")
+        pr += (f'<article class="card"><h3>{_e(c.get("numero"))}. {_e(c.get("producto"))} · {_e(c.get("puntaje"))}/100</h3>'
+               f'<p><b>{_e(ok)}</b></p><p>{_e(c.get("ganadores") or c.get("videos"))} videos ganadores{extra} · '
+               f'{_e(c.get("intencion"))}% piden comprarlo · quejas {_e(c.get("quejas"))}%</p>'
+               + (f'<p class="mu">Rasgos: {_e(c.get("rasgos"))}</p>' if c.get("rasgos") else "")
+               + f'<div class="tw"><table><tbody>{params}</tbody></table></div>'
+               + (f'<p>🧠 {_e(c.get("veredicto"))}</p>' if c.get("veredicto") else "")
+               + prov + f'<details><summary>Videos y certificado de Instagram</summary><ul>{vids}</ul></details></article>')
+    pr = (pr + '<p class="mu sm">Para elegir, dile a Hermes en Telegram: "elegir 1 y 3".</p>') if pr \
         else '<p class="mu">Todavía no hay lista esta semana (sale el lunes a las 6 a.m., o pídela en Mandar videos).</p>'
     return (f'<article class="card"><h4>Semana {_e(est.get("semana"))}: los 2 productos</h4></article>'
             + (el or '<p class="mu">Todavía no elegiste los 2 productos.</p>')
-            + f'<article class="card"><h4>Propuestos esta semana</h4>{pr}</article>')
+            + f'<article class="card"><h4>Propuestos esta semana</h4></article>{pr}')
 ESTADO_TAREA = {"pendiente": ("q", "En cola"), "en_curso": ("a", "Trabajando"), "hecha": ("g", "Terminada"),
                 "en_espera": ("q", "Esperando"), "error": ("r", "Falló, se reintenta"), "muerta": ("r", "Falló")}
 

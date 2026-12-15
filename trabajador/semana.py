@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS bm.semana_videos (
   instagram text, estado text NOT NULL DEFAULT 'pendiente', publicado timestamptz, franja text,
   PRIMARY KEY (semana, video_id));
 ALTER TABLE bm.semana_videos ADD COLUMN IF NOT EXISTS franja text;
+ALTER TABLE bm.semana_videos ADD COLUMN IF NOT EXISTS certificado jsonb;
 """
 
 
@@ -266,6 +267,83 @@ def proveedor(c, ancla, fx):
     return {k: v for k, v in r.items() if k not in ("busquedas_en", "busquedas_es", "es_producto", "hogar", "marca")}
 
 
+PROMPT_CALIFICAR = """Eres un comprador experto de productos para el HOGAR que se venden por TikTok/Instagram a señoras
+de 30+ en COLOMBIA. Califica ESTE producto con evidencia, no de forma genérica.
+
+PRODUCTO: {producto}
+RASGOS VISTOS EN EL VIDEO: {rasgos}
+PRECIO DE VENTA EN COLOMBIA: {venta} (Lleva 1, envío gratis)
+DATOS: {ganadores} videos ganadores del mismo modelo · {vistas} vistas el mejor · {intencion}% de comentarios piden
+comprarlo · {quejas}% quejas{vendidos}
+TÍTULOS DE SUS VIDEOS: {titulos}
+COMENTARIOS REALES (muestra): {comentarios}
+
+Las fotos: el producto recortado del video y la foto del proveedor.
+
+Escala OBLIGATORIA (usa toda la escala; un 5 sin razón es un error):
+- problema: 1-3 molestia menor u opcional · 4-6 problema común pero tolerable · 7-8 problema diario que hace perder
+  tiempo, dinero o ensucia · 9-10 dolor fuerte que la gente quiere resolver YA (lo dicen los comentarios).
+- novedad: 1-3 se consigue en cualquier almacén de Colombia o ya está muy visto · 4-6 conocido con una mejora ·
+  7-8 poca gente lo ha visto en Colombia · 9-10 nuevo: los comentarios preguntan "¿qué es eso?/¿dónde lo venden?".
+- valor (lo que APARENTA frente a {venta}): 1-3 se ve barato o plástico simple para ese precio · 4-6 precio justo ·
+  7-8 aparenta valer más · 9-10 aparenta valer mucho más. Mira el material, el tamaño y la terminación en las fotos.
+- icp: 1-3 pocas señoras lo necesitan (nicho raro, carros, hombres, niños pequeños) · 4-6 algunas · 7-8 la mayoría
+  con casa propia · 9-10 casi todas, a diario.
+- facil (resultado visible en video): 1-3 hay que explicarlo · 4-6 se entiende al verlo usar · 7-8 antes/después
+  claro · 9-10 efecto "wow" en 3 segundos.
+Cada "por_que" debe citar algo CONCRETO de este producto (un rasgo, un comentario, el precio), 2 o 3 frases (máx 45 palabras): qué viste en las fotos, qué dicen los comentarios y por qué esa nota.
+Responde SOLO JSON:
+{{"problema": n, "novedad": n, "valor": n, "icp": n, "facil": n,
+  "por_que": {{"problema": "...", "novedad": "...", "valor": "...", "icp": "...", "facil": "..."}},
+  "veredicto": "3 o 4 frases: por qué sí o por qué no lo venderías, el riesgo principal y a quién se lo venderías"}}"""
+
+
+def _muestra_comentarios(textos, n=40):
+    """Primero los que piden comprar o se quejan (lo que más dice), luego el resto; sin repetidos ni vacíos."""
+    vistos, out = set(), []
+    clave = sorted(textos, key=lambda t: (not (PIDE.search(t) or QUEJA.search(t)), len(t)))
+    for t in clave:
+        t = " ".join(str(t).split())[:140]
+        if len(t) >= 4 and t.lower() not in vistos:
+            vistos.add(t.lower())
+            out.append(t)
+        if len(out) >= n:
+            break
+    return out
+
+
+def calificar(c, ref, textos):
+    """15-dic (Luis): "necesito calificación más veraz, que no sea genérica, que analice bien el producto". Antes los
+    5 parámetros salían de mirar UNA portada con el modelo barato. Ahora Claude Sonnet califica con el recorte del
+    producto, la foto del proveedor, el precio de venta, los rasgos, los títulos y 40 comentarios reales, con una
+    escala fija por parámetro y una razón concreta para cada nota."""
+    import ia
+    import ojos
+    pv = c.get("proveedor") or {}
+    fotos = [b for b in (ref, ia.bajar_imagen(pv.get("img")) if pv.get("img") else None) if b]
+    vids = c.get("videos") or []
+    top = max((int(v.get("vistas") or v.get("play_count") or 0) for v in vids), default=0)
+    o = ojos.ver(PROMPT_CALIFICAR.format(
+        producto=c.get("producto"), rasgos=str(c.get("rasgos") or "")[:250],
+        venta=cop(pv["venta"]) if pv.get("venta") else "sin proveedor todavía",
+        ganadores=c.get("ganadores") or len(vids), vistas=f"{top:,}".replace(",", "."), intencion=c.get("intencion"),
+        quejas=c.get("quejas"), vendidos=(f" · {c['shop']['vendidos']:,} vendidos en TikTok Shop".replace(",", ".")
+                                          if c.get("shop") else ""),
+        titulos=" | ".join(str(v.get("titulo") or "")[:80] for v in vids[:5]),
+        comentarios=" | ".join(_muestra_comentarios(textos))), fotos, max_tokens=1600)
+    if not isinstance(o, dict):
+        return
+    for k in ("problema", "novedad", "valor", "icp", "facil"):
+        try:
+            c[k] = max(1, min(10, int(o[k])))
+        except Exception:
+            pass
+    if isinstance(o.get("por_que"), dict):
+        c["razones"] = {k: str(v)[:400] for k, v in o["por_que"].items()}
+    if o.get("veredicto"):
+        c["veredicto"] = str(o["veredicto"])[:600]
+
+
 def puntaje(c):
     """Calificación final 0-100: los 5 parámetros de Luis + videos + intención de compra."""
     p = sum(float(c.get(k) or 0) for k in ("problema", "novedad", "valor", "icp", "facil")) / 50  # 0-1
@@ -377,16 +455,50 @@ def enviar_lista(cs, n_anclas=0):
         avisar(mensaje_propuesta([], n_anclas))
 
 
-def en_instagram(url):
-    """'libre' si el video no está en Instagram, 'en_instagram' si ya está, None si no se pudo revisar."""
+def certificar(pruebas, rev):
+    """15-dic (Luis): "necesito mejor certificación de que no esté en Instagram". Un video solo queda LIBRE si la
+    revisión de verdad funcionó: búsqueda DENTRO de Instagram con reels, al menos 2 métodos que respondieron,
+    cuadros del video comparados y ninguna publicación dudosa. Si no, queda "sin_certificar" (no cuenta como libre).
+    Devuelve (estado, certificado) con lo que se hizo, para mostrárselo a Luis."""
+    rev = rev or {}
+    dentro = str(rev.get("dentro_ig") or "")
+    n_reels = int((re.match(r"(\d+) reels", dentro) or [None, 0])[1] or 0)
+    cert = {"cuenta": ("tiene Instagram: " + rev["cuenta"]) if rev.get("cuenta") else
+            ("sin Instagram" if rev.get("perfil_existe") is False else "no se pudo ver"),
+            "reels_dentro_ig": n_reels, "por_texto": len(rev.get("texto") or []), "por_imagen": len(rev.get("lens") or {}),
+            "comparados": len(rev.get("revisados") or []), "cuadros": rev.get("cuadros") or 0,
+            "metodos_ok": rev.get("ok") or 0, "dudosos": rev.get("dudosos") or [], "pruebas": list(pruebas or [])[:3]}
+    if pruebas:
+        return "en_instagram", cert
+    if cert["dudosos"]:
+        return "dudoso", cert
+    if n_reels > 0 and cert["metodos_ok"] >= 2 and cert["cuadros"] > 0:
+        return "libre", cert
+    return "sin_certificar", cert
+
+
+def texto_certificado(cert):
+    return (f"cuenta del creador: {cert['cuenta']} · {cert['reels_dentro_ig']} reels revisados dentro de Instagram · "
+            f"{cert['comparados']} publicaciones comparadas con {cert['cuadros']} cuadros del video · "
+            f"{cert['metodos_ok']} métodos funcionaron · coincidencias: {len(cert['pruebas'])}")
+
+
+def en_instagram(url, titulo=""):
+    """'libre' (certificado), 'en_instagram', o None si no se pudo certificar. Deja el certificado en CERTS[url]."""
     import tiktok
     autor = (re.search(r"@([^/]+)/", url) or [None, ""])[1]
     try:
-        return "en_instagram" if tiktok.video_en_instagram({"url": url, "autor": autor, "titulo": "", "cover": ""}) else "libre"
+        pruebas = tiktok.video_en_instagram({"url": url, "autor": autor, "titulo": titulo or "", "cover": ""})
     except Exception as e:
         print("no pude revisar Instagram:", str(e)[:100], flush=True)
         return None
+    estado, cert = certificar(pruebas, getattr(tiktok, "ULTIMA_REVISION_IG", {}))
+    CERTS[url] = {"estado": estado, **cert}
+    print(f"    {url} → {estado} · {texto_certificado(cert)}", flush=True)
+    return {"libre": "libre", "en_instagram": "en_instagram"}.get(estado)
 
+
+CERTS = {}
 
 # 15-dic: la búsqueda tiene 240 min; a los LIMITE_MIN se deja de revisar y se manda lo que haya (nunca se pierde todo)
 LIMITE_MIN = int(os.environ.get("SEMANA_LIMITE_MIN", "170"))
@@ -405,7 +517,9 @@ def verificar_instagram(c, img_ancla):
             if libres >= VIDEOS_PRODUCTO or not queda_tiempo():
                 break
             if v.get("instagram") is None:
-                v["instagram"] = en_instagram(v["url"])
+                v["instagram"] = en_instagram(v["url"], v.get("titulo") or "")
+                if v["url"] in CERTS:
+                    v["cert"] = CERTS[v["url"]]
                 libres += v["instagram"] == "libre"
         if libres >= VIDEOS_PRODUCTO or ronda or not queda_tiempo():
             break
@@ -482,9 +596,11 @@ def preparar_lista(db, sem):
             videos.append(v)
         videos += mas_videos(p, ref, vistos, faltan=14 - len(videos)) if ref else []
         videos.sort(key=lambda v: -int(v.get("play_count") or 0))
-        medidos = []
+        medidos, textos = [], []
         for v in videos[:COMENTARIOS_POR_PRODUCTO]:
-            r = intencion(comentarios(v))
+            tx = comentarios(v)
+            textos += tx
+            r = intencion(tx)
             v["intencion"], v["quejas"], v["compradores"] = r["pide"], r["quejas"], r["compradores"]
             medidos.append(r)
         con = [m for m in medidos if m["leidos"] >= 10]
@@ -497,6 +613,7 @@ def preparar_lista(db, sem):
                         "titulo": str(v.get("title") or "")[:200], "cover": v.get("cover"),
                         "t": int(v.get("create_time") or 0)} for v in videos]
         c["foto"] = (c["proveedor"].get("img") if c["proveedor"].get("encontrado") else None) or ancla.get("cover")
+        calificar(c, ref, textos)
         c["puntaje"] = puntaje(c)
         c["pasa"], c["motivos"] = pasa(c)
         candidatos.append(c)
@@ -612,9 +729,11 @@ def candidato_shop(x, usados, fx, vids=None):
     if any(parecido(k, u) for u in usados):
         return None, f"{o['producto']}: ya lo usamos"
     vids.sort(key=lambda v: -int(v.get("play_count") or 0))
-    medidos = []
+    medidos, textos = [], []
     for v in vids[:COMENTARIOS_POR_PRODUCTO]:
-        r = intencion(comentarios(v))
+        tx = comentarios(v)
+        textos += tx
+        r = intencion(tx)
         v["intencion"], v["quejas"], v["compradores"] = r["pide"], r["quejas"], r["compradores"]
         medidos.append(r)
     con = [m for m in medidos if m["leidos"] >= 10]
@@ -638,6 +757,7 @@ def candidato_shop(x, usados, fx, vids=None):
         c["rasgos"] = r["rasgos"]
     c["proveedor"] = {k2: v2 for k2, v2 in r.items() if k2 not in ("busquedas_en", "busquedas_es", "es_producto", "hogar", "marca")}
     c["foto"] = (c["proveedor"].get("img") if c["proveedor"].get("encontrado") else None) or x["img"]
+    calificar(c, ref, textos)
     c["puntaje"] = puntaje(c)
     c["pasa"], c["motivos"] = pasa(c)
     return (c, ref), None
@@ -656,9 +776,15 @@ def preparar_lista_shop(db, sem, max_productos=None):
         fx = {}
     prods = productos_shop()
     print(f"productos de hogar en TikTok Shop México: {len(prods)}", flush=True)
+    # 15-dic (Luis): los validados que quedaron sin revisar la búsqueda anterior van PRIMERO en esta
+    pend = pendientes(db)
+    if pend:
+        ids = {x["id"] for x in pend}
+        prods = pend + [x for x in prods if x["id"] not in ids]
+        print(f"pendientes de la búsqueda anterior: {len(pend)} (van primero)", flush=True)
     # 1) validar: videos ganadores de cada producto (1 crédito cada uno)
     contados = []
-    for x in prods[:max_productos or MAX_CONTAR]:
+    for x in prods[:(max_productos or MAX_CONTAR) + len(pend)]:
         x["_vids"] = videos_ganadores_shop(x)
         if len(x["_vids"]) >= MIN_GANADORES:
             contados.append(x)
@@ -666,6 +792,7 @@ def preparar_lista_shop(db, sem, max_productos=None):
     print(f"validados (≥{MIN_GANADORES} videos ganadores): {len(contados)} · "
           + ", ".join(f"{x['titulo'][:25]} ({len(x['_vids'])})" for x in contados[:8]), flush=True)
     candidatos, refs, listos = [], {}, 0
+    hechos = set()
     for x in contados:
         if listos >= PRODUCTOS_SEMANA:
             print(f"ya hay {PRODUCTOS_SEMANA} productos con 6 videos libres: se detiene la búsqueda", flush=True)
@@ -673,6 +800,7 @@ def preparar_lista_shop(db, sem, max_productos=None):
         if not queda_tiempo():
             print("tiempo: mando lo que hay", flush=True)
             break
+        hechos.add(x["id"])
         try:
             res, motivo = candidato_shop(x, usados, fx, vids=x["_vids"])
         except Exception as e:
@@ -693,7 +821,27 @@ def preparar_lista_shop(db, sem, max_productos=None):
         print(f"· {c['producto']} ({len(x['_vids'])} ganadores · {x['vendidos']:,} vendidos): proveedor "
               f"{'sí ' + str(pv.get('venta')) if pv.get('encontrado') else 'no'} · libres en IG {c.get('libres')} · "
               f"{'✅ VALIDADO' if c['pasa'] else 'no: ' + ', '.join(c['motivos'])}", flush=True)
+    if hechos:  # los revisados salen de pendientes; los que no se alcanzaron quedan para la próxima
+        db.execute("DELETE FROM bm.semana_pendientes WHERE id = ANY(%s)", (list(hechos),))
+    guardar_pendientes(db, [x for x in contados if x["id"] not in hechos])
     return terminar_lista(db, sem, candidatos, refs, len(contados), fuente="TikTok Shop")
+
+
+def pendientes(db):
+    """Validados (15+ ganadores) que la búsqueda anterior no alcanzó a revisar (últimos 30 días)."""
+    db.execute("CREATE TABLE IF NOT EXISTS bm.semana_pendientes (id text PRIMARY KEY, datos jsonb, guardado timestamptz DEFAULT now())")
+    rows = db.execute("SELECT datos FROM bm.semana_pendientes WHERE guardado > now() - interval '30 days' "
+                      "ORDER BY guardado").fetchall()
+    return [r[0] for r in rows if isinstance(r[0], dict) and r[0].get("id")]
+
+
+def guardar_pendientes(db, xs):
+    for x in xs:
+        d = {k: x.get(k) for k in ("id", "titulo", "url", "img", "vendidos", "region")}
+        db.execute("INSERT INTO bm.semana_pendientes (id, datos) VALUES (%s, %s) ON CONFLICT (id) DO UPDATE SET datos=EXCLUDED.datos",
+                   (d["id"], json.dumps(d, ensure_ascii=False)))
+    if xs:
+        print(f"quedan {len(xs)} productos validados para la próxima búsqueda", flush=True)
 
 
 def mensaje_propuesta(cs, n_anclas):
@@ -725,7 +873,7 @@ def tarjeta(i, c):
           *([f"🔥 {c['ganadores']} videos ganadores en TikTok" + (f" · {c['shop']['vendidos']:,} vendidos en TikTok Shop".replace(",", ".")
              if c.get("shop") else "")] if c.get("ganadores") else []), "━━━━━━━━━━━━━━",
           f"🎬 {len(c['videos'])} videos del mismo modelo · el mejor {top / 1e6:.1f} M",
-          (f"✅ {c['libres']} videos revisados: NO están en Instagram" if c.get("libres") is not None
+          (f"🔒 {c['libres']} videos CERTIFICADOS: NO están en Instagram" if c.get("libres") is not None
            else "🔎 Instagram: se revisa al elegirlo"),
           f"🛒 {c['intencion']}% piden comprarlo · 😠 quejas {c['quejas']}%", "━━━━━━━━━━━━━━",
           f"🔧 Problema   {barra(c.get('problema'))} {c.get('problema')}",
@@ -755,6 +903,27 @@ def tarjeta(i, c):
     return c.get("foto"), "\n".join(ls)[:1024], filas
 
 
+def certificado_producto(i, c):
+    """15-dic (Luis): certificado de Instagram por video, para ver QUÉ se revisó y no creer a ciegas."""
+    vs = [v for v in c.get("videos") or [] if v.get("cert")]
+    analisis = []
+    if c.get("razones"):
+        nombres = {"problema": "🔧 Problema", "novedad": "✨ Novedad", "valor": "💎 Valor", "icp": "👩 ICP", "facil": "👀 Resultado"}
+        analisis = [f"📋 ANÁLISIS · {i} · {c['producto']}"] + [
+            f"{nombres[k]} {c.get(k)}/10: {c['razones'].get(k, '')}" for k in nombres if c["razones"].get(k)]
+        if c.get("veredicto"):
+            analisis.append("🧠 " + c["veredicto"])
+    if not vs:
+        return "\n".join(analisis)
+    ico = {"libre": "🔒 LIBRE", "en_instagram": "❌ YA ESTÁ", "dudoso": "⚠️ DUDOSO", "sin_certificar": "❔ SIN CERTIFICAR"}
+    ls = [f"🔒 CERTIFICADO INSTAGRAM · {i} · {c['producto']}"]
+    for j, v in enumerate(vs[:10], 1):
+        k = v["cert"]
+        ls.append(f"{j}. {ico.get(k.get('estado'), k.get('estado'))} · {v['url']}\n   {texto_certificado(k)}"
+                  + (f"\n   prueba: {k['pruebas'][0]}" if k.get("pruebas") else ""))
+    return "\n".join(analisis + ([""] if analisis else []) + ls)[:4000]
+
+
 def enviar_tarjetas(cs):
     from trabajador import avisar as a
     a.enviar("🗓️ PRODUCTOS GANADORES DE LA SEMANA\nAbajo va cada uno con sus videos (botones ▶️ con vistas y % que pide "
@@ -762,6 +931,9 @@ def enviar_tarjetas(cs):
     for i, c in enumerate(cs, 1):
         foto, txt, botones = tarjeta(i, c)
         a.enviar_ficha(foto, txt, botones)
+        cert = certificado_producto(i, c)
+        if cert:
+            a.enviar(cert)
         time.sleep(1)
     a.enviar("👉 Responde a Hermes, por ejemplo: \"elegir 1 y 3\".\nLuego todo es automático: completo 6 videos por "
              "producto, reviso Instagram video por video, publico el producto en la tienda y saco 2 reels al día "
@@ -836,18 +1008,14 @@ def revisar_instagram(db, sem, orden, maximo=4):
         if libres >= VIDEOS_PRODUCTO:
             db.execute("UPDATE bm.semana_videos SET instagram='sobra', estado='sobra' WHERE semana=%s AND video_id=%s", (sem, vid))
             continue
-        autor = (re.search(r"@([^/]+)/", url) or [None, ""])[1]
-        v = {"url": url, "autor": autor, "titulo": "", "cover": ""}
-        try:
-            pruebas = tiktok.video_en_instagram(v)
-        except Exception as e:
-            print("no pude revisar Instagram:", str(e)[:100], flush=True)
-            continue
-        estado = "en_instagram" if pruebas else "libre"
-        db.execute("UPDATE bm.semana_videos SET instagram=%s, estado=%s WHERE semana=%s AND video_id=%s",
-                   (estado, "descartado" if pruebas else "pendiente", sem, vid))
-        libres += 0 if pruebas else 1
-        print(f"  {url} → {estado}", flush=True)
+        r = en_instagram(url)
+        cert = CERTS.get(url)
+        if not cert:
+            continue  # no se pudo revisar: se intenta en la próxima vuelta
+        estado = cert["estado"]  # libre / en_instagram / dudoso / sin_certificar
+        db.execute("UPDATE bm.semana_videos SET instagram=%s, estado=%s, certificado=%s WHERE semana=%s AND video_id=%s",
+                   (estado, "pendiente" if r == "libre" else "descartado", json.dumps(cert, ensure_ascii=False), sem, vid))
+        libres += r == "libre"
     return libres
 
 
@@ -1070,10 +1238,20 @@ def chequeo(forzar=False):
 def estado():
     db = conectar()
     sem = semana_objetivo()
-    cands = [dict(numero=r[0], **{k: r[1].get(k) for k in ("producto", "puntaje", "intencion", "quejas", "pasa", "motivos")},
+    def prov(pv):
+        pv = pv or {}
+        return {k: pv.get(k) for k in ("encontrado", "motivo", "link", "costo", "envio", "dias", "venta", "gana", "venta2",
+                                       "gana2", "stock", "pedidos", "por_que")} | {"respaldo": len(pv.get("respaldo") or [])}
+
+    cands = [dict(numero=r[0], **{k: r[1].get(k) for k in ("producto", "puntaje", "intencion", "quejas", "pasa", "motivos",
+                                                           "problema", "novedad", "valor", "icp", "facil", "razones",
+                                                           "veredicto", "ganadores", "rasgos", "libres", "foto")},
+                  shop=r[1].get("shop"), proveedor=prov(r[1].get("proveedor")),
                   videos=len(r[1].get("videos") or []),
-                  links=[{"url": v.get("url"), "vistas": v.get("vistas"), "intencion": v.get("intencion")}
-                         for v in (r[1].get("videos") or [])[:9]])
+                  links=[{"url": v.get("url"), "vistas": v.get("vistas"), "intencion": v.get("intencion"),
+                          "instagram": v.get("instagram"),
+                          "certificado": texto_certificado(v["cert"]) if v.get("cert") else None}
+                         for v in (r[1].get("videos") or [])[:12]])
              for r in db.execute("SELECT numero, datos FROM bm.semana_candidatos WHERE semana=%s ORDER BY numero", (sem,)).fetchall()]
     prods = []
     for orden, producto, link, estado_p in db.execute(
