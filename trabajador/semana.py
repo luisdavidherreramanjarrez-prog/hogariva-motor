@@ -185,7 +185,9 @@ def identificar(v):
     import ia
     import ojos
     img = ia.bajar_imagen(v.get("cover")) if v.get("cover") else None
-    o = ojos.ver(PROMPT_ANCLA.format(texto=str(v.get("title") or "")[:200]), [img] if img else [], max_tokens=600)
+    # 15-dic: decir "qué producto es" mirando la portada es fácil: Haiku (20 veces más barato que Sonnet)
+    o = ojos.ver(PROMPT_ANCLA.format(texto=str(v.get("title") or "")[:200]), [img] if img else [], max_tokens=600,
+                 modelo=ia.CLAUDE_BARATO[0])
     if isinstance(o, list) and o and isinstance(o[0], dict):
         o = o[0]
     return o if isinstance(o, dict) and o.get("producto") else None

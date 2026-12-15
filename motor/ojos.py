@@ -108,12 +108,14 @@ def recortar(frame, caja, margen=0.06):
 
 
 # ---------- ver: Claude primero, Gemini de respaldo ----------
-def ver(prompt, bloques, max_tokens=2000):
-    """bloques: textos y fotos (bytes) en orden. Devuelve el JSON que respondió la IA (o None)."""
-    t = ia._claude(MODELO, prompt, json_mode=True, timeout=120, max_tokens=max_tokens, bloques=bloques, diario=False)
+def ver(prompt, bloques, max_tokens=2000, modelo=None):
+    """bloques: textos y fotos (bytes) en orden. Devuelve el JSON que respondió la IA (o None).
+    modelo: Sonnet por defecto (comparar detalles); Haiku para lo fácil (15-dic: 20 veces más barato)."""
+    modelo = modelo or MODELO
+    t = ia._claude(modelo, prompt, json_mode=True, timeout=120, max_tokens=max_tokens, bloques=bloques, diario=False)
     o = ia.limpiar_json(t) if t else None
     if o is not None:
-        ia._anotar("ojos", MODELO)
+        ia._anotar("ojos", modelo)
         return o
     import base64
     partes = []
