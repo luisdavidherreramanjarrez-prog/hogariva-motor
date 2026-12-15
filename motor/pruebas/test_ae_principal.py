@@ -129,3 +129,10 @@ def test_usa_la_variante_del_video_si_la_ia_la_eligio(monkeypatch):
     p, motivo = ae_principal.cotizar("100", FX, sku_elegido="a")
     assert motivo is None and p["sku"] == "a" and p["costo"] == 4.1 and "del video" in p["rango_costo"]
     assert [v[0] for v in ae_principal.variantes(DET)] == ["a", "b"]
+
+
+def test_usa_el_precio_de_hoy_cuando_es_el_descuento_permanente():
+    # 15-dic: desmenuzador hoy 16,21 USD, "normal" tachado 32,43 USD: se paga 16,21
+    det = {"ae_item_sku_info_dtos": {"ae_item_sku_info_d_t_o": [
+        {"sku_id": "n", "offer_sale_price": "16.21", "sku_price": "32.43", "sku_available_stock": 36}]}}
+    assert ae_principal._skus(det) == [("n", 16.21)]

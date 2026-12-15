@@ -281,8 +281,9 @@ def encontrar(mp4, titulo="", fx=None, cotizar=True):
         return {**base, "encontrado": False, "motivo": "AliExpress no devolvió nada"}
     veredictos = comparar(o, fichas)
     ULTIMO["veredictos"] = [(f["nombre"][:50], es, pq) for f, es, pq in veredictos]
+    # 15-dic: entre los del MISMO modelo, el más barato que ya tenga ventas (≥ 30 pedidos); si ninguno, el más vendido
     mismos = sorted([(f, pq) for f, es, pq in veredictos if es == "mismo"],
-                    key=lambda x: (-(x[0].get("pedidos") or 0)))
+                    key=lambda x: ((x[0].get("pedidos") or 0) < 30, x[0].get("precio") or 999, -(x[0].get("pedidos") or 0)))
     if not mismos:
         parecidos = sum(1 for _, es, _ in veredictos if es == "parecido")
         return {**base, "encontrado": False,
