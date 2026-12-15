@@ -151,3 +151,34 @@ def test_caro_para_lo_que_es_no_pasa():
          "proveedor": {"encontrado": True, "venta": 160000, "valor_precio": 4}}
     ok, motivos = semana.pasa(c)
     assert not ok and motivos == ["caro para lo que es (4/10)"]
+
+
+def test_candidato_de_tiktok_shop_usa_sus_videos_de_afiliadas(monkeypatch):
+    from trabajador import semana, video_del_producto as vdp
+    import ia
+    import ojos
+    import tiktok
+    vids = [{"video_id": str(i), "url": f"https://www.tiktok.com/@a{i}/video/{i}", "play_count": 300_000 + i * 300_000, "title": "lo amo",
+             "author": {"unique_id": f"a{i}"}} for i in range(8)]
+    monkeypatch.setattr(vdp, "shop_videos", lambda url, region: vids)
+    monkeypatch.setattr(semana, "es_valido", lambda v, m: True)
+    monkeypatch.setattr(ia, "bajar_imagen", lambda u: b"img")
+    monkeypatch.setattr(ojos, "ver", lambda *a, **k: {"producto": "Rallador de verduras", "hogar": True, "problema": 8,
+                                                      "novedad": 7, "valor": 7, "icp": 8, "facil": 9})
+    monkeypatch.setattr(semana, "comentarios", lambda v: ["dónde lo compro"] * 3 + ["jaja"] * 17)
+    monkeypatch.setattr(tiktok, "bajar_mp4", lambda u: b"mp4")
+    monkeypatch.setattr(ojos, "encontrar", lambda mp4, t, fx, foto_extra=None: {
+        "encontrado": True, "link": "https://es.aliexpress.com/item/9.html", "img": "i", "venta": 99900, "gana": 52000,
+        "costo": 9, "envio": 2, "dias": "11-16", "venta2": 179900, "gana2": 90000, "recorte": b"r"})
+    monkeypatch.setattr(semana, "valor_precio", lambda c: None)
+    (c, ref), motivo = semana.candidato_shop({"url": "u", "img": "i", "titulo": "rallador", "vendidos": 5000}, set(), {})
+    assert motivo is None and ref == b"r" and len(c["videos"]) == 8 and c["intencion"] == 15
+    assert c["proveedor"]["encontrado"] and c["shop"]["vendidos"] == 5000 and c["pasa"]
+
+
+def test_shop_con_pocos_videos_no_sigue(monkeypatch):
+    from trabajador import semana, video_del_producto as vdp
+    monkeypatch.setattr(vdp, "shop_videos", lambda url, region: [{"video_id": "1", "play_count": 5}])
+    monkeypatch.setattr(semana, "es_valido", lambda v, m: False)
+    res, motivo = semana.candidato_shop({"url": "u", "img": "i", "titulo": "x", "vendidos": 1}, set(), {})
+    assert res is None and "solo 0 videos" in motivo
