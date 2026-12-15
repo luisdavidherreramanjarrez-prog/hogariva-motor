@@ -171,8 +171,16 @@ def clasificar():
             puestos.append(f"• {p['title'][:60]} → {por_tag[tag]['titulo']}")
     # Menú: Categorías con los subnichos que tienen productos activos
     con = {t for p in prods for t in map(etiqueta, p["tags"]) if t in por_tag}
-    menus = ((gql(tok, "{ menus(first: 10) { nodes { id handle title items { id title type url resourceId tags "
-                       "items { id title type url resourceId tags } } } } }", {}) or {}).get("menus") or {}).get("nodes") or []
+    # 15-dic: la app de Shopify no tiene el permiso de menús (read/write_online_store_navigation) y la tarea entera
+    # fallaba ~200 veces: sin permiso se clasifica igual y solo se salta el menú
+    try:
+        menus = ((gql(tok, "{ menus(first: 10) { nodes { id handle title items { id title type url resourceId tags "
+                           "items { id title type url resourceId tags } } } } }", {}) or {}).get("menus") or {}).get("nodes") or []
+    except RuntimeError as e:
+        if "ACCESS_DENIED" not in str(e):
+            raise
+        print("sin permiso de menús en Shopify: se clasifica sin tocar el menú", flush=True)
+        menus = []
     principal = next((m for m in menus if m["handle"] == "main-menu"), None)
     menu_cambio = False
     if principal:
