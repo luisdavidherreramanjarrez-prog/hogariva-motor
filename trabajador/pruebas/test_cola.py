@@ -83,9 +83,23 @@ def test_panel_tienda_se_refresca_solo():
 
 def test_mas_vueltas_de_busqueda_y_estanque_que_rota(monkeypatch):
     from trabajador import cola, descubrir
-    assert sum(1 for t, *_ in cola.PROGRAMADAS if t == "descubrir") == 0  # 15-dic: apagada (sistema de la semana)
+    assert sum(1 for t, *_ in cola.PROGRAMADAS if t == "descubrir") == 0  # 15-dic: eliminada (sistema de la semana)
+    assert not {"descubrir", "descubrir_videos", "radar", "vigilar_cadena"} & set(cola.TIPOS)
     monkeypatch.setattr(descubrir.time, "time", lambda: 1797000000.0)
     a = descubrir.consultas_del_dia(hoy=100)
     b = descubrir.consultas_del_dia(hoy=101)
     assert set(descubrir.CONSULTAS) <= set(a) and len(a) >= len(descubrir.CONSULTAS) + 8
     assert set(a) != set(b)  # cada día busca tipos de producto distintos
+
+
+def test_cierra_tareas_del_sistema_viejo_al_arrancar():
+    class DB:
+        def __init__(self): self.sql = []
+        def execute(self, q, p=()):
+            self.sql.append((q, p))
+            class R:
+                def fetchall(_): return [(1,), (2,)]
+            return R()
+    db = DB()
+    assert cola.limpiar_tipos_viejos(db) == 4
+    assert "NOT (tipo = ANY" in db.sql[0][0] and "descubrir" not in db.sql[0][1][0]
