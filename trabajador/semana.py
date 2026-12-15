@@ -181,83 +181,84 @@ dormitorio, decoración, mascotas). Responde SOLO JSON:
 
 
 def identificar(v):
-    import base64
+    """La IA mira la portada y el texto del video ancla y dice qué producto es (Claude primero, Gemini de respaldo)."""
     import ia
+    import ojos
     img = ia.bajar_imagen(v.get("cover")) if v.get("cover") else None
-    partes = [{"text": PROMPT_ANCLA.format(texto=str(v.get("title") or "")[:200])}]
-    if img:
-        partes.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(img).decode()}})
-    for m in ia.GEMINI_VISION:
-        o = ia.limpiar_json(ia._gemini(m, partes))
-        if isinstance(o, dict) and o.get("producto"):
-            return o
-    return None
+    o = ojos.ver(PROMPT_ANCLA.format(texto=str(v.get("title") or "")[:200]), [img] if img else [], max_tokens=600)
+    if isinstance(o, list) and o and isinstance(o[0], dict):
+        o = o[0]
+    return o if isinstance(o, dict) and o.get("producto") else None
 
 
-def mas_videos(p, img_ancla, vistos, faltan=8):
-    """15-dic: la primera lista salió con solo 4 videos por producto. Se busca el MISMO modelo con varias frases
-    (nombre, búsqueda de la señora, "+ tiktok shop", "+ reseña") y en dos órdenes, hasta completar."""
-    from trabajador import video_del_producto as vdp
+def _portada_o_frames(v):
+    """La portada; si no deja ver el producto, 4 frames del video en una cuadrícula."""
     import ia
+    return ia.bajar_imagen(v.get("cover")) if v.get("cover") else None
+
+
+def _frames_video(v):
+    try:
+        import ojos
+        import tiktok
+        fs = tiktok.fotogramas(tiktok.bajar_mp4(url_de(v)), 4)
+        return ojos.cuadricula(fs, cols=2, lado=320) if fs else None
+    except Exception:
+        return None
+
+
+def confirmar_videos(p, ref, videos):
+    """15-dic (Luis): Claude compara el producto del video ancla (recorte del mejor frame) con los videos candidatos,
+    de a 10 por pregunta. Si la portada no deja ver el producto, mira 4 frames del video. Devuelve los que son el MISMO."""
+    import ojos
+    if not ref or not videos:
+        return []
+    ves = ojos.mismos_videos(ref, p.get("producto"), p.get("rasgos"), [_portada_o_frames(v) for v in videos])
+    dudosos = [i for i, e in enumerate(ves) if e == "no_se_ve"]
+    if dudosos:
+        ves2 = ojos.mismos_videos(ref, p.get("producto"), p.get("rasgos"), [_frames_video(videos[i]) for i in dudosos])
+        for i, e in zip(dudosos, ves2):
+            ves[i] = e
+    return [v for v, e in zip(videos, ves) if e == "mismo"]
+
+
+def mas_videos(p, ref, vistos, faltan=8):
+    """15-dic: más videos del MISMO modelo con varias frases (nombre, búsqueda de la señora, "+ tiktok shop",
+    "+ reseña") y en dos órdenes. Se juntan candidatos y Claude los confirma en grupo contra el recorte del producto."""
     out = []
     frases = list(dict.fromkeys(x for x in (p.get("busqueda"), p.get("producto"),
                                             f"{p.get('producto')} tiktok shop", f"{p.get('busqueda') or p.get('producto')} reseña") if x))
     for q in frases:
         for orden in ("most-liked", "relevance"):
-            if len(out) >= faltan:
+            if len(out) >= faltan or not queda_tiempo():
                 return out
+            cands = []
             for v in buscar(q, orden=orden, fecha="all-time"):
-                if len(out) >= faltan:
-                    break
                 if v["video_id"] in vistos or not es_valido(v, MIN_VIDEO):
                     continue
                 vistos.add(v["video_id"])
-                if vdp.confirmar(img_ancla, ia.bajar_imagen(v.get("cover"))):
-                    out.append(v)
-    return out
+                cands.append(v)
+            out += confirmar_videos(p, ref, cands[:10])
+    return out[:max(faltan, 0) or None] if faltan > 0 else out
 
 
-def proveedor(c, img_ancla, fx):
-    """15-dic (Luis): la lista debe mostrar el proveedor. Se busca en AliExpress por la imagen del video y por el
-    nombre, se confirma que la foto sea el MISMO producto y se cotiza para Colombia (costo, envío, días, precio y
-    ganancia con la misma fórmula de la tienda)."""
+def proveedor(c, ancla, fx):
+    """15-dic (Luis): el proveedor se busca como él lo hace a mano: mirar el video, el mejor frame del producto,
+    buscarlo por imagen y por palabras en AliExpress, y aceptar el MISMO modelo aunque sea de otro color (ojos.py).
+    Devuelve el proveedor cotizado para Colombia y deja en c la referencia (recorte) para confirmar los videos."""
     try:
-        import aliexpress
-        import ae_principal
-        import ia
-        from trabajador import producto_primero as pp, video_del_producto as vdp
+        import ojos
+        import tiktok
     except Exception as e:
-        return {"encontrado": False, "motivo": f"no pude abrir AliExpress: {str(e)[:60]}"}
-    fichas, ids = [], set()
-    try:
-        lista, _ = aliexpress.buscar_imagen(None, "CO", 20, imagen_bytes=img_ancla) if img_ancla else ([], {})
-    except Exception:
-        lista = []
-    for q in [None] + [c.get("producto"), c.get("busqueda")]:
-        if q:
-            try:
-                lista, _ = aliexpress.buscar_texto(q, "CO", 20)
-            except Exception:
-                lista = []
-        for f in (pp.ficha(x) for x in lista or []):
-            if f and f["pid"] not in ids:
-                ids.add(f["pid"])
-                fichas.append(f)
-        lista = []
-    fichas.sort(key=lambda f: -(f.get("pedidos") or 0))
-    motivo = "no encontré en AliExpress el mismo modelo"
-    for f in fichas[:10]:
-        if not vdp.confirmar(img_ancla, ia.bajar_imagen(f["img"])):
-            continue
-        p, msg = ae_principal.cotizar(f["pid"], fx, f["img"], f["nombre"])
-        co = (p or {}).get("paises", {}).get("CO")
-        if not co:
-            motivo = f"el mismo modelo existe pero {msg or 'no llega a Colombia'}"
-            continue
-        return {"encontrado": True, "link": f["link"], "img": f["img"], "nombre": f["nombre"], "pedidos": f.get("pedidos"),
-                "nota": f.get("nota"), "costo": p["costo"], "envio": co["envio"], "dias": co["dias"],
-                "venta": co["venta"], "gana": co["gana1"], "venta2": co["venta2"], "gana2": co["gana2"]}
-    return {"encontrado": False, "motivo": motivo}
+        return {"encontrado": False, "motivo": f"no pude abrir los ojos: {str(e)[:60]}"}
+    mp4 = tiktok.bajar_mp4(url_de(ancla)) if ancla else None
+    if not mp4:
+        return {"encontrado": False, "motivo": "no pude bajar el video para mirarlo"}
+    r = ojos.encontrar(mp4, str(ancla.get("title") or ""), fx)
+    c["_ref"] = r.pop("recorte", None)
+    if r.get("rasgos"):
+        c["rasgos"] = r["rasgos"]
+    return {k: v for k, v in r.items() if k not in ("busquedas_en", "busquedas_es", "es_producto", "hogar", "marca")}
 
 
 def puntaje(c):
@@ -413,18 +414,26 @@ def preparar_lista(db, sem):
         fx = radar.tasas()
     except Exception:
         fx = {}
-    candidatos = []
+    candidatos, refs = [], {}
     for p in ordenados[:MAX_PRODUCTOS]:
         if candidatos and (time.time() - _INICIO) > LIMITE_MIN * 60 * 0.55:
             print("tiempo: paso a revisar Instagram con los productos que ya tengo", flush=True)
             break
         ancla = p["anclas"][0]
-        img_ancla = ia.bajar_imagen(ancla.get("cover"))
+        c = {k: p.get(k) for k in ("producto", "busqueda", "problema", "novedad", "valor", "icp", "facil", "marca")}
+        # 15-dic: primero se MIRA el video ancla (mejor frame + recorte) y se busca el proveedor; con ese recorte
+        # se confirman los demás videos del mismo modelo
+        c["proveedor"] = proveedor(c, ancla, fx)
+        ref = c.pop("_ref", None)
+        if not ref and c["proveedor"].get("encontrado"):
+            ref = ia.bajar_imagen(c["proveedor"].get("img"))
+        p["rasgos"] = c.get("rasgos")
+        refs[c["producto"]] = ref
         vistos, videos = set(), []
         for v in p["anclas"]:
             vistos.add(v["video_id"])
             videos.append(v)
-        videos += mas_videos(p, img_ancla, vistos, faltan=14 - len(videos))
+        videos += mas_videos(p, ref, vistos, faltan=14 - len(videos)) if ref else []
         videos.sort(key=lambda v: -int(v.get("play_count") or 0))
         medidos = []
         for v in videos[:COMENTARIOS_POR_PRODUCTO]:
@@ -432,7 +441,6 @@ def preparar_lista(db, sem):
             v["intencion"], v["quejas"], v["compradores"] = r["pide"], r["quejas"], r["compradores"]
             medidos.append(r)
         con = [m for m in medidos if m["leidos"] >= 10]
-        c = {k: p.get(k) for k in ("producto", "busqueda", "problema", "novedad", "valor", "icp", "facil", "marca")}
         c["intencion"] = round(sum(m["pide"] for m in con) / len(con)) if con else 0
         c["quejas"] = round(sum(m["quejas"] for m in con) / len(con)) if con else 0
         # los videos que se usarían: primero los que más venden (intención), luego vistas
@@ -441,7 +449,6 @@ def preparar_lista(db, sem):
                         "intencion": v.get("intencion"), "autor": (v.get("author") or {}).get("unique_id"),
                         "titulo": str(v.get("title") or "")[:200], "cover": v.get("cover"),
                         "t": int(v.get("create_time") or 0)} for v in videos]
-        c["proveedor"] = proveedor(c, img_ancla, fx)
         c["foto"] = (c["proveedor"].get("img") if c["proveedor"].get("encontrado") else None) or ancla.get("cover")
         c["puntaje"] = puntaje(c)
         c["pasa"], c["motivos"] = pasa(c)
@@ -459,8 +466,7 @@ def preparar_lista(db, sem):
             break
         if not (c.get("proveedor") or {}).get("encontrado"):
             continue
-        ancla = c["videos"][0] if c["videos"] else {}
-        verificar_instagram(c, ia.bajar_imagen(ancla.get("cover")) if ancla.get("cover") else None)
+        verificar_instagram(c, refs.get(c["producto"]) or ia.bajar_imagen(c["proveedor"].get("img")))
         c["pasa"], c["motivos"] = pasa(c)
         revisados += 1
         print(f"  Instagram {c['producto']}: {c['libres']} videos libres", flush=True)
@@ -627,8 +633,10 @@ def revisar_instagram(db, sem, orden, maximo=4):
 
 def rellenar(db, sem, orden, datos, vistos):
     import ia
+    # referencia: la foto del proveedor (el producto limpio); si no hay, la portada del primer video
     ancla = (datos.get("videos") or [{}])[0]
-    img = ia.bajar_imagen(ancla.get("cover")) if ancla.get("cover") else None
+    prov = (datos.get("proveedor") or {}).get("img")
+    img = ia.bajar_imagen(prov or ancla.get("cover")) if (prov or ancla.get("cover")) else None
     nuevos = mas_videos(datos, img, vistos, faltan=VIDEOS_PRODUCTO + 3 - len(vistos)) if img else []
     for v in nuevos:
         r = intencion(comentarios(v))

@@ -19,7 +19,8 @@ CLAUDE_FINO = ["claude-sonnet-5-5"]      # escribir lo que lee la clienta (texto
 CLAUDE_BARATO = ["claude-haiku-5-5"]     # leer mucho (cientos de comentarios): 20 veces más barato que Sonnet
 # Precios oficiales USD por millón de tokens (entrada, salida) — platform.claude.com/docs/en/about-claude/pricing, 10-dic-2026
 PRECIOS = {"claude-sonnet-5-5": (2.0, 10.0), "claude-haiku-5-5": (0.10, 0.50)}
-TOPE_MES_USD = float(os.environ.get("CLAUDE_TOPE_MES_USD", "4"))  # al llegar aquí se usan solo las IA gratis
+TOPE_MES_USD = float(os.environ.get("CLAUDE_TOPE_MES_USD", "10"))  # al llegar aquí se usan solo las IA gratis
+# 15-dic: 4 → 10 USD porque Claude ahora también es "los ojos" de la búsqueda de la semana (ojos.py, ~5 USD/mes)
 
 # Cada modelo de Google tiene su propio cupo diario gratis: si uno se acaba, pasamos al siguiente.
 GEMINI_TEXTO = [
@@ -212,26 +213,42 @@ def _cache(clave, texto=None):
         return None
 
 
-def _claude(modelo, prompt, json_mode=True, timeout=90, max_tokens=4000):
+def _claude(modelo, prompt, json_mode=True, timeout=90, max_tokens=4000, bloques=None, diario=True):
+    """bloques (15-dic): lista de textos y fotos (bytes JPG) en orden, para que Claude VEA. diario=False: la búsqueda
+    semanal gasta de una vez lo de la semana (solo respeta el tope del mes, no el reparto por día)."""
     if not ANTHROPIC_KEY:
         return None
     import hashlib
-    clave = hashlib.sha256(f"{modelo}|{json_mode}|{prompt}".encode()).hexdigest()
+    h = hashlib.sha256(f"{modelo}|{json_mode}|{prompt}".encode())
+    for b in bloques or []:
+        h.update(b if isinstance(b, bytes) else str(b).encode())
+    clave = h.hexdigest()
     guardado = _cache(clave)
     if guardado:
         return guardado
     g = gasto_mes()
     if g is None or g >= TOPE_MES_USD:  # tope del mes alcanzado (o sin forma de medirlo): IA gratis
         return None
-    gh = gasto_hoy()
-    if gh is None or gh >= cupo_hoy(g, gh):  # cupo de hoy usado: IA gratis hasta mañana (el tope alcanza todo el mes)
-        return None
+    if diario:
+        gh = gasto_hoy()
+        if gh is None or gh >= cupo_hoy(g, gh):  # cupo de hoy usado: IA gratis hasta mañana (el tope alcanza todo el mes)
+            return None
     if json_mode:
         prompt += "\n\nResponde SOLO con el JSON, sin texto antes ni después."
+    contenido = prompt
+    if bloques:
+        contenido = []
+        for b in bloques:
+            if isinstance(b, bytes):
+                contenido.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                                               "data": base64.b64encode(b).decode()}})
+            else:
+                contenido.append({"type": "text", "text": str(b)})
+        contenido.append({"type": "text", "text": prompt})
     try:
         r = requests.post("https://api.anthropic.com/v1/messages", timeout=timeout,
                           headers={"x-api-key": ANTHROPIC_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json"},
-                          json={"model": modelo, "max_tokens": max_tokens, "messages": [{"role": "user", "content": prompt}]})
+                          json={"model": modelo, "max_tokens": max_tokens, "messages": [{"role": "user", "content": contenido}]})
         if r.status_code != 200:
             print(f"  Claude {modelo}: HTTP {r.status_code} {r.text[:120]}", flush=True)
             return None
