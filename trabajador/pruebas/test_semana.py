@@ -100,7 +100,7 @@ def test_proponer_completo_con_datos_falsos(monkeypatch):
                                                           "es_producto": True, "hogar": True, "marca": False, "problema": 7,
                                                           "novedad": 6, "valor": 7, "icp": 9, "facil": 9})
     monkeypatch.setattr(ia, "bajar_imagen", lambda u: b"x")
-    monkeypatch.setattr(vdp, "confirmar", lambda a, b: True)
+    monkeypatch.setattr(semana, "confirmar_videos", lambda p, ref, vids: vids)
     monkeypatch.setattr(semana, "comentarios", lambda v: ["dónde lo compro"] * 3 + ["jaja"] * 17)
     monkeypatch.setattr(semana, "proveedor", lambda c, img, fx: {"encontrado": True, "link": "https://es.aliexpress.com/item/1.html",
                                                                   "img": "https://ae/1.jpg", "costo": 6.5, "envio": 3.2,
