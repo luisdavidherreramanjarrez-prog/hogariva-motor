@@ -62,3 +62,27 @@ def test_mismos_videos_de_a_diez(monkeypatch):
     monkeypatch.setattr(ojos, "ver", ver)
     r = ojos.mismos_videos(_foto(), "x", "", [_foto() for _ in range(13)] + [None])
     assert llamadas == [10, 3] and r[0] == "mismo" and r[1] == "distinto" and r[13] == "no_se_ve"
+
+
+def test_prefiere_el_que_tiene_stock_y_guarda_respaldo(monkeypatch):
+    import ae_principal
+    import aliexpress
+    monkeypatch.setattr(ojos, "frames", lambda mp4: [_foto()])
+    respuestas = iter([{"producto": "x", "frames": [1]}, {"cajas": []},
+                       {"veredictos": [{"n": 1, "es": "mismo"}, {"n": 2, "es": "mismo"}]}])
+    monkeypatch.setattr(ojos, "ver", lambda prompt, bloques, max_tokens=2000, modelo=None: next(respuestas))
+    monkeypatch.setattr(ojos, "_fichas", lambda o: [{"pid": "a", "img": "u", "nombre": "barato", "link": "la", "pedidos": 55},
+                                                   {"pid": "b", "img": "u", "nombre": "con stock", "link": "lb", "pedidos": 900}])
+    monkeypatch.setattr(ojos.ia, "bajar_imagen", lambda u: _foto())
+    monkeypatch.setattr(aliexpress, "detalle", lambda pid, pais: {})
+    monkeypatch.setattr(ojos, "elegir_variante", lambda o, vs: None)
+    datos = {"a": (12.7, 5, 104900), "b": (14.0, 300, 112900)}
+
+    def cotizar(pid, fx, img, nombre, sku_elegido=None, det=None):
+        c, st, v = datos[pid]
+        return {"costo": c, "stock": st, "sku": "s" + pid,
+                "paises": {"CO": {"envio": 2, "dias": "11-16", "venta": v, "gana1": 50000, "venta2": 2 * v, "gana2": 1}}}, None
+
+    monkeypatch.setattr(ae_principal, "cotizar", cotizar)
+    r = ojos.encontrar(b"mp4", "", {})
+    assert r["link"] == "lb" and r["stock"] == 300 and r["respaldo"][0]["link"] == "la" and r["pid"] == "b"

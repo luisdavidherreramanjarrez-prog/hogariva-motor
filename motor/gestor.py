@@ -290,7 +290,8 @@ def procesar(tok, fx, url, ya_videos):
             log("  ✗ búsqueda al revés: el video es de otro producto")
             return res, None
         pp_confirmar = k_pp is None  # la IA no pudo mirar: va a Revisar para que Luis compare
-        p_ae, ae_msg = ae_principal.cotizar(pp["ae_pid"], fx, pp.get("ae_img", ""), pp.get("ae_nombre", ""))
+        p_ae, ae_msg = ae_principal.cotizar(pp["ae_pid"], fx, pp.get("ae_img", ""), pp.get("ae_nombre", ""),
+                                            sku_elegido=pp.get("ae_sku"))  # 15-dic: la variante del video (ojos.py)
         if p_ae:
             ae_p = {**p_ae, "prueba": "búsqueda al revés (producto primero): " + (pq_pp or "")}
         else:
