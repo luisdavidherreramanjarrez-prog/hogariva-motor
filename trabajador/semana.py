@@ -188,6 +188,29 @@ def identificar(v):
     return None
 
 
+def mas_videos(p, img_ancla, vistos, faltan=8):
+    """15-dic: la primera lista salió con solo 4 videos por producto. Se busca el MISMO modelo con varias frases
+    (nombre, búsqueda de la señora, "+ tiktok shop", "+ reseña") y en dos órdenes, hasta completar."""
+    from trabajador import video_del_producto as vdp
+    import ia
+    out = []
+    frases = list(dict.fromkeys(x for x in (p.get("busqueda"), p.get("producto"),
+                                            f"{p.get('producto')} tiktok shop", f"{p.get('busqueda') or p.get('producto')} reseña") if x))
+    for q in frases:
+        for orden in ("most-liked", "relevance"):
+            if len(out) >= faltan:
+                return out
+            for v in buscar(q, orden=orden, fecha="all-time"):
+                if len(out) >= faltan:
+                    break
+                if v["video_id"] in vistos or not es_valido(v, MIN_VIDEO):
+                    continue
+                vistos.add(v["video_id"])
+                if vdp.confirmar(img_ancla, ia.bajar_imagen(v.get("cover"))):
+                    out.append(v)
+    return out
+
+
 def puntaje(c):
     """Calificación final 0-100: los 5 parámetros de Luis + videos + intención de compra."""
     p = sum(float(c.get(k) or 0) for k in ("problema", "novedad", "valor", "icp", "facil")) / 50  # 0-1
@@ -265,13 +288,7 @@ def proponer(forzar=False):
         for v in p["anclas"]:
             vistos.add(v["video_id"])
             videos.append(v)
-        for orden in ("most-liked", "relevance"):
-            for v in buscar(p.get("busqueda") or p["producto"], orden=orden, fecha="all-time"):
-                if v["video_id"] in vistos or not es_valido(v, MIN_VIDEO):
-                    continue
-                vistos.add(v["video_id"])
-                if len(videos) < 14 and vdp.confirmar(img_ancla, ia.bajar_imagen(v.get("cover"))):
-                    videos.append(v)
+        videos += mas_videos(p, img_ancla, vistos, faltan=14 - len(videos))
         videos.sort(key=lambda v: -int(v.get("play_count") or 0))
         medidos = []
         for v in videos[:COMENTARIOS_POR_PRODUCTO]:
@@ -383,6 +400,21 @@ def revisar_instagram(db, sem, orden, maximo=4):
     return libres
 
 
+def rellenar(db, sem, orden, datos, vistos):
+    import ia
+    ancla = (datos.get("videos") or [{}])[0]
+    img = ia.bajar_imagen(ancla.get("cover")) if ancla.get("cover") else None
+    nuevos = mas_videos(datos, img, vistos, faltan=VIDEOS_PRODUCTO + 3 - len(vistos)) if img else []
+    for v in nuevos:
+        r = intencion(comentarios(v))
+        db.execute("INSERT INTO bm.semana_videos (semana, orden, video_id, url, vistas, intencion) VALUES (%s,%s,%s,%s,%s,%s) "
+                   "ON CONFLICT DO NOTHING", (sem, orden, v["video_id"], url_de(v), int(v.get("play_count") or 0), r["pide"]))
+    datos["rellenado"] = True
+    db.execute("UPDATE bm.semana_productos SET datos=%s WHERE semana=%s AND orden=%s", (json.dumps(datos, ensure_ascii=False), sem, orden))
+    print(f"  {datos.get('producto')}: {len(nuevos)} videos más del mismo modelo", flush=True)
+    return len(nuevos)
+
+
 def candidato_de(video_ids):
     from trabajador import n8n_tablas
     with n8n_tablas.conectar() as db:
@@ -425,6 +457,11 @@ def preparar():
     notas = []
     for orden, producto, datos, link, cid, estado in prods:
         ids = [r[0] for r in db.execute("SELECT video_id FROM bm.semana_videos WHERE semana=%s AND orden=%s", (sem, orden)).fetchall()]
+        # a0) si el producto tiene menos de 6 videos, se buscan más del mismo modelo (una vez)
+        if len(ids) < VIDEOS_PRODUCTO and not (datos or {}).get("rellenado"):
+            rellenar(db, sem, orden, datos or {}, set(ids))
+            ids = [r[0] for r in db.execute("SELECT video_id FROM bm.semana_videos WHERE semana=%s AND orden=%s",
+                                            (sem, orden)).fetchall()]
         # a) Instagram, video por video
         libres = revisar_instagram(db, sem, orden)
         # b) validar el producto con su mejor video libre (una sola vez)
