@@ -211,6 +211,49 @@ def mas_videos(p, img_ancla, vistos, faltan=8):
     return out
 
 
+def proveedor(c, img_ancla, fx):
+    """15-dic (Luis): la lista debe mostrar el proveedor. Se busca en AliExpress por la imagen del video y por el
+    nombre, se confirma que la foto sea el MISMO producto y se cotiza para Colombia (costo, envío, días, precio y
+    ganancia con la misma fórmula de la tienda)."""
+    try:
+        import aliexpress
+        import ae_principal
+        import ia
+        from trabajador import producto_primero as pp, video_del_producto as vdp
+    except Exception as e:
+        return {"encontrado": False, "motivo": f"no pude abrir AliExpress: {str(e)[:60]}"}
+    fichas, ids = [], set()
+    try:
+        lista, _ = aliexpress.buscar_imagen(None, "CO", 20, imagen_bytes=img_ancla) if img_ancla else ([], {})
+    except Exception:
+        lista = []
+    for q in [None] + [c.get("producto"), c.get("busqueda")]:
+        if q:
+            try:
+                lista, _ = aliexpress.buscar_texto(q, "CO", 20)
+            except Exception:
+                lista = []
+        for f in (pp.ficha(x) for x in lista or []):
+            if f and f["pid"] not in ids:
+                ids.add(f["pid"])
+                fichas.append(f)
+        lista = []
+    fichas.sort(key=lambda f: -(f.get("pedidos") or 0))
+    motivo = "no encontré en AliExpress el mismo modelo"
+    for f in fichas[:10]:
+        if not vdp.confirmar(img_ancla, ia.bajar_imagen(f["img"])):
+            continue
+        p, msg = ae_principal.cotizar(f["pid"], fx, f["img"], f["nombre"])
+        co = (p or {}).get("paises", {}).get("CO")
+        if not co:
+            motivo = f"el mismo modelo existe pero {msg or 'no llega a Colombia'}"
+            continue
+        return {"encontrado": True, "link": f["link"], "img": f["img"], "nombre": f["nombre"], "pedidos": f.get("pedidos"),
+                "nota": f.get("nota"), "costo": p["costo"], "envio": co["envio"], "dias": co["dias"],
+                "venta": co["venta"], "gana": co["gana1"], "venta2": co["venta2"], "gana2": co["gana2"]}
+    return {"encontrado": False, "motivo": motivo}
+
+
 def puntaje(c):
     """Calificación final 0-100: los 5 parámetros de Luis + videos + intención de compra."""
     p = sum(float(c.get(k) or 0) for k in ("problema", "novedad", "valor", "icp", "facil")) / 50  # 0-1
@@ -231,6 +274,8 @@ def pasa(c):
         motivos.append(f"quejas {c.get('quejas')}%")
     if c.get("marca"):
         motivos.append("es de marca")
+    if c.get("proveedor") and not c["proveedor"].get("encontrado"):
+        motivos.append("sin proveedor que llegue a Colombia")
     return not motivos, motivos
 
 
@@ -279,7 +324,12 @@ def proponer(forzar=False):
         p["anclas"].append(v)
     ordenados = sorted(productos.values(), key=lambda p: -sum(float(p.get(x) or 0) for x in ("problema", "novedad", "valor", "icp", "facil")))
     print(f"productos del nicho: {len(ordenados)}", flush=True)
-    # 3) videos del mismo modelo + 4) intención en comentarios
+    # 3) videos del mismo modelo + 4) intención en comentarios + 5) proveedor en AliExpress para Colombia
+    try:
+        import radar
+        fx = radar.tasas()
+    except Exception:
+        fx = {}
     candidatos = []
     for p in ordenados[:MAX_PRODUCTOS]:
         ancla = p["anclas"][0]
@@ -305,6 +355,8 @@ def proponer(forzar=False):
                         "intencion": v.get("intencion"), "autor": (v.get("author") or {}).get("unique_id"),
                         "titulo": str(v.get("title") or "")[:200], "cover": v.get("cover"),
                         "t": int(v.get("create_time") or 0)} for v in videos]
+        c["proveedor"] = proveedor(c, img_ancla, fx)
+        c["foto"] = (c["proveedor"].get("img") if c["proveedor"].get("encontrado") else None) or ancla.get("cover")
         c["puntaje"] = puntaje(c)
         c["pasa"], c["motivos"] = pasa(c)
         candidatos.append(c)
@@ -317,8 +369,12 @@ def proponer(forzar=False):
         db.execute("INSERT INTO bm.semana_candidatos (semana, numero, producto, datos) VALUES (%s,%s,%s,%s)",
                    (sem, i, c["producto"], json.dumps(c, ensure_ascii=False)))
     if candidatos:
-        for m in mensajes_propuesta(candidatos[:PROPONER]):
-            avisar(m)
+        try:
+            enviar_tarjetas(candidatos[:PROPONER])
+        except Exception as e:  # si las fichas con foto fallan, va la lista en texto
+            print("no pude mandar las fichas:", str(e)[:100], flush=True)
+            for m in mensajes_propuesta(candidatos[:PROPONER]):
+                avisar(m)
     else:
         avisar(mensaje_propuesta([], len(anclas)))
     return {"nota": f"{len(anclas)} anclas · {len(candidatos)} productos revisados · "
@@ -331,6 +387,63 @@ def mensaje_propuesta(cs, n_anclas):
         return (f"🗓️ Productos de la semana: revisé {n_anclas} videos de 1 M+ y ninguno es un producto de hogar nuevo para "
                 "nosotros. Lo intento de nuevo mañana a la misma hora.")
     return "\n\n".join(mensajes_propuesta(cs))
+
+
+def barra(n, total=10):
+    n = max(0, min(total, int(round(float(n or 0)))))
+    return "▰" * n + "▱" * (total - n)
+
+
+def cop(x):
+    try:
+        return "$" + f"{int(round(float(x))):,}".replace(",", ".")
+    except (TypeError, ValueError):
+        return "—"
+
+
+def tarjeta(i, c):
+    """Ficha visual de un producto para Telegram: (foto, texto ≤1024, botones con los videos y el proveedor)."""
+    top = max((v["vistas"] for v in c["videos"]), default=0)
+    pv = c.get("proveedor") or {}
+    est = "✅ PASA" if c["pasa"] else "⚠️ Le falta: " + ", ".join(c["motivos"])
+    ls = [f"🏆 {i} · {c['producto'].upper()}", f"⭐ Puntaje {c['puntaje']}/100 · {est}", "━━━━━━━━━━━━━━",
+          f"🎬 {len(c['videos'])} videos del mismo modelo · el mejor {top / 1e6:.1f} M",
+          f"🛒 {c['intencion']}% piden comprarlo · 😠 quejas {c['quejas']}%", "━━━━━━━━━━━━━━",
+          f"🔧 Problema   {barra(c.get('problema'))} {c.get('problema')}",
+          f"✨ Novedad    {barra(c.get('novedad'))} {c.get('novedad')}",
+          f"💎 Valor      {barra(c.get('valor'))} {c.get('valor')}",
+          f"👩 ICP        {barra(c.get('icp'))} {c.get('icp')}",
+          f"👀 Resultado  {barra(c.get('facil'))} {c.get('facil')}", "━━━━━━━━━━━━━━"]
+    if pv.get("encontrado"):
+        ped = f" · {int(pv['pedidos']):,} pedidos".replace(",", ".") if pv.get("pedidos") else ""
+        ls += [f"📦 AliExpress: {pv['costo']} USD + envío {pv['envio']} USD{ped}",
+               f"🚚 Llega a Colombia en {pv['dias']} días",
+               f"💰 Lleva 1: {cop(pv['venta'])} → ganas {cop(pv['gana'])}",
+               f"💰 Lleva 2: {cop(pv['venta2'])} → ganas {cop(pv['gana2'])}"]
+    else:
+        ls.append(f"📦 Proveedor: {pv.get('motivo') or 'se busca al elegirlo'}")
+    botones = []
+    for j, v in enumerate(c["videos"][:6], 1):
+        vis = f"{v['vistas'] / 1e6:.1f}M" if v["vistas"] >= 1e6 else f"{v['vistas'] // 1000}mil"
+        it = f" · {v['intencion']}%" if v.get("intencion") is not None else ""
+        botones.append({"text": f"▶️ {j} · {vis}{it}", "url": v["url"]})
+    filas = [botones[k:k + 2] for k in range(0, len(botones), 2)]
+    if pv.get("encontrado"):
+        filas.append([{"text": "🛒 Ver proveedor en AliExpress", "url": pv["link"]}])
+    return c.get("foto"), "\n".join(ls)[:1024], filas
+
+
+def enviar_tarjetas(cs):
+    from trabajador import avisar as a
+    a.enviar("🗓️ PRODUCTOS GANADORES DE LA SEMANA\nAbajo va cada uno con sus videos (botones ▶️ con vistas y % que pide "
+             "comprarlo) y su proveedor para Colombia. Elige 2.")
+    for i, c in enumerate(cs, 1):
+        foto, txt, botones = tarjeta(i, c)
+        a.enviar_ficha(foto, txt, botones)
+        time.sleep(1)
+    a.enviar("👉 Responde a Hermes, por ejemplo: \"elegir 1 y 3\".\nLuego todo es automático: completo 6 videos por "
+             "producto, reviso Instagram video por video, publico el producto en la tienda y saco 2 reels al día "
+             "(lunes a sábado, 11:30 a. m. y 5:30 p. m.).")
 
 
 def mensajes_propuesta(cs):

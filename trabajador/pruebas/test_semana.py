@@ -97,11 +97,22 @@ def test_proponer_completo_con_datos_falsos(monkeypatch):
     monkeypatch.setattr(ia, "bajar_imagen", lambda u: b"x")
     monkeypatch.setattr(vdp, "confirmar", lambda a, b: True)
     monkeypatch.setattr(semana, "comentarios", lambda v: ["dónde lo compro"] * 3 + ["jaja"] * 17)
+    monkeypatch.setattr(semana, "proveedor", lambda c, img, fx: {"encontrado": True, "link": "https://es.aliexpress.com/item/1.html",
+                                                                  "img": "https://ae/1.jpg", "costo": 6.5, "envio": 3.2,
+                                                                  "dias": "10-15", "venta": 69900, "gana": 52000,
+                                                                  "venta2": 119900, "gana2": 90000, "pedidos": 2300})
+    fichas = []
+    from trabajador import avisar as av
+    monkeypatch.setattr(av, "enviar", lambda m: enviados.append(m))
+    monkeypatch.setattr(av, "enviar_ficha", lambda f, t, b: fichas.append((f, t, b)))
     r = semana.proponer(forzar=True)
     c = r["candidatos"][0]
     assert c["pasa"] and len(c["videos"]) >= 6 and c["intencion"] == 15
     assert any("INSERT INTO bm.semana_candidatos" in q for q, _ in db.sql)
-    assert len(enviados) == 3 and "Desmenuzador de pollo" in enviados[1] and enviados[1].count("tiktok.com") >= 6
+    foto, txt, botones = fichas[0]
+    assert foto == "https://ae/1.jpg" and "DESMENUZADOR DE POLLO" in txt and "▰" in txt and "$69.900" in txt
+    assert len(txt) <= 1024 and sum(len(f) for f in botones) == 7  # 6 videos + proveedor
+    assert len(enviados) == 2  # encabezado y cómo elegir
 
 
 def test_solo_salen_los_reels_de_la_semana(tmp_path, monkeypatch):
