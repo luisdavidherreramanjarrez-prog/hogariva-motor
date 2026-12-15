@@ -55,6 +55,7 @@ def test_mensaje_de_la_propuesta():
          "videos": [{"vistas": 5_500_000, "url": "https://www.tiktok.com/@a/video/1"}]}
     m = semana.mensaje_propuesta([c], 20)
     assert "1. ✅ Desmenuzador de pollo" in m and "5.5 M" in m and "elegir 1 y 3" in m
+    assert "1) 5.5 M: https://www.tiktok.com/@a/video/1" in m  # todos los videos con su link
 
 
 def test_puntaje_premia_intencion_y_videos():
@@ -100,7 +101,7 @@ def test_proponer_completo_con_datos_falsos(monkeypatch):
     c = r["candidatos"][0]
     assert c["pasa"] and len(c["videos"]) >= 6 and c["intencion"] == 15
     assert any("INSERT INTO bm.semana_candidatos" in q for q, _ in db.sql)
-    assert enviados and "Desmenuzador de pollo" in enviados[0]
+    assert len(enviados) == 3 and "Desmenuzador de pollo" in enviados[1] and enviados[1].count("tiktok.com") >= 6
 
 
 def test_solo_salen_los_reels_de_la_semana(tmp_path, monkeypatch):

@@ -316,30 +316,43 @@ def proponer(forzar=False):
     for i, c in enumerate(candidatos[:PROPONER], 1):
         db.execute("INSERT INTO bm.semana_candidatos (semana, numero, producto, datos) VALUES (%s,%s,%s,%s)",
                    (sem, i, c["producto"], json.dumps(c, ensure_ascii=False)))
-    avisar(mensaje_propuesta(candidatos[:PROPONER], len(anclas)))
+    if candidatos:
+        for m in mensajes_propuesta(candidatos[:PROPONER]):
+            avisar(m)
+    else:
+        avisar(mensaje_propuesta([], len(anclas)))
     return {"nota": f"{len(anclas)} anclas · {len(candidatos)} productos revisados · "
                     f"{sum(1 for c in candidatos if c['pasa'])} pasan", "candidatos": candidatos[:PROPONER]}
 
 
 def mensaje_propuesta(cs, n_anclas):
+    """Lista para Luis: un mensaje por producto con TODOS sus videos (link, vistas e intención de compra)."""
     if not cs:
         return (f"🗓️ Productos de la semana: revisé {n_anclas} videos de 1 M+ y ninguno es un producto de hogar nuevo para "
                 "nosotros. Lo intento de nuevo mañana a la misma hora.")
-    ls = ["🗓️ PRODUCTOS GANADORES DE LA SEMANA (elige 2):"]
+    return "\n\n".join(mensajes_propuesta(cs))
+
+
+def mensajes_propuesta(cs):
+    out = ["🗓️ PRODUCTOS GANADORES DE LA SEMANA (elige 2). Abajo va cada uno con todos sus videos.\n"
+           "La revisión de Instagram se hace video por video apenas eliges (los que ya estén allá se descartan solos)."]
     for i, c in enumerate(cs, 1):
         top = max((v["vistas"] for v in c["videos"]), default=0)
-        ls.append(f"\n{i}. {'✅' if c['pasa'] else '⚠️'} {c['producto']} · puntaje {c['puntaje']}/100\n"
-                  f"   {len(c['videos'])} videos del mismo modelo · el mejor {top / 1e6:.1f} M vistas\n"
-                  f"   {c['intencion']}% de comentarios piden comprarlo · quejas {c['quejas']}%\n"
-                  f"   problema {c.get('problema')} · novedad {c.get('novedad')} · valor {c.get('valor')} · "
-                  f"ICP {c.get('icp')} · resultado visible {c.get('facil')}")
+        ls = [f"{i}. {'✅' if c['pasa'] else '⚠️'} {c['producto']} · puntaje {c['puntaje']}/100",
+              f"{len(c['videos'])} videos del mismo modelo · el mejor {top / 1e6:.1f} M vistas",
+              f"{c['intencion']}% de comentarios piden comprarlo · quejas {c['quejas']}%",
+              f"problema {c.get('problema')} · novedad {c.get('novedad')} · valor {c.get('valor')} · "
+              f"ICP {c.get('icp')} · resultado visible {c.get('facil')}"]
         if not c["pasa"]:
-            ls.append("   Le falta: " + ", ".join(c["motivos"]))
-        if c["videos"]:
-            ls.append("   ▶️ " + c["videos"][0]["url"])
-    ls.append("\nResponde a Hermes, por ejemplo: \"elegir 1 y 3\". Lo demás es automático: valido el proveedor, publico "
-              "el producto en la tienda y saco 2 reels al día (lunes a sábado).")
-    return "\n".join(ls)
+            ls.append("Le falta: " + ", ".join(c["motivos"]))
+        for j, v in enumerate(c["videos"][:9], 1):
+            it = f" · {v['intencion']}% piden" if v.get("intencion") is not None else ""
+            ls.append(f"  {j}) {v['vistas'] / 1e6:.1f} M{it}: {v['url']}" if v["vistas"] >= 1e6
+                      else f"  {j}) {v['vistas'] // 1000} mil{it}: {v['url']}")
+        out.append("\n".join(ls))
+    out.append("Responde a Hermes, por ejemplo: \"elegir 1 y 3\". Lo demás es automático: completo 6 videos por producto, "
+               "reviso Instagram, valido el proveedor, publico el producto en la tienda y saco 2 reels al día (lunes a sábado).")
+    return out
 
 
 # ---------- ELEGIR ----------
@@ -553,7 +566,9 @@ def estado():
     db = conectar()
     sem = semana_de()
     cands = [dict(numero=r[0], **{k: r[1].get(k) for k in ("producto", "puntaje", "intencion", "quejas", "pasa", "motivos")},
-                  videos=len(r[1].get("videos") or []))
+                  videos=len(r[1].get("videos") or []),
+                  links=[{"url": v.get("url"), "vistas": v.get("vistas"), "intencion": v.get("intencion")}
+                         for v in (r[1].get("videos") or [])[:9]])
              for r in db.execute("SELECT numero, datos FROM bm.semana_candidatos WHERE semana=%s ORDER BY numero", (sem,)).fetchall()]
     prods = []
     for orden, producto, link, estado_p in db.execute(
