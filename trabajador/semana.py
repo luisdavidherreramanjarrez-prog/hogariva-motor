@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS bm.semana_videos (
   instagram text, estado text NOT NULL DEFAULT 'pendiente', publicado timestamptz, franja text,
   PRIMARY KEY (semana, video_id));
 ALTER TABLE bm.semana_videos ADD COLUMN IF NOT EXISTS franja text;
+ALTER TABLE bm.semana_videos ADD COLUMN IF NOT EXISTS certificado jsonb;
 """
 
 
@@ -377,16 +378,50 @@ def enviar_lista(cs, n_anclas=0):
         avisar(mensaje_propuesta([], n_anclas))
 
 
-def en_instagram(url):
-    """'libre' si el video no está en Instagram, 'en_instagram' si ya está, None si no se pudo revisar."""
+def certificar(pruebas, rev):
+    """15-dic (Luis): "necesito mejor certificación de que no esté en Instagram". Un video solo queda LIBRE si la
+    revisión de verdad funcionó: búsqueda DENTRO de Instagram con reels, al menos 2 métodos que respondieron,
+    cuadros del video comparados y ninguna publicación dudosa. Si no, queda "sin_certificar" (no cuenta como libre).
+    Devuelve (estado, certificado) con lo que se hizo, para mostrárselo a Luis."""
+    rev = rev or {}
+    dentro = str(rev.get("dentro_ig") or "")
+    n_reels = int((re.match(r"(\d+) reels", dentro) or [None, 0])[1] or 0)
+    cert = {"cuenta": ("tiene Instagram: " + rev["cuenta"]) if rev.get("cuenta") else
+            ("sin Instagram" if rev.get("perfil_existe") is False else "no se pudo ver"),
+            "reels_dentro_ig": n_reels, "por_texto": len(rev.get("texto") or []), "por_imagen": len(rev.get("lens") or {}),
+            "comparados": len(rev.get("revisados") or []), "cuadros": rev.get("cuadros") or 0,
+            "metodos_ok": rev.get("ok") or 0, "dudosos": rev.get("dudosos") or [], "pruebas": list(pruebas or [])[:3]}
+    if pruebas:
+        return "en_instagram", cert
+    if cert["dudosos"]:
+        return "dudoso", cert
+    if n_reels > 0 and cert["metodos_ok"] >= 2 and cert["cuadros"] > 0:
+        return "libre", cert
+    return "sin_certificar", cert
+
+
+def texto_certificado(cert):
+    return (f"cuenta del creador: {cert['cuenta']} · {cert['reels_dentro_ig']} reels revisados dentro de Instagram · "
+            f"{cert['comparados']} publicaciones comparadas con {cert['cuadros']} cuadros del video · "
+            f"{cert['metodos_ok']} métodos funcionaron · coincidencias: {len(cert['pruebas'])}")
+
+
+def en_instagram(url, titulo=""):
+    """'libre' (certificado), 'en_instagram', o None si no se pudo certificar. Deja el certificado en CERTS[url]."""
     import tiktok
     autor = (re.search(r"@([^/]+)/", url) or [None, ""])[1]
     try:
-        return "en_instagram" if tiktok.video_en_instagram({"url": url, "autor": autor, "titulo": "", "cover": ""}) else "libre"
+        pruebas = tiktok.video_en_instagram({"url": url, "autor": autor, "titulo": titulo or "", "cover": ""})
     except Exception as e:
         print("no pude revisar Instagram:", str(e)[:100], flush=True)
         return None
+    estado, cert = certificar(pruebas, getattr(tiktok, "ULTIMA_REVISION_IG", {}))
+    CERTS[url] = {"estado": estado, **cert}
+    print(f"    {url} → {estado} · {texto_certificado(cert)}", flush=True)
+    return {"libre": "libre", "en_instagram": "en_instagram"}.get(estado)
 
+
+CERTS = {}
 
 # 15-dic: la búsqueda tiene 240 min; a los LIMITE_MIN se deja de revisar y se manda lo que haya (nunca se pierde todo)
 LIMITE_MIN = int(os.environ.get("SEMANA_LIMITE_MIN", "170"))
@@ -405,7 +440,9 @@ def verificar_instagram(c, img_ancla):
             if libres >= VIDEOS_PRODUCTO or not queda_tiempo():
                 break
             if v.get("instagram") is None:
-                v["instagram"] = en_instagram(v["url"])
+                v["instagram"] = en_instagram(v["url"], v.get("titulo") or "")
+                if v["url"] in CERTS:
+                    v["cert"] = CERTS[v["url"]]
                 libres += v["instagram"] == "libre"
         if libres >= VIDEOS_PRODUCTO or ronda or not queda_tiempo():
             break
@@ -753,7 +790,7 @@ def tarjeta(i, c):
           *([f"🔥 {c['ganadores']} videos ganadores en TikTok" + (f" · {c['shop']['vendidos']:,} vendidos en TikTok Shop".replace(",", ".")
              if c.get("shop") else "")] if c.get("ganadores") else []), "━━━━━━━━━━━━━━",
           f"🎬 {len(c['videos'])} videos del mismo modelo · el mejor {top / 1e6:.1f} M",
-          (f"✅ {c['libres']} videos revisados: NO están en Instagram" if c.get("libres") is not None
+          (f"🔒 {c['libres']} videos CERTIFICADOS: NO están en Instagram" if c.get("libres") is not None
            else "🔎 Instagram: se revisa al elegirlo"),
           f"🛒 {c['intencion']}% piden comprarlo · 😠 quejas {c['quejas']}%", "━━━━━━━━━━━━━━",
           f"🔧 Problema   {barra(c.get('problema'))} {c.get('problema')}",
@@ -783,6 +820,20 @@ def tarjeta(i, c):
     return c.get("foto"), "\n".join(ls)[:1024], filas
 
 
+def certificado_producto(i, c):
+    """15-dic (Luis): certificado de Instagram por video, para ver QUÉ se revisó y no creer a ciegas."""
+    vs = [v for v in c.get("videos") or [] if v.get("cert")]
+    if not vs:
+        return ""
+    ico = {"libre": "🔒 LIBRE", "en_instagram": "❌ YA ESTÁ", "dudoso": "⚠️ DUDOSO", "sin_certificar": "❔ SIN CERTIFICAR"}
+    ls = [f"🔒 CERTIFICADO INSTAGRAM · {i} · {c['producto']}"]
+    for j, v in enumerate(vs[:10], 1):
+        k = v["cert"]
+        ls.append(f"{j}. {ico.get(k.get('estado'), k.get('estado'))} · {v['url']}\n   {texto_certificado(k)}"
+                  + (f"\n   prueba: {k['pruebas'][0]}" if k.get("pruebas") else ""))
+    return "\n".join(ls)[:4000]
+
+
 def enviar_tarjetas(cs):
     from trabajador import avisar as a
     a.enviar("🗓️ PRODUCTOS GANADORES DE LA SEMANA\nAbajo va cada uno con sus videos (botones ▶️ con vistas y % que pide "
@@ -790,6 +841,9 @@ def enviar_tarjetas(cs):
     for i, c in enumerate(cs, 1):
         foto, txt, botones = tarjeta(i, c)
         a.enviar_ficha(foto, txt, botones)
+        cert = certificado_producto(i, c)
+        if cert:
+            a.enviar(cert)
         time.sleep(1)
     a.enviar("👉 Responde a Hermes, por ejemplo: \"elegir 1 y 3\".\nLuego todo es automático: completo 6 videos por "
              "producto, reviso Instagram video por video, publico el producto en la tienda y saco 2 reels al día "
@@ -864,18 +918,14 @@ def revisar_instagram(db, sem, orden, maximo=4):
         if libres >= VIDEOS_PRODUCTO:
             db.execute("UPDATE bm.semana_videos SET instagram='sobra', estado='sobra' WHERE semana=%s AND video_id=%s", (sem, vid))
             continue
-        autor = (re.search(r"@([^/]+)/", url) or [None, ""])[1]
-        v = {"url": url, "autor": autor, "titulo": "", "cover": ""}
-        try:
-            pruebas = tiktok.video_en_instagram(v)
-        except Exception as e:
-            print("no pude revisar Instagram:", str(e)[:100], flush=True)
-            continue
-        estado = "en_instagram" if pruebas else "libre"
-        db.execute("UPDATE bm.semana_videos SET instagram=%s, estado=%s WHERE semana=%s AND video_id=%s",
-                   (estado, "descartado" if pruebas else "pendiente", sem, vid))
-        libres += 0 if pruebas else 1
-        print(f"  {url} → {estado}", flush=True)
+        r = en_instagram(url)
+        cert = CERTS.get(url)
+        if not cert:
+            continue  # no se pudo revisar: se intenta en la próxima vuelta
+        estado = cert["estado"]  # libre / en_instagram / dudoso / sin_certificar
+        db.execute("UPDATE bm.semana_videos SET instagram=%s, estado=%s, certificado=%s WHERE semana=%s AND video_id=%s",
+                   (estado, "pendiente" if r == "libre" else "descartado", json.dumps(cert, ensure_ascii=False), sem, vid))
+        libres += r == "libre"
     return libres
 
 

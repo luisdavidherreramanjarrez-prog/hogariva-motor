@@ -111,7 +111,7 @@ def test_proponer_completo_con_datos_falsos(monkeypatch):
     from trabajador import avisar as av
     monkeypatch.setattr(av, "enviar", lambda m: enviados.append(m))
     monkeypatch.setattr(av, "enviar_ficha", lambda f, t, b: fichas.append((f, t, b)))
-    monkeypatch.setattr(semana, "en_instagram", lambda url: "libre")
+    monkeypatch.setattr(semana, "en_instagram", lambda url, t="": "libre")
     r = semana.proponer(forzar=True)
     c = r["candidatos"][0]
     assert c["pasa"] and len(c["videos"]) >= 6 and c["intencion"] == 15 and c["libres"] == 6
@@ -139,7 +139,7 @@ def test_chequeo_solo_sabado(monkeypatch):
 def test_sin_tiempo_no_sigue_revisando_instagram(monkeypatch):
     from trabajador import semana
     revisados = []
-    monkeypatch.setattr(semana, "en_instagram", lambda url: revisados.append(url) or "libre")
+    monkeypatch.setattr(semana, "en_instagram", lambda url, t="": revisados.append(url) or "libre")
     monkeypatch.setattr(semana, "_INICIO", semana.time.time() - 100_000)
     c = {"videos": [{"video_id": str(i), "url": f"u{i}", "vistas": 1} for i in range(8)]}
     semana.verificar_instagram(c, None)
@@ -201,3 +201,17 @@ def test_los_validados_sin_revisar_quedan_para_la_proxima_busqueda():
     semana.guardar_pendientes(db, [{"id": "9", "titulo": "x", "url": "u", "img": "i", "vendidos": 1, "_vids": [1]}])
     q, p = db.sql[-1]
     assert "INSERT INTO bm.semana_pendientes" in q and p[0] == "9" and "_vids" not in p[1]
+
+
+def test_certificado_solo_es_libre_con_pruebas_de_revision():
+    from trabajador import semana
+    bueno = {"dentro_ig": "34 reels revisados dentro de Instagram", "ok": 3, "cuadros": 30, "revisados": ["a", "b"],
+             "perfil_existe": False}
+    assert semana.certificar([], bueno)[0] == "libre"
+    assert semana.certificar([], {**bueno, "dentro_ig": "0 reels revisados dentro de Instagram"})[0] == "sin_certificar"
+    assert semana.certificar([], {**bueno, "ok": 1})[0] == "sin_certificar"
+    assert semana.certificar([], {**bueno, "dudosos": ["x"]})[0] == "dudoso"
+    assert semana.certificar(["https://instagram.com/reel/1"], bueno)[0] == "en_instagram"
+    est, cert = semana.certificar([], bueno)
+    txt = semana.certificado_producto(1, {"producto": "moledor", "videos": [{"url": "u", "cert": {"estado": est, **cert}}]})
+    assert "LIBRE" in txt and "34 reels" in txt
