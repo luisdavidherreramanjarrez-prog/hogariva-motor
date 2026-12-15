@@ -143,3 +143,11 @@ def test_sin_tiempo_no_sigue_revisando_instagram(monkeypatch):
     c = {"videos": [{"video_id": str(i), "url": f"u{i}", "vistas": 1} for i in range(8)]}
     semana.verificar_instagram(c, None)
     assert revisados == [] and c["libres"] == 0
+
+
+def test_caro_para_lo_que_es_no_pasa():
+    from trabajador import semana
+    c = {"videos": [{"vistas": 2_000_000}] * 6, "intencion": 10, "quejas": 1,
+         "proveedor": {"encontrado": True, "venta": 160000, "valor_precio": 4}}
+    ok, motivos = semana.pasa(c)
+    assert not ok and motivos == ["caro para lo que es (4/10)"]
