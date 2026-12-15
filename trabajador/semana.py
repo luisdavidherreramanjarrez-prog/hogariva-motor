@@ -267,6 +267,83 @@ def proveedor(c, ancla, fx):
     return {k: v for k, v in r.items() if k not in ("busquedas_en", "busquedas_es", "es_producto", "hogar", "marca")}
 
 
+PROMPT_CALIFICAR = """Eres un comprador experto de productos para el HOGAR que se venden por TikTok/Instagram a señoras
+de 30+ en COLOMBIA. Califica ESTE producto con evidencia, no de forma genérica.
+
+PRODUCTO: {producto}
+RASGOS VISTOS EN EL VIDEO: {rasgos}
+PRECIO DE VENTA EN COLOMBIA: {venta} (Lleva 1, envío gratis)
+DATOS: {ganadores} videos ganadores del mismo modelo · {vistas} vistas el mejor · {intencion}% de comentarios piden
+comprarlo · {quejas}% quejas{vendidos}
+TÍTULOS DE SUS VIDEOS: {titulos}
+COMENTARIOS REALES (muestra): {comentarios}
+
+Las fotos: el producto recortado del video y la foto del proveedor.
+
+Escala OBLIGATORIA (usa toda la escala; un 5 sin razón es un error):
+- problema: 1-3 molestia menor u opcional · 4-6 problema común pero tolerable · 7-8 problema diario que hace perder
+  tiempo, dinero o ensucia · 9-10 dolor fuerte que la gente quiere resolver YA (lo dicen los comentarios).
+- novedad: 1-3 se consigue en cualquier almacén de Colombia o ya está muy visto · 4-6 conocido con una mejora ·
+  7-8 poca gente lo ha visto en Colombia · 9-10 nuevo: los comentarios preguntan "¿qué es eso?/¿dónde lo venden?".
+- valor (lo que APARENTA frente a {venta}): 1-3 se ve barato o plástico simple para ese precio · 4-6 precio justo ·
+  7-8 aparenta valer más · 9-10 aparenta valer mucho más. Mira el material, el tamaño y la terminación en las fotos.
+- icp: 1-3 pocas señoras lo necesitan (nicho raro, carros, hombres, niños pequeños) · 4-6 algunas · 7-8 la mayoría
+  con casa propia · 9-10 casi todas, a diario.
+- facil (resultado visible en video): 1-3 hay que explicarlo · 4-6 se entiende al verlo usar · 7-8 antes/después
+  claro · 9-10 efecto "wow" en 3 segundos.
+Cada "por_que" debe citar algo CONCRETO de este producto (un rasgo, un comentario, el precio), 2 o 3 frases (máx 45 palabras): qué viste en las fotos, qué dicen los comentarios y por qué esa nota.
+Responde SOLO JSON:
+{{"problema": n, "novedad": n, "valor": n, "icp": n, "facil": n,
+  "por_que": {{"problema": "...", "novedad": "...", "valor": "...", "icp": "...", "facil": "..."}},
+  "veredicto": "3 o 4 frases: por qué sí o por qué no lo venderías, el riesgo principal y a quién se lo venderías"}}"""
+
+
+def _muestra_comentarios(textos, n=40):
+    """Primero los que piden comprar o se quejan (lo que más dice), luego el resto; sin repetidos ni vacíos."""
+    vistos, out = set(), []
+    clave = sorted(textos, key=lambda t: (not (PIDE.search(t) or QUEJA.search(t)), len(t)))
+    for t in clave:
+        t = " ".join(str(t).split())[:140]
+        if len(t) >= 4 and t.lower() not in vistos:
+            vistos.add(t.lower())
+            out.append(t)
+        if len(out) >= n:
+            break
+    return out
+
+
+def calificar(c, ref, textos):
+    """15-dic (Luis): "necesito calificación más veraz, que no sea genérica, que analice bien el producto". Antes los
+    5 parámetros salían de mirar UNA portada con el modelo barato. Ahora Claude Sonnet califica con el recorte del
+    producto, la foto del proveedor, el precio de venta, los rasgos, los títulos y 40 comentarios reales, con una
+    escala fija por parámetro y una razón concreta para cada nota."""
+    import ia
+    import ojos
+    pv = c.get("proveedor") or {}
+    fotos = [b for b in (ref, ia.bajar_imagen(pv.get("img")) if pv.get("img") else None) if b]
+    vids = c.get("videos") or []
+    top = max((int(v.get("vistas") or v.get("play_count") or 0) for v in vids), default=0)
+    o = ojos.ver(PROMPT_CALIFICAR.format(
+        producto=c.get("producto"), rasgos=str(c.get("rasgos") or "")[:250],
+        venta=cop(pv["venta"]) if pv.get("venta") else "sin proveedor todavía",
+        ganadores=c.get("ganadores") or len(vids), vistas=f"{top:,}".replace(",", "."), intencion=c.get("intencion"),
+        quejas=c.get("quejas"), vendidos=(f" · {c['shop']['vendidos']:,} vendidos en TikTok Shop".replace(",", ".")
+                                          if c.get("shop") else ""),
+        titulos=" | ".join(str(v.get("titulo") or "")[:80] for v in vids[:5]),
+        comentarios=" | ".join(_muestra_comentarios(textos))), fotos, max_tokens=1600)
+    if not isinstance(o, dict):
+        return
+    for k in ("problema", "novedad", "valor", "icp", "facil"):
+        try:
+            c[k] = max(1, min(10, int(o[k])))
+        except Exception:
+            pass
+    if isinstance(o.get("por_que"), dict):
+        c["razones"] = {k: str(v)[:400] for k, v in o["por_que"].items()}
+    if o.get("veredicto"):
+        c["veredicto"] = str(o["veredicto"])[:600]
+
+
 def puntaje(c):
     """Calificación final 0-100: los 5 parámetros de Luis + videos + intención de compra."""
     p = sum(float(c.get(k) or 0) for k in ("problema", "novedad", "valor", "icp", "facil")) / 50  # 0-1
@@ -519,9 +596,11 @@ def preparar_lista(db, sem):
             videos.append(v)
         videos += mas_videos(p, ref, vistos, faltan=14 - len(videos)) if ref else []
         videos.sort(key=lambda v: -int(v.get("play_count") or 0))
-        medidos = []
+        medidos, textos = [], []
         for v in videos[:COMENTARIOS_POR_PRODUCTO]:
-            r = intencion(comentarios(v))
+            tx = comentarios(v)
+            textos += tx
+            r = intencion(tx)
             v["intencion"], v["quejas"], v["compradores"] = r["pide"], r["quejas"], r["compradores"]
             medidos.append(r)
         con = [m for m in medidos if m["leidos"] >= 10]
@@ -534,6 +613,7 @@ def preparar_lista(db, sem):
                         "titulo": str(v.get("title") or "")[:200], "cover": v.get("cover"),
                         "t": int(v.get("create_time") or 0)} for v in videos]
         c["foto"] = (c["proveedor"].get("img") if c["proveedor"].get("encontrado") else None) or ancla.get("cover")
+        calificar(c, ref, textos)
         c["puntaje"] = puntaje(c)
         c["pasa"], c["motivos"] = pasa(c)
         candidatos.append(c)
@@ -649,9 +729,11 @@ def candidato_shop(x, usados, fx, vids=None):
     if any(parecido(k, u) for u in usados):
         return None, f"{o['producto']}: ya lo usamos"
     vids.sort(key=lambda v: -int(v.get("play_count") or 0))
-    medidos = []
+    medidos, textos = [], []
     for v in vids[:COMENTARIOS_POR_PRODUCTO]:
-        r = intencion(comentarios(v))
+        tx = comentarios(v)
+        textos += tx
+        r = intencion(tx)
         v["intencion"], v["quejas"], v["compradores"] = r["pide"], r["quejas"], r["compradores"]
         medidos.append(r)
     con = [m for m in medidos if m["leidos"] >= 10]
@@ -675,6 +757,7 @@ def candidato_shop(x, usados, fx, vids=None):
         c["rasgos"] = r["rasgos"]
     c["proveedor"] = {k2: v2 for k2, v2 in r.items() if k2 not in ("busquedas_en", "busquedas_es", "es_producto", "hogar", "marca")}
     c["foto"] = (c["proveedor"].get("img") if c["proveedor"].get("encontrado") else None) or x["img"]
+    calificar(c, ref, textos)
     c["puntaje"] = puntaje(c)
     c["pasa"], c["motivos"] = pasa(c)
     return (c, ref), None
@@ -823,15 +906,22 @@ def tarjeta(i, c):
 def certificado_producto(i, c):
     """15-dic (Luis): certificado de Instagram por video, para ver QUÉ se revisó y no creer a ciegas."""
     vs = [v for v in c.get("videos") or [] if v.get("cert")]
+    analisis = []
+    if c.get("razones"):
+        nombres = {"problema": "🔧 Problema", "novedad": "✨ Novedad", "valor": "💎 Valor", "icp": "👩 ICP", "facil": "👀 Resultado"}
+        analisis = [f"📋 ANÁLISIS · {i} · {c['producto']}"] + [
+            f"{nombres[k]} {c.get(k)}/10: {c['razones'].get(k, '')}" for k in nombres if c["razones"].get(k)]
+        if c.get("veredicto"):
+            analisis.append("🧠 " + c["veredicto"])
     if not vs:
-        return ""
+        return "\n".join(analisis)
     ico = {"libre": "🔒 LIBRE", "en_instagram": "❌ YA ESTÁ", "dudoso": "⚠️ DUDOSO", "sin_certificar": "❔ SIN CERTIFICAR"}
     ls = [f"🔒 CERTIFICADO INSTAGRAM · {i} · {c['producto']}"]
     for j, v in enumerate(vs[:10], 1):
         k = v["cert"]
         ls.append(f"{j}. {ico.get(k.get('estado'), k.get('estado'))} · {v['url']}\n   {texto_certificado(k)}"
                   + (f"\n   prueba: {k['pruebas'][0]}" if k.get("pruebas") else ""))
-    return "\n".join(ls)[:4000]
+    return "\n".join(analisis + ([""] if analisis else []) + ls)[:4000]
 
 
 def enviar_tarjetas(cs):
@@ -1148,10 +1238,20 @@ def chequeo(forzar=False):
 def estado():
     db = conectar()
     sem = semana_objetivo()
-    cands = [dict(numero=r[0], **{k: r[1].get(k) for k in ("producto", "puntaje", "intencion", "quejas", "pasa", "motivos")},
+    def prov(pv):
+        pv = pv or {}
+        return {k: pv.get(k) for k in ("encontrado", "motivo", "link", "costo", "envio", "dias", "venta", "gana", "venta2",
+                                       "gana2", "stock", "pedidos", "por_que")} | {"respaldo": len(pv.get("respaldo") or [])}
+
+    cands = [dict(numero=r[0], **{k: r[1].get(k) for k in ("producto", "puntaje", "intencion", "quejas", "pasa", "motivos",
+                                                           "problema", "novedad", "valor", "icp", "facil", "razones",
+                                                           "veredicto", "ganadores", "rasgos", "libres", "foto")},
+                  shop=r[1].get("shop"), proveedor=prov(r[1].get("proveedor")),
                   videos=len(r[1].get("videos") or []),
-                  links=[{"url": v.get("url"), "vistas": v.get("vistas"), "intencion": v.get("intencion")}
-                         for v in (r[1].get("videos") or [])[:9]])
+                  links=[{"url": v.get("url"), "vistas": v.get("vistas"), "intencion": v.get("intencion"),
+                          "instagram": v.get("instagram"),
+                          "certificado": texto_certificado(v["cert"]) if v.get("cert") else None}
+                         for v in (r[1].get("videos") or [])[:12]])
              for r in db.execute("SELECT numero, datos FROM bm.semana_candidatos WHERE semana=%s ORDER BY numero", (sem,)).fetchall()]
     prods = []
     for orden, producto, link, estado_p in db.execute(
