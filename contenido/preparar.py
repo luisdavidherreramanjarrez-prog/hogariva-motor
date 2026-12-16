@@ -495,7 +495,10 @@ def preparar(video, producto, salida, subtitulos=True):
         m["pasos"]["portada"] = f"error: {str(e)[:150]}"
         m["avisos"].append("No pude hacer la portada; el reel está listo, elige tú la portada en Instagram.")
 
-    m["tiene_ia"] = False  # True si el video lleva voz o imágenes hechas con IA (etiqueta obligatoria en Meta)
+    # True si el video lleva voz o imágenes hechas con IA (etiqueta "Hecho con IA", obligatoria en Meta). 16-dic: lo decide
+    # cadena_video.detectar_ia (lo que dijo Luis, la etiqueta oficial de TikTok o la IA mirando capturas)
+    m["tiene_ia"] = bool(producto.get("es_ia"))
+    m["ia_motivo"] = producto.get("ia_motivo") or ""
     m["estado"] = "listo"
     (salida / "manifiesto.json").write_text(json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
     return m
