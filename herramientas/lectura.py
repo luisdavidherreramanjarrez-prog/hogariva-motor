@@ -140,14 +140,19 @@ def datos_tienda():
     try:
         with s._bm() as db:
             tienda = s._filas(db, "SELECT shopify_id, titulo, handle, imagen, proveedor, costo_usd::float AS costo_usd, precios, "
-                                  "paises, stock, accion, nota, revisado, unidades, proveedor_link FROM bm.precios_tienda ORDER BY titulo")
+                                  "paises, stock, accion, nota, revisado, unidades, proveedor_link, trafico FROM bm.precios_tienda ORDER BY titulo")
     except Exception:
-        try:  # antes de la primera revisión con stock (16-dic) la tabla no tiene unidades ni proveedor_link
+        try:  # antes de la primera revisión con visitas (16-dic) la tabla no tiene la columna trafico
             with s._bm() as db:
                 tienda = s._filas(db, "SELECT shopify_id, titulo, handle, imagen, proveedor, costo_usd::float AS costo_usd, precios, "
-                                      "paises, stock, accion, nota, revisado FROM bm.precios_tienda ORDER BY titulo")
+                                      "paises, stock, accion, nota, revisado, unidades, proveedor_link FROM bm.precios_tienda ORDER BY titulo")
         except Exception:
-            tienda = []
+            try:
+                with s._bm() as db:
+                    tienda = s._filas(db, "SELECT shopify_id, titulo, handle, imagen, proveedor, costo_usd::float AS costo_usd, "
+                                          "precios, paises, stock, accion, nota, revisado FROM bm.precios_tienda ORDER BY titulo")
+            except Exception:
+                tienda = []
     try:
         with s._bm() as db:
             for v in s._filas(db, """SELECT p.shopify_id, max(p.nombre) AS titulo,

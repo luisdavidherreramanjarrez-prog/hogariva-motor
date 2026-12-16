@@ -202,3 +202,28 @@ def test_reemplazo_elige_el_mas_barato_con_stock(monkeypatch):
         {"pid": "2", "stock": 10, "venta": 50}, {"pid": "3", "stock": 500, "venta": 90}], ""))
     nuevo, _ = ojos.reemplazo([b"img"], "Organizador", {}, excluir=["1"])
     assert nuevo["pid"] == "3"  # el de 10 unidades no sirve: se agotaría pronto
+
+
+def test_trafico_por_handle_y_abandonados():
+    from trabajador import verificar_precios as vp
+    filas = [{"landing_page_path": "/", "sessions": "316", "sessions_with_cart_additions": "1",
+              "sessions_that_reached_checkout": "1", "sessions_that_completed_checkout": "0"},
+             {"landing_page_path": "/products/organizador-deslizante", "sessions": "17", "sessions_with_cart_additions": "3",
+              "sessions_that_reached_checkout": "2", "sessions_that_completed_checkout": "1"},
+             {"landing_page_path": "/products/organizador-deslizante?variant=1", "sessions": "3", "sessions_with_cart_additions": "0",
+              "sessions_that_reached_checkout": "0", "sessions_that_completed_checkout": "0"}]
+    gql = lambda tok, q, v: {"shopifyqlQuery": {"parseErrors": [], "tableData": {"rows": filas}}}
+    t = vp.trafico_por_handle(gql, "t")
+    assert t == {"organizador-deslizante": {"visitas": 20, "carrito": 3, "pago": 2, "compras": 1}}
+    ab = {"abandonedCheckouts": {"nodes": [
+        {"completedAt": None, "lineItems": {"nodes": [{"product": {"id": "P1"}}, {"product": {"id": "P1"}}]}},
+        {"completedAt": "2026-12-10", "lineItems": {"nodes": [{"product": {"id": "P1"}}]}},
+        {"completedAt": None, "lineItems": {"nodes": [{"product": {"id": "P2"}}]}}]}}
+    assert vp.abandonados_por_producto(lambda tok, q, v: ab, "t") == {"P1": 1, "P2": 1}
+
+
+def test_errores_de_shopifyql_no_pasan_callados():
+    import pytest
+    from trabajador import verificar_precios as vp
+    with pytest.raises(RuntimeError):
+        vp.trafico_por_handle(lambda tok, q, v: {"shopifyqlQuery": {"parseErrors": ["mal"], "tableData": None}}, "t")

@@ -202,6 +202,24 @@ def _hace(fecha):
         return ""
 
 
+def embudo_html(t):
+    """16-dic (Luis): cuánta gente entró a este producto, cuántas lo pusieron en el carrito, llegaron a pagar y compraron
+    (últimos 30 días), y los carritos abandonados. Datos de Shopify; se actualizan cada 3 horas."""
+    if isinstance(t, str):
+        t = json.loads(t or "{}")
+    if not t:
+        return '<p class="mu sm">Visitas y carritos: aparecen en la próxima revisión (cada 3 horas).</p>'
+    v = int(t.get("visitas") or 0)
+    pasos = (("visitas", "entraron al producto"), ("carrito", "lo pusieron en el carrito"), ("pago", "llegaron a pagar"),
+             ("compras", "compraron"), ("abandonados", "carritos abandonados"))
+    celdas = "".join(f'<div><b>{int(t.get(k) or 0)}</b><span>{txt}</span></div>' for k, txt in pasos)
+    conv = f'{round(100 * int(t.get("compras") or 0) / v, 1)} %'.replace(".", ",") if v else "—"
+    nota = f'<p class="al">{ic("alerta", 15)} {_e(t["nota"])}</p>' if t.get("nota") else ""
+    return (f'<h5>Visitas y carritos · últimos 30 días</h5><div class="vt">{celdas}</div>'
+            f'<p class="mu sm">Conversión: {conv} de las visitas compraron. Cuenta a quien entró directo a este producto '
+            f'(los reels llevan aquí).</p>{nota}')
+
+
 def tarjeta_tienda(p, v=None):
     """Un producto activo en la tienda: precios reales, ganancia verificada por país y oferta, stock y ventas."""
     v = v or {}
@@ -260,6 +278,7 @@ def tarjeta_tienda(p, v=None):
                     f'<div class="bar"><i style="width:{pct}%"></i></div><small>{n} vendidas · {pct}%'
                     f'{" · " + cop(o.get("cop")) if o.get("cop") else ""}</small></div>')
     ofertas = f'<h5>Ofertas y cuál vende más</h5><div class="ofs">{of_html}</div>' 
+    embudo = embudo_html(p.get("trafico"))
     nota = f'<p class="al">{ic("alerta", 15)} {_e(p["nota"])}</p>' if p.get("nota") else ""
     n_ped = int(vt.get("pedidos") or v.get("ventas") or 0)
     ventas = (f'<div class="vt"><div><b>{n_ped}</b><span>pedidos</span></div>'
@@ -272,7 +291,7 @@ def tarjeta_tienda(p, v=None):
 <h3>{_e(p.get("titulo"))}</h3><div class="chips">{estado}<span class="chip">{_e(p.get("proveedor"))}
 {(" · costo " + _e(p.get("costo_usd")) + " USD") if p.get("costo_usd") else ""}</span></div>
 <div class="lks">{f'<a class="lk" href="{_e(url)}" target="_blank">{ic("tienda", 15)} Ver en la tienda</a>' if url else ""}</div></div></div>
-{ventas}{nota}{ofertas}<h5>Presupuesto verificado por país</h5>{tabla}<p class="mu sm">Verificado con el costo y envío de hoy del proveedor · {_e(_hace(p.get("revisado")))}</p></article>"""
+{ventas}{embudo}{nota}{ofertas}<h5>Presupuesto verificado por país</h5>{tabla}<p class="mu sm">Verificado con el costo y envío de hoy del proveedor · {_e(_hace(p.get("revisado")))}</p></article>"""
 
 
 # ---------- Tablero ----------

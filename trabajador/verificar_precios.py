@@ -294,7 +294,8 @@ SQL_FOTO = """CREATE TABLE IF NOT EXISTS bm.precios_tienda (shopify_id text PRIM
   revisado timestamptz NOT NULL DEFAULT now());
 ALTER TABLE bm.precios_tienda ADD COLUMN IF NOT EXISTS ventas jsonb;
 ALTER TABLE bm.precios_tienda ADD COLUMN IF NOT EXISTS unidades int;
-ALTER TABLE bm.precios_tienda ADD COLUMN IF NOT EXISTS proveedor_link text"""
+ALTER TABLE bm.precios_tienda ADD COLUMN IF NOT EXISTS proveedor_link text;
+ALTER TABLE bm.precios_tienda ADD COLUMN IF NOT EXISTS trafico jsonb"""
 UNIDADES = {}  # {shopify_id: unidades del proveedor de la variante que se vende} (16-dic: el panel muestra el stock)
 LINKS = {}  # {shopify_id: link del proveedor actual}
 
@@ -352,6 +353,49 @@ def foto_producto(n, tipo, costo, envs, r, cop, fx, stock="", nota=""):
             "precios": {"lleva1": act[0] if act else None, "lleva2": act[1] if len(act) > 1 else None,
                         "lleva3": act[2] if len(act) > 2 else None, "necesario": list(r.get("necesario") or [])},
             "paises": paises, "stock": stock, "accion": r.get("accion") or "", "nota": nota}
+
+
+SQL_TRAFICO = ("FROM sessions SHOW sessions, sessions_with_cart_additions, sessions_that_reached_checkout, "
+               "sessions_that_completed_checkout GROUP BY landing_page_path SINCE -29d UNTIL today "
+               "ORDER BY sessions DESC LIMIT 500")
+
+
+def trafico_por_handle(gql, tok):
+    """16-dic (Luis, panel "En la tienda"): visitas de los últimos 30 días que ENTRARON por la página de cada producto
+    (los reels mandan directo al producto), y cuántas añadieron al carrito, llegaron al pago y compraron.
+    {handle: {"visitas", "carrito", "pago", "compras"}}. Necesita el permiso read_reports de la app."""
+    d = gql(tok, '{ shopifyqlQuery(query: "%s") { parseErrors tableData { rows } } }' % SQL_TRAFICO, {}) or {}
+    q = d.get("shopifyqlQuery") or {}
+    if q.get("parseErrors"):
+        raise RuntimeError("ShopifyQL: " + str(q["parseErrors"])[:120])
+    out = {}
+    for r in (q.get("tableData") or {}).get("rows") or []:
+        ruta = str(r.get("landing_page_path") or "")
+        if not ruta.startswith("/products/"):
+            continue
+        h = ruta.split("/products/", 1)[1].split("/")[0].split("?")[0]
+        x = out.setdefault(h, {"visitas": 0, "carrito": 0, "pago": 0, "compras": 0})
+        x["visitas"] += int(float(r.get("sessions") or 0))
+        x["carrito"] += int(float(r.get("sessions_with_cart_additions") or 0))
+        x["pago"] += int(float(r.get("sessions_that_reached_checkout") or 0))
+        x["compras"] += int(float(r.get("sessions_that_completed_checkout") or 0))
+    return out
+
+
+def abandonados_por_producto(gql, tok, dias=30):
+    """{shopify_id: carritos que llegaron al pago y no se completaron} de los últimos `dias`. Necesita read_orders."""
+    import datetime as _dt
+    desde = (_dt.datetime.utcnow() - _dt.timedelta(days=dias)).strftime("%Y-%m-%d")
+    d = gql(tok, """query($q: String) { abandonedCheckouts(first: 100, query: $q, sortKey: CREATED_AT, reverse: true) {
+        nodes { completedAt lineItems(first: 10) { nodes { product { id } } } } } }""", {"q": f"created_at:>={desde}"}) or {}
+    out = {}
+    for c in (d.get("abandonedCheckouts") or {}).get("nodes") or []:
+        if c.get("completedAt"):
+            continue
+        for pid in {(li.get("product") or {}).get("id") for li in (c.get("lineItems") or {}).get("nodes") or []}:
+            if pid:
+                out[pid] = out.get(pid, 0) + 1
+    return out
 
 
 def ventas_por_producto(pedidos):
@@ -423,15 +467,16 @@ def guardar_fotos(fotos):
         db.execute(SQL_FOTO)
         for f in fotos:
             db.execute("INSERT INTO bm.precios_tienda (shopify_id, titulo, handle, imagen, proveedor, costo_usd, precios, paises, "
-                       "stock, accion, nota, ventas, unidades, proveedor_link, revisado) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now()) ON CONFLICT (shopify_id) DO "
+                       "stock, accion, nota, ventas, unidades, proveedor_link, trafico, revisado) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now()) ON CONFLICT (shopify_id) DO "
                        "UPDATE SET titulo=EXCLUDED.titulo, handle=EXCLUDED.handle, imagen=EXCLUDED.imagen, proveedor=EXCLUDED.proveedor, "
                        "costo_usd=EXCLUDED.costo_usd, precios=EXCLUDED.precios, paises=EXCLUDED.paises, stock=EXCLUDED.stock, "
                        "accion=EXCLUDED.accion, nota=EXCLUDED.nota, ventas=EXCLUDED.ventas, unidades=EXCLUDED.unidades, "
-                       "proveedor_link=EXCLUDED.proveedor_link, revisado=now()",
+                       "proveedor_link=EXCLUDED.proveedor_link, trafico=EXCLUDED.trafico, revisado=now()",
                        (f["shopify_id"], f["titulo"], f["handle"], f["imagen"], f["proveedor"], f["costo_usd"],
                         json.dumps(f["precios"]), json.dumps(f["paises"], ensure_ascii=False), f["stock"], f["accion"], f["nota"],
                         json.dumps(f.get("ventas") or {}, ensure_ascii=False),
-                        UNIDADES.get(f["shopify_id"]), LINKS.get(f["shopify_id"])))
+                        UNIDADES.get(f["shopify_id"]), LINKS.get(f["shopify_id"]),
+                        json.dumps(f.get("trafico") or {}, ensure_ascii=False)))
         if fotos:  # lo que ya no está activo en la tienda sale del panel
             db.execute("DELETE FROM bm.precios_tienda WHERE NOT (shopify_id = ANY(%s))", ([f["shopify_id"] for f in fotos],))
 
@@ -634,6 +679,21 @@ def main():
             f["ventas"] = vts.get(f["shopify_id"]) or {}
     except Exception as e:
         avisos.append(f"• No pude leer las ventas para el panel ({str(e)[:80]})")
+    # 16-dic: visitas, carrito, pago y carritos abandonados por producto (si falta un permiso, el panel lo dice)
+    traf, aband, nota_t = {}, {}, ""
+    try:
+        traf = trafico_por_handle(finanzas.gql, tok)
+    except Exception as e:
+        nota_t = "visitas: " + ("falta el permiso read_reports en la app de Shopify" if "access" in str(e).lower()
+                                else str(e)[:80])
+    try:
+        aband = abandonados_por_producto(finanzas.gql, tok)
+    except Exception as e:
+        nota_t += (" · " if nota_t else "") + "carritos: " + ("falta el permiso read_orders" if "access" in str(e).lower()
+                                                             else str(e)[:80])
+    for f in fotos:
+        f["trafico"] = {**(traf.get(f.get("handle")) or {"visitas": 0, "carrito": 0, "pago": 0, "compras": 0}),
+                        "abandonados": aband.get(f["shopify_id"], 0), "nota": nota_t}
     try:
         guardar_fotos(fotos)
     except Exception as e:

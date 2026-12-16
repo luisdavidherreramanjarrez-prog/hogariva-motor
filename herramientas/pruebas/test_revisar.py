@@ -150,3 +150,11 @@ def test_videos_listos_solo_semana(tmp_path):
     solo = revisar.videos_listos(str(tmp_path), ids=["7400000000000123456"])
     assert [x["carpeta"] for x in solo] == ["organizador-123456"]
     assert revisar.videos_listos(str(tmp_path), ids=[]) == []
+
+
+def test_embudo_en_la_tienda():
+    from herramientas import revisar
+    h = revisar.embudo_html({"visitas": 20, "carrito": 3, "pago": 2, "compras": 1, "abandonados": 1, "nota": ""})
+    assert "<b>20</b>" in h and "carritos abandonados" in h and "5,0 %" in h
+    assert "próxima revisión" in revisar.embudo_html(None)
+    assert "read_reports" in revisar.embudo_html({"visitas": 0, "nota": "visitas: falta el permiso read_reports"})
