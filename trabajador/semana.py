@@ -490,12 +490,13 @@ def texto_certificado(cert):
             + (f" · certificado por: {cert['base']}" if cert.get("base") else ""))
 
 
-def en_instagram(url, titulo=""):
+def en_instagram(url, titulo="", producto=""):
     """'libre' (certificado), 'en_instagram', o None si no se pudo certificar. Deja el certificado en CERTS[url]."""
     import tiktok
     autor = (re.search(r"@([^/]+)/", url) or [None, ""])[1]
     try:
-        pruebas = tiktok.video_en_instagram({"url": url, "autor": autor, "titulo": titulo or "", "cover": ""})
+        pruebas = tiktok.video_en_instagram({"url": url, "autor": autor, "titulo": titulo or "", "cover": "",
+                                             "producto": producto or ""})
     except Exception as e:
         print("no pude revisar Instagram:", str(e)[:100], flush=True)
         return None
@@ -524,7 +525,7 @@ def verificar_instagram(c, img_ancla):
             if libres >= VIDEOS_PRODUCTO or not queda_tiempo():
                 break
             if v.get("instagram") is None:
-                v["instagram"] = en_instagram(v["url"], v.get("titulo") or "")
+                v["instagram"] = en_instagram(v["url"], v.get("titulo") or "", c.get("producto") or "")
                 if v["url"] in CERTS:
                     v["cert"] = CERTS[v["url"]]
                 libres += v["instagram"] == "libre"
@@ -1029,11 +1030,16 @@ def revisar_instagram(db, sem, orden, maximo=4):
                        "ORDER BY coalesce(intencion, 3) DESC, vistas DESC LIMIT %s", (sem, orden, maximo)).fetchall()
     libres = db.execute("SELECT count(*) FROM bm.semana_videos WHERE semana=%s AND orden=%s AND instagram='libre'",
                         (sem, orden)).fetchone()[0]
+    try:
+        producto = (db.execute("SELECT producto FROM bm.semana_productos WHERE semana=%s AND orden=%s", (sem, orden)).fetchone()
+                    or [""])[0] or ""
+    except Exception:
+        producto = ""
     for vid, url in filas:
         if libres >= VIDEOS_PRODUCTO:
             db.execute("UPDATE bm.semana_videos SET instagram='sobra', estado='sobra' WHERE semana=%s AND video_id=%s", (sem, vid))
             continue
-        r = en_instagram(url)
+        r = en_instagram(url, "", producto)
         cert = CERTS.get(url)
         if not cert:
             continue  # no se pudo revisar: se intenta en la próxima vuelta

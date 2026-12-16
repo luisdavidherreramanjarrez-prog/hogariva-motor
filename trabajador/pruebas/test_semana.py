@@ -111,7 +111,7 @@ def test_proponer_completo_con_datos_falsos(monkeypatch):
     from trabajador import avisar as av
     monkeypatch.setattr(av, "enviar", lambda m: enviados.append(m))
     monkeypatch.setattr(av, "enviar_ficha", lambda f, t, b: fichas.append((f, t, b)))
-    monkeypatch.setattr(semana, "en_instagram", lambda url, t="": "libre")
+    monkeypatch.setattr(semana, "en_instagram", lambda url, t="", p="": "libre")
     r = semana.proponer(forzar=True)
     c = r["candidatos"][0]
     assert c["pasa"] and len(c["videos"]) >= 6 and c["intencion"] == 15 and c["libres"] == 6
@@ -139,7 +139,7 @@ def test_chequeo_solo_sabado(monkeypatch):
 def test_sin_tiempo_no_sigue_revisando_instagram(monkeypatch):
     from trabajador import semana
     revisados = []
-    monkeypatch.setattr(semana, "en_instagram", lambda url, t="": revisados.append(url) or "libre")
+    monkeypatch.setattr(semana, "en_instagram", lambda url, t="", p="": revisados.append(url) or "libre")
     monkeypatch.setattr(semana, "_INICIO", semana.time.time() - 100_000)
     c = {"videos": [{"video_id": str(i), "url": f"u{i}", "vistas": 1} for i in range(8)]}
     semana.verificar_instagram(c, None)
