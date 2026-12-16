@@ -185,6 +185,10 @@ class Ventas:
             return {"accion": "repetido"}
         if quien.get("id") and quien.get("id") == getattr(self.ig, "ig_id", None):
             return {"accion": "es de la marca"}
+        # 16-dic: por Zernio no hay ig_id: la cuenta propia se reconoce por el usuario (comentó y se escribió a sí misma)
+        propios = {u.strip().lower().lstrip("@") for u in os.environ.get("MARCA_USUARIOS", "hogariva.shop,hogariva").split(",") if u.strip()}
+        if str(quien.get("username") or "").lower().lstrip("@") in propios:
+            return {"accion": "es de la marca"}
         media = (v.get("media") or {}).get("id")
         prod = self.p.por_media(media)
         if not tiene_palabra(texto, (prod or {}).get("palabra")):

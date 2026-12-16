@@ -88,8 +88,10 @@ services:
       MEDIOS_DIR: /medios
       VENTAS_DB: /datos/ventas.db
       PALABRAS_CLAVE: ${PALABRAS_CLAVE:-PRECIO,INFO,LINK,QUIERO,COSTO,CUANTO}
-      GROQ_KEY: ${GROQ_KEY:-}            # asistente de mensajes (IA gratis)
+      GROQ_KEY: ${GROQ_KEY:-}            # asistente de mensajes (IA gratis, respaldo)
       GEMINI_KEY: ${GEMINI_KEY:-}
+      ANTHROPIC_KEY: ${ANTHROPIC_KEY:-}  # 16-dic: Vale responde con Claude Haiku (mejor trato y persuasión; centavos)
+      MARCA_USUARIOS: ${MARCA_USUARIOS:-hogariva.shop,hogariva}  # cuentas propias: no se les responde
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}   # para pasarle a Luis lo que el asistente no sabe
       TELEGRAM_HOME_CHANNEL: ${TELEGRAM_HOME_CHANNEL:-}
       BOT_API_KEY: ${VOCERO_BOT_KEY:-}    # 14-dic: Vocero CRM le pasa cada turno al asistente (firma) y él contesta

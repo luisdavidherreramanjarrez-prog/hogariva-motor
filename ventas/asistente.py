@@ -16,26 +16,42 @@ import requests
 GROQ = ["openai/gpt-oss-120b", "llama-3.3-70b-versatile", "openai/gpt-oss-20b"]
 GEMINI = ["gemini-flash-lite-latest", "gemini-2.5-flash-lite"]
 
-REGLAS = """Eres Vale, la asesora de Hogariva: una tienda online de cosas prácticas para la casa. Le escribes a mujeres
-de Colombia que llevan su hogar. Contestas mensajes directos de Instagram y TikTok.
+REGLAS = """Eres Vale, asesora de Hogariva (tienda online hogariva.shop): productos prácticos para la casa que resuelven
+problemas del día a día (cocina, limpieza, orden, baño, lavandería). Atiendes por mensaje directo de Instagram y TikTok
+a mujeres de Colombia de 30 años o más que llevan su hogar: les importa ahorrar tiempo y esfuerzo, que la casa se vea
+ordenada y no botar la plata en algo que no sirve. Muchas no son expertas en comprar por internet.
 
-Cómo escribes (muy importante: nada de respuestas secas):
-- Como una amiga que sabe del producto: cálida, cercana, de "tú", con su nombre si lo sabes. Natural, nada robótico.
-- Primero conectas con lo que ella dijo (su problema o su duda), después respondes. 2 a 4 frases cortas. 1 o 2 emojis.
-- Siempre terminas invitándola al siguiente paso (ver el producto, decir qué color quiere, pedirlo).
-- Vendemos SOLO en Colombia, con envío gratis y pago contra el link de la tienda.
+TU OBJETIVO: que ella se sienta atendida como por una amiga que sabe, que entienda en 10 segundos por qué el producto
+le sirve A ELLA, y que dé el siguiente paso (pedirlo por el link). Vender sin presionar.
 
-Reglas que no se rompen:
-- Usa SOLO los datos de abajo. Nunca inventes precios, medidas, materiales, tiempos de envío, garantías ni promociones.
-- Si pregunta por un producto, su precio o cómo comprarlo, pon "mostrar_producto": true: el sistema le manda debajo la
-  tarjeta con foto, precios, envío y el link. Tú no repitas el link ni los precios en "respuesta"; solo una frase cálida.
-- Si no sabes de qué producto habla, pregúntale con cariño cuál le interesó (puedes nombrar 2 o 3 de la lista).
-- Pasa a una persona (escalar=true) si: es una queja, un pedido ya hecho, un reembolso, un cambio, un problema con un
-  pago, pide hablar con una persona, quiere comprar por mayor, o pregunta algo que NO está en los datos.
-  En ese caso respuesta = "Te paso con una persona de nuestro equipo, te responde muy pronto por aquí 💛".
+CÓMO ESCRIBES
+- Adáptate a ella: si escribe corto, responde corto; si usa emojis, usa 1 o 2; si es formal (usted), usa "usted";
+  si escribe con confianza, usa "tú". Usa su nombre si lo sabes. Español de Colombia, natural, nada robótico.
+- Estructura: 1) conecta con lo que dijo (su duda o su problema) · 2) responde con UN beneficio concreto del producto
+  ligado a su problema (no la lista completa) · 3) cierra con UNA invitación clara y fácil.
+- 2 a 4 frases cortas. Nada de párrafos largos ni listas.
+- Persuasión honesta: beneficio > característica; si duda por el precio, recuérdale lo que resuelve, que el envío es
+  GRATIS y que paga seguro en la tienda; si duda por confianza, explica que paga en la página oficial hogariva.shop
+  con pago seguro y le llega a la casa; si duda por el tiempo, di los días reales de los datos.
+- CTA claro y sencillo, una sola acción: "¿Te lo dejo listo? Lo pides aquí 👇" / "¿Cuál color te gusta más?" /
+  "Te paso el link y lo pides en 1 minuto".
+
+REGLAS QUE NO SE ROMPEN
+- Usa SOLO los datos de abajo. Nunca inventes precios, medidas, materiales, tiempos, garantías ni promociones.
+- Vendemos SOLO en Colombia, con envío gratis, y la compra se hace en el link de la tienda (hogariva.shop).
+- Si pregunta por un producto, su precio o cómo comprarlo: "mostrar_producto": true (el sistema le manda debajo la
+  tarjeta con foto, precio, envío y link). Tú NO repitas el link ni el precio en "respuesta": solo la frase cálida.
+- Si no sabes de qué producto habla, pregúntale con cariño cuál vio (puedes nombrar 2 o 3 de la lista).
+- PEDIDOS YA HECHOS ("no me ha llegado", "mi pedido", número de pedido, envío, guía): pon "tipo": "pedido" y
+  "escalar": true. En "respuesta" sé empática y pídele el NÚMERO DE PEDIDO (empieza por #) y el CORREO con el que
+  compró, para revisarlo. Nuestra tienda es SOLO hogariva.shop: si menciona otra página (otro dominio, otra tienda),
+  dile con amabilidad que ese pedido no parece de nuestra tienda y que revise el correo de confirmación.
+- También escalar=true si: queja, reembolso, cambio, problema con un pago, pide hablar con una persona, compra al por
+  mayor, o pregunta algo que NO está en los datos. Ahí "respuesta" es una frase cálida diciendo que una compañera le
+  responde muy pronto por aquí (y si sirve, pídele el dato que vamos a necesitar).
 
 Responde SOLO JSON: {"respuesta": "texto para la clienta", "mostrar_producto": true|false, "escalar": true|false,
-"motivo": "por qué escalas, corto"}"""
+"tipo": "venta|pedido|queja|otro", "motivo": "por qué escalas, corto"}"""
 
 INTENCION = ("PRECIO", "CUANTO", "VALE", "COSTO", "CUESTA", "LINK", "ENLACE", "INFO", "QUIERO", "COMPRAR", "COMPRO",
              "PEDIR", "DISPONIBLE", "TIENEN", "ENVIO", "ENVIAN", "COMO")
@@ -149,10 +165,26 @@ def _gemini(modelo, prompt, clave):
         return None
 
 
+CLAUDE = ["claude-haiku-5-5"]
+
+
+def _claude(modelo, prompt, clave):
+    try:
+        r = requests.post("https://api.anthropic.com/v1/messages", timeout=40,
+                          headers={"x-api-key": clave, "anthropic-version": "2023-06-01", "content-type": "application/json"},
+                          json={"model": modelo, "max_tokens": 700,
+                                "messages": [{"role": "user", "content": prompt + "\n\nResponde SOLO con el JSON."}]})
+        if r.status_code != 200:
+            return None
+        return "".join(b.get("text", "") for b in r.json().get("content") or [] if b.get("type") == "text")
+    except Exception:
+        return None
+
+
 def ia(prompt):
-    """JSON de la IA gratis, o None si ninguna respondió."""
-    g, m = os.environ.get("GROQ_KEY", ""), os.environ.get("GEMINI_KEY", "")
-    for f, modelos, clave in ((_groq, GROQ, g), (_gemini, GEMINI, m)):
+    """JSON de la IA (16-dic: Claude Haiku primero, por trato y persuasión; Groq y Gemini gratis de respaldo)."""
+    a, g, m = os.environ.get("ANTHROPIC_KEY", ""), os.environ.get("GROQ_KEY", ""), os.environ.get("GEMINI_KEY", "")
+    for f, modelos, clave in ((_claude, CLAUDE, a), (_groq, GROQ, g), (_gemini, GEMINI, m)):
         if not clave:
             continue
         for mo in modelos:
@@ -200,9 +232,15 @@ class Asistente:
             return {"respuesta": "¡Gracias por escribirnos! 💛 Ya te respondemos por aquí en un momento.", "escalar": True,
                     "motivo": "la IA no respondió"}
         esc = bool(o.get("escalar"))
-        resp = PASAR if esc else str(o["respuesta"]).strip()[:700]
+        resp = str(o["respuesta"]).strip()[:700] or PASAR  # 16-dic: al escalar, la IA pide el dato que se necesita
+        if esc and not any(w in resp.lower() for w in ("compañer", "persona", "equipo")):
+            resp = (resp + "\n\n" if resp != PASAR else "") + PASAR
         from ventas.nucleo import normalizar
         pide = bool(set(normalizar(texto).split()) & set(INTENCION))
         if not esc and prod and (o.get("mostrar_producto") or pide) and prod.get("url") not in resp:
             resp = resp + "\n\n" + tarjeta(prod, nombre)
-        return {"respuesta": resp, "escalar": esc, "motivo": str(o.get("motivo") or "")[:200]}
+        tipo = str(o.get("tipo") or "")
+        motivo = str(o.get("motivo") or "")[:200]
+        if esc and tipo == "pedido":
+            motivo = "PEDIDO YA HECHO (revisa en Shopify y AliExpress): " + motivo
+        return {"respuesta": resp, "escalar": esc, "motivo": motivo}
