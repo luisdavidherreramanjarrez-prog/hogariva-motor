@@ -84,6 +84,10 @@ CREATE TABLE IF NOT EXISTS bm.semana_videos (
 ALTER TABLE bm.semana_videos ADD COLUMN IF NOT EXISTS franja text;
 ALTER TABLE bm.semana_videos ADD COLUMN IF NOT EXISTS certificado jsonb;
 CREATE TABLE IF NOT EXISTS bm.semana_marcas (clave text PRIMARY KEY, creada timestamptz NOT NULL DEFAULT now());
+-- 16-dic (Luis): ScrapeCreators sin créditos → la búsqueda automática arranca PAUSADA (una sola vez); Luis la activa por Hermes
+INSERT INTO bm.semana_marcas (clave) SELECT 'pausa_busqueda'
+  WHERE NOT EXISTS (SELECT 1 FROM bm.semana_marcas WHERE clave = 'pausa_inicial_hecha') ON CONFLICT DO NOTHING;
+INSERT INTO bm.semana_marcas (clave) VALUES ('pausa_inicial_hecha') ON CONFLICT DO NOTHING;
 """
 UMBRAL_COLA = int(os.environ.get("SEMANA_UMBRAL_COLA", "12"))  # 16-dic (Luis): una semana de reels (2 al día, lun-sáb)
 
@@ -125,6 +129,23 @@ def lotes_activos(db):
         "SELECT p.semana FROM bm.semana_productos p WHERE p.estado <> 'listo' OR EXISTS (SELECT 1 FROM bm.semana_videos v "
         "WHERE v.semana = p.semana AND (v.estado IN ('pendiente', 'en_cola') OR v.publicado > now() - interval '7 days')) "
         "GROUP BY p.semana ORDER BY p.semana").fetchall()]
+
+
+def pausada(db):
+    """16-dic (Luis): la búsqueda automática se puede pausar (por ejemplo sin créditos de ScrapeCreators) y Luis la
+    vuelve a activar por Hermes. Pausada, la cola se sigue publicando; solo no se busca sola."""
+    return bool(db.execute("SELECT 1 FROM bm.semana_marcas WHERE clave='pausa_busqueda'").fetchone())
+
+
+def pausar_busqueda(pausar=True):
+    db = conectar()
+    if pausar:
+        marcar(db, "pausa_busqueda")
+        return {"nota": "Búsqueda automática PAUSADA. Los reels de la cola siguen saliendo. Para buscar: 'activa la búsqueda "
+                        "automática' o 'propón los productos ahora'."}
+    db.execute("DELETE FROM bm.semana_marcas WHERE clave='pausa_busqueda'")
+    return {"nota": "Búsqueda automática ACTIVADA: cuando la cola baje de "
+                    f"{UMBRAL_COLA} videos, busca sola (máximo 1 vez al día, de 6 a. m. a 6 p. m.)."}
 
 
 def marcar(db, clave):
@@ -1334,6 +1355,11 @@ def vigilar(forzar=False):
     n = len(db.execute(SQL_COLA).fetchall())
     t = ahora_co()
     dias = round(n / 2, 1)
+    if pausada(db) and not forzar:
+        if n < 4 and 7 <= t.hour < 21 and marcar(db, f"aviso_pausa:{t:%Y-%m-%d}"):
+            avisar(f"⏸️ La búsqueda automática está pausada y quedan {n} videos en la cola (≈{dias} días). Cuando quieras, "
+                   "dile a Hermes 'activa la búsqueda automática'.")
+        return {"nota": f"búsqueda automática pausada · cola con {n} videos", "cola": n}
     if n >= UMBRAL_COLA and not forzar:
         return {"nota": f"cola con {n} videos (≈{dias} días de reels): no hace falta buscar", "cola": n}
     revisando = db.execute("SELECT count(*) FROM bm.semana_productos WHERE estado NOT IN ('listo', 'sin_proveedor')").fetchone()[0]

@@ -168,6 +168,15 @@ def proponer_productos_semana() -> dict:
 
 
 @mcp.tool()
+def busqueda_automatica(activar: bool) -> dict:
+    """Activa (activar=true) o pausa (activar=false) la búsqueda AUTOMÁTICA de productos nuevos, la que arranca sola
+    cuando quedan menos de 12 videos en la cola. Úsala SOLO cuando Luis lo pida ("pausa la búsqueda", "activa la
+    búsqueda automática"). Pausada, los reels de la cola siguen saliendo."""
+    from trabajador import semana
+    return semana.pausar_busqueda(pausar=not activar)
+
+
+@mcp.tool()
 def chequeo_semana() -> dict:
     """Prueba YA todas las piezas que usa la lista de productos (TikTok, AliExpress, IA, Instagram, Zernio) y manda el
     resultado a Luis por Telegram. Corre sola antes de cada búsqueda automática; úsala cuando Luis lo pida."""
