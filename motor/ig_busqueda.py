@@ -110,7 +110,7 @@ def _medios(obj, out):
     return out
 
 
-def buscar(consultas, hashtags=(), por_consulta=30):
+def buscar(consultas, hashtags=(), por_consulta=30, producto=""):
     """[{"link","thumbnailUrl","title"}] de reels de Instagram para esas palabras y hashtags.
     1.º la cuenta de búsqueda (gratis). Respaldo: Apify (scraper oficial de hashtags, crédito gratis mensual)."""
     c = cliente()
@@ -146,17 +146,101 @@ def buscar(consultas, hashtags=(), por_consulta=30):
         except Exception as e:
             ESTADO["nota"] = f"el hashtag #{h} falló: {str(e)[:60]}"
         time.sleep(2)
-    ESTADO["nota"] = f"{len(out)} reels revisados dentro de Instagram" if out else (ESTADO["nota"] or "0 reels revisados dentro de Instagram")
+    if out:
+        ESTADO["nota"] = f"{len(out)} reels revisados dentro de Instagram"
+        return out
+    # 16-dic: la cuenta de búsqueda entra, pero Instagram le devuelve TODO vacío ("status: ok", 0 reels): le limitó la
+    # búsqueda. Respaldo: Apify (hashtags), con las mismas palabras. Si tampoco hay nada, la nota lo dice (nunca "no está").
+    # 16-dic: Apify se consulta UNA vez por producto (no por video) con 2 hashtags del producto: todos sus videos se comparan
+    # contra los mismos reels. Así el plan rinde (Luis: "que rinda hasta el final de enero").
+    r = apify_hashtags(hashtags_producto(producto) if producto else list(hashtags or []), por_consulta)
+    if r:
+        ESTADO["nota"] = f"{len(r)} reels revisados dentro de Instagram (respaldo Apify: la cuenta de búsqueda está limitada)"
+        return r
+    ESTADO["nota"] = ESTADO["nota"] or "0 reels: Instagram le limitó la búsqueda a la cuenta de búsqueda y el respaldo no trajo nada"
     return out
 
 
+APIFY_TOPE_MES = int(os.environ.get("APIFY_TOPE_MES", "1500"))  # resultados por mes (Starter cubre 8.200; Free ~1.900)
+APIFY_DIAS = 7  # lo consultado de un producto sirve 7 días
+
+
+def hashtags_producto(producto):
+    """2 hashtags en español que usan las tiendas para este producto (ej. organizadordecocina). La IA barata los saca una
+    sola vez (la respuesta queda guardada); si no responde, se arman con las palabras del nombre."""
+    import re
+    import unicodedata
+
+    def limpio(t):
+        t = "".join(ch for ch in unicodedata.normalize("NFD", str(t).lower()) if unicodedata.category(ch) != "Mn")
+        return re.sub(r"[^a-z0-9]", "", t)
+    out = []
+    try:
+        import ia
+        t = ia._claude(ia.CLAUDE_BARATO[0], "Producto para el hogar que venden tiendas en Instagram (Colombia/México): "
+                       f"{producto}. Dame los 2 hashtags en español MÁS usados para este producto exacto (sin #, sin "
+                       'espacios, ej. organizadordecocina). JSON: {"hashtags": ["...", "..."]}', max_tokens=80)
+        out = [limpio(h) for h in (ia.limpiar_json(t) or {}).get("hashtags") or []] if t else []
+    except Exception:
+        out = []
+    if not out:
+        ps = [w for w in re.findall(r"[a-záéíóúñ]{4,}", str(producto).lower())][:3]
+        out = [limpio("".join(ps[:2])), limpio(ps[0]) if ps else ""]
+    return [h for h in dict.fromkeys(out) if 4 <= len(h) <= 40][:2]
+
+
+def _uso_db():
+    try:
+        import sys as _s
+        _s.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from trabajador import cola
+        db = cola.conectar()
+        db.execute("CREATE TABLE IF NOT EXISTS bm.apify_uso (fecha timestamptz DEFAULT now(), clave text, resultados int, "
+                   "datos text)")
+        return db
+    except Exception:
+        return None
+
+
+def uso_mes():
+    """Resultados de Apify usados este mes (None si no hay base)."""
+    db = _uso_db()
+    if db is None:
+        return None
+    with db:
+        return int(db.execute("SELECT coalesce(sum(resultados), 0) FROM bm.apify_uso "
+                              "WHERE fecha >= date_trunc('month', now())").fetchone()[0])
+
+
 def apify_hashtags(hashtags, n=30):
-    """Respaldo sin cuenta: scraper oficial de hashtags de Apify (usa el crédito gratis de Apify)."""
-    import requests
+    """Respaldo: scraper oficial de hashtags de Apify. 16-dic (ahorro): lo de un producto se guarda 7 días y lo usan todos
+    sus videos; nunca se pasa del tope del mes (APIFY_TOPE_MES resultados)."""
     tok = os.environ.get("APIFY_TOKEN", "").strip()
     hs = [h.lstrip("#") for h in hashtags if h][:2]
     if not (tok and hs):
         return []
+    clave = "|".join(sorted(hs))
+    db = _uso_db()
+    if db is not None:
+        with db:
+            r = db.execute("SELECT datos FROM bm.apify_uso WHERE clave=%s AND fecha > now() - make_interval(days => %s) "
+                           "ORDER BY fecha DESC LIMIT 1", (clave, APIFY_DIAS)).fetchone()
+        if r and r[0]:
+            return json.loads(r[0])
+    usado = uso_mes()
+    if usado is not None and usado + n * len(hs) > APIFY_TOPE_MES:
+        ESTADO["nota"] = f"tope de Apify del mes alcanzado ({usado} de {APIFY_TOPE_MES} resultados)"
+        return []
+    items = _apify_pedir(tok, hs, n)
+    if db is not None:
+        with db:
+            db.execute("INSERT INTO bm.apify_uso (clave, resultados, datos) VALUES (%s,%s,%s)",
+                       (clave, len(items), json.dumps(items, ensure_ascii=False)))
+    return items
+
+
+def _apify_pedir(tok, hs, n):
+    import requests
     try:
         r = requests.post("https://api.apify.com/v2/acts/apify~instagram-hashtag-scraper/run-sync-get-dataset-items",
                           params={"timeout": 150}, headers={"Authorization": "Bearer " + tok},

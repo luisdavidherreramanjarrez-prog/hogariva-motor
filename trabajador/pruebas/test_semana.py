@@ -111,7 +111,7 @@ def test_proponer_completo_con_datos_falsos(monkeypatch):
     from trabajador import avisar as av
     monkeypatch.setattr(av, "enviar", lambda m: enviados.append(m))
     monkeypatch.setattr(av, "enviar_ficha", lambda f, t, b: fichas.append((f, t, b)))
-    monkeypatch.setattr(semana, "en_instagram", lambda url, t="": "libre")
+    monkeypatch.setattr(semana, "en_instagram", lambda url, t="", p="": "libre")
     r = semana.proponer(forzar=True)
     c = r["candidatos"][0]
     assert c["pasa"] and len(c["videos"]) >= 6 and c["intencion"] == 15 and c["libres"] == 6
@@ -139,7 +139,7 @@ def test_chequeo_solo_sabado(monkeypatch):
 def test_sin_tiempo_no_sigue_revisando_instagram(monkeypatch):
     from trabajador import semana
     revisados = []
-    monkeypatch.setattr(semana, "en_instagram", lambda url, t="": revisados.append(url) or "libre")
+    monkeypatch.setattr(semana, "en_instagram", lambda url, t="", p="": revisados.append(url) or "libre")
     monkeypatch.setattr(semana, "_INICIO", semana.time.time() - 100_000)
     c = {"videos": [{"video_id": str(i), "url": f"u{i}", "vistas": 1} for i in range(8)]}
     semana.verificar_instagram(c, None)
@@ -208,7 +208,10 @@ def test_certificado_solo_es_libre_con_pruebas_de_revision():
     bueno = {"dentro_ig": "34 reels revisados dentro de Instagram", "ok": 3, "cuadros": 30, "revisados": ["a", "b"],
              "perfil_existe": False}
     assert semana.certificar([], bueno)[0] == "libre"
-    assert semana.certificar([], {**bueno, "dentro_ig": "0 reels revisados dentro de Instagram"})[0] == "sin_certificar"
+    # 16-dic: sin búsqueda de reels, vale si el creador NO tiene Instagram (visto adentro) + 2 métodos + cuadros
+    assert semana.certificar([], {**bueno, "dentro_ig": "0 reels revisados dentro de Instagram"})[0] == "libre"
+    assert semana.certificar([], {**bueno, "dentro_ig": "0 reels", "perfil_existe": None})[0] == "sin_certificar"
+    assert semana.certificar([], {**bueno, "dentro_ig": "0 reels", "cuadros": 0})[0] == "sin_certificar"
     assert semana.certificar([], {**bueno, "ok": 1})[0] == "sin_certificar"
     assert semana.certificar([], {**bueno, "dudosos": ["x"]})[0] == "dudoso"
     assert semana.certificar(["https://instagram.com/reel/1"], bueno)[0] == "en_instagram"

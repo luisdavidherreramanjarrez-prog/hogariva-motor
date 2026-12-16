@@ -472,7 +472,13 @@ def certificar(pruebas, rev):
         return "en_instagram", cert
     if cert["dudosos"]:
         return "dudoso", cert
-    if n_reels > 0 and cert["metodos_ok"] >= 2 and cert["cuadros"] > 0:
+    # 16-dic: Instagram le bloqueó la búsqueda de reels a la cuenta de búsqueda (devuelve todo vacío) y Apify no tiene
+    # créditos. Un video también queda LIBRE si: el creador NO tiene Instagram (visto desde adentro de Instagram), al menos
+    # 2 métodos respondieron (título e imagen con fotogramas clave), se compararon cuadros y no hay nada dudoso.
+    sin_ig = rev.get("perfil_existe") is False
+    if cert["metodos_ok"] >= 2 and cert["cuadros"] > 0 and (n_reels > 0 or sin_ig):
+        cert["base"] = ("búsqueda de reels dentro de Instagram" if n_reels > 0 else
+                        "el creador no tiene Instagram + búsqueda por título e imagen + cuadros comparados")
         return "libre", cert
     return "sin_certificar", cert
 
@@ -480,15 +486,17 @@ def certificar(pruebas, rev):
 def texto_certificado(cert):
     return (f"cuenta del creador: {cert['cuenta']} · {cert['reels_dentro_ig']} reels revisados dentro de Instagram · "
             f"{cert['comparados']} publicaciones comparadas con {cert['cuadros']} cuadros del video · "
-            f"{cert['metodos_ok']} métodos funcionaron · coincidencias: {len(cert['pruebas'])}")
+            f"{cert['metodos_ok']} métodos funcionaron · coincidencias: {len(cert['pruebas'])}"
+            + (f" · certificado por: {cert['base']}" if cert.get("base") else ""))
 
 
-def en_instagram(url, titulo=""):
+def en_instagram(url, titulo="", producto=""):
     """'libre' (certificado), 'en_instagram', o None si no se pudo certificar. Deja el certificado en CERTS[url]."""
     import tiktok
     autor = (re.search(r"@([^/]+)/", url) or [None, ""])[1]
     try:
-        pruebas = tiktok.video_en_instagram({"url": url, "autor": autor, "titulo": titulo or "", "cover": ""})
+        pruebas = tiktok.video_en_instagram({"url": url, "autor": autor, "titulo": titulo or "", "cover": "",
+                                             "producto": producto or ""})
     except Exception as e:
         print("no pude revisar Instagram:", str(e)[:100], flush=True)
         return None
@@ -517,7 +525,7 @@ def verificar_instagram(c, img_ancla):
             if libres >= VIDEOS_PRODUCTO or not queda_tiempo():
                 break
             if v.get("instagram") is None:
-                v["instagram"] = en_instagram(v["url"], v.get("titulo") or "")
+                v["instagram"] = en_instagram(v["url"], v.get("titulo") or "", c.get("producto") or "")
                 if v["url"] in CERTS:
                     v["cert"] = CERTS[v["url"]]
                 libres += v["instagram"] == "libre"
@@ -1022,11 +1030,16 @@ def revisar_instagram(db, sem, orden, maximo=4):
                        "ORDER BY coalesce(intencion, 3) DESC, vistas DESC LIMIT %s", (sem, orden, maximo)).fetchall()
     libres = db.execute("SELECT count(*) FROM bm.semana_videos WHERE semana=%s AND orden=%s AND instagram='libre'",
                         (sem, orden)).fetchone()[0]
+    try:
+        producto = (db.execute("SELECT producto FROM bm.semana_productos WHERE semana=%s AND orden=%s", (sem, orden)).fetchone()
+                    or [""])[0] or ""
+    except Exception:
+        producto = ""
     for vid, url in filas:
         if libres >= VIDEOS_PRODUCTO:
             db.execute("UPDATE bm.semana_videos SET instagram='sobra', estado='sobra' WHERE semana=%s AND video_id=%s", (sem, vid))
             continue
-        r = en_instagram(url)
+        r = en_instagram(url, "", producto)
         cert = CERTS.get(url)
         if not cert:
             continue  # no se pudo revisar: se intenta en la próxima vuelta
