@@ -475,10 +475,18 @@ def semana_html(est):
     for x in ((est.get("programa") or {}).get("publicados") or []) + ((est.get("programa") or {}).get("programados") or []):
         colores.setdefault(x.get("producto"), paleta[len(colores) % len(paleta)])
     cands = {str(c.get("producto") or "").strip().lower(): c for c in est.get("propuestos") or []}
-    cuadros = "".join(_cuadro_producto(p, cands.get(str(p.get("producto") or "").strip().lower()), colores.get(p.get("producto")))
-                      for p in elegidos) or '<p class="mu">Todavía no hay productos elegidos esta semana.</p>'
+    cuadros = "".join(_cuadro_producto(p, p.get("candidato") or cands.get(str(p.get("producto") or "").strip().lower()),
+                                       colores.get(p.get("producto")))
+                      for p in elegidos) or '<p class="mu">Todavía no hay productos elegidos.</p>'
     ley = "".join(f'<span><i style="background:{c}"></i>{_e(n)}</span>' for n, c in colores.items())
-    return (f'<article class="card"><h4>Calendario de publicación</h4><div class="ley">{ley}</div>'
+    aviso = ""
+    if est.get("lista_pendiente"):
+        aviso = (f'<article class="card"><h4>Lista esperando tu elección</h4><p>{len(est.get("propuestos") or [])} productos '
+                 f'nuevos encontrados. Elige 2 en Telegram (por ejemplo "elegir 1 y 3"); sus videos entran al final de la cola.</p></article>')
+    else:
+        aviso = (f'<p class="mu sm">La búsqueda de productos nuevos arranca sola cuando quedan menos de '
+                 f'{int(est.get("umbral_cola") or 12)} videos en la cola.</p>')
+    return (aviso + f'<article class="card"><h4>Calendario de publicación</h4><div class="ley">{ley}</div>'
             f'{_calendario(est.get("programa"), colores)}</article>'
             f'<div class="g2">{cuadros}</div>')
 

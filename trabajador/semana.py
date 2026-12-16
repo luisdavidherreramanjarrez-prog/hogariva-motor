@@ -6,7 +6,12 @@ Todo automatizado: yo solo superviso, apruebo y veo mejoras."
 
 Tres pasos (MODO):
 
-PROPONER (lunes 6 a. m. Colombia, o cuando Luis lo pida):
+16-dic (Luis): SIN FECHA FIJA. "El sistema de búsqueda debe ser inteligente y adaptarse a la cola": cada 6 horas
+VIGILAR cuenta los videos certificados que faltan por publicar; si quedan menos de 12 (una semana de reels) prueba que
+todo funcione (CHEQUEO) y busca solo. Cada búsqueda es una TANDA propia (L202612161530…): elegir sus productos nunca
+toca los de antes y sus videos van al final de la cola (el tiempo es ilimitado).
+
+PROPONER (cuando la cola baja de 12 videos, o cuando Luis lo pida):
   1. Busca en TikTok (ScrapeCreators, región México, español) videos de hogar con 1 M de vistas o más: las "anclas".
   2. La IA mira cada ancla y dice qué producto es, si es del nicho y lo califica (problema, novedad, valor percibido,
      tamaño del ICP, qué tan fácil se ve el resultado).
@@ -21,7 +26,7 @@ PREPARAR (cada 30 min, no gasta nada si no hay qué hacer):
     sale publicado en la tienda solo. Si el proveedor queda "por confirmar", llega la tarjeta a Luis para que decida.
   - Cuando está en la tienda guarda su link.
 PUBLICAR (lunes a sábado, 11:30 a. m. y 5:30 p. m. Colombia; el domingo no):
-  - 11:30 → el siguiente video del producto 1; 5:30 → el del producto 2. Se edita (2 CTA) y se publica de una.
+  - Cola continua: primero las tandas más viejas, alternando productos. Se edita (2 CTA) y se publica de una.
 """
 import datetime as dt
 import json
@@ -78,7 +83,9 @@ CREATE TABLE IF NOT EXISTS bm.semana_videos (
   PRIMARY KEY (semana, video_id));
 ALTER TABLE bm.semana_videos ADD COLUMN IF NOT EXISTS franja text;
 ALTER TABLE bm.semana_videos ADD COLUMN IF NOT EXISTS certificado jsonb;
+CREATE TABLE IF NOT EXISTS bm.semana_marcas (clave text PRIMARY KEY, creada timestamptz NOT NULL DEFAULT now());
 """
+UMBRAL_COLA = int(os.environ.get("SEMANA_UMBRAL_COLA", "12"))  # 16-dic (Luis): una semana de reels (2 al día, lun-sáb)
 
 
 # ---------- utilidades ----------
@@ -97,6 +104,33 @@ def semana_objetivo(d=None):
     """La semana para la que se preparan los productos: el domingo ya se trabaja para la semana que empieza mañana."""
     d = d or ahora_co()
     return semana_de(d + dt.timedelta(days=1)) if d.weekday() == 6 else semana_de(d)
+
+
+def nuevo_lote(d=None):
+    """16-dic: cada búsqueda es su propia tanda. Ordena después de las semanas viejas (2026-W51 < L…) y por fecha."""
+    return "L" + (d or ahora_co()).strftime("%Y%m%d%H%M")
+
+
+def lote_pendiente(db):
+    """La tanda propuesta más reciente que Luis todavía no ha elegido (o None)."""
+    r = db.execute("SELECT c.semana FROM bm.semana_candidatos c WHERE NOT EXISTS (SELECT 1 FROM bm.semana_productos p "
+                   "WHERE p.semana = c.semana) AND c.creado > now() - interval '14 days' GROUP BY c.semana "
+                   "ORDER BY max(c.creado) DESC LIMIT 1").fetchone()
+    return r[0] if r else None
+
+
+def lotes_activos(db):
+    """Tandas con productos que todavía se preparan, videos por publicar o reels de los últimos 7 días."""
+    return [r[0] for r in db.execute(
+        "SELECT p.semana FROM bm.semana_productos p WHERE p.estado <> 'listo' OR EXISTS (SELECT 1 FROM bm.semana_videos v "
+        "WHERE v.semana = p.semana AND (v.estado IN ('pendiente', 'en_cola') OR v.publicado > now() - interval '7 days')) "
+        "GROUP BY p.semana ORDER BY p.semana").fetchall()]
+
+
+def marcar(db, clave):
+    """True la primera vez que se marca esa clave (para no repetir búsquedas ni recordatorios)."""
+    return bool(db.execute("INSERT INTO bm.semana_marcas (clave) VALUES (%s) ON CONFLICT DO NOTHING RETURNING clave",
+                           (clave,)).fetchone())
 
 
 def sin_tildes(t):
@@ -417,19 +451,10 @@ def ya_usados(db):
 
 
 def proponer(forzar=False):
-    """Domingo 2 p. m.: prepara la lista COMPLETA (proveedor, presupuesto y videos revisados en Instagram) sin avisar.
-    Lunes 6 a. m.: se la manda a Luis. Cuando Luis la pide (forzar): la prepara y la manda de una."""
-    dia = ahora_co().weekday()
-    if not forzar and dia not in (0, 6):
-        return {"nota": "la lista se prepara el domingo y llega el lunes a las 6 a. m. (o cuando Luis la pide)"}
+    """Prepara la lista COMPLETA de una tanda nueva (proveedor, presupuesto y videos revisados en Instagram) y se la manda
+    a Luis. 16-dic: ya no hay día fijo; la lanza VIGILAR cuando la cola baja, o Luis cuando la pide."""
     db = conectar()
-    sem = semana_objetivo()
-    if not forzar and dia == 0:  # lunes: mandar lo que se dejó listo el domingo
-        guardados = [r[0] for r in db.execute("SELECT datos FROM bm.semana_candidatos WHERE semana=%s ORDER BY numero",
-                                              (sem,)).fetchall()]
-        if guardados:
-            enviar_lista(guardados)
-            return {"nota": f"lista del domingo enviada: {len(guardados)} productos"}
+    sem = nuevo_lote()
     r = preparar_lista_shop(db, sem) if FUENTE == "shop" else preparar_lista(db, sem)
     if FUENTE == "shop" and not any(c.get("pasa") for c in r["candidatos"]) and queda_tiempo():
         # respaldo: si TikTok Shop no dio ninguno que pase, se prueba con los videos virales (el método de antes)
@@ -437,9 +462,8 @@ def proponer(forzar=False):
         r2 = preparar_lista(db, sem)
         if any(c.get("pasa") for c in r2["candidatos"]):
             r = r2
-    if forzar or dia == 0:
-        enviar_lista(r["candidatos"], r["anclas"])
-    return {k: v for k, v in r.items() if k != "anclas"}
+    enviar_lista(r["candidatos"], r["anclas"])
+    return {"tanda": sem} | {k: v for k, v in r.items() if k != "anclas"}
 
 
 def enviar_lista(cs, n_anclas=0):
@@ -992,10 +1016,11 @@ def elegir(numeros):
     if len(nums) != PRODUCTOS_SEMANA:
         return {"error": f"necesito {PRODUCTOS_SEMANA} números de la lista (por ejemplo: 1 y 3)"}
     db = conectar()
-    sem = semana_objetivo()
-    filas = {r[0]: r[1] for r in db.execute("SELECT numero, datos FROM bm.semana_candidatos WHERE semana = %s", (sem,)).fetchall()}
+    sem = lote_pendiente(db)  # 16-dic: la tanda que espera elección; las anteriores NUNCA se tocan
+    filas = {r[0]: r[1] for r in db.execute("SELECT numero, datos FROM bm.semana_candidatos WHERE semana = %s",
+                                            (sem,)).fetchall()} if sem else {}
     if not filas:
-        return {"error": "esta semana todavía no hay productos propuestos; pide 'propón los productos de la semana ahora'"}
+        return {"error": "no hay una lista de productos esperando tu elección; pide 'propón los productos ahora'"}
     faltan = [n for n in nums if n not in filas]
     if faltan:
         return {"error": f"no existe el número {faltan[0]} en la lista de esta semana"}
@@ -1019,7 +1044,7 @@ def elegir(numeros):
     cola.encolar(db, "semana_preparar", {}, clave=f"semana_preparar:elegir:{sem}:{int(time.time())}")
     return {"semana": sem, "elegidos": elegidos,
             "nota": "Listo. Ahora reviso Instagram video por video, valido el proveedor y publico los productos en la "
-                    "tienda; los reels salen lunes a sábado a las 11:30 a. m. y 5:30 p. m."}
+                    "tienda; sus reels entran al final de la cola (11:30 a. m. y 5:30 p. m., lunes a sábado)."}
 
 
 # ---------- PREPARAR ----------
@@ -1131,7 +1156,8 @@ def aprobar(cid):
 
 def preparar():
     notas = []
-    for sem in dict.fromkeys([semana_de(), semana_objetivo()]):
+    db = conectar()
+    for (sem,) in db.execute("SELECT DISTINCT semana FROM bm.semana_productos WHERE estado <> 'listo' ORDER BY 1").fetchall():
         notas.append(preparar_semana(sem))
     return {"nota": " | ".join(n for n in notas if n) or "nada que preparar"}
 
@@ -1283,8 +1309,8 @@ def publicar(forzar_franja=None):
         return {"nota": "esta franja ya tiene su reel"}  # nunca 2 reels en la misma franja
     cola_ = ordenar_cola(db.execute(SQL_COLA).fetchall(), _ultimo_publicado(db))
     if not cola_:
-        avisar("⚠️ Ya no quedan videos certificados en la cola de publicación. La búsqueda del domingo trae más; si "
-               "quieres llenar antes, mándale a Hermes un video tuyo (Flow).")
+        avisar("⚠️ Ya no quedan videos certificados en la cola de publicación. Si hay una lista de productos esperando, "
+               "elige 2 para llenarla; si quieres llenar antes, mándale a Hermes un video tuyo (Flow).")
         return {"nota": "cola vacía: sin videos certificados"}
     sem, orden, vid, url, producto, link = cola_[0]
     from trabajador import cola
@@ -1295,12 +1321,52 @@ def publicar(forzar_franja=None):
     return {"nota": f"reel de {producto} en preparación ({url}) · quedan {len(cola_) - 1} en la cola"}
 
 
-# ---------- CHEQUEO PREVIO (sábado) ----------
-def chequeo(forzar=False):
-    """15-dic (Luis): "imagínate esperar una semana y que no se validen por algún problema". El sábado 9 a. m. se
-    prueba cada pieza que usa la lista del domingo; si algo falla, Luis lo sabe con un día de margen para arreglarlo."""
-    if not forzar and ahora_co().weekday() != 5:
-        return {"nota": "el chequeo previo corre los sábados"}
+# ---------- VIGILAR LA COLA (cada 6 horas) ----------
+def vigilar(forzar=False):
+    """16-dic (Luis): "estar adelantados una semana y así no perder la cola". No gasta IA ni Apify: solo cuenta.
+    - Cola con UMBRAL_COLA o más videos certificados: nada.
+    - Productos elegidos todavía en revisión: se espera (van a sumar videos).
+    - Lista esperando elección de Luis: no se busca otra; se le recuerda una vez al día.
+    - Si no: chequeo de las piezas y, si pasa, búsqueda (máximo 1 al día, entre 6 a. m. y 6 p. m. para que la lista
+      llegue de día)."""
+    from trabajador import cola
+    db = conectar()
+    n = len(db.execute(SQL_COLA).fetchall())
+    t = ahora_co()
+    dias = round(n / 2, 1)
+    if n >= UMBRAL_COLA and not forzar:
+        return {"nota": f"cola con {n} videos (≈{dias} días de reels): no hace falta buscar", "cola": n}
+    revisando = db.execute("SELECT count(*) FROM bm.semana_productos WHERE estado NOT IN ('listo', 'sin_proveedor')").fetchone()[0]
+    if revisando and not forzar:
+        return {"nota": f"cola con {n} videos; {revisando} producto(s) elegidos todavía en revisión: espero sus videos", "cola": n}
+    pend = lote_pendiente(db)
+    if pend:
+        viejo = db.execute("SELECT min(creado) < now() - interval '20 hours' FROM bm.semana_candidatos WHERE semana=%s",
+                           (pend,)).fetchone()[0]
+        if viejo and 7 <= t.hour < 21 and marcar(db, f"recordar:{t:%Y-%m-%d}"):
+            avisar(f"📋 Quedan {n} videos en la cola (≈{dias} días de reels). Tienes una lista de productos esperando: "
+                   "elige 2 (por ejemplo \"elegir 1 y 3\") para que no se corte la cola.")
+        return {"nota": f"cola con {n} videos; esperando que Luis elija de la lista {pend}", "cola": n}
+    if db.execute("SELECT 1 FROM tareas WHERE tipo IN ('semana_proponer', 'semana_chequeo') AND "
+                  "estado IN ('pendiente', 'en_espera', 'en_curso') LIMIT 1").fetchone():
+        return {"nota": f"cola con {n} videos; ya hay una búsqueda en marcha", "cola": n}
+    if not forzar and not 6 <= t.hour < 18:
+        return {"nota": f"cola con {n} videos; busco en horario de día (6 a. m. a 6 p. m.)", "cola": n}
+    if not marcar(db, f"busqueda:{t:%Y-%m-%d}") and not forzar:
+        return {"nota": f"cola con {n} videos; hoy ya se buscó (máximo 1 búsqueda al día)", "cola": n}
+    avisar(f"📉 Quedan {n} videos en la cola (≈{dias} días de reels). Empiezo a buscar productos nuevos para ir una "
+           "semana adelantados. Primero pruebo que todo funcione.")
+    cola.encolar(db, "semana_chequeo", {"forzar": True, "luego_buscar": True}, clave=f"semana_chequeo:cola:{t:%Y%m%d%H%M}")
+    return {"nota": f"cola con {n} videos: chequeo y búsqueda en marcha", "cola": n}
+
+
+# ---------- CHEQUEO PREVIO (antes de cada búsqueda) ----------
+BLOQUEAN = ("TikTok (ScrapeCreators)", "AliExpress", "Instagram (cuenta de búsqueda)")  # sin estas no sirve buscar
+
+
+def chequeo(forzar=False, luego_buscar=False):
+    """15-dic (Luis): "imagínate esperar una semana y que no se validen por algún problema". Antes de cada búsqueda se
+    prueba cada pieza; si falla una de las que la bloquean, no se gasta en buscar y Luis lo sabe de una."""
     pruebas = {}
     try:  # TikTok (ScrapeCreators): 1 búsqueda real
         from trabajador import video_del_producto as vdp
@@ -1340,51 +1406,76 @@ def chequeo(forzar=False):
     except Exception as e:
         pruebas["Publicación (Zernio)"] = (False, str(e)[:80])
     malas = [k for k, (ok, _) in pruebas.items() if not ok]
-    ls = ["🧪 Chequeo del sábado (antes de la lista del domingo):"] + [f"{'✅' if ok else '❌'} {k}: {d}" for k, (ok, d) in pruebas.items()]
-    ls.append("Todo listo: el domingo 2 p. m. se prepara la lista y el lunes 6 a. m. te llega." if not malas else
-              "⚠️ Hay que arreglar lo marcado con ❌ antes del domingo 2 p. m. Mándale esta captura a Claude.")
+    graves = [k for k in malas if k in BLOQUEAN]
+    ls = ["🧪 Chequeo antes de buscar productos:"] + [f"{'✅' if ok else '❌'} {k}: {d}" for k, (ok, d) in pruebas.items()]
+    if graves:
+        ls.append("⚠️ No busco hasta que se arregle lo marcado con ❌ (mañana lo intento otra vez). Mándale esta captura a Claude.")
+    elif luego_buscar:
+        ls.append("Todo listo: empiezo la búsqueda; la lista te llega en unas horas." +
+                  (" (Lo marcado con ❌ no frena la búsqueda, pero hay que revisarlo.)" if malas else ""))
+    else:
+        ls.append("Todo listo." if not malas else "⚠️ Hay que arreglar lo marcado con ❌. Mándale esta captura a Claude.")
     avisar("\n".join(ls))
+    if luego_buscar and not graves:
+        from trabajador import cola
+        cola.encolar(conectar(), "semana_proponer", {"forzar": True, "motivo": "la cola bajó"},
+                     clave=f"semana_proponer:cola:{ahora_co():%Y%m%d%H%M}")
     return {"nota": "chequeo: " + ("todo bien" if not malas else "fallan " + ", ".join(malas)), "pruebas": {k: list(v) for k, v in pruebas.items()}}
 
 
 # ---------- estado (Hermes y panel) ----------
-def estado():
-    db = conectar()
-    sem = semana_objetivo()
-    def prov(pv):
-        pv = pv or {}
-        return {k: pv.get(k) for k in ("encontrado", "motivo", "link", "costo", "envio", "dias", "venta", "gana", "venta2",
-                                       "gana2", "stock", "pedidos", "por_que")} | {"respaldo": len(pv.get("respaldo") or [])}
+def _cert_texto(cert):
+    try:
+        return texto_certificado(cert) if cert else None
+    except Exception:
+        return None
 
-    cands = [dict(numero=r[0], **{k: r[1].get(k) for k in ("producto", "puntaje", "intencion", "quejas", "pasa", "motivos",
-                                                           "problema", "novedad", "valor", "icp", "facil", "razones",
-                                                           "veredicto", "ganadores", "rasgos", "libres", "foto")},
-                  shop=r[1].get("shop"), proveedor=prov(r[1].get("proveedor")),
-                  videos=len(r[1].get("videos") or []),
-                  links=[{"url": v.get("url"), "vistas": v.get("vistas"), "intencion": v.get("intencion"),
-                          "instagram": v.get("instagram"),
-                          "certificado": texto_certificado(v["cert"]) if v.get("cert") else None}
-                         for v in (r[1].get("videos") or [])[:12]])
-             for r in db.execute("SELECT numero, datos FROM bm.semana_candidatos WHERE semana=%s ORDER BY numero", (sem,)).fetchall()]
+
+def _resumen_cand(numero, d):
+    d = d or {}
+    pv = d.get("proveedor") or {}
+    prov = {k: pv.get(k) for k in ("encontrado", "motivo", "link", "costo", "envio", "dias", "venta", "gana", "venta2",
+                                   "gana2", "stock", "pedidos", "por_que")} | {"respaldo": len(pv.get("respaldo") or [])}
+    return dict(numero=numero, **{k: d.get(k) for k in ("producto", "puntaje", "intencion", "quejas", "pasa", "motivos",
+                                                        "problema", "novedad", "valor", "icp", "facil", "razones",
+                                                        "veredicto", "ganadores", "rasgos", "libres", "foto")},
+                shop=d.get("shop"), proveedor=prov, videos=len(d.get("videos") or []),
+                links=[{"url": v.get("url"), "vistas": v.get("vistas"), "intencion": v.get("intencion"),
+                        "instagram": v.get("instagram"),
+                        "certificado": _cert_texto(v.get("cert"))}
+                       for v in (d.get("videos") or [])[:12]])
+
+
+def estado():
+    """16-dic: la lista que espera elección (si hay) y los productos de TODAS las tandas activas, en orden de cola."""
+    db = conectar()
+    pend = lote_pendiente(db)
+    cands = [_resumen_cand(r[0], r[1]) for r in db.execute(
+        "SELECT numero, datos FROM bm.semana_candidatos WHERE semana=%s ORDER BY numero", (pend,)).fetchall()] if pend else []
+    lotes = lotes_activos(db)
     prods = []
-    for orden, producto, link, estado_p in db.execute(
-            "SELECT orden, producto, link, estado FROM bm.semana_productos WHERE semana=%s ORDER BY orden", (sem,)).fetchall():
-        vs = db.execute("SELECT estado, instagram, count(*) FROM bm.semana_videos WHERE semana=%s AND orden=%s "
-                        "GROUP BY 1, 2", (sem, orden)).fetchall()
-        det = [{"url": u, "vistas": vi, "intencion": it, "instagram": ig, "estado": e,
-                "publicado": pu,
-                "certificado": c if isinstance(c, dict) else (json.loads(c) if c else None)}
-               for u, vi, it, ig, e, pu, c in db.execute(
-                   "SELECT url, vistas, intencion, instagram, estado, to_char(publicado AT TIME ZONE 'America/Bogota', "
-                   "'YYYY-MM-DD HH24:MI'), certificado FROM bm.semana_videos "
-                   "WHERE semana=%s AND orden=%s ORDER BY instagram='libre' DESC, vistas DESC NULLS LAST", (sem, orden)).fetchall()]
-        prods.append({"orden": orden, "producto": producto, "link": link, "estado": estado_p,
-                      "videos": {f"{e}/{ig or 'sin revisar'}": n for e, ig, n in vs}, "detalle": det})
+    for sem in lotes:
+        for orden, producto, link, estado_p, datos in db.execute(
+                "SELECT orden, producto, link, estado, datos FROM bm.semana_productos WHERE semana=%s ORDER BY orden",
+                (sem,)).fetchall():
+            vs = db.execute("SELECT estado, instagram, count(*) FROM bm.semana_videos WHERE semana=%s AND orden=%s "
+                            "GROUP BY 1, 2", (sem, orden)).fetchall()
+            det = [{"url": u, "vistas": vi, "intencion": it, "instagram": ig, "estado": e,
+                    "publicado": pu,
+                    "certificado": c if isinstance(c, dict) else (json.loads(c) if c else None)}
+                   for u, vi, it, ig, e, pu, c in db.execute(
+                       "SELECT url, vistas, intencion, instagram, estado, to_char(publicado AT TIME ZONE 'America/Bogota', "
+                       "'YYYY-MM-DD HH24:MI'), certificado FROM bm.semana_videos "
+                       "WHERE semana=%s AND orden=%s ORDER BY instagram='libre' DESC, vistas DESC NULLS LAST", (sem, orden)).fetchall()]
+            prods.append({"semana": sem, "orden": orden, "producto": producto, "link": link, "estado": estado_p,
+                          "videos": {f"{e}/{ig or 'sin revisar'}": n for e, ig, n in vs}, "detalle": det,
+                          "candidato": _resumen_cand(None, datos) if isinstance(datos, dict) else None})
     try:
         prog = programa(db)
     except Exception as e:
         prog = {"error": str(e)[:120]}
-    return {"semana": sem, "propuestos": cands, "elegidos": prods, "programa": prog}
+    return {"semana": pend or (lotes[-1] if lotes else semana_de()), "lista_pendiente": pend, "lotes": lotes,
+            "propuestos": cands, "elegidos": prods, "programa": prog, "umbral_cola": UMBRAL_COLA}
 
 
 def main():
@@ -1397,7 +1488,9 @@ def main():
     elif modo == "publicar":
         r = publicar()
     elif modo == "chequeo":
-        r = chequeo(forzar=bool(d.get("forzar")))
+        r = chequeo(forzar=bool(d.get("forzar")), luego_buscar=bool(d.get("luego_buscar")))
+    elif modo == "vigilar":
+        r = vigilar(forzar=bool(d.get("forzar")))
     else:
         r = estado()
     json.dump(r, open("resultado.json", "w"), ensure_ascii=False, default=str)
