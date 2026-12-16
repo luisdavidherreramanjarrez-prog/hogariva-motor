@@ -178,7 +178,7 @@ def una_vuelta(db):
         db.execute("SELECT fallar_tarea(%s, 'temporal', %s)", (tid, mensaje or "falló"))
     print(f"[{dt.datetime.utcnow():%H:%M}] tarea {tid} {tipo}: {'ok' if ok else 'falló'}", flush=True)
     from trabajador import avisar
-    avisar.tarea(tipo, ok, resultado, mensaje)
+    avisar.tarea(tipo, ok, resultado, mensaje, datos or {})
     return True
 
 

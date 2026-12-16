@@ -11,7 +11,7 @@ import requests
 PAISES_OK = {"validado": "✅", "sourcing pedido": "⏳"}
 
 
-def texto(tipo, ok, r, mensaje=""):
+def texto(tipo, ok, r, mensaje="", datos=None):
     """El mensaje para Luis, o None si esa tarea no merece aviso."""
     r = r or {}
     if tipo == "retro":
@@ -43,6 +43,13 @@ def texto(tipo, ok, r, mensaje=""):
         g = [x for x in r.get("gestor") or [] if not x.get("reintentar")]
         if not g:
             return None
+        if (datos or {}).get("semana"):
+            # 16-dic (Luis): "¿qué quiere decir 19/100?" — el puntaje de la validación vieja no aplica a los productos
+            # de la semana: aquí la validación solo sube el producto con su proveedor
+            if any(x.get("estado") in PAISES_OK for x in g):
+                return ("🗓️ Producto de la semana validado con su proveedor. Se aprueba solo y sube a la tienda; "
+                        "te aviso con ✅ producto listo. No tienes que hacer nada.")
+            return "⚠️ Producto de la semana: " + str(g[0].get("motivo") or g[0].get("estado"))[:200]
         buenos = [x for x in g if x.get("estado") in PAISES_OK]
         lineas = [f"🧪 Validación terminada: {len(buenos)} de {len(g)} pasaron."]
         for x in g[:8]:
@@ -194,7 +201,13 @@ def fichas_nuevas(db_bm, limite=6):
     ya = {r[0] for r in db_bm.execute("SELECT id FROM bm.fichas_avisadas WHERE enviado OR fallas >= 3").fetchall()}
     with n8n_tablas.conectar() as db:
         fs = n8n_tablas.filas(db, "Candidatos supervisor", "upper(coalesce(estado, '')) = 'PENDIENTE'", limite=50)
-    return [{k: str(x.get(k) or "") for k in CAMPOS} for x in reversed(fs) if int(x["id"]) not in ya][:limite]
+    # 16-dic: los productos de la semana se aprueban solos: no se manda tarjeta con botones (confundía)
+    try:
+        semana = {r[0] for r in db_bm.execute("SELECT video_id FROM bm.semana_videos").fetchall()}
+    except Exception:
+        semana = set()
+    return [{k: str(x.get(k) or "") for k in CAMPOS} for x in reversed(fs) if int(x["id"]) not in ya
+            and not any(v and v in str(x.get("video") or "") for v in semana)][:limite]
 
 
 def mandar_fichas_nuevas():
@@ -237,8 +250,8 @@ def enviar(msg):
         return False
 
 
-def tarea(tipo, ok, r, mensaje=""):
+def tarea(tipo, ok, r, mensaje="", datos=None):
     try:
-        return enviar(texto(tipo, ok, r, mensaje))
+        return enviar(texto(tipo, ok, r, mensaje, datos))
     except Exception:
         return False
