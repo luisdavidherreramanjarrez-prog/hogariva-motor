@@ -672,10 +672,16 @@ def mismo_video(capturas, img_ig):
                                                for c in caps + [ig]]
 
     def preguntar(modelos, excepto=None):
-        for m in modelos:
+        # 16-dic: si las IA gratis de Google no responden (cupo agotado), confirma Claude. Antes quedaba "no se pudo
+        # confirmar" = dudoso y se perdían todos los videos de la semana.
+        for m in list(modelos) + [c for c in (CLAUDE_BARATO + CLAUDE_FINO) if c not in modelos]:
             if m == excepto:
                 continue
-            o = limpiar_json(_gemini(m, partes, timeout=90))
+            if m.startswith("claude"):
+                t = _claude(m, PROMPT_MISMO_VIDEO, max_tokens=1500, bloques=caps + [ig], diario=False)
+                o = limpiar_json(t) if t else None
+            else:
+                o = limpiar_json(_gemini(m, partes, timeout=90))
             if isinstance(o, list) and o and isinstance(o[0], dict):
                 o = o[0]
             if isinstance(o, dict) and isinstance(o.get("detalles"), list):

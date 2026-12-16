@@ -1047,7 +1047,36 @@ def revisar_instagram(db, sem, orden, maximo=4):
         db.execute("UPDATE bm.semana_videos SET instagram=%s, estado=%s, certificado=%s WHERE semana=%s AND video_id=%s",
                    (estado, "pendiente" if r == "libre" else "descartado", json.dumps(cert, ensure_ascii=False), sem, vid))
         libres += r == "libre"
-    return libres
+    return depurar_dudosos(db, sem, orden, libres)
+
+
+def depurar_dudosos(db, sem, orden, libres=None):
+    """16-dic (Luis): todos los videos de un producto quedaban "dudosos" por las MISMAS publicaciones de Instagram. Si
+    una publicación sale "parecida" en 2 o más videos DISTINTOS del mismo producto, es el mismo PRODUCTO, no el mismo
+    video (un reel no puede ser 5 videos distintos): no cuenta como dudosa. Un video que queda sin dudosos y cumple la
+    certificación (2 métodos, cuadros comparados, sin pruebas y reels revisados o creador sin Instagram) pasa a libre."""
+    filas = db.execute("SELECT video_id, certificado FROM bm.semana_videos WHERE semana=%s AND orden=%s AND "
+                       "instagram='dudoso' AND certificado IS NOT NULL", (sem, orden)).fetchall()
+    cuenta = {}
+    for _, c in filas:
+        c = c if isinstance(c, dict) else json.loads(c or "{}")
+        for l in set(c.get("dudosos") or []):
+            cuenta[l] = cuenta.get(l, 0) + 1
+    for vid, c in filas:
+        c = c if isinstance(c, dict) else json.loads(c or "{}")
+        quedan = [l for l in c.get("dudosos") or [] if cuenta.get(l, 0) < 2]
+        if quedan == (c.get("dudosos") or []):
+            continue
+        c["dudosos_mismo_producto"] = [l for l in c.get("dudosos") or [] if cuenta.get(l, 0) >= 2]
+        c["dudosos"] = quedan
+        ok = (not quedan and not c.get("pruebas") and int(c.get("metodos_ok") or 0) >= 2 and int(c.get("cuadros") or 0) > 0
+              and (int(c.get("reels_dentro_ig") or 0) > 0 or c.get("cuenta") == "sin Instagram"))
+        if ok:
+            c["base"] = (c.get("base") or "certificado") + "; lo 'parecido' era el mismo producto en varios videos, no este video"
+        db.execute("UPDATE bm.semana_videos SET instagram=%s, estado=%s, certificado=%s WHERE semana=%s AND video_id=%s",
+                   ("libre" if ok else "dudoso", "pendiente" if ok else "descartado", json.dumps(c, ensure_ascii=False), sem, vid))
+    return db.execute("SELECT count(*) FROM bm.semana_videos WHERE semana=%s AND orden=%s AND instagram='libre'",
+                      (sem, orden)).fetchone()[0]
 
 
 def rellenar(db, sem, orden, datos, vistos):
