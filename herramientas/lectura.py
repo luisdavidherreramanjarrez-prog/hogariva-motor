@@ -185,7 +185,8 @@ def datos_tienda():
         extra["semana"] = {"error": f"el sistema de la semana todavía no ha corrido: {str(e)[:80]}"}
     try:
         g = s.gasto_ia()
-        extra.update(gasto_ia=g.get("mes_usd"), tope_ia=g.get("tope_usd", 4))
+        extra.update(gasto_ia=g.get("mes_usd"), tope_ia=g.get("tope_usd", 4), gasto_origen=g.get("por_origen") or [],
+                     gasto_hoy=g.get("hoy_usd"))
     except Exception:
         pass
     return tienda, ventas, extra

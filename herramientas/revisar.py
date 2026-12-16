@@ -335,7 +335,15 @@ def tablero(grupos, filas, tienda, ventas, extra):
     if grupos["videos"]:
         aten.append(f'<a href="?v=videos">{len(grupos["videos"])} video(s) editados listos para publicar</a>')
     if extra.get("gasto_ia") is not None:
-        aten.append(f'<span>Gasto de IA del mes: {extra["gasto_ia"]:.2f}'.replace(".", ",") + f' USD de {extra.get("tope_ia", 4):.0f}</span>')
+        NOMBRES_GASTO = {"semana_proponer": "Búsqueda de la semana", "validar_links": "Validar productos",
+                         "verificar_precios": "Agente de precios y stock", "editar_video": "Edición de videos",
+                         "publicar_tienda": "Publicar en la tienda", "otro": "Otros"}
+        det = "".join(f'<br><small>· {_e(NOMBRES_GASTO.get(o.get("origen"), o.get("origen")))}: '
+                      f'{float(o.get("usd") or 0):.2f} USD ({int(o.get("llamadas") or 0)} usos)</small>'.replace(".", ",")
+                      for o in (extra.get("gasto_origen") or [])[:5])
+        hoy_g = (f' · hoy {extra["gasto_hoy"]:.2f}'.replace(".", ",")) if extra.get("gasto_hoy") is not None else ""
+        aten.append(f'<span>Gasto de IA del mes: {extra["gasto_ia"]:.2f}'.replace(".", ",")
+                    + f' USD de {extra.get("tope_ia", 4):.0f}{hoy_g}{det}</span>')
     top = sorted(vs, key=lambda x: -float(x.get("ingresos") or 0))[:5]
     top_html = "".join(f'<div class="hb"><span>{_e(x.get("titulo"))}</span><div><i style="width:'
                        f'{round(100 * float(x.get("ingresos") or 0) / max(1, float(top[0].get("ingresos") or 1)))}%"></i></div>'

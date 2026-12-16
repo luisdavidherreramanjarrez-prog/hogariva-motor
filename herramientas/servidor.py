@@ -254,6 +254,10 @@ def gasto_ia() -> dict:
         fs = _filas(db, "SELECT modelo, count(*) AS llamadas, sum(usd)::float AS usd FROM bm.gasto_ia "
                         "WHERE fecha >= date_trunc('month', now()) GROUP BY modelo ORDER BY 3 DESC", ())
         hoy = _filas(db, "SELECT coalesce(sum(usd), 0)::float AS usd FROM bm.gasto_ia WHERE fecha >= date_trunc('day', now())", ())
+        db.execute("ALTER TABLE bm.gasto_ia ADD COLUMN IF NOT EXISTS origen text")
+        por_origen = _filas(db, "SELECT coalesce(origen, 'antes del 16-dic (sin dato)') AS origen, count(*) AS llamadas, "
+                                "sum(usd)::float AS usd FROM bm.gasto_ia WHERE fecha >= date_trunc('month', now()) "
+                                "GROUP BY 1 ORDER BY 3 DESC", ())
     total = round(sum(f["usd"] or 0 for f in fs), 3)
     hoy_usd = round((hoy[0]["usd"] if hoy else 0) or 0, 3)
     import calendar
@@ -261,7 +265,7 @@ def gasto_ia() -> dict:
     d = datetime.date.today()  # misma regla que motor/ia.py cupo_hoy: lo que queda / días que faltan (con hoy)
     queda = 4 - (total - hoy_usd)
     cupo = round(max(0.0, min(queda, 2 * queda / (calendar.monthrange(d.year, d.month)[1] - d.day + 1))), 3)
-    return {"mes_usd": total, "tope_usd": 4, "hoy_usd": hoy_usd, "cupo_hoy_usd": cupo, "por_modelo": fs,
+    return {"mes_usd": total, "tope_usd": 4, "hoy_usd": hoy_usd, "cupo_hoy_usd": cupo, "por_modelo": fs, "por_origen": por_origen,
             "nota": "El tope se reparte parejo: cada día se puede gastar hasta el doble de lo que queda dividido entre los días que faltan; "
                     "si se usa el cupo del día, sigue con IA gratis hasta mañana. Lo repetido no se paga dos veces. "
                     "Hermes (Haiku) se cobra aparte en la consola de Anthropic."}
