@@ -766,14 +766,20 @@ MAX_CONTAR = int(os.environ.get("SEMANA_MAX_CONTAR", "25"))  # 16-dic: 40 → 25
 
 
 def ganadores(p):
-    """Cuántos videos distintos de 100 mil+ en español tiene el producto (2 búsquedas, por su nombre y como lo
-    busca la señora). Devuelve (n, videos)."""
+    """Cuántos videos distintos de 100 mil+ en español tiene el producto. Devuelve (n, videos).
+    16-dic: antes eran solo 2 búsquedas en un orden (una página cada una) y un producto con cientos de videos salía con
+    11. Ahora: hasta 4 frases × 2 órdenes, y se PARA apenas llega a MIN_GANADORES (no gasta de más)."""
     vistos, out = set(), []
-    for q in list(dict.fromkeys(x for x in (p.get("busqueda"), p.get("producto")) if x))[:2]:
-        for v in buscar(q, orden="relevance", fecha="all-time"):
-            if v["video_id"] not in vistos and es_valido(v, MIN_VIDEO):
-                vistos.add(v["video_id"])
-                out.append(v)
+    frases = list(dict.fromkeys(x for x in (p.get("busqueda"), p.get("producto"), f"{p.get('producto')} tiktok shop",
+                                            f"{p.get('busqueda') or p.get('producto')} reseña") if x))
+    for q in frases:
+        for orden in ("relevance", "most-liked"):
+            if len(out) >= MIN_GANADORES:
+                return len(out), out
+            for v in buscar(q, orden=orden, fecha="all-time"):
+                if v["video_id"] not in vistos and es_valido(v, MIN_VIDEO):
+                    vistos.add(v["video_id"])
+                    out.append(v)
     return len(out), out
 PROMPT_SHOP = """Foto de un producto de TikTok Shop México. Título: "{titulo}".
 Vendemos en Colombia productos para el HOGAR a señoras de más de 30 (cocina, limpieza, organización, baño, lavandería,

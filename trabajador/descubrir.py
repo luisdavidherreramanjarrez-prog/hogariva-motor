@@ -335,6 +335,8 @@ def buscar(consulta, cuantos=30):
 def en_espanol(v):
     t = " " + str(v.get("title") or "").lower() + " "
     es, en = len(_ES.findall(t)), len(_EN.findall(t))
+    if es == en == 0:  # 16-dic: solo hashtags/emojis ("#organizacion ✨"): salió de una búsqueda en español de México
+        return True
     return es > en or (es == en and str(v.get("region") or "").upper() in {"MX", "CO", "AR", "CL", "PE", "EC", "VE", "ES", "US", "GT", "DO", "BO", "UY", "PY", "CR", "PA", "HN", "SV", "NI", "PR"})
 
 

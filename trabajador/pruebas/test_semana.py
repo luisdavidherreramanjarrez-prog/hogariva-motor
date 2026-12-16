@@ -321,3 +321,23 @@ def test_shop_no_vuelve_a_contar_los_mismos(monkeypatch):
     semana.preparar_lista_shop(DB(), "L1")
     assert contados == ["n1", "n2"] and guardados == ["n1", "n2"]
     assert "me salté 2" in semana.RESUMEN[0]
+
+
+def test_ganadores_busca_mas_y_para_al_llegar(monkeypatch):
+    llamadas = []
+    n = iter(range(10_000))
+
+    def falso(q, orden="most-liked", fecha="last-6-months"):
+        llamadas.append((q, orden))
+        return [{"video_id": str(next(n)), "play_count": 200_000, "title": "#organizacion"} for _ in range(6)]
+    monkeypatch.setattr(semana, "buscar", falso)
+    from trabajador import producto_primero as pp
+    monkeypatch.setattr(pp, "es_negocio", lambda v: False)
+    total, _ = semana.ganadores({"producto": "organizador giratorio", "busqueda": "organizador de especias"})
+    assert total >= semana.MIN_GANADORES and len(llamadas) == -(-semana.MIN_GANADORES // 6)  # para apenas llega
+
+
+def test_solo_hashtags_cuenta_como_espanol():
+    from trabajador import descubrir
+    assert descubrir.en_espanol({"title": "#organizacion #orden ✨", "region": ""})
+    assert not descubrir.en_espanol({"title": "Kitchen gadget you must have", "region": ""})
