@@ -94,3 +94,34 @@ def test_perfil_ig_usa_la_cuenta_de_busqueda_si_instagram_bloquea(monkeypatch):
     monkeypatch.setattr(ig_busqueda, "perfil", lambda u: (True, [{"link": "l", "imgs": [], "texto": ""}], "1 publicaciones"))
     e, posts, nota = tiktok.perfil_ig("creador")
     assert e is True and "cuenta de búsqueda" in nota
+
+
+def test_apify_una_vez_por_producto_y_tope(monkeypatch):
+    """16-dic: los videos de un producto comparten la consulta (7 días) y nunca se pasa del tope del mes."""
+    import ig_busqueda as g
+    llamadas = []
+
+    class DB:
+        guardado = []
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def execute(self, q, p=()):
+            class R:
+                def __init__(s, v): s.v = v
+                def fetchone(s): return s.v
+            if q.startswith("SELECT datos"):
+                hit = [d for c, n, d in DB.guardado if c == p[0]]
+                return R((hit[-1],) if hit else None)
+            if q.startswith("SELECT coalesce"):
+                return R((sum(n for _, n, _ in DB.guardado),))
+            if q.startswith("INSERT"):
+                DB.guardado.append(p)
+            return R(None)
+    monkeypatch.setattr(g, "_uso_db", lambda: DB())
+    monkeypatch.setenv("APIFY_TOKEN", "t")
+    monkeypatch.setattr(g, "_apify_pedir", lambda tok, hs, n: llamadas.append(hs) or [{"link": f"l{i}"} for i in range(n)])
+    assert len(g.apify_hashtags(["organizadordecocina", "organizador"])) == 30
+    assert len(g.apify_hashtags(["organizador", "organizadordecocina"])) == 30  # mismo producto: no se vuelve a pagar
+    assert len(llamadas) == 1
+    monkeypatch.setattr(g, "APIFY_TOPE_MES", 50)
+    assert g.apify_hashtags(["otro", "producto"]) == [] and "tope de Apify" in g.ESTADO["nota"]

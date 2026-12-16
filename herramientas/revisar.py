@@ -342,8 +342,10 @@ def tablero(grupos, filas, tienda, ventas, extra):
                       f'{float(o.get("usd") or 0):.2f} USD ({int(o.get("llamadas") or 0)} usos)</small>'.replace(".", ",")
                       for o in (extra.get("gasto_origen") or [])[:5])
         hoy_g = (f' · hoy {extra["gasto_hoy"]:.2f}'.replace(".", ",")) if extra.get("gasto_hoy") is not None else ""
+        ap = (f'<br><small>· Apify (revisión de Instagram): {extra["apify"]} de {extra.get("apify_tope") or 1500} resultados '
+              f'este mes</small>') if extra.get("apify") is not None else ""
         aten.append(f'<span>Gasto de IA del mes: {extra["gasto_ia"]:.2f}'.replace(".", ",")
-                    + f' USD de {extra.get("tope_ia", 4):.0f}{hoy_g}{det}</span>')
+                    + f' USD de {extra.get("tope_ia", 4):.0f}{hoy_g}{det}{ap}</span>')
     top = sorted(vs, key=lambda x: -float(x.get("ingresos") or 0))[:5]
     top_html = "".join(f'<div class="hb"><span>{_e(x.get("titulo"))}</span><div><i style="width:'
                        f'{round(100 * float(x.get("ingresos") or 0) / max(1, float(top[0].get("ingresos") or 1)))}%"></i></div>'

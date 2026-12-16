@@ -186,7 +186,7 @@ def datos_tienda():
     try:
         g = s.gasto_ia()
         extra.update(gasto_ia=g.get("mes_usd"), tope_ia=g.get("tope_usd", 4), gasto_origen=g.get("por_origen") or [],
-                     gasto_hoy=g.get("hoy_usd"))
+                     gasto_hoy=g.get("hoy_usd"), apify=g.get("apify_resultados_mes"), apify_tope=g.get("apify_tope_mes"))
     except Exception:
         pass
     return tienda, ventas, extra

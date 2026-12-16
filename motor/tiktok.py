@@ -655,7 +655,7 @@ def video_en_instagram(v, mp4=None):
         import ig_busqueda
         tags = re.findall(r"#(\w+)", v.get("titulo") or "")
         clave = " ".join(re.findall(r"[a-záéíóúñ]{4,}", titulo.lower())[:4])
-        for o in ig_busqueda.buscar([clave, v.get("producto") or ""], tags):
+        for o in ig_busqueda.buscar([clave, v.get("producto") or ""], tags, producto=v.get("producto") or ""):
             _cand(o, "instagram")
         rev["dentro_ig"] = ig_busqueda.ESTADO["nota"]
         if re.match(r"[1-9]\d* reels revisados dentro de Instagram", ig_busqueda.ESTADO["nota"]):  # 16-dic: también con respaldo Apify
