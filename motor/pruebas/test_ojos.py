@@ -110,3 +110,19 @@ def test_triaje_haiku_descarta_y_sonnet_confirma(monkeypatch):
     r = ojos.mismos_videos(b"ref", "x", "", [b"a", b"b", b"c"])
     assert r == ["distinto", "mismo", "distinto"]
     assert llamadas == [(ojos.ia.CLAUDE_BARATO[0], 3), (None, 2)]  # Sonnet solo vio 2 de 3
+
+
+def test_ig_busqueda_usa_apify_si_instagram_devuelve_vacio(monkeypatch):
+    import ig_busqueda as g
+
+    class C:
+        def fbsearch_reels_v2(self, q):
+            return {"reels_serp_modules": [], "status": "ok"}
+
+        def hashtag_medias_reels_v1(self, h, amount=30):
+            return []
+    monkeypatch.setattr(g, "cliente", lambda: C())
+    monkeypatch.setattr(g.time, "sleep", lambda s: None)
+    monkeypatch.setattr(g, "apify_hashtags", lambda hs, n=30: [{"link": "https://www.instagram.com/reel/x/", "thumbnailUrl": "", "title": ""}] if hs else [])
+    r = g.buscar(["organizador cocina"], [])
+    assert len(r) == 1 and g.ESTADO["nota"].startswith("1 reels revisados dentro de Instagram")
