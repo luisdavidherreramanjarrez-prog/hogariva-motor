@@ -29,3 +29,15 @@ def test_claude_siempre_da_espacio_para_responder(monkeypatch):
     monkeypatch.setattr(ia.requests, "post", lambda *a, **k: pedido.update(k["json"]) or R())
     assert ia._claude("claude-haiku-5-5", "x", max_tokens=80, diario=False)
     assert pedido["max_tokens"] >= 1024
+
+
+def test_mismo_video_usa_claude_si_gemini_no_responde(monkeypatch):
+    """16-dic: sin cupo de Gemini todo quedaba 'dudoso'. Ahora confirma Claude (dos modelos para acusar)."""
+    import ia
+    monkeypatch.setattr(ia, "_a_jpeg", lambda b: b)
+    monkeypatch.setattr(ia, "_gemini", lambda *a, **k: None)
+    usados = []
+    distinto = '{"detalles": [{"detalle": "fondo", "en_instagram": false}, {"detalle": "mano", "en_instagram": false}, {"detalle": "texto", "en_instagram": false}]}'
+    monkeypatch.setattr(ia, "_claude", lambda m, p, **k: usados.append(m) or distinto)
+    si, por = ia.mismo_video([b"c1"], b"ig")
+    assert si is False and usados and usados[0].startswith("claude")
