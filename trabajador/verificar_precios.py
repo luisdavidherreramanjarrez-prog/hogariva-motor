@@ -6,7 +6,9 @@ Todos los días (y cuando Luis lo pide a Hermes) revisa cada producto ACTIVO de 
 2. Los precios que debería tener (la misma fórmula del panel: $50.000 COP de ganancia en el país con el envío más
    caro, con el 4 % de pago y el Lleva 2 aguantando el 8 % de bienvenida).
 3. La ganancia real en cada país (en COP; la tienda convierte a la moneda de cada país).
-4. Si gana menos de lo acordado → SUBE los precios solo y avisa (antes → ahora, por qué). Nunca los baja solo: si
+4. Que tenga exactamente 3 ofertas (Lleva 1, 2 y 3) con precios bien escalonados, y avisa si al proveedor le quedan
+   menos de 50 unidades (16-dic).
+5. Si gana menos de lo acordado → SUBE los precios solo y avisa (antes → ahora, por qué). Nunca los baja solo: si
    sobra mucho margen, solo lo sugiere. Si no puede ver el costo o no hay stock → avisa, no toca nada.
 No usa IA: es aritmética con los datos del proveedor. Costo en IA: 0.
 """
@@ -136,6 +138,39 @@ def decidir_stock(n, pid, stock):
         elif disp and cerrado:
             reponer.append(v["id"])
     return agotar, reponer, hay
+
+
+# ---------- Ofertas y stock bajo (Luis, 16-dic: "que todo esté correcto") ----------
+STOCK_BAJO = 50
+
+
+def revisar_ofertas(n):
+    """'' si el producto tiene exactamente Lleva 1, 2 y 3 bien escalonados; si no, el problema en palabras simples.
+    16-dic: con colores la página mostraba "Lleva 4 por el precio de 1"."""
+    vs = (n.get("variants") or {}).get("nodes") or []
+    titulos = [v.get("title") or "" for v in vs]
+    if titulos != ["Lleva 1", "Lleva 2", "Lleva 3"]:
+        return (f"tiene {len(vs)} opciones ({', '.join(titulos[:6])}{'…' if len(titulos) > 6 else ''}); deben ser solo "
+                "Lleva 1, Lleva 2 y Lleva 3. Revísalo antes de que alguien compre")
+    p1, p2, p3 = (float(v.get("price") or 0) for v in vs)
+    if not (0 < p1 < p2 < p3):
+        return f"los precios no suben en orden (Lleva 1 {p1:,.0f} · Lleva 2 {p2:,.0f} · Lleva 3 {p3:,.0f})"
+    if p2 >= 2 * p1:
+        return f"el Lleva 2 ({p2:,.0f}) no ahorra nada frente a 2 de Lleva 1 ({2 * p1:,.0f})"
+    if p3 > 3 * p1:
+        return f"el Lleva 3 ({p3:,.0f}) cuesta más que 3 de Lleva 1 ({3 * p1:,.0f})"
+    return ""
+
+
+def stock_bajo(n, pid, stock):
+    """Unidades del proveedor de la variante que se vende, si quedan pocas (menos de STOCK_BAJO); si no, None."""
+    sids = {_sku_id(v.get("sku"), pid) for v in (n.get("variants") or {}).get("nodes") or []} - {None}
+    vals = [stock[s] for s in sids if stock.get(s) is not None] if sids else \
+        [x for x in stock.values() if x is not None]
+    if not vals:
+        return None
+    u = max(vals) if not sids else min(vals)
+    return u if 0 < u < STOCK_BAJO else None
 
 
 def aplicar_stock(gql, tok, pid_producto, agotar, reponer):
@@ -323,8 +358,10 @@ def guardar_fotos(fotos):
             db.execute("DELETE FROM bm.precios_tienda WHERE NOT (shopify_id = ANY(%s))", ([f["shopify_id"] for f in fotos],))
 
 
-def costo_y_envios(tipo, pid, paises, tok_cj, fx):
-    """(costo_usd, {cc: envio_usd}, nota) con datos de HOY del proveedor."""
+def costo_y_envios(tipo, pid, paises, tok_cj, fx, sku_venta=None):
+    """(costo_usd, {cc: envio_usd}, nota) con datos de HOY del proveedor.
+    16-dic: si el SKU de la tienda dice qué variante se vende, se usa el costo de ESA variante (la "más cara" podía ser
+    otro paquete u otro tamaño y subir el precio sin razón); si no, la más cara."""
     if tipo == "ae":
         import aliexpress
         import ae_principal
@@ -333,7 +370,7 @@ def costo_y_envios(tipo, pid, paises, tok_cj, fx):
         skus = ae_principal._skus(det)
         if not skus:
             return None, {}, "AliExpress no muestra variantes con precio y stock (¿se agotó?)"
-        sku, costo = max(skus, key=lambda x: x[1])
+        sku, costo = next((x for x in skus if str(x[0]) == str(sku_venta)), None) or max(skus, key=lambda x: x[1])
         envs = {}
         for cc in paises:
             r, _ = aliexpress.envio(pid, sku, cc)  # devuelve ((usd, días, servicio), respuesta cruda)
@@ -400,8 +437,12 @@ def main():
             avisos.append(f"• {n['title']}: no está habilitado en ningún país (no lo ve nadie en la tienda)")
             fotos.append(foto_producto(n, tipo, None, {}, None, cop, fx, nota="no está habilitado en ningún país"))
             continue
+        mal = revisar_ofertas(n)
+        if mal:
+            avisos.append(f"• 🚨 {n['title']}: {mal}")
         try:
-            costo, envs, nota = costo_y_envios(tipo, pid, paises, tok_cj, fx)
+            costo, envs, nota = costo_y_envios(tipo, pid, paises, tok_cj, fx, sku_venta=next(
+                (_sku_id(v.get("sku"), pid) for v in (n.get("variants") or {}).get("nodes") or [] if _sku_id(v.get("sku"), pid)), None))
         except Exception as e:
             costo, envs, nota = None, {}, f"{type(e).__name__}: {str(e)[:80]}"
         if tipo == "ae" and pid in DETALLES:
@@ -410,6 +451,9 @@ def main():
                 estado_stock = "agotado" if not hay else ("parcial" if ag or any(
                     v.get("inventoryPolicy") == "DENY" and (v.get("inventoryItem") or {}).get("tracked") and v["id"] not in rp
                     for v in (n.get("variants") or {}).get("nodes") or []) else "ok")
+                pocas = stock_bajo(n, pid, stock_ae(DETALLES[pid])) if hay else None
+                if pocas:
+                    avisos.append(f"• {n['title']}: al proveedor le quedan solo {pocas} unidades: pronto se agota")
                 err = aplicar_stock(finanzas.gql, tok, n["id"], ag, rp)
                 if err:
                     avisos.append(f"• {n['title']}: quise marcar el stock y Shopify dijo: {err}")

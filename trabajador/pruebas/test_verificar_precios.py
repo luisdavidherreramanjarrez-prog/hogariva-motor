@@ -144,3 +144,20 @@ def test_main_no_tapa_funciones_del_modulo():
     locales = {s.get_name() for s in main.get_symbols() if s.is_assigned() and not s.is_imported()}
     funciones = {n for n, o in vars(vp).items() if inspect.isfunction(o) and o.__module__ == vp.__name__}
     assert not (locales & funciones), locales & funciones
+
+
+def test_revisar_ofertas_detecta_colores_y_precios_raros():
+    from trabajador import verificar_precios as vp
+    def n(*vs):
+        return {"variants": {"nodes": [{"title": t, "price": p} for t, p in vs]}}
+    assert vp.revisar_ofertas(n(("Lleva 1", "100"), ("Lleva 2", "180"), ("Lleva 3", "300"))) == ""
+    assert "6 opciones" in vp.revisar_ofertas(n(*[("Negro / Lleva 1", "100")] * 6))
+    assert "no ahorra" in vp.revisar_ofertas(n(("Lleva 1", "100"), ("Lleva 2", "200"), ("Lleva 3", "300")))
+    assert "más que 3" in vp.revisar_ofertas(n(("Lleva 1", "100"), ("Lleva 2", "180"), ("Lleva 3", "310")))
+
+
+def test_stock_bajo_de_la_variante_que_se_vende():
+    from trabajador import verificar_precios as vp
+    n = {"variants": {"nodes": [{"sku": "AE-9-111"}, {"sku": "AE-9-111-X2"}]}}
+    assert vp.stock_bajo(n, "9", {"111": 12, "222": 900}) == 12
+    assert vp.stock_bajo(n, "9", {"111": 400}) is None
