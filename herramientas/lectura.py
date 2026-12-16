@@ -85,8 +85,8 @@ if len(REVISAR) >= 32:
             fs = n8n_tablas.filas(db, "Candidatos supervisor", "\"createdAt\" > now() - interval '90 days'", limite=1500)
         fs = [{k: (str(v) if v is not None else "") for k, v in f.items()} for f in fs]
         vista = request.query_params.get("v", "inicio")
-        vids = revisar.videos_listos(os.environ.get("MEDIOS_DIR", "/medios"))
         tienda, ventas, extra = datos_tienda()
+        vids = revisar.videos_listos(os.environ.get("MEDIOS_DIR", "/medios"), ids=extra.get("ids_semana"))
         return _html(revisar.pagina(fs, vista, decidir=f"/revisar/{REVISAR}/decidir", base=f"/revisar/{REVISAR}/", videos=vids,
                                     q=request.query_params.get("q", ""), tienda=tienda, ventas=ventas, extra=extra,
                                     aviso=request.query_params.get("aviso", "")))
@@ -159,6 +159,14 @@ def datos_tienda():
                 ventas[v["shopify_id"]] = v
     except Exception:
         ventas = {}
+    if tienda:  # 16-dic (Luis): ventas y "lo que más vende" solo de los productos que hoy están en la tienda
+        activos = {p.get("shopify_id") for p in tienda}
+        ventas = {k: v for k, v in ventas.items() if k in activos}
+    try:  # 16-dic: "Videos listos" solo con los videos del sistema de la semana
+        with s._bm() as db:
+            extra["ids_semana"] = [r["video_id"] for r in s._filas(db, "SELECT video_id FROM bm.semana_videos")]
+    except Exception:
+        extra["ids_semana"] = None
     try:
         with s._bm() as db:
             extra["avisos"] = s._filas(db, "SELECT id, creada, tipo, producto, texto, link FROM bm.notificaciones "

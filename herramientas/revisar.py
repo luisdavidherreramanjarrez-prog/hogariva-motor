@@ -145,16 +145,21 @@ def tarjeta(f, decidir=None):
 {al}{_tabla_ofertas(d)}{_pasos(d)}{botones}</article>"""
 
 
-def videos_listos(medios_dir, maximo=20):
-    """Videos ya editados (carpeta con reel.mp4 + manifiesto.json + textos.json), los más nuevos primero."""
+def videos_listos(medios_dir, maximo=20, ids=None):
+    """Videos ya editados (carpeta con reel.mp4 + manifiesto.json + textos.json), los más nuevos primero.
+    16-dic (Luis): con ids (video_id de bm.semana_videos) solo salen los del sistema de la semana; la carpeta termina
+    en los últimos 6 dígitos del video de TikTok (cadena_video.slug). Las carpetas viejas no se borran."""
     from pathlib import Path
     out = []
+    fin = None if ids is None else {"-" + str(i)[-6:] for i in ids if i}
     raiz = Path(medios_dir)
     if not raiz.is_dir():
         return out
     for c in raiz.iterdir():
         r, m, t = c / "reel.mp4", c / "manifiesto.json", c / "textos.json"
         if not (c.is_dir() and r.exists() and m.exists() and t.exists()):
+            continue
+        if fin is not None and not any(c.name.endswith(f) for f in fin):
             continue
         try:
             out.append({"carpeta": c.name, "fecha": r.stat().st_mtime, "m": json.loads(m.read_text(encoding="utf-8")),
