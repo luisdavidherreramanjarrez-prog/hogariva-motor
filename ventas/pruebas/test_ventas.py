@@ -155,3 +155,24 @@ def test_sin_ia_no_improvisa(tmp_path):
     v = Ventas(Almacen(), Productos(_medios(tmp_path)), IGFalso(), asistente=asis)
     r = v.procesar(_dm("M20", "tienen en azul?", quien="U9"))
     assert r[0]["escalar"] and avisos and "http" not in r[0]["texto"]
+
+
+def test_pedido_ya_hecho_pide_numero_y_avisa_a_luis_como_pedido():
+    from ventas.asistente import Asistente, Catalogo
+    a = Asistente(Catalogo(None), llamar_ia=lambda p: {
+        "respuesta": "¡Qué pena la espera! 💛 ¿Me compartes el número de pedido (empieza por #) y tu correo? Una compañera lo revisa ya.",
+        "escalar": True, "tipo": "pedido", "motivo": "no le ha llegado"}, avisar=lambda t: True)
+    r = a.responder("hace dos semanas pedí y no me ha llegado", [])
+    assert r["escalar"] and "número de pedido" in r["respuesta"] and r["motivo"].startswith("PEDIDO YA HECHO")
+    assert "REGLAS" not in r["respuesta"]
+
+
+def test_no_se_responde_a_la_cuenta_propia(monkeypatch):
+    from ventas.nucleo import Ventas
+    monkeypatch.setenv("MARCA_USUARIOS", "hogariva.shop")
+
+    class Alm:
+        def primera_vez(self, k): return True
+
+    v = Ventas(Alm(), None, type("IG", (), {"ig_id": None})())
+    assert v._comentario({"id": "c1", "text": "PRECIO", "from": {"id": "9", "username": "hogariva.shop"}}) == {"accion": "es de la marca"}
