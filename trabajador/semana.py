@@ -1211,35 +1211,88 @@ def franja(h=None):
     return None
 
 
+SQL_COLA = ("SELECT v.semana, v.orden, v.video_id, v.url, p.producto, p.link FROM bm.semana_videos v "
+            "JOIN bm.semana_productos p ON p.semana = v.semana AND p.orden = v.orden "
+            "WHERE v.estado = 'pendiente' AND v.instagram = 'libre' AND p.link IS NOT NULL "
+            "ORDER BY v.semana, v.orden, coalesce(v.intencion, 3) DESC, v.vistas DESC")
+
+
+def ordenar_cola(pendientes, ultimo=None):
+    """16-dic (Luis): se publican TODOS los videos válidos (4, 7 o 9), en una cola continua: primero las semanas más
+    viejas; dentro de la semana se alternan los productos y, si uno se acaba, el otro sigue. ultimo = (semana, orden) del
+    último reel publicado, para seguir la alternancia. Devuelve la lista en el orden en que van a salir."""
+    por = {}
+    for f in pendientes:
+        por.setdefault((f[0], f[1]), []).append(f)
+    out, ult = [], ultimo
+    while por:
+        sem = min(k[0] for k in por)
+        grupos = sorted(k for k in por if k[0] == sem)
+        k = next((g for g in grupos if g != ult), grupos[0])
+        out.append(por[k].pop(0))
+        if not por[k]:
+            del por[k]
+        ult = k
+    return out
+
+
+def _ultimo_publicado(db):
+    r = db.execute("SELECT semana, orden FROM bm.semana_videos WHERE franja IS NOT NULL ORDER BY publicado DESC NULLS LAST "
+                   "LIMIT 1").fetchone()
+    return (r[0], r[1]) if r else None
+
+
+def espacios(desde=None, n=30):
+    """Los próximos n espacios de publicación (lunes a sábado, 11:30 a. m. y 5:30 p. m., hora Colombia)."""
+    t = desde or ahora_co()
+    out, d = [], t.replace(minute=0, second=0, microsecond=0)
+    while len(out) < n:
+        if d.weekday() != 6:
+            for i, h in enumerate(HORAS_PUBLICAR):
+                slot = d.replace(hour=h, minute=30)
+                if slot >= t - dt.timedelta(minutes=30):
+                    out.append((slot, i))
+        d = (d + dt.timedelta(days=1)).replace(hour=0)
+    return out[:n]
+
+
+def programa(db, n=30):
+    """Calendario para el panel: lo ya publicado (con fecha y hora) + lo que viene, espacio por espacio."""
+    hechos = [{"fecha": str(f[0])[:16], "producto": f[1], "video": f[2], "estado": f[3], "orden": f[4], "semana": f[5]}
+              for f in db.execute("SELECT to_char(v.publicado AT TIME ZONE 'America/Bogota', 'YYYY-MM-DD HH24:MI'), p.producto, "
+                                  "v.url, v.estado, v.orden, v.semana "
+                                  "FROM bm.semana_videos v JOIN bm.semana_productos p ON p.semana=v.semana AND p.orden=v.orden "
+                                  "WHERE v.franja IS NOT NULL ORDER BY v.publicado DESC LIMIT 20").fetchall()]
+    cola_ = ordenar_cola(db.execute(SQL_COLA).fetchall(), _ultimo_publicado(db))
+    hoy = f"{ahora_co():%Y-%m-%d}"
+    usados = {str(f[0]) for f in db.execute("SELECT franja FROM bm.semana_videos WHERE franja LIKE %s", (hoy + ":%",)).fetchall()}
+    vienen = []
+    for (slot, i), f in zip([e for e in espacios(n=n + 2) if f"{e[0]:%Y-%m-%d}:{e[1]}" not in usados], cola_):
+        vienen.append({"fecha": f"{slot:%Y-%m-%d %H:%M}", "producto": f[4], "video": f[3], "estado": "programado",
+                       "orden": f[1], "semana": f[0]})
+    return {"publicados": list(reversed(hechos)), "programados": vienen[:n], "en_cola": len(cola_)}
+
+
 def publicar(forzar_franja=None):
     i = forzar_franja if forzar_franja is not None else franja()
     if i is None:
         return {"nota": "domingo o fuera de horario: no se publica"}
     db = conectar()
-    sem = semana_de()
     marca = f"{ahora_co():%Y-%m-%d}:{i}"
     if db.execute("SELECT 1 FROM bm.semana_videos WHERE franja=%s", (marca,)).fetchone():
         return {"nota": "esta franja ya tiene su reel"}  # nunca 2 reels en la misma franja
-    orden = i + 1
-    p = db.execute("SELECT producto, link FROM bm.semana_productos WHERE semana=%s AND orden=%s", (sem, orden)).fetchone()
-    if not p or not p[1]:
-        # si ese producto no está listo, la franja la usa el otro (nunca se pierde un reel)
-        otro = db.execute("SELECT orden, producto, link FROM bm.semana_productos WHERE semana=%s AND link IS NOT NULL "
-                          "ORDER BY orden LIMIT 1", (sem,)).fetchone()
-        if not otro:
-            return {"nota": "todavía no hay producto de la semana en la tienda"}
-        orden, p = otro[0], (otro[1], otro[2])
-    v = db.execute("SELECT video_id, url FROM bm.semana_videos WHERE semana=%s AND orden=%s AND estado='pendiente' "
-                   "AND instagram='libre' ORDER BY coalesce(intencion, 3) DESC, vistas DESC LIMIT 1", (sem, orden)).fetchone()
-    if not v:
-        avisar(f"⚠️ {p[0]}: ya no quedan videos libres esta semana. Mándale a Hermes un video tuyo (Flow) o elige otro producto.")
-        return {"nota": f"{p[0]}: sin videos libres"}
+    cola_ = ordenar_cola(db.execute(SQL_COLA).fetchall(), _ultimo_publicado(db))
+    if not cola_:
+        avisar("⚠️ Ya no quedan videos certificados en la cola de publicación. La búsqueda del domingo trae más; si "
+               "quieres llenar antes, mándale a Hermes un video tuyo (Flow).")
+        return {"nota": "cola vacía: sin videos certificados"}
+    sem, orden, vid, url, producto, link = cola_[0]
     from trabajador import cola
-    cola.encolar(db, "preparar_video", {"video": v[1], "link": p[1], "producto": p[0], "inmediato": True},
-                 clave=f"semana:reel:{v[0]}")
+    cola.encolar(db, "preparar_video", {"video": url, "link": link, "producto": producto, "inmediato": True},
+                 clave=f"semana:reel:{vid}")
     db.execute("UPDATE bm.semana_videos SET estado='en_cola', publicado=now(), franja=%s WHERE semana=%s AND video_id=%s",
-               (marca, sem, v[0]))
-    return {"nota": f"reel de {p[0]} en preparación ({v[1]})"}
+               (marca, sem, vid))
+    return {"nota": f"reel de {producto} en preparación ({url}) · quedan {len(cola_) - 1} en la cola"}
 
 
 # ---------- CHEQUEO PREVIO (sábado) ----------
@@ -1318,9 +1371,20 @@ def estado():
             "SELECT orden, producto, link, estado FROM bm.semana_productos WHERE semana=%s ORDER BY orden", (sem,)).fetchall():
         vs = db.execute("SELECT estado, instagram, count(*) FROM bm.semana_videos WHERE semana=%s AND orden=%s "
                         "GROUP BY 1, 2", (sem, orden)).fetchall()
+        det = [{"url": u, "vistas": vi, "intencion": it, "instagram": ig, "estado": e,
+                "publicado": pu,
+                "certificado": c if isinstance(c, dict) else (json.loads(c) if c else None)}
+               for u, vi, it, ig, e, pu, c in db.execute(
+                   "SELECT url, vistas, intencion, instagram, estado, to_char(publicado AT TIME ZONE 'America/Bogota', "
+                   "'YYYY-MM-DD HH24:MI'), certificado FROM bm.semana_videos "
+                   "WHERE semana=%s AND orden=%s ORDER BY instagram='libre' DESC, vistas DESC NULLS LAST", (sem, orden)).fetchall()]
         prods.append({"orden": orden, "producto": producto, "link": link, "estado": estado_p,
-                      "videos": {f"{e}/{ig or 'sin revisar'}": n for e, ig, n in vs}})
-    return {"semana": sem, "propuestos": cands, "elegidos": prods}
+                      "videos": {f"{e}/{ig or 'sin revisar'}": n for e, ig, n in vs}, "detalle": det})
+    try:
+        prog = programa(db)
+    except Exception as e:
+        prog = {"error": str(e)[:120]}
+    return {"semana": sem, "propuestos": cands, "elegidos": prods, "programa": prog}
 
 
 def main():

@@ -371,58 +371,118 @@ ESTADO_PROD = {"preparando": ("q", "Revisando Instagram"), "validando": ("a", "V
                "sin_proveedor": ("r", "Sin proveedor: elige otro")}
 
 
+DIAS = ("Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo")
+
+
+def _fecha_bonita(f):
+    try:
+        d = dt.datetime.strptime(str(f)[:16], "%Y-%m-%d %H:%M")
+    except Exception:
+        return str(f or "")
+    h = d.strftime("%I:%M %p").lstrip("0").replace("AM", "a. m.").replace("PM", "p. m.")
+    return f"{DIAS[d.weekday()]} {d.day}", h
+
+
+def _calendario(prog, colores):
+    """Calendario visual: cada día con sus espacios (lo publicado y lo programado), con el color de cada producto."""
+    prog = prog or {}
+    if prog.get("error"):
+        return f'<p class="mu">{_e(prog["error"])}</p>'
+    items = [dict(x, hecho=True) for x in prog.get("publicados") or []] + [dict(x, hecho=False) for x in prog.get("programados") or []]
+    dias = {}
+    for x in items:
+        dia, hora = _fecha_bonita(x.get("fecha"))
+        dias.setdefault((str(x.get("fecha"))[:10], dia), []).append((hora, x))
+    if not dias:
+        return '<p class="mu">No hay videos en la cola todavía.</p>'
+    html = ""
+    for (fecha, dia), xs in sorted(dias.items()):
+        cel = ""
+        for hora, x in xs:
+            col = colores.get(x.get("producto"), "#7A6F68")
+            est = "✅ Publicado" if x["hecho"] and x.get("estado") == "publicado" else \
+                "⏳ Preparando" if x["hecho"] else "Programado"
+            cel += (f'<a class="sl{" hc" if x["hecho"] else ""}" style="border-left-color:{col}" href="{_e(x.get("video"))}" '
+                    f'target="_blank"><b>{_e(hora)}</b><span>{_e(x.get("producto"))}</span><small>{est}</small></a>')
+        html += f'<div class="dia"><h5>{_e(dia)}<small>{_e(fecha[5:])}</small></h5>{cel}</div>'
+    return (f'<p class="mu sm">{int(prog.get("en_cola") or 0)} video(s) certificados en la cola · 11:30 a. m. y 5:30 p. m., '
+            f'lunes a sábado · toca un espacio para ver el video</p><div class="cal">{html}</div>')
+
+
+def _cuadro_producto(p, c, color):
+    """Cuadro de un producto de la semana: datos, videos, encontrados en Instagram, calificación, ficha y proveedor."""
+    det = p.get("detalle") or []
+    a_publicar = [v for v in det if v.get("instagram") == "libre" and v.get("estado") == "pendiente"]
+    publicados = [v for v in det if v.get("publicado")]
+    en_ig = [v for v in det if v.get("instagram") in ("en_instagram", "dudoso")]
+    link = (f'<a class="lk" href="{_e(p.get("link"))}" target="_blank">Ver en la tienda</a>' if p.get("link")
+            else '<span class="mu">Aún no está en la tienda</span>')
+    kp = "".join(f'<div><b>{n}</b><span>{t}</span></div>' for n, t in
+                 ((len(a_publicar), "por publicar"), (len(publicados), "publicados"), (len(en_ig), "ya en Instagram / dudosos")))
+    pub = "".join(f'<li>{_e(" · ".join(_fecha_bonita(v["publicado"])))} · <a href="{_e(v.get("url"))}" target="_blank">video</a>'
+                  f' · <span class="mu">rendimiento: aparece cuando lleguen las estadísticas de Instagram y TikTok</span></li>'
+                  for v in publicados) or '<li class="mu">Todavía no se ha publicado ninguno.</li>'
+    porp = "".join(f'<li><a href="{_e(v.get("url"))}" target="_blank">{_e(v.get("vistas"))} vistas</a>'
+                   + (f' · {_e(v.get("intencion"))}% piden' if v.get("intencion") is not None else "") + '</li>'
+                   for v in a_publicar) or '<li class="mu">No quedan videos por publicar.</li>'
+    ig_html = ""
+    for v in en_ig:
+        ce = v.get("certificado") or {}
+        cuenta = str(ce.get("cuenta") or "")
+        cu = cuenta.split("tiene Instagram: ", 1)[1] if cuenta.startswith("tiene Instagram: ") else ""
+        enl = "".join(f'<a href="{_e(l)}" target="_blank">publicación {i + 1}</a> '
+                      for i, l in enumerate((ce.get("pruebas") or []) + (ce.get("dudosos") or [])))
+        ig_html += (f'<li><a href="{_e(v.get("url"))}" target="_blank">Video de TikTok</a> · '
+                    f'{"❌ ya está en Instagram" if v.get("instagram") == "en_instagram" else "⚠️ dudoso"}'
+                    + (f' · <a href="{_e(cu)}" target="_blank">cuenta del creador</a>' if cu else "")
+                    + (f'<br><small>{enl}</small>' if enl else "") + '</li>')
+    ig_html = ig_html or '<li class="mu">Ninguno: todos los revisados estaban libres.</li>'
+    ficha = ""
+    if c:
+        raz = c.get("razones") or {}
+        nombres = (("problema", "Problema"), ("novedad", "Novedad"), ("valor", "Valor"), ("icp", "ICP"), ("facil", "Resultado"))
+        params = "".join(f'<tr><th>{n} <b>{_e(c.get(k))}/10</b></th><td>{_e(raz.get(k) or "")}</td></tr>' for k, n in nombres)
+        pv = c.get("proveedor") or {}
+        prov = (f'<p><a href="{_e(pv.get("link"))}" target="_blank">Proveedor en AliExpress</a> · costo {_e(pv.get("costo"))} USD'
+                f' + envío {_e(pv.get("envio"))} · llega en {_e(pv.get("dias"))} días · existencias {_e(pv.get("stock"))} · '
+                f'{_e(pv.get("respaldo"))} de respaldo<br>Lleva 1: {_e(pv.get("venta"))} COP → ganas {_e(pv.get("gana"))} · '
+                f'Lleva 2: {_e(pv.get("venta2"))} → ganas {_e(pv.get("gana2"))}</p>') if pv.get("encontrado") else \
+            f'<p class="mu">Proveedor: {_e(pv.get("motivo") or "sin datos")}</p>'
+        shop = c.get("shop") or {}
+        ficha = (f'<details class="an"><summary>Calificación {_e(c.get("puntaje"))}/100, ficha y proveedor</summary>'
+                 f'<p>{_e(c.get("ganadores") or c.get("videos"))} videos ganadores'
+                 + (f' · {_e(shop.get("vendidos"))} vendidos en TikTok Shop' if shop.get("vendidos") else "")
+                 + f' · {_e(c.get("intencion"))}% piden comprarlo · quejas {_e(c.get("quejas"))}%</p>'
+                 + (f'<p class="mu">Rasgos: {_e(c.get("rasgos"))}</p>' if c.get("rasgos") else "")
+                 + f'<div class="tw"><table><tbody>{params}</tbody></table></div>'
+                 + (f'<p>🧠 {_e(c.get("veredicto"))}</p>' if c.get("veredicto") else "") + f'<h5>Proveedor</h5>{prov}</details>')
+    return (f'<article class="card" style="border-top:4px solid {color}"><h3>{_e(p.get("producto"))}</h3>'
+            f'<div class="vt">{kp}</div><div class="lks">{link}</div>'
+            f'<details class="an" open><summary>Por publicar ({len(a_publicar)})</summary><ol>{porp}</ol></details>'
+            f'<details class="an"><summary>Publicados y su rendimiento ({len(publicados)})</summary><ol>{pub}</ol></details>'
+            f'<details class="an"><summary>Encontrados en Instagram ({len(en_ig)})</summary><ul>{ig_html}</ul></details>{ficha}</article>')
+
+
 def semana_html(est):
-    """Pestaña Semana: lo propuesto, lo elegido y cómo va cada producto (videos libres, en tienda, reels)."""
+    """16-dic (Luis): la Semana solo tiene el calendario de publicación y un cuadro por producto (datos, videos,
+    encontrados en Instagram, calificación, ficha y proveedor). Nada más."""
     est = est or {}
     if est.get("error"):
         return f'<p class="vacio">{_e(est["error"])}</p>'
-    el = ""
-    for p in est.get("elegidos") or []:
-        cls, nom = ESTADO_PROD.get(p.get("estado"), ("q", p.get("estado")))
-        vs = p.get("videos") or {}
-        libres = sum(n for k, n in vs.items() if k.endswith("/libre"))
-        usados = sum(n for k, n in vs.items() if k.startswith("en_cola"))
-        en_ig = sum(n for k, n in vs.items() if k.endswith("/en_instagram"))
-        sin = sum(n for k, n in vs.items() if k.endswith("/sin revisar"))
-        link = f'<a href="{_e(p.get("link"))}" target="_blank">Ver en la tienda</a>' if p.get("link") else '<span class="mu">Aún no está en la tienda</span>'
-        el += (f'<article class="card"><h3>{p.get("orden")}. {_e(p.get("producto"))} <span class="bd {cls}">{_e(nom)}</span></h3>'
-               f'<p>{libres} videos libres · {usados} ya publicados · {en_ig} descartados por estar en Instagram · '
-               f'{sin} sin revisar</p><div class="lks">{link}</div></article>')
-    pr = ""
-    nombres = (("problema", "Problema"), ("novedad", "Novedad"), ("valor", "Valor"), ("icp", "ICP"), ("facil", "Resultado"))
-    ig_nom = {"libre": "🔒 libre (certificado)", "en_instagram": "❌ ya está en Instagram", "dudoso": "⚠️ dudoso",
-              "sin_certificar": "❔ sin certificar", None: "sin revisar"}
-    for c in est.get("propuestos") or []:
-        ok = "✅ Validado" if c.get("pasa") else "⚠️ Le falta: " + ", ".join(c.get("motivos") or [])
-        raz = c.get("razones") or {}
-        params = "".join(f'<tr><th>{n} <b>{_e(c.get(k))}/10</b></th><td>{_e(raz.get(k) or "")}</td></tr>' for k, n in nombres)
-        pv = c.get("proveedor") or {}
-        if pv.get("encontrado"):
-            prov = (f'<p><a href="{_e(pv.get("link"))}" target="_blank">Proveedor en AliExpress</a> · costo {_e(pv.get("costo"))} USD + '
-                    f'envío {_e(pv.get("envio"))} · llega en {_e(pv.get("dias"))} días · existencias {_e(pv.get("stock"))} · '
-                    f'{_e(pv.get("respaldo"))} de respaldo<br>Lleva 1: {_e(pv.get("venta"))} COP → ganas {_e(pv.get("gana"))} · '
-                    f'Lleva 2: {_e(pv.get("venta2"))} → ganas {_e(pv.get("gana2"))}</p>')
-        else:
-            prov = f'<p class="mu">Proveedor: {_e(pv.get("motivo") or "sin buscar")}</p>'
-        vids = "".join(f'<li><a href="{_e(v.get("url"))}" target="_blank">{_e(v.get("vistas"))} vistas</a> · '
-                       f'{_e(v.get("intencion"))}% piden · {_e(ig_nom.get(v.get("instagram"), v.get("instagram")))}'
-                       + (f'<br><small class="mu">{_e(v.get("certificado"))}</small>' if v.get("certificado") else "") + '</li>'
-                       for v in c.get("links") or [])
-        shop = c.get("shop") or {}
-        extra = (f' · {_e(shop.get("vendidos"))} vendidos en <a href="{_e(shop.get("url"))}" target="_blank">TikTok Shop</a>'
-                 if shop.get("url") else "")
-        pr += (f'<article class="card"><h3>{_e(c.get("numero"))}. {_e(c.get("producto"))} · {_e(c.get("puntaje"))}/100</h3>'
-               f'<p><b>{_e(ok)}</b></p><p>{_e(c.get("ganadores") or c.get("videos"))} videos ganadores{extra} · '
-               f'{_e(c.get("intencion"))}% piden comprarlo · quejas {_e(c.get("quejas"))}%</p>'
-               + (f'<p class="mu">Rasgos: {_e(c.get("rasgos"))}</p>' if c.get("rasgos") else "")
-               + f'<div class="tw"><table><tbody>{params}</tbody></table></div>'
-               + (f'<p>🧠 {_e(c.get("veredicto"))}</p>' if c.get("veredicto") else "")
-               + prov + f'<details><summary>Videos y certificado de Instagram</summary><ul>{vids}</ul></details></article>')
-    pr = (pr + '<p class="mu sm">Para elegir, dile a Hermes en Telegram: "elegir 1 y 3".</p>') if pr \
-        else '<p class="mu">Todavía no hay lista esta semana (sale el lunes a las 6 a.m., o pídela en Mandar videos).</p>'
-    return (f'<article class="card"><h4>Semana {_e(est.get("semana"))}: los 2 productos</h4></article>'
-            + (el or '<p class="mu">Todavía no elegiste los 2 productos.</p>')
-            + f'<article class="card"><h4>Propuestos esta semana</h4></article>{pr}')
+    paleta = ("#C4512E", "#2B5FA6", "#1F7A4D", "#9A6200")
+    elegidos = est.get("elegidos") or []
+    colores = {p.get("producto"): paleta[i % len(paleta)] for i, p in enumerate(elegidos)}
+    for x in ((est.get("programa") or {}).get("publicados") or []) + ((est.get("programa") or {}).get("programados") or []):
+        colores.setdefault(x.get("producto"), paleta[len(colores) % len(paleta)])
+    cands = {str(c.get("producto") or "").strip().lower(): c for c in est.get("propuestos") or []}
+    cuadros = "".join(_cuadro_producto(p, cands.get(str(p.get("producto") or "").strip().lower()), colores.get(p.get("producto")))
+                      for p in elegidos) or '<p class="mu">Todavía no hay productos elegidos esta semana.</p>'
+    ley = "".join(f'<span><i style="background:{c}"></i>{_e(n)}</span>' for n, c in colores.items())
+    return (f'<article class="card"><h4>Calendario de publicación</h4><div class="ley">{ley}</div>'
+            f'{_calendario(est.get("programa"), colores)}</article>'
+            f'<div class="g2">{cuadros}</div>')
+
+
 ESTADO_TAREA = {"pendiente": ("q", "En cola"), "en_curso": ("a", "Trabajando"), "hecha": ("g", "Terminada"),
                 "en_espera": ("q", "Esperando"), "error": ("r", "Falló, se reintenta"), "muerta": ("r", "Falló")}
 
@@ -489,8 +549,7 @@ ESTADOS = {"PENDIENTE": ("q", "Por revisar"), "APROBADO": ("g", "Aprobado"), "PU
 PESTANAS = (("inicio", "Inicio"), ("semana", "Semana"), ("videos", "Videos listos"), ("publicados", "En la tienda"),
             ("avisos", "Avisos"), ("pedidos", "Pedidos"))
 NOTAS = {"inicio": "Cómo va todo, de un vistazo.",
-         "semana": "Sistema de la semana: 2 productos ganadores, 6 videos de TikTok cada uno, 2 reels al día (lunes a sábado). "
-                   "Tú eliges los 2 productos; lo demás es automático.",
+         "semana": "Calendario de publicación de todos los videos certificados (11:30 a. m. y 5:30 p. m., lunes a sábado) y un cuadro por producto con sus datos, videos, lo encontrado en Instagram, calificación, ficha y proveedor.",
          "mandar": "Pega links de TikTok para validarlos, o arranca la búsqueda automática ahora.",
          "pedidos": "Ventas de productos de AliExpress. Cuando hagas el pedido allá, pega su número aquí: la guía pasa sola a "
                     "Shopify y la clienta recibe el aviso de envío. Los de CJ los maneja la app de CJ.",
@@ -662,6 +721,12 @@ textarea{width:100%;min-height:90px;border:1px solid var(--ln);border-radius:10p
 .vt{grid-template-columns:repeat(4,1fr)}@media(max-width:600px){.ofs{grid-template-columns:1fr}.vt{grid-template-columns:repeat(2,1fr)}}button.b{border:0;cursor:pointer;font:inherit;font-weight:700}
 .pf{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}.pf input{flex:1;min-width:220px;border:1px solid var(--ln);border-radius:11px;padding:11px;font:inherit}
 .pf .b.si{flex-basis:auto}
+.cal{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:10px}
+.dia{background:var(--bg);border-radius:12px;padding:10px;display:grid;gap:6px;align-content:start}
+.dia h5{margin:0 0 2px;font-size:14px;color:var(--tx);text-transform:none;letter-spacing:0;display:flex;justify-content:space-between}
+.dia h5 small{color:var(--mu);font-weight:400}
+.sl{display:grid;background:#fff;border:1px solid var(--ln);border-left:5px solid var(--mu);border-radius:9px;padding:7px 9px;text-decoration:none;font-size:13px}
+.sl:hover{border-color:var(--ac)}.sl b{font-size:13px}.sl small{color:var(--mu);font-size:12px}.sl.hc{opacity:.75}
 .okm{display:flex;gap:8px;align-items:center;background:var(--ok2);color:var(--ok);border-radius:12px;padding:12px 14px;margin:0;font-weight:600}
 @media(max-width:600px){.hw{padding:12px}.top img,.ph{width:76px;height:76px;flex-basis:76px}.kpi b{font-size:22px}nav a span{display:inline}}"""
 

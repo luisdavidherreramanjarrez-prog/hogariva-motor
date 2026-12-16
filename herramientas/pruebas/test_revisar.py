@@ -99,27 +99,28 @@ def test_pestana_pedidos():
     assert "<span>Pedidos</span> <b>2</b>" in h and 'name="ae"' in h and "Esperando guía" in h and "guía LP1" in h
 
 
-def test_pestana_semana():
+def test_pestana_semana_calendario_y_cuadros():
+    """16-dic: la Semana solo tiene el calendario y un cuadro por producto (datos, videos, Instagram, calificación,
+    ficha y proveedor)."""
     from herramientas import revisar
-    e = {"semana": "2026-W51", "propuestos": [{"numero": 1, "producto": "Desmenuzador", "puntaje": 78, "intencion": 12,
-                                                "quejas": 2, "pasa": True, "motivos": [], "videos": 7}],
-         "elegidos": [{"orden": 1, "producto": "Desmenuzador", "link": None, "estado": "validando",
-                       "videos": {"pendiente/libre": 3, "pendiente/sin revisar": 4}}]}
+    cand = {"numero": 1, "producto": "Moledor", "puntaje": 82, "intencion": 30, "quejas": 0, "ganadores": 11,
+            "problema": 7, "novedad": 6, "valor": 4, "icp": 8, "facil": 9, "razones": {"valor": "plástico delgado"},
+            "veredicto": "Vende por el efecto wow.",
+            "proveedor": {"encontrado": True, "link": "https://es.aliexpress.com/item/1.html", "costo": 13.4, "stock": 120,
+                          "respaldo": 3, "venta": 107900, "gana": 54000}}
+    det = [{"url": "https://tt/1", "vistas": 900, "intencion": 40, "instagram": "libre", "estado": "pendiente"},
+           {"url": "https://tt/2", "vistas": 800, "instagram": "libre", "estado": "publicado", "publicado": "2026-12-16 17:30"},
+           {"url": "https://tt/3", "instagram": "dudoso", "estado": "descartado",
+            "certificado": {"cuenta": "tiene Instagram: https://www.instagram.com/fulana/", "dudosos": ["https://www.instagram.com/p/X/"]}}]
+    e = {"semana": "2026-W51", "propuestos": [cand],
+         "elegidos": [{"orden": 2, "producto": "Moledor", "link": "https://hogariva.shop/m", "estado": "listo", "detalle": det}],
+         "programa": {"en_cola": 1, "publicados": [{"fecha": "2026-12-16 17:30", "producto": "Moledor", "video": "https://tt/2",
+                                                     "estado": "publicado"}],
+                      "programados": [{"fecha": "2026-12-17 11:30", "producto": "Moledor", "video": "https://tt/1"}]}}
     h = revisar.pagina([], "semana", extra={"semana": e})
-    assert "Validando proveedor" in h and "3 videos libres" in h and "elegir 1 y 3" in h
-
-
-def test_semana_muestra_el_analisis_y_el_certificado():
-    from herramientas import revisar
-    est = {"semana": "2026-W51", "propuestos": [{
-        "numero": 1, "producto": "moledor eléctrico", "puntaje": 82, "pasa": True, "motivos": [], "intencion": 30, "quejas": 0,
-        "problema": 7, "novedad": 6, "valor": 4, "icp": 8, "facil": 9, "ganadores": 11,
-        "razones": {"valor": "plástico delgado y motor pequeño para 107.900"}, "veredicto": "Vende por el efecto wow.",
-        "proveedor": {"encontrado": True, "link": "https://es.aliexpress.com/item/1.html", "costo": 13.4, "stock": 12, "respaldo": 3},
-        "links": [{"url": "https://www.tiktok.com/@a/video/1", "vistas": 5400000, "intencion": 62, "instagram": "libre",
-                   "certificado": "34 reels revisados dentro de Instagram"}]}], "elegidos": []}
-    h = revisar.semana_html(est)
-    assert "plástico delgado" in h and "Vende por el efecto wow" in h and "34 reels" in h and "certificado" in h
+    assert "Calendario de publicación" in h and "Jueves 17" in h and "11:30 a. m." in h and "✅ Publicado" in h
+    assert "por publicar" in h and "plástico delgado" in h and "Vende por el efecto wow" in h and "Proveedor en AliExpress" in h
+    assert "instagram.com/fulana" in h and "instagram.com/p/X" in h and "Propuestos" not in h
 
 
 def test_pestana_avisos_y_stock_en_tienda():
