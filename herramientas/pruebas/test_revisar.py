@@ -134,3 +134,19 @@ def test_pestana_avisos_y_stock_en_tienda():
     t = revisar.tarjeta_tienda({"titulo": "X", "stock": "ok", "unidades": 30, "proveedor_link": "https://es.aliexpress.com/item/1.html"})
     assert "Proveedor: 30 unidades" in t and "Ver proveedor" in t
     assert "Agotado: sin proveedor" in revisar.tarjeta_tienda({"titulo": "X", "stock": "agotado"})
+
+
+def test_videos_listos_solo_semana(tmp_path):
+    from herramientas import revisar
+    import json as _j
+    for nombre in ("organizador-123456", "lampara-vieja-999999"):
+        c = tmp_path / nombre
+        c.mkdir()
+        (c / "reel.mp4").write_bytes(b"x")
+        (c / "manifiesto.json").write_text(_j.dumps({"producto": nombre}))
+        (c / "textos.json").write_text("{}")
+    todos = revisar.videos_listos(str(tmp_path))
+    assert len(todos) == 2
+    solo = revisar.videos_listos(str(tmp_path), ids=["7400000000000123456"])
+    assert [x["carpeta"] for x in solo] == ["organizador-123456"]
+    assert revisar.videos_listos(str(tmp_path), ids=[]) == []
