@@ -9,20 +9,6 @@ os.environ["REVISAR_CLAVE"] = "K" * 48
 os.environ.setdefault("LECTURA_CLAVE", "L" * 48)
 
 
-def test_pagina_separa_manual_y_automatico():
-    from herramientas import revisar
-    of = [{"cc": "CO", "pais": "Colombia", "bandera": "🇨🇴", "moneda": "COP", "envio_usd": 2.0, "dias": "14-19",
-           **{k: {"precio": 101900, "costo": 41900, "ganas": 55900} for k in ("lleva1", "lleva2", "bienvenida", "lleva3")}}]
-    fs = [{"id": "1", "producto": "Bolsas", "detalle": json.dumps({"origen": "automatico", "ofertas": of}), "puntaje": "74"},
-          {"id": "2", "producto": "Masilla", "detalle": json.dumps({"origen": "manual"})},
-          {"id": "3", "producto": "Viejo", "detalle": "{}", "motivo_ia": "Video enviado por Luis"}]
-    h = revisar.pagina(fs, "automatico", decidir="/revisar/K/decidir", base="/revisar/K/")
-    assert "Bolsas" in h and "Masilla" not in h and "<span>Manual</span> <b>2</b>" in h and "<span>Automático</span> <b>1</b>" in h
-    assert "/revisar/K/decidir?id=1&a=aprobar&v=0" in h and "m=precio+alto" in h
-    assert "Colombia" in h and "$101.900" in h and "ganas $55.900" in h
-    assert "Masilla" in revisar.pagina(fs, "manual")
-
-
 def test_decidir_muestra_confirmacion(monkeypatch):
     import pytest
     pytest.importorskip("mcp")      # en la imagen del trabajador no está: esta prueba corre donde sí
@@ -66,19 +52,19 @@ def test_videos_listos(tmp_path):
 
 
 def test_panel_con_pestanas_y_buscador():
+    """16-dic: solo las pestañas del sistema nuevo."""
     from herramientas import revisar
     fs = [{"id": "90", "producto": "Luz bici", "estado": "RECHAZADO", "motivo_rechazo": "ya está en Instagram",
            "video": "https://www.tiktok.com/@x/video/111"},
-          {"id": "91", "producto": "Bolsas", "estado": "PUBLICADO"},
-          {"id": "92", "producto": "Termo", "estado": "NO PASÓ", "motivo_rechazo": "sin proveedor"},
           {"id": "93", "producto": "Masilla", "estado": "PENDIENTE", "detalle": "{}"}]
-    h = revisar.pagina(fs, "rechazados", base="/r/")
-    assert "Luz bici" in h and "ya está en Instagram" in h and "Bolsas" not in h and "<span>Rechazados</span> <b>1</b>" in h
-    assert "<span>En la tienda</span> <b>1</b>" in h and "<span>No pasaron</span> <b>1</b>" in h and "<span>Manual</span> <b>1</b>" in h
+    h = revisar.pagina(fs, "inicio", base="/r/")
+    for t in ("Inicio", "Semana", "Videos listos", "En la tienda", "Avisos", "Pedidos"):
+        assert f"<span>{t}</span>" in h
+    for t in ("Mandar videos", "Manual", "Automático", "No pasaron", "Rechazados"):
+        assert f"<span>{t}</span>" not in h
+    assert "Inicio" in revisar.pagina(fs, "rechazados", base="/r/")  # una pestaña vieja lleva al inicio
     b = revisar.pagina(fs, base="/r/", q="video/111")
     assert "Luz bici" in b and "1 resultado" in b and "Masilla" not in b
-    assert "Nº 92" in revisar.pagina(fs, base="/r/", q="nº 92")
-
 
 def test_tablero_y_tienda_con_precios_y_ventas():
     from herramientas import revisar
@@ -96,23 +82,12 @@ def test_tablero_y_tienda_con_precios_y_ventas():
                           "ofertas": {"Lleva 1": {"n": 1, "cop": 106900}, "Lleva 2": {"n": 4, "cop": 320900}}}}]
     ventas = {"gid://shopify/Product/9": {"titulo": "Bolsas", "ventas": 3, "ingresos": 320700.0, "ganancia": 150000.0}}
     h = revisar.pagina(fs, "inicio", base="/r/", tienda=tienda, ventas=ventas, extra={"gasto_ia": 0.32})
-    assert "Por revisar" in h and "$320.700" in h and "Sin proveedor" in h and "0,32 USD" in h and "<svg" in h
+    assert "$320.700" in h and "0,32 USD" in h and "Esta semana" in h and "Por revisar" not in h and "carriles" not in h
     t = revisar.pagina(fs, "publicados", base="/r/", tienda=tienda, ventas=ventas)
     assert "$106.900" in t and "México" in t and "$520" in t and 'class="ok">$55.000' in t and 'class="bad">$41.000' in t
-    assert "Parte agotada" in t and "hogariva.shop/products/bolsas" in t and "Viejo aprobado" in t and ">3</b><span>pedidos" in t
+    assert "Parte agotada" in t and "hogariva.shop/products/bolsas" in t and "Viejo aprobado" not in t and ">3</b><span>pedidos" in t
     assert '<div class="of best"><div class="oh"><span>Lleva 2</span><em>Más vendida</em>' in t and "4 vendidas · 80%" in t
     assert "<b>2</b></td>" in t and ">5</b><span>unidades vendidas" in t
-    m = revisar.pagina(fs, "manual", base="/r/")
-    assert "Ver análisis completo (1 pasos)" in m and "Paso uno" in m
-
-
-def test_pestana_mandar_videos():
-    from herramientas import revisar
-    h = revisar.pagina([], "mandar", base="/r/", extra={"tareas": [{"id": 5, "tipo": "descubrir", "estado": "en_curso",
-                                                                     "creada": "2026-12-11T20:00:00+00:00", "nota": ""}]},
-                       aviso="Listo: mandé 2 link(s)")
-    assert 'action="/r/accion"' in h and 'name="links"' in h and 'value="buscar"' in h
-    assert "Búsqueda automática" in h and "Trabajando" in h and "Listo: mandé 2 link(s)" in h and "<span>Mandar videos</span>" in h
 
 
 def test_pestana_pedidos():
