@@ -217,8 +217,76 @@ def publicar(carpeta, solo=None, prueba=False, sesion=None, espera=2.0, cada=10)
     if os.environ.get("ZERNIO_KEY", "").strip() and base:
         # 14-dic: se publica por Zernio (Instagram + TikTok, sin app propia de Meta)
         publicar_por_zernio(carpeta, m, pubs, video_url, portada_url, texto, ia, solo, prueba, sesion)
+        if necesita_repuesto(pubs.get("instagram")) and not prueba and solo in (None, "instagram"):
+            # 16-dic (Luis): repuesto AUTOMÁTICO para que la cola siga: 1) API oficial de Meta (gratis), 2) Upload-Post
+            ig_zernio = dict(pubs.get("instagram") or {})
+            if meta_configurada(c):
+                pubs["instagram"] = {**ig_zernio, "estado": "error"}
+                _publicar_meta(carpeta, m, pubs, c, base, video_url, portada_url, texto, ia, "instagram", False, sesion, espera,
+                               cada)
+                if (pubs.get("instagram") or {}).get("estado") == "publicado":
+                    pubs["instagram"]["via"] = "meta (repuesto de Zernio)"
+            if necesita_repuesto(pubs.get("instagram"), forzar=True):
+                r = publicar_upload_post(video_url, texto, carpeta.parent)
+                if r.get("estado") == "publicado":
+                    pubs["instagram"] = r
+                else:
+                    pubs["instagram"] = {**(pubs.get("instagram") or ig_zernio), "repuestos": r.get("mensaje")}
         (carpeta / "manifiesto.json").write_text(json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
         return pubs
+    return _publicar_meta(carpeta, m, pubs, c, base, video_url, portada_url, texto, ia, solo, prueba, sesion, espera, cada)
+
+
+def necesita_repuesto(ig, forzar=False):
+    """16-dic: Instagram falló por Zernio. Se pasa al repuesto si el error no es pasajero o si ya falló 2 veces (así un
+    corte de un minuto no publica por dos lados)."""
+    ig = ig or {}
+    if ig.get("estado") != "error":
+        return False
+    return forzar or not ig.get("reintentar") or int(ig.get("intentos") or 0) >= 2
+
+
+def meta_configurada(c):
+    return bool((c["IG_TOKEN"] and c["IG_ID"]) or (c["META_TOKEN"] and c["IG_USER_ID"])) and bool(c["MEDIOS_URL"])
+
+
+UPLOAD_POST_MES = int(os.environ.get("UPLOADPOST_MES", "10"))  # plan gratis: 10 subidas al mes (sin TikTok)
+
+
+def publicar_upload_post(video_url, texto, medios, sesion=None):
+    """Último repuesto de Instagram: Upload-Post (plan gratis, 10 al mes). El video va por link público."""
+    llave, usuario = os.environ.get("UPLOADPOST_KEY", "").strip(), os.environ.get("UPLOADPOST_USUARIO", "").strip()
+    if not (llave and usuario and video_url):
+        return {"estado": "error", "mensaje": "Upload-Post sin configurar (UPLOADPOST_KEY y UPLOADPOST_USUARIO)"}
+    marca = Path(medios) / f".uploadpost_{time.strftime('%Y-%m')}"
+    try:
+        usados = int(marca.read_text() or 0) if marca.exists() else 0
+    except (OSError, ValueError):
+        usados = 0
+    if usados >= UPLOAD_POST_MES:
+        return {"estado": "error", "mensaje": f"Upload-Post: ya se usaron las {UPLOAD_POST_MES} subidas gratis del mes"}
+    s = sesion or requests.Session()
+    try:
+        r = s.post("https://api.upload-post.com/api/upload", headers={"Authorization": "Apikey " + llave},
+                   data={"user": usuario, "platform[]": "instagram", "video": video_url, "title": texto[:2200],
+                         "media_type": "REELS"}, timeout=300)
+        d = r.json() if r.content else {}
+    except (requests.RequestException, ValueError) as e:
+        return {"estado": "error", "mensaje": f"Upload-Post no respondió: {str(e)[:80]}"}
+    ok = r.status_code == 200 and d.get("success") is not False and \
+        ((d.get("results") or {}).get("instagram") or {}).get("success", d.get("success", False)) is not False
+    if not ok:
+        return {"estado": "error", "mensaje": f"Upload-Post {r.status_code}: {str(d)[:160]}"}
+    try:
+        marca.write_text(str(usados + 1))
+    except OSError:
+        pass
+    url = ((d.get("results") or {}).get("instagram") or {}).get("url") or ""
+    return {"estado": "publicado", "fecha": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "via": "upload-post (repuesto)",
+            "url": url, "request_id": d.get("request_id")}
+
+
+def _publicar_meta(carpeta, m, pubs, c, base, video_url, portada_url, texto, ia, solo, prueba, sesion, espera, cada):
     # Instagram con inicio de sesión de Instagram (IG_TOKEN + IG_ID) si está; si no, la forma vieja con la página
     if c["IG_TOKEN"] and c["IG_ID"]:
         meta_ig, ig_id, falta_ig = Meta(c["IG_TOKEN"], c["VERSION"], sesion, espera, host=GRAPH_IG), c["IG_ID"], []

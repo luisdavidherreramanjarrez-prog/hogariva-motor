@@ -178,3 +178,66 @@ def test_detectar_ia_por_flow_tiktok_y_capturas(monkeypatch):
     assert cv.detectar_ia("https://www.tiktok.com/@a/video/1", b"x", {})[0] is False  # solo un "sí" claro etiqueta
     monkeypatch.setattr(ia, "_claude", lambda *a, **k: '{"ia": "si", "por_que": "manos deformes"}')
     assert cv.detectar_ia("https://www.tiktok.com/@a/video/1", b"x", {})[0] is True
+
+
+class ZernioSinInstagram(ZernioFalso):
+    """16-dic: Zernio falla en Instagram con un error que no es pasajero."""
+    def request(self, metodo, url, **kw):
+        if url.endswith("/posts") and kw["json"]["platforms"][0]["platform"] == "instagram":
+            self.llamadas.append((metodo, url, kw.get("json"), kw.get("headers")))
+            return Resp({"error": "Instagram account disconnected"}, 400)
+        return super().request(metodo, url, **kw)
+
+
+class Ambos:
+    def __init__(self, zernio, meta):
+        self.z, self.m = zernio, meta
+
+    def request(self, metodo, url, **kw):
+        return (self.m if "graph." in url or "rupload" in url else self.z).request(metodo, url, **kw)
+
+
+def test_si_zernio_falla_instagram_sale_por_la_api_de_meta(tmp_path, monkeypatch):
+    _env(monkeypatch)
+    monkeypatch.setenv("ZERNIO_KEY", "sk_prueba")
+    meta = MetaFalsa()
+    pubs = PUB.publicar(_carpeta(tmp_path), sesion=Ambos(ZernioSinInstagram(), meta), espera=0, cada=0)
+    assert pubs["instagram"]["estado"] == "publicado" and pubs["instagram"]["via"] == "meta (repuesto de Zernio)"
+    assert pubs["tiktok"]["estado"] == "publicado"  # TikTok siguió por Zernio
+    assert sum(1 for m, u, d in meta.llamadas if u.endswith("/media_publish")) >= 1
+
+
+def test_sin_meta_el_ultimo_repuesto_es_upload_post(tmp_path, monkeypatch):
+    _env(monkeypatch, completo=False)
+    monkeypatch.setenv("ZERNIO_KEY", "sk_prueba")
+    monkeypatch.setenv("UPLOADPOST_KEY", "up")
+    monkeypatch.setenv("UPLOADPOST_USUARIO", "hogariva")
+    enviados = []
+
+    class S:
+        def post(self, url, **kw):
+            enviados.append((url, kw["data"], kw["headers"]))
+            return Resp({"success": True, "results": {"instagram": {"success": True, "url": "https://instagram.com/reel/u"}}})
+    monkeypatch.setattr(PUB.requests, "Session", S)
+    c = _carpeta(tmp_path)
+    pubs = PUB.publicar(c, sesion=ZernioSinInstagram(), espera=0, cada=0)
+    assert pubs["instagram"]["estado"] == "publicado" and pubs["instagram"]["via"] == "upload-post (repuesto)"
+    url, datos, h = enviados[0]
+    assert url.endswith("/api/upload") and datos["platform[]"] == "instagram" and datos["video"].endswith("/reel-001/reel.mp4")
+    assert h["Authorization"] == "Apikey up"
+    assert (tmp_path / f".uploadpost_{PUB.time.strftime('%Y-%m')}").read_text() == "1"
+
+
+def test_error_pasajero_de_zernio_espera_un_reintento_antes_del_repuesto():
+    assert not PUB.necesita_repuesto({"estado": "error", "reintentar": True, "intentos": 1})
+    assert PUB.necesita_repuesto({"estado": "error", "reintentar": True, "intentos": 2})
+    assert PUB.necesita_repuesto({"estado": "error", "reintentar": False, "intentos": 1})
+    assert not PUB.necesita_repuesto({"estado": "publicado"})
+
+
+def test_upload_post_respeta_las_10_gratis(tmp_path, monkeypatch):
+    monkeypatch.setenv("UPLOADPOST_KEY", "up")
+    monkeypatch.setenv("UPLOADPOST_USUARIO", "hogariva")
+    (tmp_path / f".uploadpost_{PUB.time.strftime('%Y-%m')}").write_text("10")
+    r = PUB.publicar_upload_post("https://x/reel.mp4", "hola", tmp_path, sesion=object())
+    assert r["estado"] == "error" and "10" in r["mensaje"]

@@ -138,6 +138,8 @@ services:
       ZERNIO_KEY: ${ZERNIO_KEY:-}        # 14-dic: publicar en Instagram (reel + historia) y TikTok por Zernio
       IG_TOKEN: ${IG_TOKEN:-}            # Instagram con inicio de sesión de Instagram: publicar reels e historias
       IG_ID: ${IG_ID:-}
+      UPLOADPOST_KEY: ${UPLOADPOST_KEY:-}         # 16-dic: último repuesto de Instagram (plan gratis, 10 al mes)
+      UPLOADPOST_USUARIO: ${UPLOADPOST_USUARIO:-}
       FB_PAGE_ID: ${FB_PAGE_ID:-}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_HOME_CHANNEL: ${TELEGRAM_HOME_CHANNEL:-}
