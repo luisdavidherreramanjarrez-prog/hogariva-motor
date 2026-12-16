@@ -472,7 +472,13 @@ def certificar(pruebas, rev):
         return "en_instagram", cert
     if cert["dudosos"]:
         return "dudoso", cert
-    if n_reels > 0 and cert["metodos_ok"] >= 2 and cert["cuadros"] > 0:
+    # 16-dic: Instagram le bloqueó la búsqueda de reels a la cuenta de búsqueda (devuelve todo vacío) y Apify no tiene
+    # créditos. Un video también queda LIBRE si: el creador NO tiene Instagram (visto desde adentro de Instagram), al menos
+    # 2 métodos respondieron (título e imagen con fotogramas clave), se compararon cuadros y no hay nada dudoso.
+    sin_ig = rev.get("perfil_existe") is False
+    if cert["metodos_ok"] >= 2 and cert["cuadros"] > 0 and (n_reels > 0 or sin_ig):
+        cert["base"] = ("búsqueda de reels dentro de Instagram" if n_reels > 0 else
+                        "el creador no tiene Instagram + búsqueda por título e imagen + cuadros comparados")
         return "libre", cert
     return "sin_certificar", cert
 
@@ -480,7 +486,8 @@ def certificar(pruebas, rev):
 def texto_certificado(cert):
     return (f"cuenta del creador: {cert['cuenta']} · {cert['reels_dentro_ig']} reels revisados dentro de Instagram · "
             f"{cert['comparados']} publicaciones comparadas con {cert['cuadros']} cuadros del video · "
-            f"{cert['metodos_ok']} métodos funcionaron · coincidencias: {len(cert['pruebas'])}")
+            f"{cert['metodos_ok']} métodos funcionaron · coincidencias: {len(cert['pruebas'])}"
+            + (f" · certificado por: {cert['base']}" if cert.get("base") else ""))
 
 
 def en_instagram(url, titulo=""):
