@@ -176,7 +176,8 @@ def test_cambiar_proveedor_aplica_el_nuevo(monkeypatch):
     import ojos
     import ia
     monkeypatch.setattr(ia, "bajar_imagen", lambda u: b"x")
-    monkeypatch.setattr(ojos, "reemplazo", lambda fotos, nombre, fx, excluir=(): (
+    monkeypatch.setattr(vp, "respaldos_de", lambda n: [])
+    monkeypatch.setattr(ojos, "reemplazo", lambda fotos, nombre, fx, excluir=(), **kw: (
         {"pid": "777", "sku": "55", "link": "https://es.aliexpress.com/item/777.html", "costo": 5, "stock": 900}, ""))
     llamadas = []
 
@@ -198,7 +199,8 @@ def test_reemplazo_elige_el_mas_barato_con_stock(monkeypatch):
     monkeypatch.setattr(ia, "a_jpeg", lambda b: b)
     monkeypatch.setattr(ojos, "_fichas", lambda o: [{"pid": "1"}, {"pid": "2"}, {"pid": "3"}])
     monkeypatch.setattr(ojos, "comparar", lambda o, f: [(x, "mismo", "") for x in f])
-    monkeypatch.setattr(ojos, "_cotizar_mismos", lambda o, m, fx: ([
+    monkeypatch.setattr(ojos, "busquedas_de", lambda n: ([n], []))
+    monkeypatch.setattr(ojos, "_cotizar_mismos", lambda o, m, fx, cuantos=6: ([
         {"pid": "2", "stock": 10, "venta": 50}, {"pid": "3", "stock": 500, "venta": 90}], ""))
     nuevo, _ = ojos.reemplazo([b"img"], "Organizador", {}, excluir=["1"])
     assert nuevo["pid"] == "3"  # el de 10 unidades no sirve: se agotaría pronto
@@ -227,3 +229,35 @@ def test_errores_de_shopifyql_no_pasan_callados():
     from trabajador import verificar_precios as vp
     with pytest.raises(RuntimeError):
         vp.trafico_por_handle(lambda tok, q, v: {"shopifyqlQuery": {"parseErrors": ["mal"], "tableData": None}}, "t")
+
+
+
+def _ojos_falso(monkeypatch, buenos_busqueda, buenos_respaldo=()):
+    import ojos
+    import ia
+    llamadas = []
+    monkeypatch.setattr(ia, "a_jpeg", lambda b: b)
+    monkeypatch.setattr(ojos, "busquedas_de", lambda n: ([n, "molinillo electrico"], ["electric spice grinder"]))
+    monkeypatch.setattr(ojos, "_fichas", lambda o: [{"pid": str(b["pid"])} for b in buenos_busqueda])
+    monkeypatch.setattr(ojos, "comparar", lambda o, f: [(x, "mismo", "") for x in f])
+
+    def cot(o, m, fx, cuantos=6):
+        llamadas.append([f["pid"] for f, _ in m])
+        de_respaldo = m and m[0][1] == "respaldo guardado en la validación"
+        return (list(buenos_respaldo) if de_respaldo else list(buenos_busqueda)), ""
+    monkeypatch.setattr(ojos, "_cotizar_mismos", cot)
+    return ojos, llamadas
+
+
+def test_reemplazo_usa_primero_el_respaldo(monkeypatch):
+    ojos, llamadas = _ojos_falso(monkeypatch, [], [{"pid": "9", "stock": 300, "venta": 80}])
+    nuevo, _ = ojos.reemplazo([b"img"], "Mini procesador", {}, excluir=["1"], respaldo=[{"pid": "9"}], stock_actual=8)
+    assert nuevo["pid"] == "9" and llamadas == [["9"]]  # no hizo la búsqueda amplia
+
+
+def test_reemplazo_sin_50_elige_el_de_mas_stock_si_supera_al_actual(monkeypatch):
+    ojos, _ = _ojos_falso(monkeypatch, [{"pid": "2", "stock": 12, "venta": 50}, {"pid": "3", "stock": 40, "venta": 90}])
+    nuevo, _ = ojos.reemplazo([b"img"], "Mini procesador", {}, excluir=["1"], stock_actual=8)
+    assert nuevo["pid"] == "3" and "40 vs 8" in nuevo["nota_stock"]
+    nada, motivo = ojos.reemplazo([b"img"], "Mini procesador", {}, excluir=["1"], stock_actual=45)
+    assert nada is None and "40 unidades" in motivo and "45" in motivo
