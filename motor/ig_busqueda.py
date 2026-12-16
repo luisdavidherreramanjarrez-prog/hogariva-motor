@@ -179,7 +179,7 @@ def hashtags_producto(producto):
         import ia
         t = ia._claude(ia.CLAUDE_BARATO[0], "Producto para el hogar que venden tiendas en Instagram (Colombia/México): "
                        f"{producto}. Dame los 2 hashtags en español MÁS usados para este producto exacto (sin #, sin "
-                       'espacios, ej. organizadordecocina). JSON: {"hashtags": ["...", "..."]}', max_tokens=80)
+                       'espacios, ej. organizadordecocina). JSON: {"hashtags": ["...", "..."]}', max_tokens=80, diario=False)
         out = [limpio(h) for h in (ia.limpiar_json(t) or {}).get("hashtags") or []] if t else []
     except Exception:
         out = []
@@ -214,28 +214,40 @@ def uso_mes():
 
 def apify_hashtags(hashtags, n=30):
     """Respaldo: scraper oficial de hashtags de Apify. 16-dic (ahorro): lo de un producto se guarda 7 días y lo usan todos
-    sus videos; nunca se pasa del tope del mes (APIFY_TOPE_MES resultados)."""
+    sus videos; nunca se pasa del tope del mes (APIFY_TOPE_MES resultados).
+    16-dic (arreglo): cada consulta a la base abre su propia conexión (antes se reusaba una ya cerrada, el resultado no se
+    guardaba y CADA video volvía a pagar Apify)."""
     tok = os.environ.get("APIFY_TOKEN", "").strip()
     hs = [h.lstrip("#") for h in hashtags if h][:2]
     if not (tok and hs):
         return []
     clave = "|".join(sorted(hs))
-    db = _uso_db()
-    if db is not None:
-        with db:
-            r = db.execute("SELECT datos FROM bm.apify_uso WHERE clave=%s AND fecha > now() - make_interval(days => %s) "
-                           "ORDER BY fecha DESC LIMIT 1", (clave, APIFY_DIAS)).fetchone()
-        if r and r[0]:
-            return json.loads(r[0])
-    usado = uso_mes()
+    try:
+        db = _uso_db()
+        if db is not None:
+            with db:
+                r = db.execute("SELECT datos FROM bm.apify_uso WHERE clave=%s AND fecha > now() - make_interval(days => %s) "
+                               "ORDER BY fecha DESC LIMIT 1", (clave, APIFY_DIAS)).fetchone()
+            if r and r[0]:
+                return json.loads(r[0])
+    except Exception:
+        pass
+    try:
+        usado = uso_mes()
+    except Exception:
+        usado = None
     if usado is not None and usado + n * len(hs) > APIFY_TOPE_MES:
         ESTADO["nota"] = f"tope de Apify del mes alcanzado ({usado} de {APIFY_TOPE_MES} resultados)"
         return []
     items = _apify_pedir(tok, hs, n)
-    if db is not None:
-        with db:
-            db.execute("INSERT INTO bm.apify_uso (clave, resultados, datos) VALUES (%s,%s,%s)",
-                       (clave, len(items), json.dumps(items, ensure_ascii=False)))
+    try:
+        db = _uso_db()
+        if db is not None:
+            with db:
+                db.execute("INSERT INTO bm.apify_uso (clave, resultados, datos) VALUES (%s,%s,%s)",
+                           (clave, len(items), json.dumps(items, ensure_ascii=False)))
+    except Exception as e:
+        print("no pude guardar lo de Apify:", str(e)[:80], flush=True)
     return items
 
 

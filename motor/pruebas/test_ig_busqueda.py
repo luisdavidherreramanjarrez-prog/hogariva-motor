@@ -125,3 +125,26 @@ def test_apify_una_vez_por_producto_y_tope(monkeypatch):
     assert len(llamadas) == 1
     monkeypatch.setattr(g, "APIFY_TOPE_MES", 50)
     assert g.apify_hashtags(["otro", "producto"]) == [] and "tope de Apify" in g.ESTADO["nota"]
+
+
+def test_apify_guarda_aunque_la_conexion_se_cierre_al_salir(monkeypatch):
+    """16-dic: la conexión se cerraba con el primer 'with' y el resultado no se guardaba (cada video volvía a pagar)."""
+    import ig_busqueda as g
+    guardado = []
+
+    class DB:
+        def __init__(self): self.cerrada = False
+        def __enter__(self): return self
+        def __exit__(self, *a): self.cerrada = True; return False
+        def execute(self, q, p=()):
+            if self.cerrada:
+                raise RuntimeError("the connection is closed")
+            class R:
+                def fetchone(s): return (sum(x[1] for x in guardado),) if q.startswith("SELECT coalesce") else None
+            if q.startswith("INSERT"):
+                guardado.append(p)
+            return R()
+    monkeypatch.setattr(g, "_uso_db", lambda: DB())
+    monkeypatch.setenv("APIFY_TOKEN", "t")
+    monkeypatch.setattr(g, "_apify_pedir", lambda tok, hs, n: [{"link": "x"}])
+    assert g.apify_hashtags(["organizadordecocina"]) == [{"link": "x"}] and len(guardado) == 1
