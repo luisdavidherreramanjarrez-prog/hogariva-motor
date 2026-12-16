@@ -257,3 +257,39 @@ def test_vigilar_pausada_no_busca(monkeypatch):
     monkeypatch.setattr(semana, "avisar", lambda m: None)
     r = semana.vigilar()
     assert "pausada" in r["nota"] and not any("tareas" in q for q in db.sql)
+
+
+def test_si_scrapecreators_cae_la_busqueda_sigue_por_apify(monkeypatch):
+    from trabajador import video_del_producto as vdp
+    import apify_tiktok
+    llamadas = []
+    monkeypatch.setenv("SCRAPECREATORS_KEY", "k")
+    monkeypatch.setattr(vdp.time, "sleep", lambda s: None)
+
+    class R:
+        status_code = 500
+        def json(self): return {}
+    monkeypatch.setattr(vdp.requests, "get", lambda *a, **k: llamadas.append(1) or R())
+    monkeypatch.setattr(apify_tiktok, "buscar", lambda q: [{"video_id": "1", "fuente": "apify"}])
+    monkeypatch.setattr(apify_tiktok, "comentarios", lambda url: ["lo quiero"])
+    semana.REPUESTO.update(usado=0, motivo="")
+    assert semana.buscar("organizador") == [{"video_id": "1", "fuente": "apify"}]
+    assert len(llamadas) == 3  # 3 intentos antes del repuesto
+    assert semana.comentarios({"url": "https://www.tiktok.com/@a/video/1"}) == ["lo quiero"]
+    assert semana.REPUESTO["usado"] == 2 and "500" in semana.REPUESTO["motivo"]
+
+
+def test_sin_creditos_va_directo_al_repuesto(monkeypatch):
+    from trabajador import video_del_producto as vdp
+    import apify_tiktok
+    llamadas = []
+    monkeypatch.setenv("SCRAPECREATORS_KEY", "k")
+
+    class R:
+        status_code = 402
+        def json(self): return {"message": "no credits"}
+    monkeypatch.setattr(vdp.requests, "get", lambda *a, **k: llamadas.append(1) or R())
+    monkeypatch.setattr(apify_tiktok, "buscar", lambda q: [])
+    semana.REPUESTO.update(usado=0, motivo="")
+    semana.buscar("x")
+    assert len(llamadas) == 1 and "402" in semana.REPUESTO["motivo"]

@@ -74,17 +74,32 @@ def vigilar_creditos(d):
         pass
 
 
+FALLA = {"ultima": ""}  # 16-dic: por qué falló la última llamada (para pasar al repuesto de Apify)
+
+
 def _pedir(ruta, **params):
+    """16-dic (Luis, "que sea fuerte"): hasta 3 intentos con espera. Sin créditos o llave inválida no se reintenta.
+    Devuelve {} si no se pudo: quien llama pasa al repuesto (motor/apify_tiktok.py)."""
+    FALLA["ultima"] = ""
     if not llave():
+        FALLA["ultima"] = "sin SCRAPECREATORS_KEY"
         return {}
-    try:
-        r = requests.get(API + ruta, headers={"x-api-key": llave()}, params=params, timeout=60)
-        _anota("créditos usados")
-        d = r.json() if r.status_code == 200 else {}
-        vigilar_creditos(d)
-        return d
-    except Exception:
-        return {}
+    for intento in range(3):
+        try:
+            r = requests.get(API + ruta, headers={"x-api-key": llave()}, params=params, timeout=60)
+            _anota("créditos usados")
+            if r.status_code == 200:
+                d = r.json()
+                vigilar_creditos(d)
+                return d if isinstance(d, dict) else {}
+            FALLA["ultima"] = f"ScrapeCreators respondió {r.status_code}"
+            if r.status_code in (401, 402, 403):  # sin créditos o llave: reintentar no sirve
+                return {}
+        except Exception as e:
+            FALLA["ultima"] = f"ScrapeCreators no respondió: {str(e)[:60]}"
+        if intento < 2:
+            time.sleep(5 * (intento + 1))
+    return {}
 
 
 def _url_img(o):
