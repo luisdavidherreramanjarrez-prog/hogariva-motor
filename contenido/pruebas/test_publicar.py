@@ -241,3 +241,20 @@ def test_upload_post_respeta_las_10_gratis(tmp_path, monkeypatch):
     (tmp_path / f".uploadpost_{PUB.time.strftime('%Y-%m')}").write_text("10")
     r = PUB.publicar_upload_post("https://x/reel.mp4", "hola", tmp_path, sesion=object())
     assert r["estado"] == "error" and "10" in r["mensaje"]
+
+
+def test_renovar_token_de_instagram(monkeypatch):
+    monkeypatch.setenv("IG_TOKEN", "viejo")
+    pedidos = []
+
+    class S:
+        def get(self, url, params=None, **kw):
+            pedidos.append((url, params))
+            return Resp({"access_token": "nuevo", "token_type": "bearer", "expires_in": 5184000})
+    r = PUB.renovar_token_ig(sesion=S())
+    assert "60 días" in r["nota"] and pedidos[0][1] == {"grant_type": "ig_refresh_token", "access_token": "viejo"}
+
+    class Mal:
+        def get(self, *a, **k):
+            return Resp({"error": {"message": "Session has expired"}}, 400)
+    assert "expired" in PUB.renovar_token_ig(sesion=Mal())["error"]

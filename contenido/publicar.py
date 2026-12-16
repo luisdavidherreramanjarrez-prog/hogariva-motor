@@ -49,8 +49,62 @@ class ErrorMeta(Exception):
         self.codigo, self.pasajero = codigo, pasajero
 
 
+def _db():
+    if not os.environ.get("PG_CLAVE") or os.environ.get("PYTEST_CURRENT_TEST"):
+        return None
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from trabajador import cola
+        db = cola.conectar()
+        db.execute("CREATE TABLE IF NOT EXISTS bm.token_ig (id int PRIMARY KEY DEFAULT 1, token text, vence timestamptz, "
+                   "renovado timestamptz DEFAULT now())")
+        return db
+    except Exception:
+        return None
+
+
+def token_ig():
+    """16-dic: el token de Instagram dura 60 días. El renovado (bm.token_ig) manda sobre el del .env."""
+    db = _db()
+    if db is not None:
+        try:
+            with db:
+                r = db.execute("SELECT token FROM bm.token_ig WHERE id=1 AND vence > now()").fetchone()
+            if r and r[0]:
+                return r[0]
+        except Exception:
+            pass
+    return os.environ.get("IG_TOKEN", "").strip()
+
+
+def renovar_token_ig(sesion=None):
+    """Renueva el token largo de Instagram (válido 60 días) y lo guarda en bm.token_ig. Corre cada semana."""
+    tok = token_ig()
+    if not tok:
+        return {"nota": "sin IG_TOKEN: nada que renovar"}
+    s = sesion or requests.Session()
+    try:
+        r = s.get("https://graph.instagram.com/refresh_access_token",
+                  params={"grant_type": "ig_refresh_token", "access_token": tok}, timeout=60)
+        d = r.json() if r.content else {}
+    except (requests.RequestException, ValueError) as e:
+        return {"error": f"Instagram no respondió: {str(e)[:80]}"}
+    nuevo = d.get("access_token")
+    if r.status_code != 200 or not nuevo:
+        return {"error": f"no pude renovar el token de Instagram: {str(d.get('error') or d)[:160]}"}
+    db = _db()
+    if db is not None:
+        with db:
+            db.execute("INSERT INTO bm.token_ig (id, token, vence, renovado) VALUES (1, %s, now() + make_interval(secs => %s), now()) "
+                       "ON CONFLICT (id) DO UPDATE SET token=EXCLUDED.token, vence=EXCLUDED.vence, renovado=now()",
+                       (nuevo, int(d.get("expires_in") or 5184000)))
+    return {"nota": f"token de Instagram renovado por {int(d.get('expires_in') or 5184000) // 86400} días"}
+
+
 def _config():
     c = {k: os.environ.get(k, "").strip() for k in ("META_TOKEN", "IG_USER_ID", "FB_PAGE_ID", "MEDIOS_URL", "IG_TOKEN", "IG_ID")}
+    if c["IG_TOKEN"]:
+        c["IG_TOKEN"] = token_ig() or c["IG_TOKEN"]
     c["VERSION"] = os.environ.get("GRAPH_VERSION", "v25.0")
     return c
 
@@ -333,6 +387,10 @@ def _publicar_meta(carpeta, m, pubs, c, base, video_url, portada_url, texto, ia,
 
 
 def main():
+    if os.environ.get("TIPO_TAREA") == "renovar_token_ig":  # tarea semanal de la cola
+        r = renovar_token_ig()
+        json.dump(r, open("resultado.json", "w"), ensure_ascii=False)
+        sys.exit(1 if r.get("error") else 0)
     ap = argparse.ArgumentParser(description="Publica un video preparado en Instagram y Facebook.")
     ap.add_argument("carpeta")
     ap.add_argument("--solo", choices=["instagram", "facebook"])
