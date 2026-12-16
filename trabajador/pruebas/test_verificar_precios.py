@@ -227,3 +227,9 @@ def test_errores_de_shopifyql_no_pasan_callados():
     from trabajador import verificar_precios as vp
     with pytest.raises(RuntimeError):
         vp.trafico_por_handle(lambda tok, q, v: {"shopifyqlQuery": {"parseErrors": ["mal"], "tableData": None}}, "t")
+
+
+def test_ganancia_lleva_3():
+    from trabajador import verificar_precios as vp
+    assert vp.ganancia3(329700, 10.21, 1.99, 3700) == round(329700 * 0.96 - (3 * 10.21 + 2 * 1.99) * 3700)
+    assert vp.ganancia3(None, 10.21, 1.99, 3700) is None

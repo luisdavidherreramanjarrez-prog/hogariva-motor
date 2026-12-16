@@ -242,6 +242,14 @@ def ganancias(p1, p2, costo_usd, envios_usd, cop_usd):
     return out
 
 
+def ganancia3(p3, costo_usd, envio_usd, cop_usd):
+    """16-dic (Luis: "no sale el presupuesto del Lleva 3"): ganancia de Lleva 3 en COP: 3 unidades, el envío de un
+    paquete más grande (2 envíos, igual que Lleva 2 usa 1,5) y la pasarela (4 %)."""
+    if not (p3 and costo_usd is not None and envio_usd is not None and cop_usd):
+        return None
+    return round(p3 * 0.96 - (3 * costo_usd + 2 * envio_usd) * cop_usd)
+
+
 CAMBIO = 0.10  # un cambio de 10 % o más en el costo o en el envío se avisa aunque el precio siga bien
 
 
@@ -346,7 +354,9 @@ def foto_producto(n, tipo, costo, envs, r, cop, fx, stock="", nota=""):
         paises.append({"cc": cc, "pais": NOMBRE.get(cc, cc), "moneda": m, "envio_usd": envs.get(cc),
                        "lleva1_local": round(act[0] * tasa, 2) if act and act[0] and tasa else None,
                        "lleva2_local": round(act[1] * tasa, 2) if len(act) > 1 and act[1] and tasa else None,
-                       "gana1": (g.get(cc) or (None, None))[0], "gana2": (g.get(cc) or (None, None))[1]})
+                       "lleva3_local": round(act[2] * tasa, 2) if len(act) > 2 and act[2] and tasa else None,
+                       "gana1": (g.get(cc) or (None, None))[0], "gana2": (g.get(cc) or (None, None))[1],
+                       "gana3": ganancia3(act[2] if len(act) > 2 else None, costo, envs.get(cc), cop)})
     img = ((((n.get("featuredMedia") or {}).get("preview") or {}).get("image") or {}).get("url")) or ""
     return {"shopify_id": n["id"], "titulo": n.get("title"), "handle": n.get("handle"), "imagen": img,
             "proveedor": {"ae": "AliExpress", "cj": "CJ"}.get(tipo, "?"), "costo_usd": costo,

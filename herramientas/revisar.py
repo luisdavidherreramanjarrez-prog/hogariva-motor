@@ -259,12 +259,13 @@ def tarjeta_tienda(p, v=None):
             return f'<td class="{"ok" if n >= 48500 else "bad"}">{cop(n)}</td>'
         loc = (_Num.num(x["lleva1_local"], x["moneda"]) if x.get("lleva1_local") else "—")
         loc2 = (_Num.num(x["lleva2_local"], x["moneda"]) if x.get("lleva2_local") else "—")
+        loc3 = (_Num.num(x["lleva3_local"], x["moneda"]) if x.get("lleva3_local") else "—")
         nv = (vt.get("paises") or {}).get(x.get("cc"), 0)
-        filas += (f'<tr><th>{_e(x.get("pais"))}</th><td>{_e(loc)}<small>Lleva 2: {_e(loc2)}</small></td>'
-                  f'<td>{_e(x["envio_usd"]) + " USD" if x.get("envio_usd") is not None else "sin envío hoy"}</td>{g("gana1")}{g("gana2")}'
+        filas += (f'<tr><th>{_e(x.get("pais"))}</th><td>{_e(loc)}<small>Lleva 2: {_e(loc2)} · Lleva 3: {_e(loc3)}</small></td>'
+                  f'<td>{_e(x["envio_usd"]) + " USD" if x.get("envio_usd") is not None else "sin envío hoy"}</td>{g("gana1")}{g("gana2")}{g("gana3")}'
                   f'<td>{"<b>" + str(nv) + "</b>" if nv else "<span class=mu>0</span>"}</td></tr>')
     tabla = (f'<div class="tw"><table><thead><tr><th>País</th><th>Precio que ve la clienta</th><th>Envío</th>'
-             f'<th>Ganas Lleva 1</th><th>Ganas Lleva 2</th><th>Ventas</th></tr></thead><tbody>{filas}</tbody></table></div>') if filas else ""
+             f'<th>Ganas Lleva 1</th><th>Ganas Lleva 2</th><th>Ganas Lleva 3</th><th>Ventas</th></tr></thead><tbody>{filas}</tbody></table></div>') if filas else ""
     ofs = vt.get("ofertas") or {}
     tot_of = sum(int(o.get("n") or 0) for o in ofs.values())
     mejor = max(ofs, key=lambda k: ofs[k].get("n") or 0) if tot_of else None
