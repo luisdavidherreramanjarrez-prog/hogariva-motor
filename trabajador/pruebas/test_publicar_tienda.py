@@ -139,3 +139,12 @@ def test_productos_por_proveedor_detecta_duplicado_aunque_cambie_el_nombre():
         return paginas[len(llamadas) - 1]
     r = pt.productos_por_proveedor(gql, "t")
     assert set(r) == {"1005", "2006"} and r["2006"]["handle"] == "cortina" and llamadas == [None, "c1"]
+
+
+def test_colores_sin_numero_al_final():
+    """16-dic: AliExpress trae "black1" / "WHITE1"; en la tienda deben verse "Negro" / "Blanco"."""
+    def sk(i, nombre):
+        return {"sku_id": i, "sku_available_stock": 5, "ae_sku_property_dtos": {"ae_sku_property_d_t_o": [
+            {"sku_property_name": "Color", "sku_property_value": nombre}]}}
+    d = {"ae_item_sku_info_dtos": {"ae_item_sku_info_d_t_o": [sk("1", "black1"), sk("2", "WHITE1")]}}
+    assert [c["nombre"] for c in pt.colores(d)] == ["Negro", "Blanco"]

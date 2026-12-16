@@ -84,7 +84,9 @@ def colores(detalle_ae, maximo=MAX_COLORES):
         if not c:
             continue
         nombre = str(c.get("property_value_definition_name") or c.get("sku_property_value") or "").strip()
+        nombre = re.sub(r"[\s_-]*\d+$", "", nombre).strip() or nombre  # 16-dic: "black1" / "WHITE1" → "black" / "WHITE"
         nombre = COLORES_ES.get(_sin_tildes(nombre), nombre)[:40].strip()
+        nombre = nombre[:1].upper() + nombre[1:].lower() if nombre.isupper() or nombre.islower() else nombre
         clave = _sin_tildes(nombre)
         if not nombre or clave in vistos:
             continue
