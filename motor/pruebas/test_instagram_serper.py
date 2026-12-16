@@ -62,6 +62,7 @@ def test_perfil_de_instagram_directo(monkeypatch):
 def test_si_instagram_bloquea_usa_apify(monkeypatch):
     monkeypatch.setattr(tiktok.requests, "get", lambda *a, **k: R(401, {}))
     monkeypatch.setattr(tiktok, "APIFY_TOKEN", "t")
+    monkeypatch.setattr(tiktok, "APIFY_EXTRA", True)  # 16-dic: solo con APIFY_EXTRA=si
     item = [{"username": "Alguien", "private": False, "latestPosts": [{"shortCode": "Z9", "url": "https://www.instagram.com/p/Z9/",
                                                                        "displayUrl": "https://cdn/z.jpg", "caption": "hola"}]}]
     monkeypatch.setattr(tiktok.requests, "post", lambda *a, **k: R(201, item))

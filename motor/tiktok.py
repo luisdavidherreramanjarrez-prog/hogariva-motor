@@ -9,6 +9,9 @@ import time
 import requests
 
 APIFY_TOKEN = os.environ.get("APIFY_TOKEN", "")
+# 16-dic (Luis pagó Apify Starter): Apify se usa SOLO en la revisión de Instagram por hashtag (ig_busqueda, con tope
+# mensual). La búsqueda de TikTok y la consulta de perfiles por Apify quedan apagadas salvo APIFY_EXTRA=si.
+APIFY_EXTRA = os.environ.get("APIFY_EXTRA", "").strip().lower() in ("si", "sí", "1", "true")
 SERPER_KEY = os.environ.get("SERPER_KEY", "")
 REGISTRO = {}
 _apify_muerto = False
@@ -34,7 +37,7 @@ def es_espanol(texto, region=""):
 
 def _apify(busqueda):
     global _apify_muerto
-    if not APIFY_TOKEN or _apify_muerto:
+    if not APIFY_TOKEN or _apify_muerto or not APIFY_EXTRA:
         return None
     try:
         r = requests.post(
@@ -324,7 +327,7 @@ def perfil_ig(usuario):
             nota += f"; cuenta de búsqueda: {n3}"
         except Exception as e:
             nota += f"; cuenta de búsqueda: {str(e)[:40]}"
-    if existe is None and APIFY_TOKEN:
+    if existe is None and APIFY_TOKEN and APIFY_EXTRA:
         e2, p2, n2 = _perfil_apify(usuario)
         if e2 is not None:
             return e2, p2, n2 + " (vía Apify)"
