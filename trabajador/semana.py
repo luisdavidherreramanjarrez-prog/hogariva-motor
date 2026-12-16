@@ -84,6 +84,8 @@ CREATE TABLE IF NOT EXISTS bm.semana_videos (
 ALTER TABLE bm.semana_videos ADD COLUMN IF NOT EXISTS franja text;
 ALTER TABLE bm.semana_videos ADD COLUMN IF NOT EXISTS certificado jsonb;
 CREATE TABLE IF NOT EXISTS bm.semana_marcas (clave text PRIMARY KEY, creada timestamptz NOT NULL DEFAULT now());
+-- 16-dic: productos de TikTok Shop ya contados, para no gastar créditos contando los mismos en cada búsqueda
+CREATE TABLE IF NOT EXISTS bm.semana_contados (id text PRIMARY KEY, titulo text, ganadores int, contado timestamptz DEFAULT now());
 -- 16-dic (Luis): ScrapeCreators sin créditos → la búsqueda automática arranca PAUSADA (una sola vez); Luis la activa por Hermes
 INSERT INTO bm.semana_marcas (clave) SELECT 'pausa_busqueda'
   WHERE NOT EXISTS (SELECT 1 FROM bm.semana_marcas WHERE clave = 'pausa_inicial_hecha') ON CONFLICT DO NOTHING;
@@ -193,6 +195,7 @@ def conectar():
 
 # ---------- TikTok (ScrapeCreators, con repuesto automático por Apify) ----------
 REPUESTO = {"usado": 0, "motivo": ""}
+RESUMEN = []  # 16-dic: qué pasó en cada paso de la búsqueda, para decirle a Luis la causa REAL si no sale nada
 
 
 def _repuesto(motivo):
@@ -501,7 +504,11 @@ def proponer(forzar=False):
         r2 = preparar_lista(db, sem)
         if any(c.get("pasa") for c in r2["candidatos"]):
             r = r2
-    enviar_lista(r["candidatos"], r["anclas"])
+    if r["candidatos"]:
+        enviar_lista(r["candidatos"], r["anclas"])
+    else:  # 16-dic: antes decía "ScrapeCreators sin créditos" aunque la causa fuera otra
+        avisar("🗓️ La búsqueda terminó sin productos que pasen. Lo que pasó:\n• " + "\n• ".join(RESUMEN or ["sin datos"])
+               + f"\nLos productos ya revisados no se vuelven a contar: la próxima búsqueda revisa otros {MAX_CONTAR}.")
     if REPUESTO["usado"]:
         avisar(f"ℹ️ Esta búsqueda usó el repuesto de Apify {REPUESTO['usado']} vez/veces porque {REPUESTO['motivo']}. "
                "La lista salió igual; si fue por créditos, toca recargar ScrapeCreators.")
@@ -638,6 +645,7 @@ def preparar_lista(db, sem):
         p["anclas"].append(v)
     ordenados = sorted(productos.values(), key=lambda p: -sum(float(p.get(x) or 0) for x in ("problema", "novedad", "valor", "icp", "facil")))
     print(f"productos del nicho: {len(ordenados)}", flush=True)
+    RESUMEN.append(f"Videos virales: {len(anclas)} videos de 1 M+ → {len(ordenados)} productos del nicho")
     # 3) videos del mismo modelo + 4) intención en comentarios + 5) proveedor en AliExpress para Colombia
     try:
         import radar
@@ -653,6 +661,7 @@ def preparar_lista(db, sem):
         n_gan, _ = ganadores(p)
         if n_gan < MIN_GANADORES:
             print(f"  – {p.get('producto')}: solo {n_gan} videos ganadores (un ganador tiene {MIN_GANADORES}+), se salta", flush=True)
+            RESUMEN.append(f"{p.get('producto')}: {n_gan} videos ganadores (falta llegar a {MIN_GANADORES})")
             continue
         c = {k: p.get(k) for k in ("producto", "busqueda", "problema", "novedad", "valor", "icp", "facil", "marca")}
         c["ganadores"] = n_gan
@@ -870,11 +879,24 @@ def preparar_lista_shop(db, sem, max_productos=None):
         prods = pend + [x for x in prods if x["id"] not in ids]
         print(f"pendientes de la búsqueda anterior: {len(pend)} (van primero)", flush=True)
     # 1) validar: videos ganadores de cada producto (1 crédito cada uno)
-    contados = []
-    for x in prods[:(max_productos or MAX_CONTAR) + len(pend)]:
+    # 16-dic: se saltan los que ya se contaron en los últimos 30 días (antes CADA búsqueda volvía a contar los mismos
+    # 25 más vendidos y nunca llegaba a productos nuevos)
+    ya = {r[0] for r in db.execute("SELECT id FROM bm.semana_contados WHERE contado > now() - interval '30 days'").fetchall()}
+    pend_ids = {x["id"] for x in pend}
+    nuevos = [x for x in prods if x["id"] in pend_ids or x["id"] not in ya]
+    print(f"ya contados antes (se saltan): {len(prods) - len(nuevos)} · por contar: {len(nuevos)}", flush=True)
+    contados, n_contados, mejor = [], 0, 0
+    for x in nuevos[:(max_productos or MAX_CONTAR) + len(pend)]:
         x["_vids"] = videos_ganadores_shop(x)
+        n_contados += 1
+        mejor = max(mejor, len(x["_vids"]))
+        db.execute("INSERT INTO bm.semana_contados (id, titulo, ganadores) VALUES (%s,%s,%s) ON CONFLICT (id) DO UPDATE "
+                   "SET ganadores=EXCLUDED.ganadores, contado=now()", (x["id"], x["titulo"][:200], len(x["_vids"])))
         if len(x["_vids"]) >= MIN_GANADORES:
             contados.append(x)
+    RESUMEN.append(f"TikTok Shop: {len(prods)} productos de hogar; conté los videos de {n_contados} nuevos (me salté "
+                   f"{len(prods) - len(nuevos)} ya revisados antes); {len(contados)} con {MIN_GANADORES}+ videos ganadores"
+                   + (f" (el que más tuvo: {mejor})" if not contados else ""))
     contados.sort(key=lambda x: -len(x["_vids"]))
     print(f"validados (≥{MIN_GANADORES} videos ganadores): {len(contados)} · "
           + ", ".join(f"{x['titulo'][:25]} ({len(x['_vids'])})" for x in contados[:8]), flush=True)
