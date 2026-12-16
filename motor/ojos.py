@@ -298,6 +298,18 @@ def encontrar(mp4, titulo="", fx=None, cotizar=True, foto_extra=None):
         f, pq = mismos[0]
         return {**base, "encontrado": True, "link": f["link"], "img": f["img"], "nombre": f["nombre"],
                 "pedidos": f.get("pedidos"), "nota": f.get("nota"), "por_que": pq}
+    buenos, motivo = _cotizar_mismos(o, mismos, fx)
+    if not buenos:
+        return {**base, "encontrado": False, "motivo": motivo}
+    con_stock = [b for b in buenos if (b["stock"] or 0) >= MIN_STOCK]
+    elegido = min(con_stock or buenos, key=lambda b: b["venta"])
+    respaldo = [{k: b[k] for k in ("pid", "sku", "link", "costo", "stock", "pedidos")} for b in sorted(buenos, key=lambda b: b["venta"])
+                if b is not elegido][:3]
+    return {**base, "encontrado": True, **elegido, "respaldo": respaldo}
+
+
+def _cotizar_mismos(o, mismos, fx):
+    """Cotiza a Colombia hasta 6 del MISMO modelo. ([proveedores con costo, envío, stock...], motivo si ninguno sirve)."""
     import ae_principal
     import aliexpress
     motivo = "el mismo modelo existe pero no llega a Colombia"
@@ -319,13 +331,32 @@ def encontrar(mp4, titulo="", fx=None, cotizar=True, foto_extra=None):
                        "nota": f.get("nota"), "por_que": pq, "stock": p.get("stock"), "costo": p["costo"],
                        "envio": co["envio"], "dias": co["dias"], "venta": co["venta"], "gana": co["gana1"],
                        "venta2": co["venta2"], "gana2": co["gana2"]})
-    if not buenos:
-        return {**base, "encontrado": False, "motivo": motivo}
-    con_stock = [b for b in buenos if (b["stock"] or 0) >= MIN_STOCK]
-    elegido = min(con_stock or buenos, key=lambda b: b["venta"])
-    respaldo = [{k: b[k] for k in ("pid", "sku", "link", "costo", "stock", "pedidos")} for b in sorted(buenos, key=lambda b: b["venta"])
-                if b is not elegido][:3]
-    return {**base, "encontrado": True, **elegido, "respaldo": respaldo}
+    return buenos, motivo
+
+
+def reemplazo(fotos, nombre, fx, excluir=()):
+    """16-dic (Luis): si el proveedor se queda sin stock, buscar OTRO vendedor del mismo producto para no perder ventas.
+    fotos: bytes de fotos del producto (la de la tienda y la del proveedor actual). Devuelve (proveedor, "") con el más
+    barato del MISMO modelo que tenga ≥ MIN_STOCK unidades y llegue a Colombia, o (None, motivo)."""
+    recortes = [r for r in (ia.a_jpeg(b) for b in fotos if b) if r][:2]
+    if not recortes:
+        return None, "no pude bajar la foto del producto para buscarlo"
+    o = {"producto": nombre, "rasgos": "", "recortes": recortes, "busquedas_en": [], "busquedas_es": [nombre]}
+    fuera = {str(x) for x in excluir}
+    fichas = [f for f in _fichas(o) if str(f.get("pid")) not in fuera]
+    if not fichas:
+        return None, "AliExpress no mostró otros vendedores"
+    ver_ = comparar(o, fichas)
+    mismos = sorted([(f, pq) for f, es, pq in ver_ if es == "mismo"],
+                    key=lambda x: ((x[0].get("pedidos") or 0) < 30, x[0].get("precio") or 999, -(x[0].get("pedidos") or 0)))
+    if not mismos:
+        return None, f"revisé {len(ver_)} vendedores y ninguno es el mismo modelo"
+    buenos, motivo = _cotizar_mismos(o, mismos, fx)
+    con_stock = [x for x in buenos if (x.get("stock") or 0) >= MIN_STOCK]
+    if not con_stock:
+        return None, (f"encontré {len(mismos)} del mismo modelo, pero ninguno con {MIN_STOCK}+ unidades que llegue a Colombia"
+                      + (f" ({motivo})" if not buenos else ""))
+    return min(con_stock, key=lambda x: x["venta"]), ""
 
 
 PROMPT_VARIANTE = """En un video se vende este producto: {producto}. Rasgos: {rasgos}.

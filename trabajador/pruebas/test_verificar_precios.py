@@ -161,3 +161,44 @@ def test_stock_bajo_de_la_variante_que_se_vende():
     n = {"variants": {"nodes": [{"sku": "AE-9-111"}, {"sku": "AE-9-111-X2"}]}}
     assert vp.stock_bajo(n, "9", {"111": 12, "222": 900}) == 12
     assert vp.stock_bajo(n, "9", {"111": 400}) is None
+
+
+def test_nuevos_skus_conserva_x2_x3():
+    from trabajador import verificar_precios as vp
+    n = {"variants": {"nodes": [{"id": "a", "sku": "AE-1-9"}, {"id": "b", "sku": "AE-1-9-X2"}, {"id": "c", "sku": "AE-1-9-X3"}]}}
+    assert [x["inventoryItem"]["sku"] for x in vp.nuevos_skus(n, "777", "55")] == ["AE-777-55", "AE-777-55-X2", "AE-777-55-X3"]
+    assert all(x["inventoryPolicy"] == "CONTINUE" for x in vp.nuevos_skus(n, "777", "55"))
+
+
+def test_cambiar_proveedor_aplica_el_nuevo(monkeypatch):
+    import sys
+    from trabajador import verificar_precios as vp
+    import ojos
+    import ia
+    monkeypatch.setattr(ia, "bajar_imagen", lambda u: b"x")
+    monkeypatch.setattr(ojos, "reemplazo", lambda fotos, nombre, fx, excluir=(): (
+        {"pid": "777", "sku": "55", "link": "https://es.aliexpress.com/item/777.html", "costo": 5, "stock": 900}, ""))
+    llamadas = []
+
+    def gql(tok, q, v):
+        llamadas.append(v)
+        return {}
+    n = {"id": "P", "title": "Organizador", "featuredMedia": {"preview": {"image": {"url": "https://x/a.jpg"}}},
+         "variants": {"nodes": [{"id": "a", "sku": "AE-1-9"}, {"id": "b", "sku": "AE-1-9-X2"}, {"id": "c", "sku": "AE-1-9-X3"}]}}
+    nuevo, motivo = vp.cambiar_proveedor(gql, "t", n, "1", {}, {})
+    assert nuevo["pid"] == "777" and motivo == ""
+    assert llamadas[0]["v"][1]["inventoryItem"]["sku"] == "AE-777-55-X2"
+    claves = {m["key"]: m["value"] for m in llamadas[1]["m"]}
+    assert claves["ae_pid"] == "777" and "item/1.html" in claves["proveedor_anterior"]
+
+
+def test_reemplazo_elige_el_mas_barato_con_stock(monkeypatch):
+    import ojos
+    import ia
+    monkeypatch.setattr(ia, "a_jpeg", lambda b: b)
+    monkeypatch.setattr(ojos, "_fichas", lambda o: [{"pid": "1"}, {"pid": "2"}, {"pid": "3"}])
+    monkeypatch.setattr(ojos, "comparar", lambda o, f: [(x, "mismo", "") for x in f])
+    monkeypatch.setattr(ojos, "_cotizar_mismos", lambda o, m, fx: ([
+        {"pid": "2", "stock": 10, "venta": 50}, {"pid": "3", "stock": 500, "venta": 90}], ""))
+    nuevo, _ = ojos.reemplazo([b"img"], "Organizador", {}, excluir=["1"])
+    assert nuevo["pid"] == "3"  # el de 10 unidades no sirve: se agotaría pronto

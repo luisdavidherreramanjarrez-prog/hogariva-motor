@@ -173,6 +173,47 @@ def stock_bajo(n, pid, stock):
     return u if 0 < u < STOCK_BAJO else None
 
 
+# ---------- Cambio automático de proveedor (Luis, 16-dic) ----------
+# "Si se acaba el stock es señal de que se va a seguir vendiendo": no se avisa nada más, se busca OTRO vendedor del
+# MISMO producto y se cambia solo. Solo si no hay ninguno, la variante queda Agotada.
+MAX_CAMBIOS = 3  # por revisión (cada búsqueda usa la IA que mira fotos: centavos)
+
+
+def nuevos_skus(n, pid_nuevo, sku_nuevo):
+    """[{id, inventoryItem: {sku}}] con los SKU del proveedor nuevo: AE-<pid>-<sku>, -X2 y -X3 como antes."""
+    base = f"AE-{pid_nuevo}" + (f"-{sku_nuevo}" if sku_nuevo else "")
+    out = []
+    for v in (n.get("variants") or {}).get("nodes") or []:
+        m = re.search(r"-X(\d)$", str(v.get("sku") or ""))
+        out.append({"id": v["id"], "inventoryPolicy": "CONTINUE",
+                    "inventoryItem": {"sku": base + (f"-X{m.group(1)}" if m else ""), "tracked": False}})
+    return out
+
+
+def cambiar_proveedor(gql, tok, n, pid, fx, det=None):
+    """(proveedor nuevo, "") si encontró y aplicó otro vendedor del mismo producto; (None, motivo) si no."""
+    import ia
+    import ojos
+    import ae_principal
+    urls = [((n.get("featuredMedia") or {}).get("preview") or {}).get("image", {}).get("url")]
+    urls += ae_principal._fotos(det or {}, "")[:1]
+    fotos = [ia.bajar_imagen(u) for u in urls if u]
+    nuevo, motivo = ojos.reemplazo(fotos, n.get("title") or "", fx, excluir=[pid])
+    if not nuevo:
+        return None, motivo
+    r = gql(tok, "mutation($p: ID!, $v: [ProductVariantsBulkInput!]!) { productVariantsBulkUpdate(productId: $p, variants: $v) "
+                 "{ userErrors { message } } }", {"p": n["id"], "v": nuevos_skus(n, nuevo["pid"], nuevo.get("sku"))}) or {}
+    err = (r.get("productVariantsBulkUpdate") or {}).get("userErrors") or []
+    if err:
+        return None, "Shopify no dejó cambiar el proveedor: " + err[0]["message"]
+    link_viejo = (n.get("link") or {}).get("value") or f"https://es.aliexpress.com/item/{pid}.html"
+    mf = [("ae_pid", str(nuevo["pid"])), ("proveedor_link", nuevo["link"]), ("proveedor_anterior", link_viejo)]
+    gql(tok, "mutation($m: [MetafieldsSetInput!]!) { metafieldsSet(metafields: $m) { userErrors { message } } }",
+        {"m": [{"ownerId": n["id"], "namespace": "hogariva", "key": k, "type": "single_line_text_field", "value": v}
+               for k, v in mf]})
+    return nuevo, ""
+
+
 def aplicar_stock(gql, tok, pid_producto, agotar, reponer):
     vs = ([{"id": i, "inventoryPolicy": "DENY", "inventoryItem": {"tracked": True}} for i in agotar]
           + [{"id": i, "inventoryPolicy": "CONTINUE", "inventoryItem": {"tracked": False}} for i in reponer])
@@ -417,6 +458,7 @@ def main():
     except Exception:
         tablero = []
     subidos, sugeridos, avisos, bien, cambiados, agotados, repuestos = [], [], [], 0, [], [], []
+    cambios_prov = []
     fotos = []
     for n in nodos:
         estado_stock = ""
@@ -452,7 +494,29 @@ def main():
                     v.get("inventoryPolicy") == "DENY" and (v.get("inventoryItem") or {}).get("tracked") and v["id"] not in rp
                     for v in (n.get("variants") or {}).get("nodes") or []) else "ok")
                 pocas = stock_bajo(n, pid, stock_ae(DETALLES[pid])) if hay else None
-                if pocas:
+                if (ag or not hay or pocas) and len(cambios_prov) < MAX_CAMBIOS:
+                    antes = "se agotó" if (ag or not hay) else f"le quedan solo {pocas} unidades"
+                    try:
+                        nuevo, por_que = cambiar_proveedor(finanzas.gql, tok, n, pid, fx, DETALLES.get(pid))
+                    except Exception as e:
+                        nuevo, por_que = None, f"falló la búsqueda ({str(e)[:60]})"
+                    if nuevo:
+                        cambios_prov.append(f"• {n['title']}: el proveedor {antes} → cambié SOLO a otro vendedor del mismo "
+                                            f"producto con {nuevo.get('stock')} unidades, costo {nuevo['costo']} USD, "
+                                            f"{nuevo.get('pedidos') or 0} pedidos: {nuevo['link']}")
+                        pid = str(nuevo["pid"])
+                        n = {**n, "variants": {"nodes": [{**v, "sku": x["inventoryItem"]["sku"], "inventoryPolicy": "CONTINUE"}
+                                                         for v, x in zip((n.get("variants") or {}).get("nodes") or [],
+                                                                         nuevos_skus(n, pid, nuevo.get("sku")))]}}
+                        ag, rp, hay, pocas, estado_stock = [], [], True, None, "ok (proveedor nuevo)"
+                        try:
+                            costo, envs, nota = costo_y_envios(tipo, pid, paises, tok_cj, fx, sku_venta=nuevo.get("sku"))
+                        except Exception as e:
+                            costo, envs, nota = None, {}, f"{type(e).__name__}: {str(e)[:80]}"
+                    else:
+                        avisos.append(f"• {n['title']}: el proveedor {antes} y no encontré otro vendedor del mismo producto "
+                                      f"({por_que})" + (": queda Agotado para que nadie pague sin proveedor" if (ag or not hay) else ""))
+                elif pocas:
                     avisos.append(f"• {n['title']}: al proveedor le quedan solo {pocas} unidades: pronto se agota")
                 err = aplicar_stock(finanzas.gql, tok, n["id"], ag, rp)
                 if err:
@@ -529,6 +593,8 @@ def main():
         partes.append("💡 Podrías bajar el precio (sobra margen; no lo cambié):\n" + "\n".join(sugeridos))
     if cambiados:
         partes.append("📈 Cambió el costo o el envío en el proveedor:\n" + "\n".join(cambiados))
+    if cambios_prov:
+        partes.append("🔄 Cambié de proveedor solo (para no perder ventas; los pedidos nuevos salen con el proveedor nuevo):\n" + "\n".join(cambios_prov))
     if agotados:
         partes.append("🚫 Agotado en el proveedor (sigue ACTIVO, no lo pasé a borrador; nadie puede comprarlo hasta que "
                       "repongan):\n" + "\n".join(agotados))
@@ -542,7 +608,7 @@ def main():
         partes = [partes[0]] + [x for x in partes[1:] if x.startswith(("⬆️", "🚫", "✅"))]
         if subidos or agotados or repuestos:
             avisar.enviar("\n\n".join(partes))
-    elif subidos or sugeridos or avisos or cambiados or agotados or repuestos:
+    elif subidos or sugeridos or avisos or cambiados or agotados or repuestos or cambios_prov:
         avisar.enviar("\n\n".join(partes))
     json.dump({"nota": partes[0] + f" · {len(subidos)} subidos · {len(avisos)} avisos"}, open("resultado.json", "w"), ensure_ascii=False)
 
