@@ -146,17 +146,39 @@ def buscar(consultas, hashtags=(), por_consulta=30):
         except Exception as e:
             ESTADO["nota"] = f"el hashtag #{h} falló: {str(e)[:60]}"
         time.sleep(2)
-    ESTADO["nota"] = f"{len(out)} reels revisados dentro de Instagram" if out else (ESTADO["nota"] or "0 reels revisados dentro de Instagram")
+    if out:
+        ESTADO["nota"] = f"{len(out)} reels revisados dentro de Instagram"
+        return out
+    # 16-dic: la cuenta de búsqueda entra, pero Instagram le devuelve TODO vacío ("status: ok", 0 reels): le limitó la
+    # búsqueda. Respaldo: Apify (hashtags), con las mismas palabras. Si tampoco hay nada, la nota lo dice (nunca "no está").
+    r = apify_hashtags(hashtags or [], por_consulta)
+    if r:
+        ESTADO["nota"] = f"{len(r)} reels revisados dentro de Instagram (respaldo Apify: la cuenta de búsqueda está limitada)"
+        return r
+    ESTADO["nota"] = ESTADO["nota"] or "0 reels: Instagram le limitó la búsqueda a la cuenta de búsqueda y el respaldo no trajo nada"
     return out
 
 
+_APIFY = {}
+
+
 def apify_hashtags(hashtags, n=30):
-    """Respaldo sin cuenta: scraper oficial de hashtags de Apify (usa el crédito gratis de Apify)."""
+    """Respaldo sin cuenta: scraper oficial de hashtags de Apify (usa el crédito gratis de Apify).
+    16-dic: lo ya consultado en esta búsqueda no se vuelve a pagar."""
     import requests
     tok = os.environ.get("APIFY_TOKEN", "").strip()
     hs = [h.lstrip("#") for h in hashtags if h][:2]
     if not (tok and hs):
         return []
+    clave = "|".join(sorted(hs))
+    if clave in _APIFY:
+        return _APIFY[clave]
+    _APIFY[clave] = _apify_pedir(tok, hs, n)
+    return _APIFY[clave]
+
+
+def _apify_pedir(tok, hs, n):
+    import requests
     try:
         r = requests.post("https://api.apify.com/v2/acts/apify~instagram-hashtag-scraper/run-sync-get-dataset-items",
                           params={"timeout": 150}, headers={"Authorization": "Bearer " + tok},
