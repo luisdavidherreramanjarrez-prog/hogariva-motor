@@ -292,7 +292,42 @@ MONEDA = {"CO": "COP", "MX": "MXN", "CL": "CLP", "PE": "PEN", "AR": "ARS", "US":
 SQL_FOTO = """CREATE TABLE IF NOT EXISTS bm.precios_tienda (shopify_id text PRIMARY KEY, titulo text, handle text, imagen text,
   proveedor text, costo_usd numeric, precios jsonb, paises jsonb, stock text, accion text, nota text,
   revisado timestamptz NOT NULL DEFAULT now());
-ALTER TABLE bm.precios_tienda ADD COLUMN IF NOT EXISTS ventas jsonb"""
+ALTER TABLE bm.precios_tienda ADD COLUMN IF NOT EXISTS ventas jsonb;
+ALTER TABLE bm.precios_tienda ADD COLUMN IF NOT EXISTS unidades int;
+ALTER TABLE bm.precios_tienda ADD COLUMN IF NOT EXISTS proveedor_link text"""
+UNIDADES = {}  # {shopify_id: unidades del proveedor de la variante que se vende} (16-dic: el panel muestra el stock)
+LINKS = {}  # {shopify_id: link del proveedor actual}
+
+# 16-dic (Luis): sección de notificaciones en el panel, además de Telegram
+SQL_NOTI = """CREATE TABLE IF NOT EXISTS bm.notificaciones (id bigserial PRIMARY KEY, creada timestamptz NOT NULL DEFAULT now(),
+  tipo text NOT NULL, producto text, texto text NOT NULL, link text)"""
+NOTIS = []
+
+
+def notificar(tipo, producto, texto, link=""):
+    """tipo: cambio_proveedor | sin_proveedor | stock_bajo | ofertas | precio."""
+    NOTIS.append((tipo, producto or "", texto, link or ""))
+
+
+def guardar_notificaciones():
+    if not NOTIS:
+        return
+    from trabajador import cola
+    with cola.conectar() as db:
+        db.execute(SQL_NOTI)
+        for t in NOTIS:
+            db.execute("INSERT INTO bm.notificaciones (tipo, producto, texto, link) VALUES (%s,%s,%s,%s)", t)
+        db.execute("DELETE FROM bm.notificaciones WHERE creada < now() - interval '60 days'")
+    NOTIS.clear()
+
+
+def unidades_de(n, pid, stock):
+    """Unidades del proveedor de la variante que se vende (None si AliExpress no lo dice)."""
+    sids = {_sku_id(v.get("sku"), pid) for v in (n.get("variants") or {}).get("nodes") or []} - {None}
+    vals = [stock[x] for x in sids if stock.get(x) is not None] if sids else [x for x in stock.values() if x is not None]
+    if not vals:
+        return None
+    return min(vals) if sids else max(vals)
 
 
 def foto_producto(n, tipo, costo, envs, r, cop, fx, stock="", nota=""):
@@ -388,13 +423,15 @@ def guardar_fotos(fotos):
         db.execute(SQL_FOTO)
         for f in fotos:
             db.execute("INSERT INTO bm.precios_tienda (shopify_id, titulo, handle, imagen, proveedor, costo_usd, precios, paises, "
-                       "stock, accion, nota, ventas, revisado) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now()) ON CONFLICT (shopify_id) DO "
+                       "stock, accion, nota, ventas, unidades, proveedor_link, revisado) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now()) ON CONFLICT (shopify_id) DO "
                        "UPDATE SET titulo=EXCLUDED.titulo, handle=EXCLUDED.handle, imagen=EXCLUDED.imagen, proveedor=EXCLUDED.proveedor, "
                        "costo_usd=EXCLUDED.costo_usd, precios=EXCLUDED.precios, paises=EXCLUDED.paises, stock=EXCLUDED.stock, "
-                       "accion=EXCLUDED.accion, nota=EXCLUDED.nota, ventas=EXCLUDED.ventas, revisado=now()",
+                       "accion=EXCLUDED.accion, nota=EXCLUDED.nota, ventas=EXCLUDED.ventas, unidades=EXCLUDED.unidades, "
+                       "proveedor_link=EXCLUDED.proveedor_link, revisado=now()",
                        (f["shopify_id"], f["titulo"], f["handle"], f["imagen"], f["proveedor"], f["costo_usd"],
                         json.dumps(f["precios"]), json.dumps(f["paises"], ensure_ascii=False), f["stock"], f["accion"], f["nota"],
-                        json.dumps(f.get("ventas") or {}, ensure_ascii=False)))
+                        json.dumps(f.get("ventas") or {}, ensure_ascii=False),
+                        UNIDADES.get(f["shopify_id"]), LINKS.get(f["shopify_id"])))
         if fotos:  # lo que ya no está activo en la tienda sale del panel
             db.execute("DELETE FROM bm.precios_tienda WHERE NOT (shopify_id = ANY(%s))", ([f["shopify_id"] for f in fotos],))
 
@@ -482,6 +519,7 @@ def main():
         mal = revisar_ofertas(n)
         if mal:
             avisos.append(f"• 🚨 {n['title']}: {mal}")
+            notificar("ofertas", n["title"], mal)
         try:
             costo, envs, nota = costo_y_envios(tipo, pid, paises, tok_cj, fx, sku_venta=next(
                 (_sku_id(v.get("sku"), pid) for v in (n.get("variants") or {}).get("nodes") or [] if _sku_id(v.get("sku"), pid)), None))
@@ -493,6 +531,7 @@ def main():
                 estado_stock = "agotado" if not hay else ("parcial" if ag or any(
                     v.get("inventoryPolicy") == "DENY" and (v.get("inventoryItem") or {}).get("tracked") and v["id"] not in rp
                     for v in (n.get("variants") or {}).get("nodes") or []) else "ok")
+                UNIDADES[n["id"]] = unidades_de(n, pid, stock_ae(DETALLES[pid]))
                 pocas = stock_bajo(n, pid, stock_ae(DETALLES[pid])) if hay else None
                 if (ag or not hay or pocas) and len(cambios_prov) < MAX_CAMBIOS:
                     antes = "se agotó" if (ag or not hay) else f"le quedan solo {pocas} unidades"
@@ -504,7 +543,11 @@ def main():
                         cambios_prov.append(f"• {n['title']}: el proveedor {antes} → cambié SOLO a otro vendedor del mismo "
                                             f"producto con {nuevo.get('stock')} unidades, costo {nuevo['costo']} USD, "
                                             f"{nuevo.get('pedidos') or 0} pedidos: {nuevo['link']}")
+                        notificar("cambio_proveedor", n["title"], f"El proveedor {antes}. Cambié solo a otro vendedor del mismo "
+                                  f"producto: {nuevo.get('stock')} unidades, costo {nuevo['costo']} USD, {nuevo.get('pedidos') or 0} pedidos.",
+                                  nuevo["link"])
                         pid = str(nuevo["pid"])
+                        UNIDADES[n["id"]] = nuevo.get("stock")
                         n = {**n, "variants": {"nodes": [{**v, "sku": x["inventoryItem"]["sku"], "inventoryPolicy": "CONTINUE"}
                                                          for v, x in zip((n.get("variants") or {}).get("nodes") or [],
                                                                          nuevos_skus(n, pid, nuevo.get("sku")))]}}
@@ -514,10 +557,15 @@ def main():
                         except Exception as e:
                             costo, envs, nota = None, {}, f"{type(e).__name__}: {str(e)[:80]}"
                     else:
-                        avisos.append(f"• {n['title']}: el proveedor {antes} y no encontré otro vendedor del mismo producto "
-                                      f"({por_que})" + (": queda Agotado para que nadie pague sin proveedor" if (ag or not hay) else ""))
+                        txt = (f"El proveedor {antes} y no encontré otro vendedor del mismo producto ({por_que})"
+                               + (": queda Agotado para que nadie pague sin proveedor" if (ag or not hay) else ": lo vuelvo a buscar mañana"))
+                        avisos.append(f"• {n['title']}: {txt}")
+                        notificar("sin_proveedor" if (ag or not hay) else "stock_bajo", n["title"], txt,
+                                  (n.get("link") or {}).get("value") or "")
                 elif pocas:
                     avisos.append(f"• {n['title']}: al proveedor le quedan solo {pocas} unidades: pronto se agota")
+                    notificar("stock_bajo", n["title"], f"Al proveedor le quedan solo {pocas} unidades (ya usé los 3 cambios de hoy; "
+                              "mañana busco otro vendedor).")
                 err = aplicar_stock(finanzas.gql, tok, n["id"], ag, rp)
                 if err:
                     avisos.append(f"• {n['title']}: quise marcar el stock y Shopify dijo: {err}")
@@ -529,6 +577,8 @@ def main():
                         repuestos.append(f"• {n['title']}: {len(rp)} opción(es) disponibles otra vez")
             except Exception as e:
                 avisos.append(f"• {n['title']}: no pude revisar el stock ({str(e)[:60]})")
+        LINKS[n["id"]] = (f"https://es.aliexpress.com/item/{pid}.html" if tipo == "ae"
+                          else (n.get("link") or {}).get("value") or "")
         if costo is None:
             avisos.append(f"• {n['title']}: {nota}")
             fotos.append(foto_producto(n, tipo, None, {}, None, cop, fx, estado_stock, nota))
@@ -565,6 +615,8 @@ def main():
                 subidos.append(f"• {n['title']}: Lleva 1 ${a[0]:,.0f} → ${p1:,.0f} · Lleva 2 ${a[1]:,.0f} → ${p2:,.0f} "
                                f"(costo hoy {costo:.2f} USD, envío máx {max(envs.values()):.2f} USD; ganaba ${r['peor']:,.0f})"
                                .replace(",", "."))
+                notificar("precio", n["title"], f"Subí el precio para no ganar menos de $50.000: Lleva 1 ${a[0]:,.0f} → "
+                          f"${p1:,.0f} · Lleva 2 ${a[1]:,.0f} → ${p2:,.0f}".replace(",", "."))
         elif r["accion"] == "sugerir_bajar":
             sugeridos.append(f"• {n['title']}: Lleva 1 está en ${r['actual'][0]:,.0f}; con ${r['necesario'][0]:,.0f} "
                              f"ya ganas $50.000".replace(",", "."))
@@ -586,6 +638,10 @@ def main():
         guardar_fotos(fotos)
     except Exception as e:
         avisos.append(f"• No pude guardar la foto de precios para el panel ({str(e)[:80]})")
+    try:
+        guardar_notificaciones()
+    except Exception as e:
+        avisos.append(f"• No pude guardar las notificaciones del panel ({str(e)[:80]})")
     partes = [f"💲 Revisión de precios: {len(nodos)} productos · {bien} bien"]
     if subidos:
         partes.append("⬆️ Subí el precio (ganaban menos de $50.000):\n" + "\n".join(subidos))

@@ -99,7 +99,7 @@ def test_tablero_y_tienda_con_precios_y_ventas():
     assert "Por revisar" in h and "$320.700" in h and "Sin proveedor" in h and "0,32 USD" in h and "<svg" in h
     t = revisar.pagina(fs, "publicados", base="/r/", tienda=tienda, ventas=ventas)
     assert "$106.900" in t and "México" in t and "$520" in t and 'class="ok">$55.000' in t and 'class="bad">$41.000' in t
-    assert "Un color agotado" in t and "hogariva.shop/products/bolsas" in t and "Viejo aprobado" in t and ">3</b><span>pedidos" in t
+    assert "Parte agotada" in t and "hogariva.shop/products/bolsas" in t and "Viejo aprobado" in t and ">3</b><span>pedidos" in t
     assert '<div class="of best"><div class="oh"><span>Lleva 2</span><em>Más vendida</em>' in t and "4 vendidas · 80%" in t
     assert "<b>2</b></td>" in t and ">5</b><span>unidades vendidas" in t
     m = revisar.pagina(fs, "manual", base="/r/")
@@ -145,3 +145,16 @@ def test_semana_muestra_el_analisis_y_el_certificado():
                    "certificado": "34 reels revisados dentro de Instagram"}]}], "elegidos": []}
     h = revisar.semana_html(est)
     assert "plástico delgado" in h and "Vende por el efecto wow" in h and "34 reels" in h and "certificado" in h
+
+
+def test_pestana_avisos_y_stock_en_tienda():
+    from herramientas import revisar
+    import datetime as dt
+    av = [{"id": 1, "creada": dt.datetime.now(dt.timezone.utc), "tipo": "cambio_proveedor", "producto": "Organizador",
+           "texto": "El proveedor se agotó. Cambié solo a otro vendedor.", "link": "https://es.aliexpress.com/item/777.html"}]
+    h = revisar.pagina([], "avisos", extra={"avisos": av})
+    assert "Proveedor cambiado" in h and "Organizador" in h and "item/777" in h
+    assert "1 aviso(s)" in revisar.pagina([], "inicio", extra={"avisos": av})
+    t = revisar.tarjeta_tienda({"titulo": "X", "stock": "ok", "unidades": 30, "proveedor_link": "https://es.aliexpress.com/item/1.html"})
+    assert "Proveedor: 30 unidades" in t and "Ver proveedor" in t
+    assert "Agotado: sin proveedor" in revisar.tarjeta_tienda({"titulo": "X", "stock": "agotado"})

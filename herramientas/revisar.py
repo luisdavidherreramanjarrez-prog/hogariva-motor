@@ -51,6 +51,7 @@ _IC = {
     "manual": '<path d="M8 13V5.5a1.5 1.5 0 013 0V11"/><path d="M11 10.5V4a1.5 1.5 0 013 0v6.5"/><path d="M14 10.5V6a1.5 1.5 0 013 0v7c0 4-2.5 7-6.5 7-2.5 0-4-1-5.5-3l-2.3-3.4a1.5 1.5 0 012.3-1.9L8 13"/>',
     "automatico": '<rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 12h.01M15 12h.01M9.5 15.5h5"/>',
     "videos": '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4.5-2.5z"/>',
+    "avisos": '<path d="M6 9a6 6 0 0112 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9z"/><path d="M10 20a2 2 0 004 0"/>',
     "publicados": '<path d="M4 8h16l-1.3 11a2 2 0 01-2 1.8H7.3a2 2 0 01-2-1.8z"/><path d="M9 8V6.5a3 3 0 016 0V8"/>',
     "nopaso": '<circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/>',
     "rechazados": '<path d="M6 6l12 12M18 6L6 18"/>',
@@ -209,8 +210,19 @@ def tarjeta_tienda(p, v=None):
     if isinstance(ps, str):
         ps = json.loads(ps or "[]")
     st = p.get("stock") or ""
-    estado = ('<span class="bd r">Agotado</span>' if st == "agotado" else '<span class="bd a">Un color agotado</span>' if st == "parcial"
-              else '<span class="bd g">Con stock</span>' if st == "ok" else "")
+    u = p.get("unidades")
+    try:
+        u = int(u) if u not in (None, "") else None
+    except (TypeError, ValueError):
+        u = None
+    estado = ('<span class="bd r">Agotado: sin proveedor</span>' if st == "agotado" else
+              '<span class="bd a">Parte agotada</span>' if st == "parcial" else
+              (f'<span class="bd {"a" if u < 50 else "g"}">Proveedor: {u:,} unidades</span>'.replace(",", ".") if u is not None
+               else '<span class="bd g">Con stock</span>') if st.startswith("ok") else "")
+    if "proveedor nuevo" in st:
+        estado += '<span class="bd b">Proveedor cambiado hoy</span>'
+    if p.get("proveedor_link"):
+        estado += f'<a class="bd b" href="{_e(p["proveedor_link"])}" target="_blank" rel="noopener">Ver proveedor</a>'
     if p.get("accion") == "subir":
         estado += '<span class="bd a">Precio subido hoy</span>'
     elif p.get("accion") == "sugerir_bajar":
@@ -311,6 +323,9 @@ def tablero(grupos, filas, tienda, ventas, extra):
     aten = []
     if por_rev:
         aten.append(f'<a href="?v=manual">{por_rev} producto(s) esperan tu decisión</a>')
+    av7 = [a for a in (extra or {}).get("avisos") or [] if _reciente(a.get("creada"), 7)]
+    if av7:
+        aten.append(f'<a href="?v=avisos">{len(av7)} aviso(s) de stock, proveedor o precio en los últimos 7 días</a>')
     ag = [p for p in tienda or [] if p.get("stock") == "agotado"]
     if ag:
         aten.append(f'<a href="?v=publicados">{len(ag)} producto(s) agotados en el proveedor</a>')
@@ -458,10 +473,42 @@ ya, pídela ahora.</p><form action="{base}accion" method="get"><input type="hidd
 <article class="card"><h4>Lo último que pediste</h4>{hist}</article>"""
 
 
+TIPOS_AVISO = {"cambio_proveedor": ("b", "🔄 Proveedor cambiado"), "sin_proveedor": ("r", "🚫 Sin proveedor"),
+               "stock_bajo": ("a", "⚠️ Stock bajo"), "precio": ("a", "📈 Precio subido"), "ofertas": ("r", "🚨 Ofertas mal armadas")}
+
+
+def _reciente(fecha, dias):
+    import datetime as dt
+    try:
+        f = fecha if isinstance(fecha, dt.datetime) else dt.datetime.fromisoformat(str(fecha).replace("Z", "+00:00"))
+        if f.tzinfo is None:
+            f = f.replace(tzinfo=dt.timezone.utc)
+        return dt.datetime.now(dt.timezone.utc) - f < dt.timedelta(days=dias)
+    except Exception:
+        return False
+
+
+def avisos_html(avisos):
+    """Sección de notificaciones (16-dic): lo que el agente de precios y stock hizo o necesita que mires."""
+    if not avisos:
+        return ('<p class="vacio">Sin avisos. Cuando un proveedor se agote, se cambie solo, suba un precio o algo esté mal '
+                'armado, aparece aquí y en Telegram.</p>')
+    out = ""
+    for a in avisos:
+        cls, nom = TIPOS_AVISO.get(str(a.get("tipo") or ""), ("q", str(a.get("tipo") or "Aviso")))
+        cuando = str(a.get("creada") or "")[:16].replace("T", " ")
+        link = (f'<div class="lks"><a href="{_e(a["link"])}" target="_blank" rel="noopener">Ver proveedor</a></div>'
+                if a.get("link") else "")
+        out += (f'<article class="card c"><div class="tx"><h3>{_e(a.get("producto") or "")}</h3>'
+                f'<div class="chips"><span class="bd {cls}">{_e(nom)}</span><span class="mu sm">{_e(cuando)}</span></div>'
+                f'<p class="mo">{_e(a.get("texto") or "")}</p>{link}</div></article>')
+    return out
+
+
 ESTADOS = {"PENDIENTE": ("q", "Por revisar"), "APROBADO": ("g", "Aprobado"), "PUBLICADO": ("g", "Publicado"),
            "RECHAZADO": ("r", "Rechazado"), "NO PASÓ": ("r", "No pasó"), "ENCARGADO": ("a", "Encargado a CJ")}
 PESTANAS = (("inicio", "Inicio"), ("semana", "Semana"), ("mandar", "Mandar videos"), ("manual", "Manual"), ("automatico", "Automático"), ("videos", "Videos listos"),
-            ("publicados", "En la tienda"), ("pedidos", "Pedidos"), ("nopaso", "No pasaron"), ("rechazados", "Rechazados"))
+            ("publicados", "En la tienda"), ("avisos", "Avisos"), ("pedidos", "Pedidos"), ("nopaso", "No pasaron"), ("rechazados", "Rechazados"))
 NOTAS = {"inicio": "Cómo va todo, de un vistazo.",
          "semana": "Sistema de la semana: 2 productos ganadores, 6 videos de TikTok cada uno, 2 reels al día (lunes a sábado). "
                    "Tú eliges los 2 productos; lo demás es automático.",
@@ -471,6 +518,8 @@ NOTAS = {"inicio": "Cómo va todo, de un vistazo.",
          "manual": "Los links que mandaste tú: proveedor y presupuesto. Tú decides si el precio es razonable.",
          "automatico": "La búsqueda automática: pasaron comentarios, ICP, Instagram y puntaje mínimo.",
          "videos": "Videos editados de lo que aprobaste: descárgalo, copia el caption y publícalo.",
+         "avisos": "Lo que el agente de precios y stock hizo solo o necesita que mires: cambios de proveedor, productos sin "
+                   "proveedor, stock bajo, precios subidos y ofertas mal armadas. También te llega por Telegram.",
          "publicados": "Lo que está activo en la tienda: precios reales, ganancia verificada por país y oferta, stock y ventas.",
          "nopaso": "Lo que la validación descartó, con el motivo y el análisis. Si alguno sí servía, mándalo otra vez.",
          "rechazados": "Lo que rechazaste tú, con tu motivo. No vuelve a aparecer."}
@@ -529,6 +578,7 @@ def pagina(filas, vista="inicio", decidir=None, base="", videos=None, q="", tien
     grupos["publicados"] = tienda if tienda else aprobados
     grupos["pedidos"] = [p for p in (extra or {}).get("pedidos") or [] if not p.get("despachado")]
     grupos["semana"] = []
+    grupos["avisos"] = list((extra or {}).get("avisos") or [])
     vista = vista if vista in grupos else "inicio"
     tabs = "".join(f'<a href="{base}?v={k}" class="{"on" if k == vista and not q else ""}">{ic(k, 17)}<span>{t}</span>'
                    + (f' <b>{len(grupos[k])}</b>' if k not in ("inicio", "mandar", "semana") and (k != "pedidos" or grupos[k]) else "") + "</a>" for k, t in PESTANAS)
@@ -551,6 +601,9 @@ def pagina(filas, vista="inicio", decidir=None, base="", videos=None, q="", tien
     elif vista == "pedidos":
         nota = NOTAS[vista]
         cuerpo = pedidos(base, (extra or {}).get("pedidos") or [], aviso)
+    elif vista == "avisos":
+        nota = NOTAS[vista]
+        cuerpo = avisos_html(grupos["avisos"])
     elif vista == "videos":
         nota = NOTAS[vista]
         cuerpo = "".join(tarjeta_video(x) for x in grupos["videos"]) or '<p class="vacio">Todavía no hay videos editados</p>'
