@@ -29,6 +29,7 @@ import ia  # noqa: E402
 MODELO = ia.CLAUDE_FINO[0]
 MAX_FRAMES = 30
 CANDIDATOS = 12
+TRIAJE = os.environ.get("OJOS_TRIAJE", "si") != "no"  # 16-dic: Haiku filtra lo obvio, Sonnet decide
 MIN_STOCK = 50  # 15-dic: el desmenuzador más barato tenía 5 unidades
 ULTIMO = {}  # lo último que pasó (para el diagnóstico y las pruebas)
 
@@ -238,30 +239,48 @@ def _fichas(o):
     return orden
 
 
-def comparar(o, fichas):
-    """Claude compara la referencia con las fotos de los candidatos. Devuelve [(ficha, veredicto, por_que)]."""
+def _comparar(o, vistos, imgs, modelo=None):
     refs = (o.get("recortes") or [])[:2]
     bloques = ["REFERENCIA (producto del video):"] + refs
-    vistos = []
-    for f in fichas:
-        b = ia.bajar_imagen(f["img"])
-        if not b:
-            continue
-        vistos.append(f)
-        bloques += [f"Producto {len(vistos)} de AliExpress:", _jpg(_img(b), 512)]
-        if len(vistos) >= CANDIDATOS:
-            break
-    if not vistos:
-        return []
-    r = ver(PROMPT_COMPARAR.format(producto=o["producto"], rasgos=str(o.get("rasgos") or "")[:250]), bloques)
-    out = []
+    for i, b in enumerate(imgs, 1):
+        bloques += [f"Producto {i} de AliExpress:", b]
+    r = ver(PROMPT_COMPARAR.format(producto=o["producto"], rasgos=str(o.get("rasgos") or "")[:250]), bloques, modelo=modelo)
+    out = {}
     for v in (r or {}).get("veredictos") or [] if isinstance(r, dict) else []:
         try:
             i = int(v.get("n")) - 1
         except Exception:
             continue
         if 0 <= i < len(vistos):
-            out.append((vistos[i], str(v.get("es") or ""), str(v.get("por_que") or "")[:100]))
+            out[i] = (str(v.get("es") or ""), str(v.get("por_que") or "")[:100])
+    return out
+
+
+def comparar(o, fichas):
+    """Claude compara la referencia con las fotos de los candidatos. Devuelve [(ficha, veredicto, por_que)].
+    16-dic (ahorro sin perder precisión): Haiku (20 veces más barato) descarta primero los que son CLARAMENTE otro
+    producto; Sonnet decide el resto. Todo "mismo" lo confirma siempre Sonnet."""
+    vistos, imgs = [], []
+    for f in fichas:
+        b = ia.bajar_imagen(f["img"])
+        if not b:
+            continue
+        vistos.append(f)
+        imgs.append(_jpg(_img(b), 512))
+        if len(vistos) >= CANDIDATOS:
+            break
+    if not vistos:
+        return []
+    filtro = _comparar(o, vistos, imgs, modelo=ia.CLAUDE_BARATO[0]) if TRIAJE else {}
+    quedan = [i for i in range(len(vistos)) if (filtro.get(i) or ("?",))[0] != "distinto"] if filtro else list(range(len(vistos)))
+    fino = _comparar(o, [vistos[i] for i in quedan], [imgs[i] for i in quedan]) if quedan else {}
+    out = []
+    for k, i in enumerate(quedan):
+        if k in fino:
+            out.append((vistos[i], *fino[k]))
+    for i, (es, pq) in filtro.items():
+        if es == "distinto":
+            out.append((vistos[i], es, pq))
     return out
 
 
@@ -298,6 +317,18 @@ def encontrar(mp4, titulo="", fx=None, cotizar=True, foto_extra=None):
         f, pq = mismos[0]
         return {**base, "encontrado": True, "link": f["link"], "img": f["img"], "nombre": f["nombre"],
                 "pedidos": f.get("pedidos"), "nota": f.get("nota"), "por_que": pq}
+    buenos, motivo = _cotizar_mismos(o, mismos, fx)
+    if not buenos:
+        return {**base, "encontrado": False, "motivo": motivo}
+    con_stock = [b for b in buenos if (b["stock"] or 0) >= MIN_STOCK]
+    elegido = min(con_stock or buenos, key=lambda b: b["venta"])
+    respaldo = [{k: b[k] for k in ("pid", "sku", "link", "costo", "stock", "pedidos")} for b in sorted(buenos, key=lambda b: b["venta"])
+                if b is not elegido][:3]
+    return {**base, "encontrado": True, **elegido, "respaldo": respaldo}
+
+
+def _cotizar_mismos(o, mismos, fx):
+    """Cotiza a Colombia hasta 6 del MISMO modelo. ([proveedores con costo, envío, stock...], motivo si ninguno sirve)."""
     import ae_principal
     import aliexpress
     motivo = "el mismo modelo existe pero no llega a Colombia"
@@ -319,13 +350,32 @@ def encontrar(mp4, titulo="", fx=None, cotizar=True, foto_extra=None):
                        "nota": f.get("nota"), "por_que": pq, "stock": p.get("stock"), "costo": p["costo"],
                        "envio": co["envio"], "dias": co["dias"], "venta": co["venta"], "gana": co["gana1"],
                        "venta2": co["venta2"], "gana2": co["gana2"]})
-    if not buenos:
-        return {**base, "encontrado": False, "motivo": motivo}
-    con_stock = [b for b in buenos if (b["stock"] or 0) >= MIN_STOCK]
-    elegido = min(con_stock or buenos, key=lambda b: b["venta"])
-    respaldo = [{k: b[k] for k in ("pid", "sku", "link", "costo", "stock", "pedidos")} for b in sorted(buenos, key=lambda b: b["venta"])
-                if b is not elegido][:3]
-    return {**base, "encontrado": True, **elegido, "respaldo": respaldo}
+    return buenos, motivo
+
+
+def reemplazo(fotos, nombre, fx, excluir=()):
+    """16-dic (Luis): si el proveedor se queda sin stock, buscar OTRO vendedor del mismo producto para no perder ventas.
+    fotos: bytes de fotos del producto (la de la tienda y la del proveedor actual). Devuelve (proveedor, "") con el más
+    barato del MISMO modelo que tenga ≥ MIN_STOCK unidades y llegue a Colombia, o (None, motivo)."""
+    recortes = [r for r in (ia.a_jpeg(b) for b in fotos if b) if r][:2]
+    if not recortes:
+        return None, "no pude bajar la foto del producto para buscarlo"
+    o = {"producto": nombre, "rasgos": "", "recortes": recortes, "busquedas_en": [], "busquedas_es": [nombre]}
+    fuera = {str(x) for x in excluir}
+    fichas = [f for f in _fichas(o) if str(f.get("pid")) not in fuera]
+    if not fichas:
+        return None, "AliExpress no mostró otros vendedores"
+    ver_ = comparar(o, fichas)
+    mismos = sorted([(f, pq) for f, es, pq in ver_ if es == "mismo"],
+                    key=lambda x: ((x[0].get("pedidos") or 0) < 30, x[0].get("precio") or 999, -(x[0].get("pedidos") or 0)))
+    if not mismos:
+        return None, f"revisé {len(ver_)} vendedores y ninguno es el mismo modelo"
+    buenos, motivo = _cotizar_mismos(o, mismos, fx)
+    con_stock = [x for x in buenos if (x.get("stock") or 0) >= MIN_STOCK]
+    if not con_stock:
+        return None, (f"encontré {len(mismos)} del mismo modelo, pero ninguno con {MIN_STOCK}+ unidades que llegue a Colombia"
+                      + (f" ({motivo})" if not buenos else ""))
+    return min(con_stock, key=lambda x: x["venta"]), ""
 
 
 PROMPT_VARIANTE = """En un video se vende este producto: {producto}. Rasgos: {rasgos}.
@@ -353,11 +403,8 @@ def elegir_variante(o, vs):
     return vs[n - 1][0] if 1 <= n <= len(vs[:40]) else None
 
 
-def mismos_videos(referencia, producto, rasgos, portadas):
-    """portadas: lista de JPG (o None). Una sola pregunta para hasta 10. Devuelve lista "mismo|distinto|no_se_ve"."""
+def _mismos_videos(referencia, producto, rasgos, portadas, modelo=None):
     out = ["no_se_ve"] * len(portadas)
-    if not referencia:
-        return out
     for ini in range(0, len(portadas), 10):
         grupo = [(ini + k, b) for k, b in enumerate(portadas[ini:ini + 10]) if b]
         if not grupo:
@@ -365,7 +412,7 @@ def mismos_videos(referencia, producto, rasgos, portadas):
         bloques = ["REFERENCIA:", referencia]
         for j, (_, b) in enumerate(grupo, 1):
             bloques += [f"Video {j}:", _jpg(_img(b), 400)]
-        r = ver(PROMPT_VIDEOS.format(producto=producto, rasgos=str(rasgos or "")[:200]), bloques, max_tokens=800)
+        r = ver(PROMPT_VIDEOS.format(producto=producto, rasgos=str(rasgos or "")[:200]), bloques, max_tokens=800, modelo=modelo)
         for v in (r or {}).get("veredictos") or [] if isinstance(r, dict) else []:
             try:
                 j = int(v.get("n")) - 1
@@ -373,6 +420,23 @@ def mismos_videos(referencia, producto, rasgos, portadas):
                 continue
             if 0 <= j < len(grupo):
                 out[grupo[j][0]] = str(v.get("es") or "no_se_ve")
+    return out
+
+
+def mismos_videos(referencia, producto, rasgos, portadas):
+    """portadas: lista de JPG (o None). Devuelve lista "mismo|distinto|no_se_ve".
+    16-dic: Haiku descarta primero los videos que son CLARAMENTE de otro producto; Sonnet revisa los demás. Un video
+    solo queda como "mismo" si Sonnet lo confirma (la precisión no baja)."""
+    if not referencia:
+        return ["no_se_ve"] * len(portadas)
+    if not TRIAJE:
+        return _mismos_videos(referencia, producto, rasgos, portadas)
+    rapido = _mismos_videos(referencia, producto, rasgos, portadas, modelo=ia.CLAUDE_BARATO[0])
+    quedan = [i for i, e in enumerate(rapido) if e != "distinto" and portadas[i]]
+    out = ["distinto" if e == "distinto" else "no_se_ve" for e in rapido]
+    if quedan:
+        for i, e in zip(quedan, _mismos_videos(referencia, producto, rasgos, [portadas[i] for i in quedan])):
+            out[i] = e
     return out
 
 

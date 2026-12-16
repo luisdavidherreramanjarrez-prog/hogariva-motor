@@ -84,7 +84,9 @@ def colores(detalle_ae, maximo=MAX_COLORES):
         if not c:
             continue
         nombre = str(c.get("property_value_definition_name") or c.get("sku_property_value") or "").strip()
+        nombre = re.sub(r"[\s_-]*\d+$", "", nombre).strip() or nombre  # 16-dic: "black1" / "WHITE1" → "black" / "WHITE"
         nombre = COLORES_ES.get(_sin_tildes(nombre), nombre)[:40].strip()
+        nombre = nombre[:1].upper() + nombre[1:].lower() if nombre.isupper() or nombre.islower() else nombre
         clave = _sin_tildes(nombre)
         if not nombre or clave in vistos:
             continue
@@ -92,6 +94,17 @@ def colores(detalle_ae, maximo=MAX_COLORES):
         img = str(c.get("sku_image") or "")
         out.append({"nombre": nombre, "sku_id": str(sk.get("sku_id") or ""), "img": img if img.startswith("http") else ""})
     return out[:maximo] if len(out) >= 2 else []
+
+
+def sku_del_video(fila, dd):
+    """sku_id de AliExpress que eligió la validación (la variante del video), si quedó guardado."""
+    for d in (fila or {}, dd or {}, (dd or {}).get("proveedor") or {}, (dd or {}).get("ae") or {}):
+        if isinstance(d, dict):
+            for k in ("ae_sku", "sku_id", "sku"):
+                v = str(d.get(k) or "").strip()
+                if v.isdigit() and len(v) >= 8:
+                    return v
+    return ""
 
 
 def armar(fila, detalle_ae, cop_usd=None):
@@ -125,23 +138,15 @@ def armar(fila, detalle_ae, cop_usd=None):
         "inventoryPolicy": "CONTINUE", "inventoryItem": {"tracked": False}, **({"compareAtPrice": str(antes)} if antes else {})}
     variantes = [v("Lleva 1", p1, ""), v("Lleva 2", p2, "-X2", p1 * 2), v("Lleva 3", p3, "-X3")]
     opciones = [{"name": OPCION, "values": [{"name": x["optionValues"][0]["name"]} for x in variantes]}]
-    cols = colores(detalle_ae)
-    if cols:  # Color × cantidad: el SKU lleva el sku_id de AliExpress para pedir el color correcto
-        base = variantes
-        variantes = []
-        for c in cols:
-            for b in base:
-                n = {**b, "optionValues": [{"optionName": OPCION_COLOR, "name": c["nombre"]}] + b["optionValues"],
-                     "sku": b["sku"].replace(sku, f"{sku}-{c['sku_id']}", 1)}
-                ci = ("https:" + c["img"]) if str(c.get("img") or "").startswith("//") else str(c.get("img") or "")
-                if ci.startswith("http"):
-                    # 14-dic (N° 177): Shopify exige que la foto de cada variante esté TAMBIÉN en las fotos del producto
-                    # ("File original source missing from the product files input")
-                    n["file"] = {"originalSource": ci, "contentType": "IMAGE"}
-                    if ci not in imgs:
-                        imgs.append(ci)
-                variantes.append(n)
-        opciones = [{"name": OPCION_COLOR, "values": [{"name": c["nombre"]} for c in cols]}] + opciones
+    # 16-dic (Luis): SOLO 3 ofertas (Lleva 1, 2 y 3), nunca colores ni otras variaciones: la página mezclaba colores y
+    # cantidades ("Lleva 4 por el precio de 1"). Se publica UNA variante del proveedor: la del video si se conoce, si no la
+    # primera con stock; su sku_id va en el SKU para que el pedido a AliExpress salga con el color correcto.
+    sku_id = sku_del_video(fila, dd) or next((c["sku_id"] for c in colores(detalle_ae) if c.get("sku_id")), "")
+    if sku_id:
+        for x in variantes:
+            x["sku"] = x["sku"].replace(sku, f"{sku}-{sku_id}", 1)
+    if [x["optionValues"][0]["name"] for x in variantes] != ["Lleva 1", "Lleva 2", "Lleva 3"] or len(opciones) != 1:
+        return None, "el producto no quedó con exactamente 3 ofertas (Lleva 1, 2 y 3): no lo publico"
     mf = [{"namespace": "hogariva", "key": k, "type": "single_line_text_field", "value": str(val)[:250]}
           for k, val in (("proveedor", "AliExpress"), ("proveedor_link", link), ("ae_pid", pid),
                          ("candidato_id", fila.get("id")), ("publicado_por", "servidor"))]

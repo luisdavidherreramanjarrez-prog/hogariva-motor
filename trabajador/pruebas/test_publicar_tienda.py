@@ -110,19 +110,17 @@ def test_colores_con_foto_y_stock():
     assert pt.colores({"ae_item_sku_info_dtos": {"ae_item_sku_info_d_t_o": [_sku("1", "Red")]}}) == []  # 1 color = sin opción
 
 
-def test_armar_con_colores():
+def test_armar_solo_3_ofertas_aunque_haya_colores():
+    """16-dic (Luis): nunca colores; solo Lleva 1, 2 y 3 con la variante del proveedor en el SKU."""
     det = {"ae_multimedia_info_dto": {"image_urls": "https://img/b.jpg"},
            "ae_item_sku_info_dtos": {"ae_item_sku_info_d_t_o": [_sku("11", "Red", "https://img/r.jpg"), _sku("22", "White")]}}
     e, _ = pt.armar(fila(), det)
-    assert [o["name"] for o in e["productOptions"]] == ["Color", "Elige cuántas quieres"]
-    assert len(e["variants"]) == 6
-    rojo1 = e["variants"][0]
-    assert [x["name"] for x in rojo1["optionValues"]] == ["Rojo", "Lleva 1"]
-    assert rojo1["sku"] == "AE-1005013424873447-11" and rojo1["file"]["originalSource"] == "https://img/r.jpg"
-    assert e["variants"][4]["sku"] == "AE-1005013424873447-22-X2" and "file" not in e["variants"][4]
-    assert len({v["price"] for v in e["variants"][::3]}) == 1  # mismo precio en todos los colores
-    # Shopify exige que la foto de la variante también esté en las fotos del producto (error del N° 177)
-    assert "https://img/r.jpg" in [f["originalSource"] for f in e["files"]]
+    assert [o["name"] for o in e["productOptions"]] == ["Elige cuántas quieres"]
+    assert [v["optionValues"][0]["name"] for v in e["variants"]] == ["Lleva 1", "Lleva 2", "Lleva 3"]
+    assert [v["sku"] for v in e["variants"]] == ["AE-1005013424873447-11", "AE-1005013424873447-11-X2", "AE-1005013424873447-11-X3"]
+    # si la validación guardó la variante del video, se usa esa
+    e2, _ = pt.armar({**fila(), "ae_sku": "22222222"}, det)
+    assert e2["variants"][0]["sku"] == "AE-1005013424873447-22222222"
 
 
 def test_productos_por_proveedor_detecta_duplicado_aunque_cambie_el_nombre():
@@ -139,3 +137,12 @@ def test_productos_por_proveedor_detecta_duplicado_aunque_cambie_el_nombre():
         return paginas[len(llamadas) - 1]
     r = pt.productos_por_proveedor(gql, "t")
     assert set(r) == {"1005", "2006"} and r["2006"]["handle"] == "cortina" and llamadas == [None, "c1"]
+
+
+def test_colores_sin_numero_al_final():
+    """16-dic: AliExpress trae "black1" / "WHITE1"; en la tienda deben verse "Negro" / "Blanco"."""
+    def sk(i, nombre):
+        return {"sku_id": i, "sku_available_stock": 5, "ae_sku_property_dtos": {"ae_sku_property_d_t_o": [
+            {"sku_property_name": "Color", "sku_property_value": nombre}]}}
+    d = {"ae_item_sku_info_dtos": {"ae_item_sku_info_d_t_o": [sk("1", "black1"), sk("2", "WHITE1")]}}
+    assert [c["nombre"] for c in pt.colores(d)] == ["Negro", "Blanco"]

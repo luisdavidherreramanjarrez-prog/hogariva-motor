@@ -150,6 +150,7 @@ def _gasto_db():
         db = cola.conectar()
         db.execute("CREATE TABLE IF NOT EXISTS bm.gasto_ia (fecha timestamptz DEFAULT now(), modelo text, "
                    "tokens_entrada int, tokens_salida int, usd numeric(10,5))")
+        db.execute("ALTER TABLE bm.gasto_ia ADD COLUMN IF NOT EXISTS origen text")  # 16-dic: qué parte del sistema gastó
         return db
     except Exception:
         return None
@@ -171,8 +172,8 @@ def _anotar_gasto(modelo, uso):
     db = _gasto_db()
     if db is not None:
         with db:
-            db.execute("INSERT INTO bm.gasto_ia (modelo, tokens_entrada, tokens_salida, usd) VALUES (%s,%s,%s,%s)",
-                       (modelo, ent, sal, round((ent * pe + sal * ps) / 1e6, 5)))
+            db.execute("INSERT INTO bm.gasto_ia (modelo, tokens_entrada, tokens_salida, usd, origen) VALUES (%s,%s,%s,%s,%s)",
+                       (modelo, ent, sal, round((ent * pe + sal * ps) / 1e6, 5), os.environ.get("TIPO_TAREA") or "otro"))
 
 
 def cupo_hoy(gastado_mes, gastado_hoy, hoy=None):

@@ -140,9 +140,14 @@ def datos_tienda():
     try:
         with s._bm() as db:
             tienda = s._filas(db, "SELECT shopify_id, titulo, handle, imagen, proveedor, costo_usd::float AS costo_usd, precios, "
-                                  "paises, stock, accion, nota, revisado FROM bm.precios_tienda ORDER BY titulo")
+                                  "paises, stock, accion, nota, revisado, unidades, proveedor_link FROM bm.precios_tienda ORDER BY titulo")
     except Exception:
-        tienda = []
+        try:  # antes de la primera revisión con stock (16-dic) la tabla no tiene unidades ni proveedor_link
+            with s._bm() as db:
+                tienda = s._filas(db, "SELECT shopify_id, titulo, handle, imagen, proveedor, costo_usd::float AS costo_usd, precios, "
+                                      "paises, stock, accion, nota, revisado FROM bm.precios_tienda ORDER BY titulo")
+        except Exception:
+            tienda = []
     try:
         with s._bm() as db:
             for v in s._filas(db, """SELECT p.shopify_id, max(p.nombre) AS titulo,
@@ -154,6 +159,12 @@ def datos_tienda():
                 ventas[v["shopify_id"]] = v
     except Exception:
         ventas = {}
+    try:
+        with s._bm() as db:
+            extra["avisos"] = s._filas(db, "SELECT id, creada, tipo, producto, texto, link FROM bm.notificaciones "
+                                           "ORDER BY creada DESC LIMIT 100")
+    except Exception:
+        extra["avisos"] = []
     try:
         with s._bm() as db:
             extra["tareas"] = s._filas(db, "SELECT id, tipo, estado::text AS estado, creada, left(coalesce(resultado->>'nota', ''), 160) AS nota "
@@ -174,7 +185,8 @@ def datos_tienda():
         extra["semana"] = {"error": f"el sistema de la semana todavía no ha corrido: {str(e)[:80]}"}
     try:
         g = s.gasto_ia()
-        extra.update(gasto_ia=g.get("mes_usd"), tope_ia=g.get("tope_usd", 4))
+        extra.update(gasto_ia=g.get("mes_usd"), tope_ia=g.get("tope_usd", 4), gasto_origen=g.get("por_origen") or [],
+                     gasto_hoy=g.get("hoy_usd"))
     except Exception:
         pass
     return tienda, ventas, extra
