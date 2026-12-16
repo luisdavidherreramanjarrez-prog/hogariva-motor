@@ -228,9 +228,9 @@ def _fichas(o):
             sumar(aliexpress.buscar_imagen(None, "CO", 20, imagen_bytes=r)[0], 2)
         except Exception:
             pass
-    for q in list(o.get("busquedas_en") or [])[:4] + list(o.get("busquedas_es") or [])[:2]:
+    for q in list(o.get("busquedas_en") or [])[:4] + list(o.get("busquedas_es") or [])[:o.get("max_es", 2)]:
         try:
-            sumar(aliexpress.buscar_texto(str(q)[:80], "CO", 10)[0], 1)
+            sumar(aliexpress.buscar_texto(str(q)[:80], "CO", o.get("por_texto", 10))[0], 1)
         except Exception:
             pass
     orden = sorted(fichas.values(), key=lambda f: (-cuenta[f["pid"]], -(f.get("pedidos") or 0)))
@@ -327,15 +327,15 @@ def encontrar(mp4, titulo="", fx=None, cotizar=True, foto_extra=None):
     return {**base, "encontrado": True, **elegido, "respaldo": respaldo}
 
 
-def _cotizar_mismos(o, mismos, fx):
-    """Cotiza a Colombia hasta 6 del MISMO modelo. ([proveedores con costo, envío, stock...], motivo si ninguno sirve)."""
+def _cotizar_mismos(o, mismos, fx, cuantos=6):
+    """Cotiza a Colombia hasta `cuantos` del MISMO modelo. ([proveedores con costo, envío, stock...], motivo si ninguno sirve)."""
     import ae_principal
     import aliexpress
     motivo = "el mismo modelo existe pero no llega a Colombia"
     # 15-dic (Luis): "si se gastan las unidades de ese proveedor seguramente haya otros con más stock".
     # Se cotizan hasta 6 del MISMO modelo; gana el más barato con stock ≥ MIN_STOCK y los demás quedan de RESPALDO.
     buenos = []
-    for f, pq in mismos[:6]:
+    for f, pq in mismos[:cuantos]:
         try:
             det = aliexpress.detalle(f["pid"], "CO")
         except Exception:
@@ -353,29 +353,80 @@ def _cotizar_mismos(o, mismos, fx):
     return buenos, motivo
 
 
-def reemplazo(fotos, nombre, fx, excluir=()):
-    """16-dic (Luis): si el proveedor se queda sin stock, buscar OTRO vendedor del mismo producto para no perder ventas.
-    fotos: bytes de fotos del producto (la de la tienda y la del proveedor actual). Devuelve (proveedor, "") con el más
-    barato del MISMO modelo que tenga ≥ MIN_STOCK unidades y llegue a Colombia, o (None, motivo)."""
-    recortes = [r for r in (ia.a_jpeg(b) for b in fotos if b) if r][:2]
-    if not recortes:
-        return None, "no pude bajar la foto del producto para buscarlo"
-    o = {"producto": nombre, "rasgos": "", "recortes": recortes, "busquedas_en": [], "busquedas_es": [nombre]}
+PROMPT_BUSQUEDAS = """Producto de hogar: "{nombre}". Dame cómo se busca ESTE MISMO producto en AliExpress, para encontrar
+otros vendedores del mismo modelo. Responde SOLO JSON: {{"es": ["2 a 4 búsquedas cortas en español"],
+"en": ["3 o 4 búsquedas cortas en inglés, como lo nombran los vendedores chinos"]}}"""
+
+
+def busquedas_de(nombre):
+    """16-dic: antes era 1 búsqueda en español con el título de la tienda; ahora varias en español y en inglés."""
+    try:
+        o = ia.limpiar_json(ia._claude(ia.CLAUDE_BARATO[0], PROMPT_BUSQUEDAS.format(nombre=nombre[:120]), max_tokens=400))
+    except Exception:
+        o = None
+    es = [nombre] + [str(x) for x in ((o or {}).get("es") or []) if x][:4]
+    en = [str(x) for x in ((o or {}).get("en") or []) if x][:4]
+    return list(dict.fromkeys(es)), en
+
+
+def reemplazo(fotos, nombre, fx, excluir=(), respaldo=(), stock_actual=0):
+    """16-dic (Luis): si el proveedor se queda sin stock o con poco, buscar OTRO vendedor del mismo producto para no perder
+    ventas. "¿Estás seguro que no hay más proveedores con más stock?" → ahora:
+      1) primero los proveedores de RESPALDO que guardó la validación (ya se sabe que son el mismo modelo);
+      2) si no, búsqueda amplia: fotos + varias búsquedas en español y en inglés, y se cotizan hasta 12 del mismo modelo;
+      3) gana el más barato con MIN_STOCK+ unidades; si nadie llega a MIN_STOCK, el que tenga MÁS stock, siempre que tenga
+         más que el actual (mejor 40 que 8).
+    Devuelve (proveedor, "") o (None, motivo con lo que revisó)."""
     fuera = {str(x) for x in excluir}
-    fichas = [f for f in _fichas(o) if str(f.get("pid")) not in fuera]
-    if not fichas:
-        return None, "AliExpress no mostró otros vendedores"
-    ver_ = comparar(o, fichas)
-    mismos = sorted([(f, pq) for f, es, pq in ver_ if es == "mismo"],
-                    key=lambda x: ((x[0].get("pedidos") or 0) < 30, x[0].get("precio") or 999, -(x[0].get("pedidos") or 0)))
-    if not mismos:
-        return None, f"revisé {len(ver_)} vendedores y ninguno es el mismo modelo"
-    buenos, motivo = _cotizar_mismos(o, mismos, fx)
-    con_stock = [x for x in buenos if (x.get("stock") or 0) >= MIN_STOCK]
-    if not con_stock:
-        return None, (f"encontré {len(mismos)} del mismo modelo, pero ninguno con {MIN_STOCK}+ unidades que llegue a Colombia"
-                      + (f" ({motivo})" if not buenos else ""))
-    return min(con_stock, key=lambda x: x["venta"]), ""
+    o = {"producto": nombre, "rasgos": "", "recortes": [], "busquedas_en": [], "busquedas_es": [nombre]}
+    revisados = []
+    # 1) respaldos de la validación
+    resp = [r for r in respaldo or [] if r.get("pid") and str(r["pid"]) not in fuera]
+    if resp:
+        mismos = [({"pid": str(r["pid"]), "link": r.get("link") or f"https://es.aliexpress.com/item/{r['pid']}.html",
+                    "img": "", "nombre": nombre, "pedidos": r.get("pedidos")}, "respaldo guardado en la validación")
+                  for r in resp]
+        buenos, _ = _cotizar_mismos(o, mismos, fx, cuantos=len(mismos))
+        revisados += buenos
+        elegido = _elegir(buenos, stock_actual)
+        if elegido and (elegido.get("stock") or 0) >= MIN_STOCK:
+            return elegido, ""
+    # 2) búsqueda amplia
+    recortes = [r for r in (ia.a_jpeg(b) for b in fotos if b) if r][:2]
+    if not recortes and not revisados:
+        return None, "no pude bajar la foto del producto para buscarlo"
+    es, en = busquedas_de(nombre)
+    o.update(recortes=recortes, busquedas_es=es, busquedas_en=en, max_es=len(es), por_texto=20)
+    fichas = [f for f in _fichas(o) if str(f.get("pid")) not in fuera
+              and str(f.get("pid")) not in {str(b["pid"]) for b in revisados}]
+    if fichas:
+        ver_ = comparar(o, fichas)
+        mismos = sorted([(f, pq) for f, es_, pq in ver_ if es_ == "mismo"],
+                        key=lambda x: ((x[0].get("pedidos") or 0) < 30, x[0].get("precio") or 999, -(x[0].get("pedidos") or 0)))
+        if mismos:
+            buenos, _ = _cotizar_mismos(o, mismos, fx, cuantos=12)
+            revisados += buenos
+        resumen = f"revisé {len(ver_)} vendedores ({len(mismos)} del mismo modelo)"
+    else:
+        resumen = "AliExpress no mostró otros vendedores"
+    elegido = _elegir(revisados, stock_actual)
+    if elegido:
+        return elegido, ""
+    mejor = max((b.get("stock") or 0 for b in revisados), default=0)
+    return None, (f"{resumen}; {len(revisados)} llegan a Colombia y el que más stock tiene ofrece {mejor} unidades "
+                  f"(el actual tiene {stock_actual})" if revisados else f"{resumen}; ninguno llega a Colombia")
+
+
+def _elegir(buenos, stock_actual=0):
+    """El más barato con MIN_STOCK+; si ninguno, el de más stock si supera al actual; si no, None."""
+    con = [b for b in buenos if (b.get("stock") or 0) >= MIN_STOCK]
+    if con:
+        return min(con, key=lambda b: b["venta"])
+    mas = [b for b in buenos if (b.get("stock") or 0) > max(stock_actual or 0, 0)]
+    if mas:
+        b = max(mas, key=lambda b: b.get("stock") or 0)
+        return {**b, "nota_stock": f"ninguno tenía {MIN_STOCK}+; elegí el de más stock ({b.get('stock')} vs {stock_actual})"}
+    return None
 
 
 PROMPT_VARIANTE = """En un video se vende este producto: {producto}. Rasgos: {rasgos}.

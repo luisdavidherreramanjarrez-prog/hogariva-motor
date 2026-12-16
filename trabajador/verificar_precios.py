@@ -190,7 +190,37 @@ def nuevos_skus(n, pid_nuevo, sku_nuevo):
     return out
 
 
-def cambiar_proveedor(gql, tok, n, pid, fx, det=None):
+def respaldos_de(n):
+    """16-dic: los proveedores de RESPALDO (mismo modelo) que guardó la validación del producto de la semana."""
+    try:
+        from trabajador import cola
+        with cola.conectar() as db:
+            r = db.execute("SELECT datos->'proveedor'->'respaldo' FROM bm.semana_productos WHERE (link LIKE %s OR "
+                           "lower(producto) = lower(%s)) AND datos ? 'proveedor' ORDER BY creado DESC LIMIT 1",
+                           (f"%/products/{n.get('handle') or '-'}%", n.get("title") or "")).fetchone()
+        v = r[0] if r else None
+        return json.loads(v) if isinstance(v, str) else (v or [])
+    except Exception:
+        return []
+
+
+def toca_buscar(shopify_id, agotado):
+    """16-dic: si una búsqueda de reemplazo no encontró nada, no se repite cada 3 h (gasta IA): 6 h si está agotado,
+    20 h si solo queda poco stock. True = se puede buscar (y queda anotado)."""
+    try:
+        from trabajador import cola
+        with cola.conectar() as db:
+            db.execute("CREATE TABLE IF NOT EXISTS bm.busquedas_proveedor (shopify_id text PRIMARY KEY, cuando timestamptz)")
+            horas = 6 if agotado else 20
+            r = db.execute("INSERT INTO bm.busquedas_proveedor (shopify_id, cuando) VALUES (%s, now()) ON CONFLICT (shopify_id) "
+                           "DO UPDATE SET cuando = now() WHERE bm.busquedas_proveedor.cuando < now() - make_interval(hours => %s) "
+                           "RETURNING 1", (shopify_id, horas)).fetchone()
+        return bool(r)
+    except Exception:
+        return True
+
+
+def cambiar_proveedor(gql, tok, n, pid, fx, det=None, stock_actual=0):
     """(proveedor nuevo, "") si encontró y aplicó otro vendedor del mismo producto; (None, motivo) si no."""
     import ia
     import ojos
@@ -198,7 +228,8 @@ def cambiar_proveedor(gql, tok, n, pid, fx, det=None):
     urls = [((n.get("featuredMedia") or {}).get("preview") or {}).get("image", {}).get("url")]
     urls += ae_principal._fotos(det or {}, "")[:1]
     fotos = [ia.bajar_imagen(u) for u in urls if u]
-    nuevo, motivo = ojos.reemplazo(fotos, n.get("title") or "", fx, excluir=[pid])
+    nuevo, motivo = ojos.reemplazo(fotos, n.get("title") or "", fx, excluir=[pid], respaldo=respaldos_de(n),
+                                   stock_actual=stock_actual)
     if not nuevo:
         return None, motivo
     r = gql(tok, "mutation($p: ID!, $v: [ProductVariantsBulkInput!]!) { productVariantsBulkUpdate(productId: $p, variants: $v) "
@@ -578,18 +609,21 @@ def main():
                     for v in (n.get("variants") or {}).get("nodes") or []) else "ok")
                 UNIDADES[n["id"]] = unidades_de(n, pid, stock_ae(DETALLES[pid]))
                 pocas = stock_bajo(n, pid, stock_ae(DETALLES[pid])) if hay else None
-                if (ag or not hay or pocas) and len(cambios_prov) < MAX_CAMBIOS:
+                if (ag or not hay or pocas) and len(cambios_prov) < MAX_CAMBIOS and toca_buscar(n["id"], bool(ag or not hay)):
                     antes = "se agotó" if (ag or not hay) else f"le quedan solo {pocas} unidades"
                     try:
-                        nuevo, por_que = cambiar_proveedor(finanzas.gql, tok, n, pid, fx, DETALLES.get(pid))
+                        nuevo, por_que = cambiar_proveedor(finanzas.gql, tok, n, pid, fx, DETALLES.get(pid),
+                                                           stock_actual=0 if (ag or not hay) else (pocas or 0))
                     except Exception as e:
                         nuevo, por_que = None, f"falló la búsqueda ({str(e)[:60]})"
                     if nuevo:
                         cambios_prov.append(f"• {n['title']}: el proveedor {antes} → cambié SOLO a otro vendedor del mismo "
                                             f"producto con {nuevo.get('stock')} unidades, costo {nuevo['costo']} USD, "
-                                            f"{nuevo.get('pedidos') or 0} pedidos: {nuevo['link']}")
+                                            f"{nuevo.get('pedidos') or 0} pedidos: {nuevo['link']}"
+                                            + (f" ({nuevo['nota_stock']})" if nuevo.get("nota_stock") else ""))
                         notificar("cambio_proveedor", n["title"], f"El proveedor {antes}. Cambié solo a otro vendedor del mismo "
-                                  f"producto: {nuevo.get('stock')} unidades, costo {nuevo['costo']} USD, {nuevo.get('pedidos') or 0} pedidos.",
+                                  f"producto: {nuevo.get('stock')} unidades, costo {nuevo['costo']} USD, {nuevo.get('pedidos') or 0} pedidos."
+                                  + (f" ({nuevo['nota_stock']})" if nuevo.get("nota_stock") else ""),
                                   nuevo["link"])
                         pid = str(nuevo["pid"])
                         UNIDADES[n["id"]] = nuevo.get("stock")
@@ -607,10 +641,9 @@ def main():
                         avisos.append(f"• {n['title']}: {txt}")
                         notificar("sin_proveedor" if (ag or not hay) else "stock_bajo", n["title"], txt,
                                   (n.get("link") or {}).get("value") or "")
-                elif pocas:
-                    avisos.append(f"• {n['title']}: al proveedor le quedan solo {pocas} unidades: pronto se agota")
-                    notificar("stock_bajo", n["title"], f"Al proveedor le quedan solo {pocas} unidades (ya usé los 3 cambios de hoy; "
-                              "mañana busco otro vendedor).")
+                elif pocas:  # ya se buscó hace poco (o se usaron los 3 cambios): el aviso de esa búsqueda ya está en el panel
+                    avisos.append(f"• {n['title']}: al proveedor le quedan solo {pocas} unidades; busco otro vendedor en la "
+                                  "próxima vuelta")
                 err = aplicar_stock(finanzas.gql, tok, n["id"], ag, rp)
                 if err:
                     avisos.append(f"• {n['title']}: quise marcar el stock y Shopify dijo: {err}")
