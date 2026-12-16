@@ -679,7 +679,7 @@ MAX_SHOP = int(os.environ.get("SEMANA_MAX_SHOP", "20"))
 # videos en español de 100 mil+ en UNA sola búsqueda; el raspador y el delantal (que no pasaron) tenían 1. Antes de
 # gastar en proveedor e Instagram, el producto debe tener al menos MIN_GANADORES videos ganadores.
 MIN_GANADORES = int(os.environ.get("SEMANA_MIN_GANADORES", "15"))  # Luis: 15, porque varios ya estarán en Instagram
-MAX_CONTAR = int(os.environ.get("SEMANA_MAX_CONTAR", "40"))  # productos de TikTok Shop a los que se les cuentan los videos
+MAX_CONTAR = int(os.environ.get("SEMANA_MAX_CONTAR", "25"))  # 16-dic: 40 → 25 para ahorrar créditos (quedan 259)  # productos de TikTok Shop a los que se les cuentan los videos
 
 
 def ganadores(p):
