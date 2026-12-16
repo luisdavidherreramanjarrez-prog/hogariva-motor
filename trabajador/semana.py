@@ -1119,7 +1119,7 @@ def preparar_semana(sem):
             pid = pv.get("pid") or (re.search(r"/item/(\d+)", str(pv.get("link") or "")) or [None, None])[1]
             info = ({vid: {"ae_pid": pid, "ae_img": pv.get("img"), "ae_nombre": pv.get("nombre"),
                            "ae_sku": pv.get("sku")}} if pv.get("encontrado") and pid and vid else {})
-            cola.encolar(db, "validar_links", {"links": mejor[0], "publicar": "si", "origen": "manual",
+            cola.encolar(db, "validar_links", {"links": mejor[0], "publicar": "si", "origen": "manual", "semana": "si",
                                                **({"busqueda_info": json.dumps(info)} if info else {})},
                          clave=f"semana:validar:{sem}:{orden}")
             db.execute("UPDATE bm.semana_productos SET estado='validando' WHERE semana=%s AND orden=%s", (sem, orden))
