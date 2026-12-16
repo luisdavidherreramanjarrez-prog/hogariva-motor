@@ -160,3 +160,21 @@ def test_zernio_sin_tiktok_o_con_error_no_frena_instagram(tmp_path, monkeypatch)
     (c2 / "textos.json").write_text(json.dumps({"descripcion": "x", "cta": "y", "hashtags": []}))
     pubs = PUB.publicar(c2, sesion=ZernioFalso(cuentas=[]))
     assert pubs["instagram"]["estado"] == "no configurada" and pubs["tiktok"]["estado"] == "omitida"
+
+
+def test_detectar_ia_por_flow_tiktok_y_capturas(monkeypatch):
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import cadena_video as cv
+    import tiktok
+    import ia
+    assert cv.detectar_ia("https://x/v.mp4", b"", {"flow": "si"})[0] is True
+    monkeypatch.setattr(tiktok, "es_video_ia", lambda u: True)
+    assert cv.detectar_ia("https://www.tiktok.com/@a/video/1", b"", {})[0] is True
+    monkeypatch.setattr(tiktok, "es_video_ia", lambda u: False)
+    monkeypatch.setattr(tiktok, "fotogramas", lambda mp4: [b"a"])
+    monkeypatch.setattr(ia, "_claude", lambda *a, **k: '{"ia": "duda", "por_que": "no se sabe"}')
+    assert cv.detectar_ia("https://www.tiktok.com/@a/video/1", b"x", {})[0] is False  # solo un "sí" claro etiqueta
+    monkeypatch.setattr(ia, "_claude", lambda *a, **k: '{"ia": "si", "por_que": "manos deformes"}')
+    assert cv.detectar_ia("https://www.tiktok.com/@a/video/1", b"x", {})[0] is True

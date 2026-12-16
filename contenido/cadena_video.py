@@ -66,6 +66,42 @@ def avisar_listo(carpeta, m, salida):
         print("no pude avisar por Telegram:", ex)
 
 
+PROMPT_IA = """Mira estas 4 capturas de un video de redes sociales que vende un producto para el hogar.
+¿El video (personas, manos, objetos o escenas) fue GENERADO con IA (Sora, Veo/Flow, Kling, Runway, avatares de IA)?
+La edición normal NO cuenta: cortes, filtros, textos, stickers, música o subtítulos no lo hacen "IA".
+Señales de IA: manos o dedos raros, texto deformado, objetos que se derriten o cambian de forma, piel de plástico,
+movimientos imposibles, fondos que cambian. Si no estás seguro, responde "duda".
+Responde SOLO JSON: {"ia": "si" | "no" | "duda", "por_que": "máximo 15 palabras"}"""
+
+
+def detectar_ia(video_url, mp4, d):
+    """16-dic (Luis): un video hecho con IA DEBE salir con la etiqueta "Hecho con IA" (si no, Instagram no lo recomienda);
+    los que no, sin etiqueta. (es_ia, motivo). Orden: lo que dijo Luis → la etiqueta oficial de TikTok → la IA mirando
+    4 capturas (Haiku, centavos). Solo se etiqueta con un "sí" claro."""
+    if str(d.get("ia") or d.get("flow") or "").lower() in ("true", "si", "sí", "1"):
+        return True, "video hecho con IA (Flow) que mandaste tú"
+    import tiktok
+    if "tiktok.com" in str(video_url):
+        try:
+            if tiktok.es_video_ia(video_url) is True:
+                return True, "TikTok lo tiene marcado como contenido generado con IA"
+        except Exception:
+            pass
+    try:
+        import ia
+        caps = tiktok.fotogramas(mp4)
+        if caps:
+            t = ia._claude(ia.CLAUDE_BARATO[0], PROMPT_IA, max_tokens=150, bloques=caps)
+            r = ia.limpiar_json(t) if t else None
+            if isinstance(r, dict) and str(r.get("ia")).lower() in ("si", "sí"):
+                return True, "la IA lo vio generado con IA: " + str(r.get("por_que") or "")[:80]
+            if isinstance(r, dict):
+                return False, "no es IA (" + str(r.get("por_que") or r.get("ia") or "")[:80] + ")"
+    except Exception as e:
+        return False, f"no pude revisar si es IA ({str(e)[:60]}): sale sin etiqueta"
+    return False, "no es IA"
+
+
 def main():
     d = json.loads(os.environ.get("TAREA_DATOS") or "{}")
     video, link = d.get("video", ""), d.get("link", "")
@@ -108,6 +144,7 @@ def main():
             except Exception as e:
                 print("no pude poner el copy en la tienda:", str(e)[:120])
             prod["palabra"] = d.get("palabra") or None
+            prod["es_ia"], prod["ia_motivo"] = detectar_ia(video, mp4, d)
             m = preparar.preparar(f, prod, salida)
         if m.get("estado") == "descartado":
             r = {"nota": "video descartado: " + "; ".join(m.get("avisos") or []), "carpeta": carpeta, "descartado": True}
