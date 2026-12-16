@@ -45,10 +45,11 @@ TIPOS = {
     "ficha_producto":     ("trabajador/ficha_producto.py", 20, {}),
     # 15-dic (Luis): SISTEMA NUEVO. 2 productos ganadores por semana, 6 videos de TikTok cada uno, 2 reels al día
     # (lunes a sábado). Luis elige los 2 productos; lo demás es automático. Ver trabajador/semana.py
-    "semana_proponer":    ("trabajador/semana.py", 240, {}),  # domingo: lista completa con Instagram revisado
+    "semana_proponer":    ("trabajador/semana.py", 240, {}),  # una tanda nueva (la lanza semana_vigilar o Luis)
     "semana_preparar":    ("trabajador/semana.py", 60, {}),
     "semana_publicar":    ("trabajador/semana.py", 10, {}),
-    "semana_chequeo":     ("trabajador/semana.py", 20, {}),   # sábado: prueba cada pieza antes de la lista del domingo
+    "semana_chequeo":     ("trabajador/semana.py", 20, {}),   # prueba cada pieza antes de cada búsqueda
+    "semana_vigilar":     ("trabajador/semana.py", 10, {}),   # 16-dic: cada 6 h mira la cola; si baja de 12, busca
 }
 ESPERAR = 75  # código de salida "todavía no se puede (falta un permiso o un dato)": se espera sin contar como error
 
@@ -65,10 +66,11 @@ PROGRAMADAS = [("vigilante", 11, 7), ("aprender", 10, 30), ("retro", 10, 45),
                # Colombia, lunes a sábado (salen ~30 min después, ya editados).
                # 15-dic (Luis): "llegar el lunes y encontrar opciones ya validadas": el domingo 2 p. m. Colombia se prepara
                # la lista completa (proveedor, presupuesto e Instagram revisado) y el lunes 6 a. m. llega a Telegram.
-               ("semana_chequeo", 14, 0), ("semana_proponer", 19, 0), ("semana_proponer", 11, 0), ("semana_publicar", 16, 30), ("semana_publicar", 22, 30)]
+               # 16-dic (Luis): la búsqueda ya no tiene día fijo: la lanza semana_vigilar cuando la cola baja de 12 videos.
+               ("semana_publicar", 16, 30), ("semana_publicar", 22, 30)]
 PRIMERA = {("vigilante", 11), ("aprender", 10), ("retro", 10)}
 # Trabajos cada N minutos
-PERIODICAS = [("semana_preparar", 30), ("medir_videos", 360), ("memoria_visual", 360), ("finanzas", 60), ("pedidos_ae", 15), ("vigilancia", 5), ("avisar_fichas", 3), ("publicar_tienda", 5), ("ficha_producto", 60), ("panel_tienda", 180), ("subnichos", 60), ("seguimiento", 60), ("especialistas", 15)]
+PERIODICAS = [("semana_preparar", 30), ("medir_videos", 360), ("memoria_visual", 360), ("finanzas", 60), ("pedidos_ae", 15), ("vigilancia", 5), ("avisar_fichas", 3), ("publicar_tienda", 5), ("ficha_producto", 60), ("panel_tienda", 180), ("semana_vigilar", 360), ("subnichos", 60), ("seguimiento", 60), ("especialistas", 15)]
 
 
 def conectar():

@@ -58,38 +58,24 @@ def _reintentar(db, tipos, horas=6):
 # Cada uno: revisar(db) -> (ok, detalle, arreglo_hecho). Si arregló algo, cuenta como ok con nota.
 
 def buscador(db):
-    """15-dic: sistema de la semana. Que haya productos propuestos desde el lunes, que los 2 elegidos queden listos
-    (Instagram revisado + en la tienda) y que salgan los 2 reels de cada día (lunes a sábado)."""
-    from trabajador import cola, semana
+    """16-dic: sin día fijo. La búsqueda la lanza semana_vigilar cuando la cola baja de 12 videos; aquí se revisa que
+    los productos elegidos queden listos (Instagram revisado + en la tienda) y que la cola no esté vacía."""
+    from trabajador import semana
     try:
         e = semana.estado()
     except Exception as ex:
         return False, f"no pude leer el sistema de la semana: {str(ex)[:80]}", ""
     t = semana.ahora_co()
-    pend = _uno(db, "SELECT count(*) FROM bm.tareas WHERE tipo = 'semana_proponer' AND estado IN ('pendiente','en_espera','en_curso')")
-    if not e["propuestos"] and t.weekday() == 6 and t.hour >= 20 and not pend:
-        # domingo de noche sin lista (falló la de las 2 p. m.): se lanza otra y se avisa, para que el lunes sí llegue
-        cola.encolar(db, "semana_proponer", {"motivo": "especialista: el domingo no quedó lista"},
-                     clave=f"especialista:domingo:{e['semana']}:{t.hour}")
-        from trabajador import avisar
-        avisar.enviar("⚠️ La lista de productos del domingo no quedó lista; la estoy preparando otra vez para que el lunes "
-                      "a las 6 a. m. te llegue.")
-        return False, "domingo sin lista", "relancé la preparación de la lista"
-    if not e["propuestos"]:
-        if t.weekday() == 0 and t.hour >= 8 and not pend:
-            cola.encolar(db, "semana_proponer", {"forzar": True, "motivo": "especialista: el lunes no salió la lista"},
-                         clave=f"especialista:proponer:{e['semana']}:{t.hour}")
-            return False, "es lunes y no hay productos propuestos", "lancé la búsqueda de productos de la semana"
-        return True, "esperando la lista del lunes", ""
-    if not e["elegidos"]:
-        return True, f"{len(e['propuestos'])} productos propuestos · esperando que Luis elija 2", ""
-    listos = [p for p in e["elegidos"] if p["estado"] == "listo"]
+    cola_n = int((e.get("programa") or {}).get("en_cola") or 0)
     hoy = _uno(db, "SELECT count(*) FROM bm.semana_videos WHERE franja LIKE %s", (f"{t:%Y-%m-%d}:%",)) or 0
-    det = f"{len(listos)}/2 productos listos · {hoy} reel(s) hoy"
-    if len(listos) < 2:
+    det = f"{cola_n} video(s) en la cola · {hoy} reel(s) hoy"
+    if e.get("lista_pendiente"):
+        det += f" · lista de {len(e['propuestos'])} productos esperando que Luis elija"
+    preparando = [p for p in e["elegidos"] if p["estado"] not in ("listo", "sin_proveedor")]
+    if preparando:
         n = _reintentar(db, ["semana_preparar", "validar_links"])
-        return len(listos) > 0, det, (f"reintenté {n} tarea(s)" if n else "")
-    return True, det, ""
+        return True, det + f" · {len(preparando)} producto(s) preparándose", (f"reintenté {n} tarea(s)" if n else "")
+    return cola_n > 0 or bool(e.get("lista_pendiente")), det, ""
 
 
 def validador(db):

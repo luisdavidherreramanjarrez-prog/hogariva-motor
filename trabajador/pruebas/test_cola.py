@@ -26,11 +26,12 @@ def test_reintento_google_solo_links_marcados():
 def test_programar_vigilante_una_vez_al_dia():
     db = DB()
     cola.programar(db, dt.datetime(2026, 12, 9, 9, 50))
-    assert [q[1][1].split(":")[0] for q in db.sql] == ["semana_preparar", "medir_videos", "memoria_visual", "finanzas", "pedidos_ae", "vigilancia", "avisar_fichas", "publicar_tienda", "ficha_producto", "panel_tienda", "subnichos", "seguimiento", "especialistas"]  # antes de las 10:00 solo lo periódico
+    assert [q[1][1].split(":")[0] for q in db.sql] == ["semana_preparar", "medir_videos", "memoria_visual", "finanzas", "pedidos_ae", "vigilancia", "avisar_fichas", "publicar_tienda", "ficha_producto", "panel_tienda", "semana_vigilar", "subnichos", "seguimiento", "especialistas"]  # antes de las 10:00 solo lo periódico
     db.sql.clear()
     cola.programar(db, dt.datetime(2026, 12, 9, 11, 7))
     claves = [q[1][1] for q in db.sql]
-    assert {"vigilante:diario:2026-12-09", "aprender:diario:2026-12-09", "semana_proponer:diario:2026-12-09:11"} <= set(claves)
+    assert {"vigilante:diario:2026-12-09", "aprender:diario:2026-12-09"} <= set(claves)
+    assert not any(c.startswith("semana_proponer:") for c in claves)  # 16-dic: sin día fijo (semana_vigilar)
     assert not any(c.startswith("descubrir:") for c in claves)  # 15-dic: la búsqueda diaria vieja quedó apagada
 
 

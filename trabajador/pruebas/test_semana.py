@@ -44,11 +44,6 @@ def test_franjas_lunes_a_sabado_y_domingo_no(monkeypatch):
     assert "domingo" in semana.publicar()["nota"]
 
 
-def test_proponer_solo_domingo_y_lunes_salvo_que_luis_lo_pida(monkeypatch):
-    monkeypatch.setattr(semana, "ahora_co", lambda: dt.datetime(2026, 12, 15, 6, 0))  # martes
-    assert "domingo" in semana.proponer()["nota"]
-
-
 def test_el_domingo_se_prepara_la_semana_que_viene():
     assert semana.semana_objetivo(dt.datetime(2026, 12, 20, 14, 0)) == semana.semana_de(dt.datetime(2026, 12, 21, 6, 0))
     assert semana.semana_objetivo(dt.datetime(2026, 12, 15, 14, 0)) == semana.semana_de(dt.datetime(2026, 12, 15, 6, 0))
@@ -129,11 +124,6 @@ def test_solo_salen_los_reels_de_la_semana(tmp_path, monkeypatch):
     env = {**os.environ, "TAREA_DATOS": json.dumps({"carpeta": "viejo"}), "MEDIOS_DIR": str(tmp_path)}
     subprocess.run([sys.executable, str(RAIZ / "contenido" / "cadena_publicar.py")], cwd=tmp_path, env=env, check=True)
     assert "sistema de la semana" in json.loads(salida.read_text())["nota"]
-
-
-def test_chequeo_solo_sabado(monkeypatch):
-    monkeypatch.setattr(semana, "ahora_co", lambda: dt.datetime(2026, 12, 15, 9, 0))
-    assert "sábados" in semana.chequeo()["nota"]
 
 
 def test_sin_tiempo_no_sigue_revisando_instagram(monkeypatch):
@@ -237,3 +227,16 @@ def test_busqueda_vacia_no_borra_la_lista_de_la_semana():
     r = semana.terminar_lista(db, "2026-W51", [{"producto": "x", "pasa": False, "puntaje": 10, "proveedor": {}}], {}, 5)
     assert not any("DELETE" in q for q in db.sql)  # ninguno nuevo pasa y la anterior sí: se conserva
     assert "NADA" in semana.mensaje_propuesta([], 0)
+
+
+def test_tandas_ordenan_despues_de_las_semanas_y_por_fecha():
+    a = semana.nuevo_lote(dt.datetime(2026, 12, 16, 15, 40))
+    b = semana.nuevo_lote(dt.datetime(2026, 12, 23, 9, 5))
+    assert "2026-W51" < a < b and a == "L202612161540"
+    assert semana.ordenar_cola([(b, 1, "x"), ("2026-W51", 1, "y"), (a, 2, "z")])[0][1:] == (1, "y")
+
+
+def test_la_busqueda_ya_no_tiene_dia_fijo():
+    from trabajador import cola
+    assert not any(t in ("semana_proponer", "semana_chequeo") for t, *_ in cola.PROGRAMADAS)
+    assert ("semana_vigilar", 360) in cola.PERIODICAS

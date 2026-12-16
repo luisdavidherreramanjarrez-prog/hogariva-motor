@@ -151,15 +151,17 @@ def productos_semana() -> dict:
 def elegir_productos_semana(numeros: str) -> dict:
     """Luis elige los 2 productos de la semana con los números de la lista que le llegó ("elegir 1 y 3").
     ÚSALA SOLO cuando Luis lo diga con los números. Desde ahí todo es automático: revisa Instagram video por video,
-    valida el proveedor, publica el producto en la tienda y saca 2 reels al día (lunes a sábado)."""
+    valida el proveedor, publica el producto en la tienda y sus reels entran al final de la cola (2 al día, lunes a
+    sábado). Solo toca la lista que está esperando elección; los productos anteriores no se tocan."""
     from trabajador import semana
     return semana.elegir(numeros)
 
 
 @mcp.tool()
 def proponer_productos_semana() -> dict:
-    """Busca YA los productos ganadores de la semana (normalmente corre solo los lunes a las 6 a. m.) y se los manda
-    a Luis por Telegram en 30 a 60 minutos. Úsala cuando Luis lo pida."""
+    """Busca YA productos ganadores nuevos (una tanda nueva; normalmente corre sola cuando quedan menos de 12 videos
+    en la cola) y se los manda a Luis por Telegram en unas horas. No toca los productos que ya están. Úsala cuando Luis
+    lo pida."""
     with _bm() as db:
         tid = cola.encolar(db, "semana_proponer", {"forzar": True, "pedido_por": "hermes"})
     return {"id": tid, "nota": "Buscando los productos ganadores; en 30 a 60 minutos llega la lista a Telegram."}
@@ -168,7 +170,7 @@ def proponer_productos_semana() -> dict:
 @mcp.tool()
 def chequeo_semana() -> dict:
     """Prueba YA todas las piezas que usa la lista de productos (TikTok, AliExpress, IA, Instagram, Zernio) y manda el
-    resultado a Luis por Telegram. Corre sola los sábados; úsala cuando Luis lo pida."""
+    resultado a Luis por Telegram. Corre sola antes de cada búsqueda automática; úsala cuando Luis lo pida."""
     with _bm() as db:
         tid = cola.encolar(db, "semana_chequeo", {"forzar": True, "pedido_por": "hermes"})
     return {"id": tid, "nota": "Probando cada pieza; en 2 a 5 minutos llega el resultado a Telegram."}
