@@ -191,10 +191,24 @@ def conectar():
     return db
 
 
-# ---------- TikTok (ScrapeCreators) ----------
+# ---------- TikTok (ScrapeCreators, con repuesto automático por Apify) ----------
+REPUESTO = {"usado": 0, "motivo": ""}
+
+
+def _repuesto(motivo):
+    REPUESTO["usado"] += 1
+    if not REPUESTO["motivo"]:
+        REPUESTO["motivo"] = motivo
+        print(f"⚠️ {motivo}: sigo con el repuesto de Apify", flush=True)
+
+
 def buscar(q, orden="most-liked", fecha="last-6-months"):
     from trabajador import descubrir, video_del_producto as vdp
     d = vdp._pedir("/v1/tiktok/search/keyword", query=q, region="MX", sort_by=orden, date_posted=fecha, trim="true")
+    if not d:  # 16-dic: ScrapeCreators no respondió tras sus reintentos → Apify, sin parar la búsqueda
+        _repuesto(vdp.FALLA.get("ultima") or "ScrapeCreators no respondió")
+        import apify_tiktok
+        return apify_tiktok.buscar(q)
     lista = d.get("search_item_list") or d.get("aweme_list") or d.get("items") or []
     out = []
     for x in lista if isinstance(lista, list) else []:
@@ -207,6 +221,10 @@ def buscar(q, orden="most-liked", fecha="last-6-months"):
 def comentarios(v):
     from trabajador import video_del_producto as vdp
     d = vdp._pedir("/v1/tiktok/video/comments", url=url_de(v), trim="true")
+    if not d:
+        _repuesto(vdp.FALLA.get("ultima") or "ScrapeCreators no respondió")
+        import apify_tiktok
+        return apify_tiktok.comentarios(url_de(v))
     return [str(c.get("text") or "") for c in d.get("comments") or [] if isinstance(c, dict)]
 
 
@@ -484,7 +502,10 @@ def proponer(forzar=False):
         if any(c.get("pasa") for c in r2["candidatos"]):
             r = r2
     enviar_lista(r["candidatos"], r["anclas"])
-    return {"tanda": sem} | {k: v for k, v in r.items() if k != "anclas"}
+    if REPUESTO["usado"]:
+        avisar(f"ℹ️ Esta búsqueda usó el repuesto de Apify {REPUESTO['usado']} vez/veces porque {REPUESTO['motivo']}. "
+               "La lista salió igual; si fue por créditos, toca recargar ScrapeCreators.")
+    return {"tanda": sem, "repuesto_apify": REPUESTO["usado"]} | {k: v for k, v in r.items() if k != "anclas"}
 
 
 def enviar_lista(cs, n_anclas=0):
@@ -1396,11 +1417,16 @@ def chequeo(forzar=False, luego_buscar=False):
     pruebas = {}
     try:  # TikTok (ScrapeCreators): 1 búsqueda real
         from trabajador import video_del_producto as vdp
+        antes = REPUESTO["usado"]
         vs = buscar("organizador de cocina")
         quedan = vdp.DETALLE.get("créditos que quedan")
-        pruebas["TikTok (ScrapeCreators)"] = (bool(vs) and (quedan is None or quedan >= 150),
-                                              f"{len(vs)} videos · {quedan if quedan is not None else '?'} créditos"
-                                              + (" (recarga: la lista usa unos 100)" if quedan is not None and quedan < 150 else ""))
+        por_apify = REPUESTO["usado"] > antes
+        # 16-dic: con el repuesto de Apify, pocos créditos ya no frenan la búsqueda (solo se avisa)
+        pruebas["TikTok (ScrapeCreators)"] = (bool(vs), f"{len(vs)} videos" + (
+            f" por el REPUESTO de Apify ({vdp.FALLA.get('ultima') or 'ScrapeCreators no respondió'})" if por_apify else
+            f" · {quedan if quedan is not None else '?'} créditos"
+            + (" (recarga pronto: la lista usa unos 100; mientras tanto sigue el repuesto de Apify)"
+               if quedan is not None and quedan < 150 else "")))
     except Exception as e:
         pruebas["TikTok (ScrapeCreators)"] = (False, str(e)[:80])
     try:  # AliExpress: token vigente y búsqueda para Colombia

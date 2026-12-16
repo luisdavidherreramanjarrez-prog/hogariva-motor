@@ -209,7 +209,7 @@ def uso_mes():
         return None
     with db:
         return int(db.execute("SELECT coalesce(sum(resultados), 0) FROM bm.apify_uso "
-                              "WHERE fecha >= date_trunc('month', now())").fetchone()[0])
+                              "WHERE fecha >= date_trunc('month', now()) AND clave NOT LIKE 'tiktok:%%'").fetchone()[0])
 
 
 def apify_hashtags(hashtags, n=30):
