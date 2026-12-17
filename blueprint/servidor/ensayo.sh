@@ -42,7 +42,17 @@ docker run --rm -e HG_CLAVE=ensayo --entrypoint python hogariva-trabajador:ensay
 paso "5/5 cambios de la base de datos en una base desechable"
 docker rm -f hg-ensayo-pg >/dev/null 2>&1
 docker run -d --name hg-ensayo-pg -e POSTGRES_PASSWORD=ensayo pgvector/pgvector:pg16 >/dev/null || falla "no arrancó la base de ensayo"
-for i in $(seq 1 30); do docker exec hg-ensayo-pg pg_isready -U postgres >/dev/null 2>&1 && break; sleep 2; done
+# 17-dic: la imagen de PostgreSQL arranca un servidor TEMPORAL para inicializarse y luego se reinicia. pg_isready decía
+# "listo" durante ese servidor temporal y el primer archivo (001_esquema.sql) fallaba al reiniciarse: falso error.
+# Ahora se espera el arranque DEFINITIVO (el aviso de "init process complete" y luego que responda a una consulta).
+lista=0
+for i in $(seq 1 60); do
+  if docker logs hg-ensayo-pg 2>&1 | grep -q "PostgreSQL init process complete" \
+     && docker exec hg-ensayo-pg psql -q -U postgres -c "select 1" >/dev/null 2>&1; then lista=1; break; fi
+  sleep 2
+done
+[ "$lista" = 1 ] || falla "la base de ensayo no terminó de arrancar"
+sleep 2
 for f in "$SRC"/blueprint/db/0*.sql; do
   docker exec -i hg-ensayo-pg psql -q -U postgres -v ON_ERROR_STOP=1 < "$f" >>"$LOG" 2>&1 || falla "error en $(basename "$f")"
 done
