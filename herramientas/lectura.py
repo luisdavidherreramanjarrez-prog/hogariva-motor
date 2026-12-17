@@ -91,6 +91,17 @@ if len(REVISAR) >= 32:
                                     q=request.query_params.get("q", ""), tienda=tienda, ventas=ventas, extra=extra,
                                     aviso=request.query_params.get("aviso", "")))
 
+    @lectura.custom_route(f"/revisar/{REVISAR}/ensayo", methods=["GET"], include_in_schema=False)
+    async def pagina_ensayo(request):
+        """17-dic: el reporte de la prueba de volumen (modo ensayo, solo lectura)."""
+        import asyncio
+        from trabajador import ensayo
+        try:
+            rs = await asyncio.to_thread(ensayo.resultados)
+        except Exception as e:
+            return _html(f"<p>No pude leer el ensayo: {html_escape(str(e)[:200])}</p>", 500)
+        return _html(ensayo.pagina(rs))
+
     @lectura.custom_route(f"/revisar/{REVISAR}/accion", methods=["GET"], include_in_schema=False)
     async def accion(request):
         """Mandar links a validar o arrancar la búsqueda automática (lo mismo que Hermes con encolar_tarea)."""
