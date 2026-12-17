@@ -7,11 +7,12 @@ El sistema nuevo ("ser agua"): ranking del mercado en vez de umbrales fijos, y s
   2. nada que pida INVIMA (filtro de la IA al proponer candidatos);
   3. proveedor con stock que envíe a Colombia dejando el margen;
   4. nada de negocios con local (el agrupado ya los descartó).
-Meta de la semana: 24 reels (4 al día, de lunes a sábado). Un producto entra con mínimo 3 videos buenos libres.
+Meta de la semana: 30 reels (5 al día, de lunes a sábado). Un producto entra con 5+ videos del mismo modelo en español
+o sin voz, 1 de 1 millón, 5 %+ de comentarios que lo piden, proveedor, y 3+ videos con nota 6+ en formato aceptado.
 
 Flujo, producto por producto en orden de ranking, hasta cubrir los 24 reels:
   a. proveedor del modelo exacto en AliExpress (ojos.encontrar: mira el video y cotiza a Colombia);
-  b. ¿ya están en Instagram? (la misma revisión certificada del sistema de la semana) → videos libres;
+  b. 17-dic (Luis): YA NO se revisa Instagram. Se escucha el audio: solo videos en español o sin voz (nada en inglés);
   c. calificación de cada video libre con los 5 parámetros de Luis: conexión con el ICP, intención de compra,
      calidad visual, gancho y formato;
   d. calendario simulado de los 24 reels.
@@ -27,12 +28,15 @@ RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(RAIZ / "motor"))
 
-VERSION = "s1"
-META_SEMANA = int(os.environ.get("SIMULACRO_META", "24"))   # 4 reels × 6 días
-POR_DIA = 4
+VERSION = "s2"
+META_SEMANA = int(os.environ.get("SIMULACRO_META", "30"))   # 17-dic (Luis): 5 reels × 6 días
+POR_DIA = 5
 DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"]
-MIN_BUENOS = 3
-MAX_PRODUCTOS = int(os.environ.get("SIMULACRO_MAX_PRODUCTOS", "8"))  # tope de seguridad
+MIN_BUENOS = 5            # 17-dic: videos del mismo modelo, 100 mil+ vistas, en español o sin voz
+MIN_PIDE = 5              # % de comentarios que piden comprarlo (la ducha turbo tenía 0 %)
+MIN_NOTA = 6              # nota mínima del video para publicarse
+MIN_PUBLICABLES = 3       # si después de calificar quedan menos, el producto no entra
+MAX_PRODUCTOS = int(os.environ.get("SIMULACRO_MAX_PRODUCTOS", "14"))  # tope de seguridad
 CANDADO = 771718
 
 SQL = """
@@ -50,7 +54,9 @@ Califica CADA video de 1 a 10 (usa toda la escala; un 5 sin razón es un error):
 - intencion: qué tantas ganas de comprar genera (muestra el resultado, el problema resuelto, el "lo quiero").
 - calidad: nitidez, luz, el producto se ve bien, sin marcas de agua grandes ni textos que tapen.
 - gancho: si el primer segundo atrapa (algo que sorprende, un antes, una pregunta, el producto en acción).
-- formato: "ugc" (persona real en su casa), "antes_despues", "demostracion", "ia" (hecho con IA) u "otro".
+- formato: "ugc" (persona real usándolo en su casa), "antes_despues", "problema_solucion", "demostracion" (de cerca,
+  en uso real), "ia" (hecho con IA, mismo modelo) o "rechazado" si es: negocio/bodega/local, combo con otros productos,
+  fotos tipo presentación, reacción donde casi no se ve el producto, o mayorista mostrando cajas.
 Responde SOLO JSON: {{"videos": [{{"n": 1, "icp": n, "intencion": n, "calidad": n, "gancho": n, "formato": "...",
 "por_que": "máx 20 palabras, concreto"}}, ...]}}"""
 
@@ -79,7 +85,7 @@ def leer(db=None):
 
 # ---------- ranking ----------
 def puntaje_previo(r):
-    """Antes de revisar Instagram: más videos del mismo modelo, videos de 1 M y gente pidiéndolo = más arriba."""
+    """Antes de mirar los videos: más videos del mismo modelo, videos de 1 M y gente pidiéndolo = más arriba."""
     g = r.get("grupo") or {}
     return g.get("n", 0) * 10 + g.get("de_1_millon", 0) * 5 + float((g.get("comentarios") or {}).get("pide_pct") or 0)
 
@@ -91,7 +97,11 @@ def ranking(resultados):
 
 
 # ---------- pasos ----------
-LLAMADAS = {"claude": 0, "instagram": 0, "aliexpress": 0}
+LLAMADAS = {"claude": 0, "idioma": 0, "aliexpress": 0}
+
+
+class AliExpressCaido(Exception):
+    pass
 
 
 def paso_proveedor(g, fx):
@@ -108,21 +118,50 @@ def paso_proveedor(g, fx):
                                                   "envio", "dias", "venta", "gana", "stock", "pedidos", "respaldo")}
 
 
-def paso_instagram(videos, producto):
-    from trabajador import semana
+def idioma_de(mp4):
+    """'espanol', 'sin_voz' u 'otro' (17-dic, Luis: "nada en inglés; se acepta sin audio o neutro"). Escucha el audio
+    con Whisper (Groq, gratis). None si no se pudo escuchar."""
+    import tempfile
+    from contenido import preparar
+    with tempfile.NamedTemporaryFile(suffix=".mp4") as f:
+        f.write(mp4)
+        f.flush()
+        LLAMADAS["idioma"] += 1
+        preparar.IDIOMA["ultimo"] = None
+        palabras = preparar.transcribir_groq(f.name, detectar=True)
+    if palabras is None:
+        return None
+    if len(palabras) < 5:
+        return "sin_voz"
+    return "otro" if preparar.es_extranjero(palabras, preparar.IDIOMA["ultimo"]) or (
+        preparar.IDIOMA["ultimo"] not in (None, "spanish", "es") and not preparar._ES.search(
+            " ".join(p["t"] for p in palabras).lower())) else "espanol"
+
+
+MP4S = {}
+
+
+def _mp4(url):
+    import tiktok
+    if url not in MP4S:
+        MP4S[url] = tiktok.bajar_mp4(url)
+    return MP4S[url]
+
+
+def paso_idioma(videos):
+    """Deja solo los videos en español o sin voz (el mp4 queda en memoria para no bajarlo dos veces)."""
+    ok = []
     for v in videos:
-        if v.get("instagram") is None:
-            LLAMADAS["instagram"] += 1
-            v["instagram"] = semana.en_instagram(v["url"], v.get("texto") or "", producto) or "sin_certificar"
-            cert = semana.CERTS.get(v["url"]) or {}
-            v["prueba_ig"] = semana.texto_certificado(cert)[:160] if cert else ""
-    return [v for v in videos if v.get("instagram") == "libre"]
+        mp4 = _mp4(v["url"])
+        v["idioma"] = idioma_de(mp4) if mp4 else None
+        if v["idioma"] in ("espanol", "sin_voz"):
+            ok.append(v)
+    return ok
 
 
 def _hoja(url):
     import ojos
-    import tiktok
-    mp4 = tiktok.bajar_mp4(url)
+    mp4 = _mp4(url)
     if not mp4:
         return None
     fs = ojos.frames(mp4)
@@ -162,7 +201,7 @@ def paso_calificar(videos, producto, pide):
 
 
 def calendario(elegidos):
-    """24 reels de lunes a sábado, 4 al día, alternando productos y empezando por los videos con mejor nota."""
+    """30 reels de lunes a sábado, 5 al día, alternando productos y empezando por los videos con mejor nota."""
     colas = [sorted(p["libres"], key=lambda v: -(v.get("nota") or 0)) for p in elegidos]
     nombres = [p["producto"] for p in elegidos]
     orden, i = [], 0
@@ -196,22 +235,41 @@ def correr(db, resultados, fx):
             p = {"producto": prod, "modelo": g.get("producto"), "videos_mismo_modelo": len(videos),
                  "pide_pct": (g.get("comentarios") or {}).get("pide_pct"), "puntaje_previo": round(puntaje_previo(r), 1)}
             try:
-                p["proveedor"] = paso_proveedor(g, fx)
-                if not p["proveedor"].get("encontrado"):
-                    p["descarte"] = "sin proveedor: " + str(p["proveedor"].get("motivo") or "")[:120]
+                if (g.get("de_1_millon") or 0) < 1:
+                    p["descarte"] = "ningún video de 1 millón"
+                elif p.get("pide_pct") is not None and float(p["pide_pct"]) < MIN_PIDE:
+                    p["descarte"] = f"solo {p['pide_pct']} % de los comentarios lo piden (mínimo {MIN_PIDE} %)"
                 else:
-                    libres = paso_instagram(videos, prod)
-                    p["en_instagram"] = sum(1 for v in videos if v.get("instagram") == "en_instagram")
-                    p["sin_certificar"] = sum(1 for v in videos if v.get("instagram") == "sin_certificar")
-                    if len(libres) < MIN_BUENOS:
-                        p["descarte"] = f"solo {len(libres)} videos libres (ya están en Instagram o no se pudo certificar)"
+                    utiles = paso_idioma(videos)
+                    p["en_otro_idioma"] = sum(1 for v in videos if v.get("idioma") == "otro")
+                    p["sin_escuchar"] = sum(1 for v in videos if v.get("idioma") is None)
+                    if len(utiles) < MIN_BUENOS:
+                        p["descarte"] = f"solo {len(utiles)} videos en español o sin voz (mínimo {MIN_BUENOS})"
                     else:
-                        p["libres"] = paso_calificar(libres, prod, p.get("pide_pct") or 0)
-                        notas = [v["nota"] for v in p["libres"] if v.get("nota")]
-                        p["nota_promedio"] = round(sum(notas) / len(notas), 1) if notas else None
+                        p["proveedor"] = paso_proveedor(g, fx)
+                        if not p["proveedor"].get("encontrado"):
+                            motivo = str(p["proveedor"].get("motivo") or "")
+                            if "no devolvió nada" in motivo:
+                                caidas = sum(1 for x in descartados[-2:] if "no devolvió nada" in (x.get("descarte") or ""))
+                                if caidas >= 2:
+                                    raise AliExpressCaido(motivo)
+                            p["descarte"] = "sin proveedor: " + motivo[:120]
+                        else:
+                            paso_calificar(utiles, prod, p.get("pide_pct") or 0)
+                            buenos = [v for v in utiles if (v.get("nota") or 0) >= MIN_NOTA and v.get("formato") != "rechazado"]
+                            notas = [v["nota"] for v in utiles if v.get("nota")]
+                            p["nota_promedio"] = round(sum(notas) / len(notas), 1) if notas else None
+                            p["rechazados_por_formato"] = sum(1 for v in utiles if v.get("formato") == "rechazado")
+                            if len(buenos) < MIN_PUBLICABLES:
+                                p["descarte"] = f"solo {len(buenos)} videos con nota {MIN_NOTA}+ y formato aceptado"
+                            else:
+                                p["libres"] = buenos
                 p["videos"] = videos
+            except AliExpressCaido:
+                raise
             except Exception as e:
                 p["descarte"] = f"error: {str(e)[:150]}"
+            MP4S.clear()  # no guardar videos de más en memoria
             p["minutos"] = round((time.time() - t1) / 60, 1)
             guardar(db, prod, i, p)
             print(f"· {prod}: {p.get('descarte') or str(len(p.get('libres') or [])) + ' libres'} · {p['minutos']} min", flush=True)
@@ -235,7 +293,7 @@ def texto(res):
          f"• Revisados: {res['revisados']} de {res['en_ranking']} en el ranking."]
     for p, m in res["descartados"][:6]:
         l.append(f"  ❌ {p}: {m[:90]}")
-    l.append(f"• Tardó {res['minutos']} min · Claude {res['llamadas']['claude']} · Instagram {res['llamadas']['instagram']} · "
+    l.append(f"• Tardó {res['minutos']} min · Claude {res['llamadas']['claude']} · audios escuchados {res['llamadas']['idioma']} · "
              f"AliExpress {res['llamadas']['aliexpress']}")
     base = os.environ.get("PANEL_BASE") or (os.environ.get("MEDIOS_URL") or "").rsplit("/medios", 1)[0]
     rk = os.environ.get("REVISAR_CLAVE", "")
@@ -260,13 +318,13 @@ def pagina(datos):
     for p in prods:
         pv = p.get("proveedor") or {}
         vids = "".join(
-            f"<li><a href='{_e(v['url'])}' target=_blank>{(v.get('vistas') or 0) / 1e6:.1f} M</a> · {_e(v.get('instagram'))} · "
+            f"<li><a href='{_e(v['url'])}' target=_blank>{(v.get('vistas') or 0) / 1e6:.1f} M</a> · {_e(v.get('idioma'))} · "
             + (f"nota <b>{_e(v.get('nota'))}</b> (ICP {_e((v.get('notas') or {}).get('icp'))}, intención {_e((v.get('notas') or {}).get('intencion'))}, "
                f"calidad {_e((v.get('notas') or {}).get('calidad'))}, gancho {_e((v.get('notas') or {}).get('gancho'))}) · {_e(v.get('formato'))} · {_e(v.get('por_que'))}"
                if v.get("nota") is not None else "") + "</li>" for v in p.get("libres") or p.get("videos") or [])
         cards.append(f"""<div class=c><h3>{'✅' if not p.get('descarte') else '❌'} {_e(p['producto'])}</h3>
 <p>Modelo: {_e(p.get('modelo'))} · {p.get('videos_mismo_modelo', 0)} videos del mismo modelo · {p.get('pide_pct', 0)} % piden comprarlo
-· ya en Instagram: {p.get('en_instagram', '—')} · sin certificar: {p.get('sin_certificar', '—')} · {p.get('minutos')} min</p>
+· en otro idioma: {p.get('en_otro_idioma', '—')} · sin poder escuchar: {p.get('sin_escuchar', '—')} · formato rechazado: {p.get('rechazados_por_formato', '—')} · {p.get('minutos')} min</p>
 <p>Proveedor: {('<a href="' + _e(pv.get('link')) + '" target=_blank>' + _e(pv.get('nombre', '')[:60]) + '</a> · costo ' + _e(pv.get('costo')) + ' USD · venta ' + _e(pv.get('venta')) + ' · ganas ' + _e(pv.get('gana')) + ' · stock ' + _e(pv.get('stock'))) if pv.get('encontrado') else '—'}</p>
 {('<p style=color:#b00>' + _e(p['descarte']) + '</p>') if p.get('descarte') else ''}
 <p>Nota promedio de sus videos: <b>{_e(p.get('nota_promedio'))}</b></p><ol>{vids}</ol></div>""")
@@ -274,6 +332,7 @@ def pagina(datos):
 <title>Simulacro de una semana</title><style>body{{font-family:system-ui;background:#f6f2ee;padding:16px;max-width:960px;margin:auto}}
 .c,table{{background:#fff;border-radius:12px;padding:12px 16px;margin:12px 0}}td{{padding:3px 10px}}</style>
 <h2>🗓️ Simulacro de una semana (modo ensayo: nada se publicó)</h2>
+<p>Reglas: 5+ videos del mismo modelo en español o sin voz · 1 de 1 M · 5 %+ lo piden · proveedor · nota 6+ · 5 reels al día.</p>
 <p>{res.get('reels', 0)} de {res.get('meta', META_SEMANA)} reels cubiertos con {len(res.get('elegidos') or [])} productos ·
 revisados {res.get('revisados', 0)} de {res.get('en_ranking', 0)} · {res.get('minutos', '…')} min</p>
 <table><tr><td><b>Día</b></td><td><b>#</b></td><td><b>Producto</b></td><td><b>Formato</b></td><td><b>Nota</b></td><td></td></tr>{cal}</table>
@@ -296,7 +355,12 @@ def main():
         fx = {}
     if not leer(db):
         semana.avisar("🗓️ Empecé el simulacro de una semana (modo ensayo, no se publica nada). Tarda más o menos 1 hora.")
-    res = correr(db, ensayo.resultados(db), fx)
+    try:
+        res = correr(db, ensayo.resultados(db), fx)
+    except AliExpressCaido as e:
+        semana.avisar("⛔ Detuve el simulacro: AliExpress no responde a ningún producto (¿se venció el permiso?). "
+                      f"No lo marco como hecho: se vuelve a intentar solo en 30 min.\n{str(e)[:150]}")
+        return {"nota": "AliExpress caído"}
     semana.marcar(db, f"simulacro_{VERSION}_hecho")
     semana.avisar(texto(res))
     return {"nota": texto(res)}
