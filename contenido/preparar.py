@@ -67,8 +67,12 @@ def sonda(video):
 GROQ_WHISPER = ["whisper-large-v3-turbo", "whisper-large-v3"]
 
 
-def transcribir_groq(video):
-    """Groq Whisper: rápido y gratis (hasta 8 h de audio al día). None si no hay llave o falla (se usa el local)."""
+IDIOMA = {"ultimo": None}  # 17-dic: idioma que Whisper detectó en la última transcripción ("spanish", "english"…)
+
+
+def transcribir_groq(video, detectar=False):
+    """Groq Whisper: rápido y gratis (hasta 8 h de audio al día). None si no hay llave o falla (se usa el local).
+    detectar=True: no fuerza español; Whisper dice el idioma (queda en IDIOMA["ultimo"])."""
     import os
     import requests
     clave = os.environ.get("GROQ_KEY", "").strip()
@@ -83,10 +87,11 @@ def transcribir_groq(video):
             r = requests.post("https://api.groq.com/openai/v1/audio/transcriptions",
                               headers={"Authorization": "Bearer " + clave},
                               files={"file": ("audio.flac", audio, "audio/flac")},
-                              data={"model": modelo, "language": "es", "response_format": "verbose_json",
-                                    "timestamp_granularities[]": "word"}, timeout=120)
+                              data={"model": modelo, **({} if detectar else {"language": "es"}),
+                                    "response_format": "verbose_json", "timestamp_granularities[]": "word"}, timeout=120)
             if r.status_code != 200:
                 continue
+            IDIOMA["ultimo"] = str(r.json().get("language") or "").lower() or None
             palabras = [{"t": str(w.get("word", "")).strip(), "ini": float(w["start"]), "fin": float(w["end"])}
                         for w in (r.json().get("words") or []) if str(w.get("word", "")).strip()]
             return palabras
@@ -95,9 +100,31 @@ def transcribir_groq(video):
     return None
 
 
-def transcribir(video):
+_ES = re.compile(r"\b(que|de|el|la|los|las|para|con|una|un|es|esto|mira|y|en|mi|por|lo|se|no|muy|tu|te|me|del|al)\b")
+_EN = re.compile(r"\b(the|and|this|that|you|your|is|it|for|with|my|so|just|to|of|in|on|what|how|can|look|i)\b")
+
+
+def es_extranjero(palabras, idioma):
+    """17-dic (Luis: "se coló un video en inglés"): True solo si hay voz de verdad (5+ palabras), Whisper dice que no es
+    español Y el texto lo confirma (más palabras comunes en inglés que en español). Con música o pocas palabras: False."""
+    if len(palabras) < 5 or not idioma or idioma in ("spanish", "es"):
+        return False
+    t = " " + " ".join(p["t"] for p in palabras).lower() + " "
+    return len(_EN.findall(t)) > len(_ES.findall(t))
+
+
+def transcribir_con_idioma(video):
+    """(palabras, idioma). Sin forzar español, para saber si el video habla en otro idioma."""
+    IDIOMA["ultimo"] = None
+    p = transcribir_groq(video, detectar=True)
+    if p is not None:
+        return p, IDIOMA["ultimo"]
+    return transcribir(video, detectar=True), IDIOMA["ultimo"]
+
+
+def transcribir(video, detectar=False):
     """Palabras con sus tiempos. Lista vacía si no hay voz. Primero Groq; si no se puede, faster-whisper local."""
-    p = transcribir_groq(video)
+    p = None if detectar else transcribir_groq(video)
     if p is not None:
         return p
     import numpy as np
@@ -109,8 +136,10 @@ def transcribir(video):
     if audio.size < 16000:
         return []
     modelo = WhisperModel(MODELO_VOZ, device="cpu", compute_type="int8")
-    segmentos, _ = modelo.transcribe(audio, language="es", word_timestamps=True,
-                                     vad_filter=True, beam_size=5)
+    segmentos, inf_w = modelo.transcribe(audio, language=None if detectar else "es", word_timestamps=True,
+                                         vad_filter=True, beam_size=5)
+    if detectar:
+        IDIOMA["ultimo"] = {"es": "spanish", "en": "english"}.get(getattr(inf_w, "language", None), getattr(inf_w, "language", None))
     palabras = []
     for s in segmentos:
         for p in s.words or []:
@@ -179,7 +208,19 @@ def escribir_ass(frases, ruta):
 
 # ---------- video ----------
 
-def exportar_reel(origen, destino, info, ass=None, ed=None):
+MUSICA_DIR = Path(__file__).resolve().parent / "musica"
+
+
+def elegir_musica(semilla=""):
+    """Una canción de fondo de contenido/musica/ (sin derechos de autor). Cambia según el video para no repetir siempre
+    la misma. None si la carpeta está vacía."""
+    pistas = sorted(p for p in MUSICA_DIR.glob("*") if p.suffix.lower() in (".mp3", ".m4a", ".wav", ".ogg"))
+    if not pistas:
+        return None
+    return pistas[sum(map(ord, str(semilla))) % len(pistas)]
+
+
+def exportar_reel(origen, destino, info, ass=None, ed=None, musica=None):
     """1080x1920. Si el video no es vertical, lo centra sobre una copia desenfocada (sin recortar el producto).
     ed (edición para leads): corte del final, silencios, tapas difuminadas y rótulos."""
     vertical = abs(info["ancho"] / info["alto"] - ANCHO / ALTO) < 0.03
@@ -205,7 +246,12 @@ def exportar_reel(origen, destino, info, ass=None, ed=None):
     cmd = ["ffmpeg", "-y", "-v", "error"] + entradas + ["-filter_complex", cadena, "-map", "[v]"]
     if ed and ed.get("corte"):
         cmd += ["-t", str(ed["corte"])]
-    if info["audio"]:
+    if musica:  # 17-dic: audio en otro idioma → se quita y va música de fondo (que suena todo el video y baja al final)
+        dur = float(ed.get("corte") if ed and ed.get("corte") else info["duracion"])
+        cmd[cmd.index("-filter_complex"):cmd.index("-filter_complex")] = ["-stream_loop", "-1", "-i", str(musica)]
+        cmd += ["-map", f"{len(entradas) // 2}:a:0", "-af", f"volume=0.55,afade=t=in:d=0.4,afade=t=out:st={max(dur - 1.2, 0):.2f}:d=1.2,"
+                "loudnorm=I=-16:TP=-1.5:LRA=11", "-t", f"{dur:.2f}", "-c:a", "aac", "-b:a", "128k", "-ar", "48000"]
+    elif info["audio"]:
         cmd += ["-map", "0:a:0", "-af", (af + "," if af else "") + "loudnorm=I=-14:TP=-1.5:LRA=11", "-c:a", "aac", "-b:a", "128k", "-ar", "48000"]
     cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-maxrate", "8M", "-bufsize", "16M",
             "-profile:v", "high", "-movflags", "+faststart", str(destino)]
@@ -427,10 +473,20 @@ def preparar(video, producto, salida, subtitulos=True):
     if info["hdr"]:
         m["avisos"].append("Video HDR: se convierte a SDR (8 bits) para que Instagram lo acepte.")
 
-    transcripcion, ass, palabras = "", None, []
+    transcripcion, ass, palabras, musica = "", None, [], None
     if info["audio"]:
         try:
-            palabras = transcribir(original)
+            palabras, idioma = transcribir_con_idioma(original)
+            if es_extranjero(palabras, idioma):
+                # 17-dic (Luis): no se descarta: se quita el audio, sin subtítulos, y va música de fondo
+                musica = elegir_musica(salida.name)
+                m["pasos"]["audio"] = (f"el audio estaba en {idioma}: lo quité y puse música de fondo ({musica.name})"
+                                       if musica else f"el audio estaba en {idioma}: lo quité (no hay música en contenido/musica)")
+                if not musica:
+                    m["avisos"].append("Video con audio en otro idioma y sin música de fondo disponible: sale sin sonido.")
+                palabras = []
+            elif idioma and idioma not in ("spanish", "es"):
+                palabras = transcribir(original)  # dudoso (música o poca voz): se transcribe como siempre, en español
         except Exception as e:
             m["avisos"].append(f"no pude transcribir el audio: {e}")
     ed = None
@@ -470,9 +526,10 @@ def preparar(video, producto, salida, subtitulos=True):
     else:
         m["pasos"]["subtitulos"] = "no aplica (sin audio)" if not info["audio"] else ("sin voz: no se ponen" if subtitulos else "desactivados")
 
-    exportar_reel(original, salida / "reel.mp4", info, ass, ed)
+    sin_audio = bool(m["pasos"].get("audio")) and not musica
+    exportar_reel(original, salida / "reel.mp4", {**info, "audio": info["audio"] and not sin_audio}, ass, ed, musica=musica)
     m["pasos"]["reel"] = sonda(salida / "reel.mp4")
-    if ed and info["audio"]:
+    if ed and info["audio"] and not m["pasos"].get("audio"):
         ok, nota = edicion.verificar(salida / "reel.mp4", transcribir)
         m["pasos"]["verificacion"] = nota
         if ok is False:
