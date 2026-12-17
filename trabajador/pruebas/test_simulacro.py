@@ -20,16 +20,16 @@ def _r(nombre, n, pide=10, m=1):
 
 
 def test_ranking_minimo_3_y_orden():
-    rs = [_r("a", 2), _r("b", 5), _r("c", 9), _r("d", 5, pide=30)]
-    assert [x["producto"] for x in simulacro.ranking(rs)] == ["c", "d", "b"]   # 'a' tiene menos de 3
+    rs = [_r("a", 4), _r("b", 5), _r("c", 9), _r("d", 5, pide=30)]
+    assert [x["producto"] for x in simulacro.ranking(rs)] == ["c", "d", "b"]   # "a" tiene menos de 5
 
 
 def test_calendario_alterna_productos_y_llena_la_semana():
-    el = [{"producto": "A", "libres": [{"url": f"a{i}", "nota": 9 - i} for i in range(20)]},
+    el = [{"producto": "A", "libres": [{"url": f"a{i}", "nota": 9 - i} for i in range(30)]},
           {"producto": "B", "libres": [{"url": f"b{i}", "nota": 5} for i in range(4)]}]
     cal = simulacro.calendario(el)
-    assert len(cal) == 24 and [x["producto"] for x in cal[:4]] == ["A", "B", "A", "B"]
-    assert cal[0]["dia"] == "Lunes" and cal[0]["url"] == "a0" and cal[-1]["dia"] == "Sábado" and cal[-1]["turno"] == 4
+    assert len(cal) == 30 and [x["producto"] for x in cal[:4]] == ["A", "B", "A", "B"]
+    assert cal[0]["dia"] == "Lunes" and cal[0]["url"] == "a0" and cal[-1]["dia"] == "Sábado" and cal[-1]["turno"] == 5
 
 
 def test_pagina_escapa_y_muestra():
@@ -48,27 +48,67 @@ pg = pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgr
 @pg
 def test_semana_completa(monkeypatch):
     import psycopg
-    from trabajador import semana
     c = psycopg.connect(host="/tmp/pgt", port=55432, dbname="hogariva", user="hogariva", autocommit=True,
                         options="-c search_path=bm,public")
     c.execute("DROP TABLE IF EXISTS bm.simulacro")
     monkeypatch.setattr(simulacro, "conectar", lambda: (c.execute(simulacro.SQL), c)[1])
-    # sin proveedor → descartado; con muchos en Instagram → descartado; los demás cubren la semana
+    monkeypatch.setattr(simulacro, "_mp4", lambda url: url.encode())
+    # 'ingles': todos sus videos en inglés; 'mitad': 3 en inglés de 8 → 5 sirven
+    monkeypatch.setattr(simulacro, "idioma_de", lambda mp4: "otro" if b"/ingles/" in mp4 or (b"/mitad/" in mp4 and mp4[-1:] in b"012")
+                        else ("sin_voz" if mp4.endswith(b"/1") else "espanol"))
     monkeypatch.setattr(simulacro, "paso_proveedor", lambda g, fx: {"encontrado": g["producto"] != "modelo sinprov",
                                                                     "motivo": "ninguno es el mismo modelo", "venta": 89900})
-    monkeypatch.setattr(semana, "en_instagram", lambda url, t="", p="": "en_instagram" if "/quemado/" in url and not url.endswith("/0") else "libre")
     monkeypatch.setattr(simulacro, "_hoja", lambda url: b"jpg")
     import ojos
-    monkeypatch.setattr(ojos, "ver", lambda p, b, **k: {"videos": [{"n": j, "icp": 8, "intencion": 7, "calidad": 9, "gancho": 6,
-                                                                    "formato": "ugc", "por_que": "ok"} for j in range(1, 7)]})
-    rs = [_r("sinprov", 20), _r("quemado", 15), _r("uno", 12), _r("dos", 10), _r("tres", 8), _r("cuatro", 6)]
+
+    def ver(p, b, **k):  # el producto 'feo' saca nota baja; el resto 8/7/9/6 → 7.5
+        feo = "feo" in p
+        return {"videos": [{"n": j, "icp": 3 if feo else 8, "intencion": 3 if feo else 7, "calidad": 4 if feo else 9,
+                            "gancho": 3 if feo else 6, "formato": "rechazado" if (j == 2 and not feo) else "ugc", "por_que": "ok"}
+                           for j in range(1, 7)]}
+    monkeypatch.setattr(ojos, "ver", ver)
+    rs = [_r("sinprov", 20), _r("ingles", 19), _r("nopiden", 18, pide=0), _r("sinmillon", 17, m=0), _r("feo", 16),
+          _r("uno", 12), _r("mitad", 8), _r("dos", 10), _r("tres", 9), _r("cuatro", 7)]
     res = simulacro.correr(c, rs, {})
-    assert res["elegidos"] == ["uno", "dos", "tres"] and res["reels"] == 24          # 12 + 10 + 8 ≥ 24: no revisa 'cuatro'
-    assert [p for p, _ in res["descartados"]] == ["sinprov", "quemado"]
-    assert "sin proveedor" in res["descartados"][0][1] and "1 videos libres" in res["descartados"][1][1]
     d = simulacro.leer(c)
-    assert d["uno"]["nota_promedio"] == 7.5 and d["uno"]["libres"][0]["notas"]["gancho"] == 6
-    # retoma sin repetir: si se corta y vuelve a correr, no vuelve a pedir proveedor
+    motivos = dict(res["descartados"])
+    assert "sin proveedor" in motivos["sinprov"] and "0 videos en español" in motivos["ingles"]
+    assert "0 %" in motivos["nopiden"] and "1 millón" in motivos["sinmillon"] and "nota 6+" in motivos["feo"]
+    assert d["mitad"]["en_otro_idioma"] == 3 and len(d["mitad"]["libres"]) == 4      # 5 sirven, 1 con formato rechazado
+    assert res["reels"] >= 30 and res["elegidos"][:2] == ["uno", "dos"]
+    assert all(x["formato"] != "rechazado" for x in res["calendario"])
+    cal = res["calendario"]
+    assert len(cal) == 30 and cal[4]["dia"] == "Lunes" and cal[5]["dia"] == "Martes" and cal[0]["producto"] != cal[1]["producto"]
+    # retoma sin repetir
     monkeypatch.setattr(simulacro, "paso_proveedor", lambda g, fx: (_ for _ in ()).throw(AssertionError("repitió")))
-    assert simulacro.correr(c, rs, {})["elegidos"] == ["uno", "dos", "tres"]
+    assert simulacro.correr(c, rs, {})["elegidos"] == res["elegidos"]
     c.close()
+
+
+@pg
+def test_aliexpress_caido_detiene(monkeypatch):
+    import psycopg
+    c = psycopg.connect(host="/tmp/pgt", port=55432, dbname="hogariva", user="hogariva", autocommit=True,
+                        options="-c search_path=bm,public")
+    c.execute("DROP TABLE IF EXISTS bm.simulacro")
+    monkeypatch.setattr(simulacro, "_mp4", lambda url: url.encode())
+    monkeypatch.setattr(simulacro, "idioma_de", lambda mp4: "espanol")
+    monkeypatch.setattr(simulacro, "paso_proveedor", lambda g, fx: {"encontrado": False, "motivo": "AliExpress no devolvió nada"})
+    with pytest.raises(simulacro.AliExpressCaido):
+        simulacro.correr(c, [_r(f"p{i}", 10) for i in range(6)], {})
+    assert len(simulacro.leer(c)) == 2      # se detuvo al tercero; no marcó todo como 'sin proveedor'
+    c.close()
+
+
+def test_idioma_de(monkeypatch):
+    from contenido import preparar
+    casos = {b"es": ([{"t": w} for w in "mira que bueno es esto para la casa".split()], "spanish"),
+             b"en": ([{"t": w} for w in "this is the best thing for your home".split()], "english"),
+             b"mu": ([{"t": "la"}], "english"), b"xx": (None, None)}
+
+    def groq(path, detectar=False):
+        p, idi = casos[open(path, "rb").read()]
+        preparar.IDIOMA["ultimo"] = idi
+        return p
+    monkeypatch.setattr(preparar, "transcribir_groq", groq)
+    assert [simulacro.idioma_de(k) for k in (b"es", b"en", b"mu", b"xx")] == ["espanol", "otro", "sin_voz", None]
