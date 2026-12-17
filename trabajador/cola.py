@@ -50,6 +50,7 @@ TIPOS = {
     "semana_publicar":    ("trabajador/semana.py", 10, {}),
     "semana_chequeo":     ("trabajador/semana.py", 20, {}),   # prueba cada pieza antes de cada búsqueda
     "semana_vigilar":     ("trabajador/semana.py", 10, {}),
+    "semana_aduana":      ("trabajador/semana.py", 40, {}),   # 17-dic: mira cada video de la cola contra el producto
     "renovar_token_ig":   ("contenido/publicar.py", 5, {}),     # 16-dic: el token de Instagram (repuesto) dura 60 días   # 16-dic: cada 6 h mira la cola; si baja de 12, busca
 }
 ESPERAR = 75  # código de salida "todavía no se puede (falta un permiso o un dato)": se espera sin contar como error
@@ -71,7 +72,7 @@ PROGRAMADAS = [("vigilante", 11, 7), ("aprender", 10, 30), ("retro", 10, 45),
                ("semana_publicar", 16, 30), ("semana_publicar", 22, 30)]
 PRIMERA = {("vigilante", 11), ("aprender", 10), ("retro", 10)}
 # Trabajos cada N minutos
-PERIODICAS = [("semana_preparar", 30), ("medir_videos", 360), ("memoria_visual", 360), ("finanzas", 60), ("pedidos_ae", 15), ("vigilancia", 5), ("avisar_fichas", 3), ("publicar_tienda", 5), ("ficha_producto", 60), ("panel_tienda", 180), ("semana_vigilar", 360), ("renovar_token_ig", 10080), ("subnichos", 60), ("seguimiento", 60), ("especialistas", 15)]
+PERIODICAS = [("semana_preparar", 30), ("medir_videos", 360), ("memoria_visual", 360), ("finanzas", 60), ("pedidos_ae", 15), ("vigilancia", 5), ("avisar_fichas", 3), ("publicar_tienda", 5), ("ficha_producto", 60), ("panel_tienda", 180), ("semana_vigilar", 360), ("semana_aduana", 60), ("renovar_token_ig", 10080), ("subnichos", 60), ("seguimiento", 60), ("especialistas", 15)]
 
 
 def conectar():

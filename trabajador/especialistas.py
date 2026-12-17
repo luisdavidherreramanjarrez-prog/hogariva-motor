@@ -155,7 +155,7 @@ def aprendizaje(db):
 
 
 EQUIPO = [
-    ("Buscador de productos", "semana.py · TikTok · productos ganadores", buscador, ["semana_proponer", "semana_preparar", "semana_publicar"]),
+    ("Buscador de productos", "semana.py · TikTok · productos ganadores", buscador, ["semana_proponer", "semana_preparar", "semana_publicar", "semana_aduana"]),
     ("Validador", "gestor.py · Instagram · IA de video", validador, ["validar_links"]),
     ("Tienda Shopify", "Shopify · precios · stock · panel", tienda, ["verificar_precios", "panel_tienda", "publicar_tienda"]),
     ("Editor de videos", "preparar.py · ffmpeg · rótulos", editor, ["preparar_video"]),
