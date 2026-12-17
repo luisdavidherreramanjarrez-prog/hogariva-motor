@@ -47,3 +47,22 @@ def test_portada_no_tapa_el_texto_del_video():
     assert franja and franja[0] < 220 and franja[1] > 330
     assert P._lugar_libre(img, 300) > franja[1]
     assert P._lugar_libre(Image.new("RGB", (1080, 1920), (120, 90, 80)), 300) == 230
+
+
+def test_audio_en_otro_idioma():
+    import preparar as P
+    ingles = [{"t": w} for w in "look at this under sink organizer it is so good for your kitchen".split()]
+    espanol = [{"t": w} for w in "mira este organizador para debajo del fregadero es lo mejor".split()]
+    assert P.es_extranjero(ingles, "english")
+    assert not P.es_extranjero(espanol, "english")   # Whisper se equivocó: el texto manda
+    assert not P.es_extranjero(ingles[:3], "english")  # muy poca voz: no se toca
+    assert not P.es_extranjero(ingles, "spanish")
+
+
+def test_elegir_musica(tmp_path, monkeypatch):
+    import preparar as P
+    monkeypatch.setattr(P, "MUSICA_DIR", tmp_path)
+    assert P.elegir_musica("reel-1") is None
+    for n in ("a.mp3", "b.mp3", "nota.txt"):
+        (tmp_path / n).write_bytes(b"x")
+    assert P.elegir_musica("reel-1").suffix == ".mp3"
