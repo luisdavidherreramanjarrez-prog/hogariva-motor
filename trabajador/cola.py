@@ -50,7 +50,7 @@ TIPOS = {
     "semana_publicar":    ("trabajador/semana.py", 10, {}),
     "semana_chequeo":     ("trabajador/semana.py", 20, {}),   # prueba cada pieza antes de cada búsqueda
     "semana_vigilar":     ("trabajador/semana.py", 10, {}),
-    "ensayo_validacion":  ("trabajador/ensayo.py", 240, {}),  # 17-dic: prueba de volumen en modo ensayo (una sola vez)
+    "ensayo_validacion":  ("trabajador/ensayo.py", 5, {}),    # 17-dic: lanza la prueba de volumen APARTE (no frena la cola)
     "renovar_token_ig":   ("contenido/publicar.py", 5, {}),     # 16-dic: el token de Instagram (repuesto) dura 60 días   # 16-dic: cada 6 h mira la cola; si baja de 12, busca
 }
 ESPERAR = 75  # código de salida "todavía no se puede (falta un permiso o un dato)": se espera sin contar como error

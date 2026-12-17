@@ -106,3 +106,26 @@ def test_main_corre_una_sola_vez_y_retoma(monkeypatch):
     assert ensayo.main()["nota"] == "el ensayo ya se hizo"                  # nunca se repite sola
     assert probados == ["A", "B"]
     c.close()
+
+
+@pg
+def test_lanzar_no_frena_la_cola(monkeypatch):
+    """La tarea solo lanza el proceso aparte y termina; si ya corre o ya se hizo, no lanza otro."""
+    import psycopg
+    import subprocess
+    from trabajador import semana
+    c = psycopg.connect(host="/tmp/pgt", port=55432, dbname="hogariva", user="hogariva", autocommit=True,
+                        options="-c search_path=bm,public")
+    c.execute(semana.SQL)
+    c.execute("DELETE FROM bm.semana_marcas WHERE clave LIKE 'ensayo_%'")
+    monkeypatch.setattr(ensayo, "conectar", lambda: (c.execute(ensayo.SQL), c)[1])
+    lanzados = []
+    monkeypatch.setattr(subprocess, "Popen", lambda args, **k: lanzados.append(args))
+    assert "lanzado" in ensayo.lanzar()["nota"] and lanzados[0][-1] == "--fondo"
+    otro = psycopg.connect(host="/tmp/pgt", port=55432, dbname="hogariva", user="hogariva", autocommit=True)
+    otro.execute("SELECT pg_advisory_lock(771717)")          # el proceso de fondo tiene el candado
+    assert "ya está corriendo" in ensayo.lanzar()["nota"] and len(lanzados) == 1
+    otro.close()
+    semana.marcar(c, "ensayo_v1_hecho")
+    assert ensayo.lanzar()["nota"] == "el ensayo ya se hizo" and len(lanzados) == 1
+    c.close()
