@@ -341,6 +341,26 @@ def main():
     return {"nota": resumen(rs)}
 
 
+def lanzar():
+    """17-dic (Luis: "¿por qué no publicó el video de las 11:30?"): el trabajador hace UNA tarea a la vez, y el ensayo
+    (1 a 2 horas) tenía la cola parada: no se publicaba nada mientras corría. Ahora la tarea solo LANZA el ensayo como
+    proceso aparte y termina de una; la cola sigue publicando. Si el contenedor se reinicia, la tarea de cada hora lo
+    vuelve a lanzar y sigue donde iba (los productos ya probados no se repiten)."""
+    import subprocess
+    db = conectar()
+    if db.execute("SELECT 1 FROM bm.semana_marcas WHERE clave=%s", (f"ensayo_{VERSION}_hecho",)).fetchone():
+        return {"nota": "el ensayo ya se hizo"}
+    if not db.execute("SELECT pg_try_advisory_lock(771717)").fetchone()[0]:
+        return {"nota": "el ensayo ya está corriendo aparte"}
+    db.execute("SELECT pg_advisory_unlock(771717)")
+    subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--fondo"], cwd=str(RAIZ),
+                     stdout=open("/tmp/ensayo.log", "a"), stderr=subprocess.STDOUT, start_new_session=True)
+    return {"nota": "ensayo lanzado aparte (la cola sigue libre)"}
+
+
 if __name__ == "__main__":
-    out = main()
-    json.dump(out, open("resultado.json", "w"), ensure_ascii=False, default=str)
+    if "--fondo" in sys.argv:
+        main()  # en fondo NO escribe resultado.json: ese archivo es de la tarea que esté corriendo en la cola
+    else:
+        out = lanzar()
+        json.dump(out, open("resultado.json", "w"), ensure_ascii=False, default=str)
