@@ -133,9 +133,11 @@ def idioma_de(mp4):
         return None
     if len(palabras) < 5:
         return "sin_voz"
-    return "otro" if preparar.es_extranjero(palabras, preparar.IDIOMA["ultimo"]) or (
-        preparar.IDIOMA["ultimo"] not in (None, "spanish", "es") and not preparar._ES.search(
-            " ".join(p["t"] for p in palabras).lower())) else "espanol"
+    idioma = preparar.IDIOMA["ultimo"]
+    if idioma in ("english", "en", "portuguese", "pt"):  # 17-dic: Whisper lo dice claro: fuera (nada en inglés ni portugués)
+        return "otro"
+    return "otro" if preparar.es_extranjero(palabras, idioma) or (
+        idioma not in (None, "spanish", "es") and not preparar._ES.search(" ".join(p["t"] for p in palabras).lower())) else "espanol"
 
 
 MP4S = {}
@@ -366,9 +368,14 @@ def main():
     return {"nota": texto(res)}
 
 
+RETIRADO = True  # 17-dic (Luis): los virales de entretenimiento no venden; la fuente pasa a TikTok Shop (ensayo_shop.py)
+
+
 def lanzar():
     """La tarea solo lanza el simulacro aparte y termina (el trabajador hace una tarea a la vez: no frenar la cola)."""
     import subprocess
+    if RETIRADO:
+        return {"nota": "simulacro retirado: la fuente pasó a TikTok Shop"}
     from trabajador import ensayo
     db = conectar()
     if db.execute("SELECT 1 FROM bm.semana_marcas WHERE clave=%s", (f"simulacro_{VERSION}_hecho",)).fetchone():
