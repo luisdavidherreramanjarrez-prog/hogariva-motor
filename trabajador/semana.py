@@ -1118,6 +1118,78 @@ def elegir(numeros):
 
 
 # ---------- PREPARAR ----------
+# ---------- ADUANA (17-dic): ningún video entra ni se publica sin mirarlo contra el producto ----------
+ADUANA_V = 1  # si cambian las reglas de la aduana, se sube y se vuelven a mirar todos
+
+
+def _json(x):
+    if isinstance(x, dict):
+        return x
+    try:
+        return json.loads(x or "{}") or {}
+    except Exception:
+        return {}
+
+
+def pasa_aduana(db, sem, orden, vid, url, cache=None):
+    """True / False / None (no se pudo mirar). Guarda el veredicto en certificado.aduana; si no pasa, el video queda
+    descartado (estado='descartado', instagram='aduana') y nunca se publica."""
+    from trabajador import aduana
+    cache = {} if cache is None else cache
+    fila = db.execute("SELECT certificado FROM bm.semana_videos WHERE semana=%s AND video_id=%s", (sem, vid)).fetchone()
+    cert = _json(fila[0]) if fila else {}
+    prev = cert.get("aduana") or {}
+    if prev.get("pasa") is not None and prev.get("v") == ADUANA_V:
+        return prev["pasa"]
+    if (sem, orden) not in cache:
+        p = db.execute("SELECT producto, datos FROM bm.semana_productos WHERE semana=%s AND orden=%s", (sem, orden)).fetchone()
+        datos = _json(p[1]) if p else {}
+        cache[(sem, orden)] = ((p[0] if p else "") or "", datos.get("rasgos") or "", aduana.referencia_de(datos))
+    producto, rasgos, ref = cache[(sem, orden)]
+    r = aduana.revisar(url, ref, producto, rasgos)
+    if r.get("pasa") is None:
+        print(f"  aduana: no pude mirar {url} ({r.get('motivo')})", flush=True)
+        return None
+    r["v"] = ADUANA_V
+    cert["aduana"] = r
+    if r["pasa"]:
+        db.execute("UPDATE bm.semana_videos SET certificado=%s WHERE semana=%s AND video_id=%s",
+                   (json.dumps(cert, ensure_ascii=False), sem, vid))
+    else:
+        db.execute("UPDATE bm.semana_videos SET certificado=%s, estado='descartado', instagram='aduana' "
+                   "WHERE semana=%s AND video_id=%s", (json.dumps(cert, ensure_ascii=False), sem, vid))
+        RECHAZOS.append((producto, url, r.get("por_que"), r.get("motivo")))
+    print(f"  aduana {'✅' if r['pasa'] else '❌'} {producto} · {url} · {r.get('por_que')} ({r.get('motivo')})", flush=True)
+    return r["pasa"]
+
+
+RECHAZOS = []
+
+
+def texto_rechazos(rs):
+    return "\n".join(f"❌ {p}: {pq} — {m}\n{u}" for p, u, pq, m in rs)
+
+
+def aduana_cola():
+    """Revisa con la aduana todos los videos que esperan publicarse y que todavía no tienen veredicto (los de antes del
+    17-dic y los nuevos). Avisa por Telegram solo si descarta alguno."""
+    db = conectar()
+    filas = db.execute("SELECT semana, orden, video_id, url FROM bm.semana_videos WHERE estado='pendiente' "
+                       "AND coalesce(instagram, '') <> 'aduana' ORDER BY semana, orden, vistas DESC").fetchall()
+    RECHAZOS.clear()
+    cache, ok, sin = {}, 0, 0
+    for sem, orden, vid, url in filas:
+        if not queda_tiempo():
+            break
+        r = pasa_aduana(db, sem, orden, vid, url, cache)
+        ok += r is True
+        sin += r is None
+    if RECHAZOS:
+        avisar(f"🛃 Aduana de videos: descarté {len(RECHAZOS)} que no debían publicarse (otro modelo, combos o "
+               f"negocios). Quedan {ok} buenos revisados.\n\n" + texto_rechazos(RECHAZOS)[:3500])
+    return {"nota": f"aduana: {len(filas)} por revisar · {ok} pasan · {len(RECHAZOS)} descartados · {sin} sin poder mirar"}
+
+
 def revisar_instagram(db, sem, orden, maximo=4):
     """Revisa hasta `maximo` videos pendientes de revisar (es la parte lenta: ~1-2 min por video)."""
     import tiktok
@@ -1130,15 +1202,23 @@ def revisar_instagram(db, sem, orden, maximo=4):
                     or [""])[0] or ""
     except Exception:
         producto = ""
+    cache = {}
     for vid, url in filas:
         if libres >= VIDEOS_PRODUCTO:
             db.execute("UPDATE bm.semana_videos SET instagram='sobra', estado='sobra' WHERE semana=%s AND video_id=%s", (sem, vid))
             continue
+        # 17-dic (Luis): primero la aduana (mismo modelo, sin combos, sin negocios); así no se gasta Apify en videos malos
+        if pasa_aduana(db, sem, orden, vid, url, cache) is not True:
+            continue  # descartado, o no se pudo mirar (se reintenta en la próxima vuelta)
         r = en_instagram(url, "", producto)
         cert = CERTS.get(url)
         if not cert:
             continue  # no se pudo revisar: se intenta en la próxima vuelta
         estado = cert["estado"]  # libre / en_instagram / dudoso / sin_certificar
+        previo = db.execute("SELECT certificado FROM bm.semana_videos WHERE semana=%s AND video_id=%s", (sem, vid)).fetchone()
+        previo = _json(previo[0]) if previo else {}
+        if previo.get("aduana"):
+            cert = {**cert, "aduana": previo["aduana"]}
         db.execute("UPDATE bm.semana_videos SET instagram=%s, estado=%s, certificado=%s WHERE semana=%s AND video_id=%s",
                    (estado, "pendiente" if r == "libre" else "descartado", json.dumps(cert, ensure_ascii=False), sem, vid))
         libres += r == "libre"
@@ -1382,7 +1462,21 @@ def publicar(forzar_franja=None):
         avisar("⚠️ Ya no quedan videos certificados en la cola de publicación. Si hay una lista de productos esperando, "
                "elige 2 para llenarla; si quieres llenar antes, mándale a Hermes un video tuyo (Flow).")
         return {"nota": "cola vacía: sin videos certificados"}
-    sem, orden, vid, url, producto, link = cola_[0]
+    # 17-dic (Luis): el reel que sale tiene que pasar la aduana (mismo modelo, sin combos, sin negocios)
+    RECHAZOS.clear()
+    elegido, cache = None, {}
+    for f in cola_[:6]:
+        if pasa_aduana(db, f[0], f[1], f[2], f[3], cache) is True:
+            elegido = f
+            break
+    if RECHAZOS:
+        avisar(f"🛃 Aduana: no publiqué {len(RECHAZOS)} video(s) porque no muestran bien el producto:\n\n"
+               + texto_rechazos(RECHAZOS)[:3500])
+    if not elegido:
+        avisar("⚠️ Ningún video de la cola pasó la aduana en esta franja (o no pude mirarlos). No publiqué nada para no "
+               "mostrar un producto equivocado.")
+        return {"nota": "ningún video pasó la aduana"}
+    sem, orden, vid, url, producto, link = elegido
     from trabajador import cola
     cola.encolar(db, "preparar_video", {"video": url, "link": link, "producto": producto, "inmediato": True},
                  clave=f"semana:reel:{vid}")
@@ -1569,6 +1663,8 @@ def main():
         r = publicar()
     elif modo == "chequeo":
         r = chequeo(forzar=bool(d.get("forzar")), luego_buscar=bool(d.get("luego_buscar")))
+    elif modo == "aduana":
+        r = aduana_cola()
     elif modo == "vigilar":
         r = vigilar(forzar=bool(d.get("forzar")))
     else:
