@@ -15,6 +15,21 @@ ESPERAR = 75
 
 def main():
     d = json.loads(os.environ.get("TAREA_DATOS") or "{}")
+    if d.get("usa"):  # 18-dic: reels de Estados Unidos, cuenta A o B
+        carpeta = MEDIOS / d.get("carpeta", "")
+        if not (carpeta / "manifiesto.json").exists():
+            json.dump({"nota": "no existe la carpeta del video"}, open("resultado.json", "w"))
+            sys.exit(2)
+        letra = d.get("cuenta") or "A"
+        pubs = publicar.publicar_usa(carpeta, letra)
+        est = (pubs.get(f"usa_{letra}") or {}).get("estado")
+        json.dump({"nota": f"cuenta {letra}: {est}", "publicaciones": pubs}, open("resultado.json", "w"),
+                  ensure_ascii=False, default=str)
+        if est == "no configurada":
+            sys.exit(ESPERAR)
+        if est == "error":
+            sys.exit(1)
+        return
     # 15-dic (Luis): solo se publican los reels del sistema de la semana (2 al día). Los que quedaron esperando de la
     # cadena vieja (8 esperaban la app de Meta) NO salen: si no, se publicarían todos juntos el mismo día.
     if not d.get("semana") and os.environ.get("SOLO_SEMANA", "si").lower().startswith("s"):

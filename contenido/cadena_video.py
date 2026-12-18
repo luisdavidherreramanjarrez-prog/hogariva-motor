@@ -120,8 +120,14 @@ def main():
             f = Path(t) / "v.mp4"
             f.write_bytes(mp4)
             prod = {"titulo": d.get("producto") or "Producto Hogariva", "url": link_medible(link, carpeta)}
-            pq = paquete_de(vid)
-            if not pq:  # validación manual (sin escucha): se escucha al aprobar, para el ángulo, las objeciones y el copy
+            if d.get("usa"):  # 18-dic: Estados Unidos: en inglés, sin rótulos ni subtítulos en español, sin DM
+                prod.update(idioma="en", leads=False, portada=d.get("portada") or "")
+                prod["es_ia"], prod["ia_motivo"] = detectar_ia(video, mp4, d)
+                m = preparar.preparar(f, prod, salida, subtitulos=False)
+                pq = None
+            else:
+                pq = paquete_de(vid)
+            if not d.get("usa") and not pq:  # validación manual (sin escucha): se escucha al aprobar, para el ángulo, las objeciones y el copy
                 try:
                     import escucha
                     import ia
@@ -130,22 +136,24 @@ def main():
                     escucha.guardar(vid, video, d.get("producto", ""), pq)
                 except Exception as e:
                     print("no pude escuchar los comentarios:", str(e)[:100])
-            if pq:  # lo que dijeron las clientas en los comentarios (E5): ángulo, su lenguaje y lo que les frena
+            if not d.get("usa") and pq:  # lo que dijeron las clientas en los comentarios (E5): ángulo, su lenguaje y lo que les frena
                 prod["lo_que_dicen_las_clientas"] = {k: pq[k] for k in ("angulo", "promesa", "lenguaje_clienta", "casos_de_uso",
                                                                          "top_objeciones", "gancho_instagram") if pq.get(k)}
                 prod["gancho"] = pq.get("gancho_instagram") or ""
-            prod["gancho"] = d.get("gancho") or prod.get("gancho", "")
+            if not d.get("usa"):
+                prod["gancho"] = d.get("gancho") or prod.get("gancho", "")
             try:  # el social listening también va a la página del producto en la tienda
                 import copy_tienda
                 import edicion
                 h = edicion.handle_de(link)
-                if h and pq:
+                if h and pq and not d.get("usa"):
                     print("copy de la tienda:", copy_tienda.aplicar(h, pq))
             except Exception as e:
                 print("no pude poner el copy en la tienda:", str(e)[:120])
-            prod["palabra"] = d.get("palabra") or None
-            prod["es_ia"], prod["ia_motivo"] = detectar_ia(video, mp4, d)
-            m = preparar.preparar(f, prod, salida)
+            if not d.get("usa"):
+                prod["palabra"] = d.get("palabra") or None
+                prod["es_ia"], prod["ia_motivo"] = detectar_ia(video, mp4, d)
+                m = preparar.preparar(f, prod, salida)
         if m.get("estado") == "descartado":
             r = {"nota": "video descartado: " + "; ".join(m.get("avisos") or []), "carpeta": carpeta, "descartado": True}
             avisar_listo(carpeta, m, None)
@@ -154,8 +162,9 @@ def main():
         r = {"nota": f"video listo: {m.get('pasos')}", "carpeta": carpeta}
         avisar_listo(carpeta, m, salida)
     # 15-dic: los reels del sistema de la semana ya llegan en su franja (11:30 / 5:30): se publican apenas están listos
-    r["siguientes"] = [{"tipo": "publicar_video", "clave": f"cm:publicar:{carpeta}",
-                        "datos": {"carpeta": carpeta, **({"semana": True} if d.get("inmediato") else {})},
+    r["siguientes"] = [{"tipo": "publicar_video", "clave": f"cm:publicar:{carpeta}" + (f":{d.get('cuenta')}" if d.get("usa") else ""),
+                        "datos": {"carpeta": carpeta, **({"semana": True} if d.get("inmediato") else {}),
+                                  **({"usa": True, "cuenta": d.get("cuenta") or "A"} if d.get("usa") else {})},
                         **({} if d.get("inmediato") else {"en_horario": True})}]
     json.dump(r, open("resultado.json", "w"), ensure_ascii=False)
 

@@ -448,6 +448,30 @@ Devuelve JSON: {{"portada": "frase de máximo 5 palabras que despierte curiosida
     return respaldo
 
 
+def escribir_textos_en(producto):
+    """18-dic: textos del reel para Estados Unidos (inglés). Solo con el nombre del producto: nada inventado."""
+    titulo = producto.get("titulo") or "Home find"
+    respaldo = {"portada": producto.get("portada") or " ".join(titulo.split()[:5]),
+                "descripcion": f"{titulo} — the little upgrade your home needed.",
+                "cta": "Shop it now — link in bio 👆", "hashtags": ["#homefinds", "#homeorganization", "#cleaningtok",
+                                                                   "#musthaves", "#hogariva"], "origen": "plantilla"}
+    try:
+        import ia
+        r = ia.texto(f"""You write Instagram/Facebook Reel captions for Hogariva, a US online store of practical home products.
+Product: "{titulo}". Use ONLY this; do not invent discounts, guarantees, sizes or health claims.
+Answer ONLY JSON: {{"portada": "max 5 words, curiosity hook", "descripcion": "1-2 short, warm sentences about the problem it solves",
+"hashtags": ["max 5 relevant English hashtags"]}}""", json_mode=True)
+        r = ia.limpiar_json(r) if isinstance(r, str) else r
+    except Exception:
+        r = None
+    if isinstance(r, dict) and str(r.get("descripcion") or "").strip() and _seguro(str(r.get("descripcion")), producto):
+        tags = [t if str(t).startswith("#") else "#" + str(t) for t in (r.get("hashtags") or [])][:5]
+        return {**respaldo, "portada": (producto.get("portada") or str(r.get("portada") or respaldo["portada"]))[:40],
+                "descripcion": str(r["descripcion"]).strip()[:300],
+                "hashtags": [re.sub(r"\s+", "", t) for t in tags] or respaldo["hashtags"], "origen": "ia"}
+    return respaldo
+
+
 # ---------- todo junto ----------
 
 def _sha(ruta):
@@ -477,7 +501,15 @@ def preparar(video, producto, salida, subtitulos=True):
     if info["audio"]:
         try:
             palabras, idioma = transcribir_con_idioma(original)
-            if es_extranjero(palabras, idioma):
+            en_ingles = producto.get("idioma") == "en"
+            if en_ingles:
+                # 18-dic (Estados Unidos): el inglés es el idioma correcto; solo se quita si habla OTRO idioma
+                otro = len(palabras) >= 5 and idioma not in (None, "english", "en")
+                if otro:
+                    musica = elegir_musica(salida.name)
+                    m["pasos"]["audio"] = f"el audio estaba en {idioma}: lo quité" + (f" y puse música ({musica.name})" if musica else "")
+                palabras = []
+            elif es_extranjero(palabras, idioma):
                 # 17-dic (Luis): no se descarta: se quita el audio, sin subtítulos, y va música de fondo
                 musica = elegir_musica(salida.name)
                 m["pasos"]["audio"] = (f"el audio estaba en {idioma}: lo quité y puse música de fondo ({musica.name})"
@@ -535,7 +567,7 @@ def preparar(video, producto, salida, subtitulos=True):
         if ok is False:
             m["avisos"].append("La verificación encontró menciones en el audio final: " + nota + ". Míralo antes de publicar.")
 
-    t = escribir_textos(producto, transcripcion)
+    t = escribir_textos_en(producto) if producto.get("idioma") == "en" else escribir_textos(producto, transcripcion)
     if producto.get("url"):
         t["link"] = producto["url"]
     if ed and ed.get("palabra"):  # la misma palabra en el rótulo, el caption y el DM

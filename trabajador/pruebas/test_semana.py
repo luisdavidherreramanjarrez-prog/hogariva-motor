@@ -239,7 +239,7 @@ def test_tandas_ordenan_despues_de_las_semanas_y_por_fecha():
 def test_la_busqueda_ya_no_tiene_dia_fijo():
     from trabajador import cola
     assert not any(t in ("semana_proponer", "semana_chequeo") for t, *_ in cola.PROGRAMADAS)
-    assert ("semana_vigilar", 360) in cola.PERIODICAS
+    assert not any(t == "semana_vigilar" for t, _ in cola.PERIODICAS)  # 18-dic: el español quedó en pausa
 
 
 def test_vigilar_pausada_no_busca(monkeypatch):
