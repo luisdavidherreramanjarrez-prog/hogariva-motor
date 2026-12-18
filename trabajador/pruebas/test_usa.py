@@ -1,0 +1,103 @@
+"""18-dic: sistema de Estados Unidos (tienda en inglés + 8 reels al día en cuentas A y B)."""
+import datetime as dt
+import json
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+os.environ.setdefault("HG_CLAVE", "x")
+RAIZ = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(RAIZ)); sys.path.insert(0, str(RAIZ / "motor")); sys.path.insert(0, str(RAIZ / "contenido"))
+
+from trabajador import usa  # noqa: E402
+
+
+def test_precios_dejan_la_ganancia_y_buy2_conviene():
+    pv = {"costo": 5.0, "envio": 4.0, "arancel": 0, "venta": 19.99}
+    p1, p2, antes, g1, g2 = usa.precios(pv, 19.99)
+    assert str(p1).endswith(".99") and g1 >= 20
+    assert p2 < antes == round(2 * p1, 2) and g2 > g1
+    # desde China: el arancel entra en la cuenta
+    p1c, *_ , g1c, _ = usa.precios({"costo": 5.0, "envio": 6.0, "arancel": 4.0}, 0)
+    assert g1c >= 20 and p1c > p1
+
+
+def test_entrega_honesta():
+    assert "US warehouse" in usa.entrega({"origen": "US", "dias_max": 5})
+    t = usa.entrega({"origen": "CN", "dias_max": 12})
+    assert "12 business days" in t and "duties" in t
+
+
+def test_armar_producto_en_ingles(monkeypatch):
+    monkeypatch.setattr(usa, "textos_en", lambda t: {"title": "Sink Caddy Organizer", "hook": "No more mess.",
+                                                     "bullets": ["Fits any sink"], "cover": "Sink hack"})
+    monkeypatch.setattr(usa, "fotos", lambda pv, img: ["https://x/1.jpg"])
+    a, motivo = usa.armar({"producto": "Organizador", "titulo": "Sink caddy", "precio": 14.99, "img": "i",
+                           "proveedor": {"ok": True, "fuente": "CJ", "pid": "P1", "origen": "US", "costo": 5, "envio": 4,
+                                         "dias_max": 5, "link": "https://cj/p"}})
+    e = a["entrada"]
+    assert e["title"] == "Sink Caddy Organizer" and "US warehouse" in e["descriptionHtml"]
+    nombres = [v["optionValues"][0]["name"] for v in e["variants"]]
+    assert nombres[0] == "Buy 1" and "Most Popular" in nombres[1] and nombres[2].startswith("Buy 3")
+    pr = a["precios"]
+    assert pr["ganancia1"] >= 20 and pr["buy2"] / 2 < pr["buy1"] and pr["buy3"] / 3 < pr["buy2"] / 2
+    assert pr["buy3"] / 3 > pr["buy2"] / 2 * 0.9  # Buy 3 casi no baja más: Buy 2 resalta
+    assert e["variants"][1]["compareAtPrice"] == f"{2 * pr['buy1']:.2f}"
+    assert usa.armar({"producto": "x", "proveedor": {"ok": False}})[0] is None
+
+
+def test_turno_solo_en_los_horarios():
+    from zoneinfo import ZoneInfo
+    z = ZoneInfo(usa.ET)
+    assert usa.turno(dt.datetime(2026, 12, 21, 8, 10, tzinfo=z)) == "2026-12-21:08"
+    assert usa.turno(dt.datetime(2026, 12, 21, 8, 50, tzinfo=z)) is None
+    assert usa.turno(dt.datetime(2026, 12, 21, 9, 5, tzinfo=z)) is None
+
+
+def test_cuenta_usa_por_variable(monkeypatch):
+    import publicar
+    monkeypatch.setenv("USA_CUENTA_B", "facebook:123")
+    assert publicar.cuenta_usa("B") == ("facebook", "123")
+    monkeypatch.delenv("ZERNIO_KEY", raising=False)
+    monkeypatch.delenv("USA_CUENTA_A", raising=False)
+    assert publicar.cuenta_usa("A") is None
+
+
+def test_textos_en_de_respaldo(monkeypatch):
+    import preparar
+    import ia
+    monkeypatch.setattr(ia, "texto", lambda *a, **k: None)
+    t = preparar.escribir_textos_en({"titulo": "Sink Caddy Organizer", "portada": "Sink hack"})
+    assert t["portada"] == "Sink hack" and "link in bio" in t["cta"] and t["hashtags"][0].startswith("#")
+
+
+@pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
+def test_publicar_turno_reparte_a_y_b_sin_repetir(monkeypatch):
+    from zoneinfo import ZoneInfo
+    import publicar as pub
+    import psycopg
+    from trabajador import cola, ensayo_usa
+    db = psycopg.connect(host="/tmp/pgt", port=55432, dbname="hogariva", user="hogariva", autocommit=True,
+                         options="-c search_path=bm,public")
+    db.execute(usa.SQL)
+    monkeypatch.setattr(usa, "conectar", lambda: db)
+    monkeypatch.setattr(cola, "conectar", lambda: db)
+    db.execute("DELETE FROM bm.usa_videos; DELETE FROM bm.usa_productos; DELETE FROM tareas WHERE tipo='preparar_video'")
+    cal = [{"cuenta": "A", "producto": "P1", "url": "https://t/@a/video/1", "vende": True},
+           {"cuenta": "B", "producto": "P2", "url": "https://t/@b/video/2"},
+           {"cuenta": "A", "producto": "P2", "url": "https://t/@a/video/3"}]
+    monkeypatch.setattr(ensayo_usa, "leer", lambda db=None: {"__calendario__": cal})
+    for p in ("P1", "P2"):
+        db.execute("INSERT INTO bm.usa_productos (producto, handle, url, titulo, datos) VALUES (%s,%s,%s,%s,%s)",
+                   (p, p.lower(), f"https://hogariva.shop/products/{p.lower()}", f"Title {p}", json.dumps({"cover": "x"})))
+    monkeypatch.setattr(pub, "cuenta_usa", lambda letra, sesion=None: ("instagram", "id" + letra))
+    t = dt.datetime(2026, 12, 21, 8, 5, tzinfo=ZoneInfo(usa.ET))
+    r = usa.publicar(t)
+    assert "cuenta A: Title P1" in r["nota"] and "cuenta B: Title P2" in r["nota"]
+    assert usa.publicar(t)["nota"] == "nada que hacer"  # la misma franja no se repite
+    tareas = db.execute("SELECT datos FROM tareas WHERE tipo='preparar_video'").fetchall()
+    assert len(tareas) == 2 and all((d if isinstance(d, dict) else json.loads(d))["usa"] for (d,) in tareas)
+    r = usa.publicar(t.replace(hour=11))
+    assert "cuenta A: Title P2" in r["nota"] and "cuenta B: no hay videos" in r["nota"]

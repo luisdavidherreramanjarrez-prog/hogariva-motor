@@ -291,6 +291,54 @@ def publicar(carpeta, solo=None, prueba=False, sesion=None, espera=2.0, cada=10)
     return _publicar_meta(carpeta, m, pubs, c, base, video_url, portada_url, texto, ia, solo, prueba, sesion, espera, cada)
 
 
+def cuenta_usa(letra, sesion=None):
+    """18-dic (Luis, Estados Unidos: 2 cuentas). (red, id de Zernio) de la cuenta A o B, o None si no está conectada.
+    USA_CUENTA_A / USA_CUENTA_B = "instagram:ID" o "facebook:ID". Sin eso: A = el Instagram conectado en Zernio,
+    B = la página de Facebook conectada en Zernio."""
+    v = os.environ.get(f"USA_CUENTA_{letra}", "").strip()
+    if ":" in v:
+        red, cid = v.split(":", 1)
+        return red.strip().lower(), cid.strip()
+    if not os.environ.get("ZERNIO_KEY", "").strip():
+        return None
+    import zernio
+    cs = zernio.cuentas(sesion)
+    red = {"A": "instagram", "B": "facebook"}.get(letra)
+    return (red, cs[red]) if red and cs.get(red) else None
+
+
+def publicar_usa(carpeta, letra, sesion=None, prueba=False):
+    """Publica un reel de Estados Unidos en la cuenta A o B. Nunca dos veces (queda anotado en el manifiesto)."""
+    import zernio
+    carpeta = Path(carpeta)
+    m = json.loads((carpeta / "manifiesto.json").read_text(encoding="utf-8"))
+    t = json.loads((carpeta / "textos.json").read_text(encoding="utf-8"))
+    pubs = m.setdefault("publicaciones", {})
+    clave = f"usa_{letra}"
+    if (pubs.get(clave) or {}).get("estado") == "publicado":
+        return pubs
+    destino = cuenta_usa(letra, sesion)
+    if not destino:
+        pubs[clave] = {"estado": "no configurada", "falta": [f"cuenta {letra} de Estados Unidos en Zernio"]}
+    else:
+        c = _config()
+        base = c["MEDIOS_URL"].rstrip("/") + "/" + carpeta.name if c["MEDIOS_URL"] else ""
+        red, cid = destino
+        if prueba:
+            pubs[clave] = {"estado": "prueba", "red": red, "texto": leyenda(t)}
+        else:
+            try:
+                r = zernio.publicar(red, cid, base + "/reel.mp4", leyenda(t), ia=bool(m.get("tiene_ia")),
+                                    portada_url=base + "/portada.jpg", sesion=sesion, clave=f"{carpeta.name}:{letra}")
+                pubs[clave] = {"estado": "publicado", "red": red, "fecha": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **r}
+            except zernio.ErrorZernio as e:
+                prev = pubs.get(clave) or {}
+                pubs[clave] = {"estado": "error", "red": red, "mensaje": str(e), "reintentar": e.pasajero,
+                               "intentos": int(prev.get("intentos") or 0) + 1}
+    (carpeta / "manifiesto.json").write_text(json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
+    return pubs
+
+
 def necesita_repuesto(ig, forzar=False):
     """16-dic: Instagram falló por Zernio. Se pasa al repuesto si el error no es pasajero o si ya falló 2 veces (así un
     corte de un minuto no publica por dos lados)."""

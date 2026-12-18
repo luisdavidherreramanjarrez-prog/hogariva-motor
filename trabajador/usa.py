@@ -1,0 +1,318 @@
+"""18-dic (Luis): "a montar todo… adapta todo al mercado gringo… que el ensayo sirva para publicar (sin gastar
+créditos)". El sistema de Estados Unidos, en 3 pasos que corren solos:
+
+1. SUBIR (cada hora): los productos del ensayo (bm.ensayo_shop, versión de ensayo_usa) que tienen proveedor y videos
+   que sirven se crean en Shopify, en INGLÉS y en dólares, con 2 ofertas: "Buy 1" y "Buy 2" (más barato por unidad).
+   Precio: el que deja al menos 20 USD de ganancia (el que calculó el ensayo). Nunca duplica (mismo título o mismo
+   proveedor). Tiempo de entrega REAL en la página (bodega de EE. UU. o desde China): nada de prometer de más.
+2. CARGAR: el calendario del ensayo (8 al día, cuentas A y B) pasa a la cola bm.usa_videos. No se buscan videos de nuevo.
+3. PUBLICAR (cada 5 min): en cada horario (8, 11, 14 y 19 h del este de EE. UU.) cada cuenta toma su siguiente video
+   cuyo producto ya está en la tienda, se prepara en inglés (sin rótulos ni subtítulos en español) y se publica en
+   la cuenta de esa letra (Zernio).
+
+Regla legal (Luis: "todo legal, nada de fraude"): si una creadora reclama un video, se baja apenas llegue el aviso y
+ese video no se vuelve a usar (estado 'reclamado').
+"""
+import datetime as dt
+import json
+import math
+import os
+import re
+import sys
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(RAIZ))
+sys.path.insert(0, str(RAIZ / "motor"))
+
+ET = "America/New_York"
+HORAS_ET = [8, 11, 14, 19]          # cada cuenta publica 4 al día (8 en total)
+CUENTAS = ("A", "B")
+MIN_GANANCIA = 20.0
+COMISIONES = 0.08
+OPCION = "Bundle"
+
+SQL = """
+CREATE TABLE IF NOT EXISTS bm.usa_productos (
+  producto text PRIMARY KEY, handle text, url text, titulo text, datos jsonb, creado timestamptz DEFAULT now());
+CREATE TABLE IF NOT EXISTS bm.usa_videos (
+  id serial PRIMARY KEY, orden int, cuenta text, producto text, video text UNIQUE, vende boolean,
+  estado text DEFAULT 'pendiente', franja text UNIQUE, publicado timestamptz, creado timestamptz DEFAULT now());
+"""
+
+
+def conectar():
+    from trabajador import cola
+    db = cola.conectar()
+    db.execute(SQL)
+    return db
+
+
+def ahora_et():
+    from zoneinfo import ZoneInfo
+    return dt.datetime.now(ZoneInfo(ET))
+
+
+# ---------- precios ----------
+def redondear99(x):
+    """19.12 → 19.99; 20.00 → 20.99 (precio de tienda)."""
+    return round(math.floor(x) + 0.99, 2)
+
+
+def precios3(pv, precio_tiktok=0.0):
+    """18-dic (Luis): 3 ofertas para que "lleve 2" resalte. Buy 3 baja apenas un poco más por unidad que Buy 2,
+    así Buy 2 queda como la mejor compra. Devuelve {"buy1","buy2","buy3","g1","g2","g3"}."""
+    p1, p2, _, g1, g2 = precios(pv, precio_tiktok)
+    costo = float(pv.get("costo") or 0) + float(pv.get("arancel") or 0)
+    envio = float(pv.get("envio") or 0)
+    minimo3 = (3 * MIN_GANANCIA * 0.85 + 3 * costo + envio * 2) / (1 - COMISIONES)
+    p3 = redondear99(max(minimo3, p2 * 1.45))
+    if p3 >= 3 * p1:
+        p3 = round(3 * p1 - 1, 2)
+    g3 = round(p3 * (1 - COMISIONES) - 3 * costo - envio * 2, 2)
+    return {"buy1": p1, "buy2": p2, "buy3": p3, "g1": g1, "g2": g2, "g3": g3}
+
+
+def precios(pv, precio_tiktok=0.0):
+    """(buy1, buy2, compare_buy2, ganancia1, ganancia2). Buy 1 deja al menos MIN_GANANCIA; Buy 2 es ~15 % más barato
+    por unidad y aun así deja más ganancia total. El 'antes' de Buy 2 es el precio real de 2 sueltos (no inventado)."""
+    costo = float(pv.get("costo") or 0) + float(pv.get("arancel") or 0)
+    envio = float(pv.get("envio") or 0)
+    minimo1 = (MIN_GANANCIA + costo + envio) / (1 - COMISIONES)
+    p1 = redondear99(max(minimo1, float(precio_tiktok or 0), float(pv.get("venta") or 0)))
+    minimo2 = (2 * MIN_GANANCIA * 0.9 + 2 * costo + envio * 1.5) / (1 - COMISIONES)
+    p2 = redondear99(max(minimo2, p1 * 1.7))
+    if p2 >= 2 * p1:  # Buy 2 siempre tiene que convenir
+        p2 = round(2 * p1 - 1, 2)
+    g1 = round(p1 * (1 - COMISIONES) - costo - envio, 2)
+    g2 = round(p2 * (1 - COMISIONES) - 2 * costo - envio * 1.5, 2)
+    return p1, p2, round(2 * p1, 2), g1, g2
+
+
+# ---------- textos en inglés ----------
+PROMPT = """You write product pages for Hogariva, a US online store of practical HOME products (kitchen, cleaning,
+organization, bathroom, laundry, storage). Product (TikTok Shop title): "{titulo}".
+Use ONLY what the title says: do not invent sizes, materials, discounts, guarantees, certifications or health claims.
+Answer ONLY JSON: {{"title": "clear product name, max 60 characters, Title Case, no brand names",
+"hook": "one short sentence about the problem it solves",
+"bullets": ["3 to 4 short benefits, each max 12 words"],
+"cover": "max 5 words for a video cover"}}"""
+
+
+def textos_en(titulo):
+    t = re.sub(r"\s+", " ", re.sub(r"[|#\[\]{}]", " ", str(titulo or ""))).strip()
+    respaldo = {"title": t[:60].strip(" ,-") or "Home Essential", "hook": "", "bullets": [], "cover": " ".join(t.split()[:4])}
+    try:
+        import ia
+        r = ia.texto(PROMPT.format(titulo=t[:200]), json_mode=True)
+        r = ia.limpiar_json(r) if isinstance(r, str) else r
+    except Exception:
+        r = None
+    if not isinstance(r, dict) or not str(r.get("title") or "").strip():
+        return respaldo
+    return {"title": str(r["title"]).strip()[:70], "hook": str(r.get("hook") or "").strip()[:160],
+            "bullets": [str(b).strip()[:100] for b in (r.get("bullets") or []) if str(b).strip()][:4],
+            "cover": str(r.get("cover") or respaldo["cover"]).strip()[:40]}
+
+
+def entrega(pv):
+    """Texto HONESTO de entrega, según de dónde sale."""
+    dias = int(pv.get("dias_max") or 0) or None
+    if pv.get("origen", "US") == "US":
+        return f"Ships from a US warehouse · Estimated delivery: {dias or 7} business days or less."
+    return (f"Ships internationally with tracking · Estimated delivery: up to {dias or 15} business days. "
+            "Import duties are already included in the price.")
+
+
+def descripcion(tx, pv):
+    import html
+    partes = []
+    if tx.get("hook"):
+        partes.append(f"<p><strong>{html.escape(tx['hook'])}</strong></p>")
+    if tx.get("bullets"):
+        partes.append("<ul>" + "".join(f"<li>{html.escape(b)}</li>" for b in tx["bullets"]) + "</ul>")
+    partes.append("<p>💛 <strong>Most popular: Buy 2 and save</strong> — one for you, one for a friend (or a second room).</p>")
+    partes.append(f"<p>🚚 {html.escape(entrega(pv))}</p>")
+    partes.append("<p>🔁 Questions or problems with your order? Message us and we'll help.</p>")
+    return "".join(partes)
+
+
+# ---------- fotos del proveedor ----------
+def fotos(pv, img_tiktok):
+    out = []
+    try:
+        if pv.get("fuente") == "AliExpress" and pv.get("pid"):
+            import aliexpress
+            import ae_principal
+            out = ae_principal._fotos(aliexpress.detalle(pv["pid"], "US"), "")
+        elif pv.get("pid"):
+            import radar
+            d = (radar.cj_get(radar.cj_token(), "/product/query", pid=pv["pid"]).get("data") or {})
+            imgs = d.get("productImageSet") or d.get("productImage") or []
+            if isinstance(imgs, str):
+                try:
+                    imgs = json.loads(imgs)
+                except ValueError:
+                    imgs = [x.strip() for x in imgs.split(",")]
+            out = [d.get("bigImage")] + list(imgs)
+    except Exception:
+        out = []
+    out = [u for u in dict.fromkeys(out) if str(u or "").startswith("http")][:6]
+    return out or ([img_tiktok] if img_tiktok else [])
+
+
+def armar(r):
+    """Input de productSet para un producto del ensayo, o (None, motivo)."""
+    pv = r.get("proveedor") or {}
+    if not pv.get("ok"):
+        return None, "sin proveedor"
+    tx = textos_en(r.get("titulo") or r.get("producto"))
+    pr = precios3(pv, r.get("precio"))
+    p1, p2, p3 = pr["buy1"], pr["buy2"], pr["buy3"]
+    imgs = fotos(pv, r.get("img"))
+    if not imgs:
+        return None, "sin fotos"
+    pid = str(pv.get("pid") or "")
+    sku = ("AE-" if pv.get("fuente") == "AliExpress" else "CJ-") + pid
+    v = lambda nombre, precio, suf, compara=None: {
+        "optionValues": [{"optionName": OPCION, "name": nombre}], "price": f"{precio:.2f}", "sku": sku + suf,
+        "inventoryPolicy": "CONTINUE", "inventoryItem": {"tracked": False},
+        **({"compareAtPrice": f"{compara:.2f}"} if compara else {})}
+    a2 = round(100 * (1 - p2 / (2 * p1)))
+    a3 = round(100 * (1 - p3 / (3 * p1)))
+    # el "antes" es el precio real de comprarlos sueltos (no inventado)
+    variantes = [v("Buy 1", p1, ""), v(f"Buy 2 · Most Popular (save {a2}%)", p2, "-X2", round(2 * p1, 2)),
+                 v(f"Buy 3 (save {a3}%)", p3, "-X3", round(3 * p1, 2))]
+    mf = [{"namespace": "hogariva", "key": k, "type": "single_line_text_field", "value": str(val)[:250]}
+          for k, val in (("proveedor", pv.get("fuente") or "CJ"), ("proveedor_link", pv.get("link") or ""),
+                         ("ae_pid" if pv.get("fuente") == "AliExpress" else "cj_pid", pid),
+                         ("origen_envio", pv.get("origen", "US")), ("mercado", "US"), ("producto_ensayo", r.get("producto")),
+                         ("publicado_por", "servidor-usa")) if val]
+    entrada = {"title": tx["title"], "descriptionHtml": descripcion(tx, pv), "vendor": "Hogariva", "status": "ACTIVE",
+               "tags": ["hogariva", "usa", "auto-servidor"], "metafields": mf,
+               "productOptions": [{"name": OPCION, "values": [{"name": x["optionValues"][0]["name"]} for x in variantes]}],
+               "variants": variantes, "files": [{"originalSource": u, "contentType": "IMAGE"} for u in imgs]}
+    return {"entrada": entrada, "textos": tx, "precios": {"buy1": p1, "buy2": p2, "buy3": p3, "ganancia1": pr["g1"],
+                                                       "ganancia2": pr["g2"], "ganancia3": pr["g3"]}}, ""
+
+
+def subir():
+    """Crea en Shopify los productos del ensayo que todavía no están. Devuelve las notas."""
+    from trabajador import avisar, ensayo_usa, finanzas, publicar_tienda
+    db = conectar()
+    hechos = {f[0] for f in db.execute("SELECT producto FROM bm.usa_productos WHERE handle IS NOT NULL").fetchall()}
+    rs = [v for k, v in ensayo_usa.leer().items() if not k.startswith("__") and isinstance(v, dict)]
+    rs = [x for x in rs if (x.get("proveedor") or {}).get("ok") and x.get("sirven") and x.get("producto") not in hechos]
+    if not rs:
+        return {"nota": "no hay productos nuevos del ensayo por subir"}
+    tok = finanzas.token()
+    notas, nuevos = [], []
+    for r in rs:
+        try:
+            a, motivo = armar(r)
+            if not a:
+                notas.append(f"{r['producto']}: {motivo}")
+                continue
+            existe = publicar_tienda.ya_existe(finanzas.gql, tok, a["entrada"]["title"], "")
+            if existe:
+                res = {"ok": True, "handle": existe["handle"], "url": f"https://hogariva.shop/products/{existe['handle']}"}
+            else:
+                res = publicar_tienda.publicar(finanzas.gql, tok, a["entrada"], ["US"])
+            if not res.get("ok"):
+                notas.append(f"{r['producto']}: {res.get('error')}")
+                continue
+            db.execute("INSERT INTO bm.usa_productos (producto, handle, url, titulo, datos) VALUES (%s,%s,%s,%s,%s) "
+                       "ON CONFLICT (producto) DO UPDATE SET handle=EXCLUDED.handle, url=EXCLUDED.url, titulo=EXCLUDED.titulo, "
+                       "datos=EXCLUDED.datos",
+                       (r["producto"], res["handle"], res["url"], a["entrada"]["title"],
+                        json.dumps({"precios": a["precios"], "cover": a["textos"]["cover"], "origen": r["proveedor"].get("origen")})))
+            nuevos.append(f"• {a['entrada']['title']} — Buy 1 ${a['precios']['buy1']} (gana ${a['precios']['ganancia1']}) · "
+                          f"Buy 2 ${a['precios']['buy2']} · Buy 3 ${a['precios']['buy3']} {'🇺🇸' if r['proveedor'].get('origen', 'US') == 'US' else '🇨🇳'}")
+        except Exception as e:
+            notas.append(f"{r.get('producto')}: {type(e).__name__}: {str(e)[:120]}")
+    if nuevos:
+        avisar.enviar("🇺🇸 Subí a la tienda (en inglés y en dólares):\n" + "\n".join(nuevos)
+                      + (("\n⚠️ No subí: " + "; ".join(notas)[:600]) if notas else ""))
+    return {"nota": f"{len(nuevos)} productos subidos" + (f" · {len(notas)} con problema" if notas else ""), "problemas": notas}
+
+
+# ---------- calendario → cola ----------
+def cargar(db=None):
+    """Pasa el calendario del ensayo a bm.usa_videos (una sola vez por video)."""
+    from trabajador import ensayo_usa
+    db = db or conectar()
+    cal = ensayo_usa.leer().get("__calendario__") or []
+    n = 0
+    for i, c in enumerate(cal):
+        if not c.get("producto") or not c.get("url"):
+            continue
+        r = db.execute("INSERT INTO bm.usa_videos (orden, cuenta, producto, video, vende) VALUES (%s,%s,%s,%s,%s) "
+                       "ON CONFLICT (video) DO NOTHING RETURNING id",
+                       (i, c["cuenta"], c["producto"], c["url"], bool(c.get("vende")))).fetchone()
+        n += 1 if r else 0
+    return n
+
+
+def turno(t=None):
+    """'AAAA-MM-DD:HH' si ahora es un horario de publicación (dentro de los primeros 45 min), si no None."""
+    t = t or ahora_et()
+    if t.hour in HORAS_ET and t.minute < 45:
+        return f"{t:%Y-%m-%d}:{t.hour:02d}"
+    return None
+
+
+def siguiente(db, cuenta):
+    return db.execute("SELECT v.id, v.video, v.producto, p.url, p.titulo, p.datos FROM bm.usa_videos v "
+                      "JOIN bm.usa_productos p ON p.producto = v.producto AND p.handle IS NOT NULL "
+                      "WHERE v.cuenta = %s AND v.estado = 'pendiente' ORDER BY v.orden LIMIT 1", (cuenta,)).fetchone()
+
+
+def publicar(t=None):
+    """En cada horario, cada cuenta configurada manda su siguiente video a preparar y publicar."""
+    from trabajador import avisar, cola
+    sys.path.insert(0, str(RAIZ / "contenido"))
+    import publicar as pub
+    marca = turno(t)
+    if not marca:
+        return {"nota": "fuera de horario"}
+    db = conectar()
+    cargar(db)
+    notas = []
+    for cuenta in CUENTAS:
+        franja = f"{marca}:{cuenta}"
+        if db.execute("SELECT 1 FROM bm.usa_videos WHERE franja=%s", (franja,)).fetchone():
+            continue
+        try:
+            destino = pub.cuenta_usa(cuenta)
+        except Exception:
+            destino = None
+        if not destino:
+            from trabajador import semana
+            if semana.marcar(db, f"usa_sin_cuenta:{cuenta}:{marca[:10]}"):
+                avisar.enviar(f"⚠️ La cuenta {cuenta} de Estados Unidos no está conectada en Zernio: sus videos esperan. "
+                              "Conéctala en Zernio (o dime su id) y empiezan a salir solos.")
+            notas.append(f"cuenta {cuenta}: sin conectar")
+            continue
+        f = siguiente(db, cuenta)
+        if not f:
+            notas.append(f"cuenta {cuenta}: no hay videos con producto en la tienda")
+            continue
+        vid_id, video, producto, url, titulo, datos = f
+        datos = datos if isinstance(datos, dict) else json.loads(datos or "{}")
+        cola.encolar(db, "preparar_video", {"video": video, "producto": titulo, "link": url, "usa": True, "cuenta": cuenta,
+                                            "portada": datos.get("cover") or "", "inmediato": True},
+                     clave=f"usa:reel:{vid_id}")
+        db.execute("UPDATE bm.usa_videos SET estado='en_cola', franja=%s, publicado=now() WHERE id=%s", (franja, vid_id))
+        notas.append(f"cuenta {cuenta}: {titulo}")
+    return {"nota": " · ".join(notas) or "nada que hacer"}
+
+
+def main():
+    d = json.loads(os.environ.get("TAREA_DATOS") or "{}")
+    modo = d.get("modo") or ("subir" if os.environ.get("TIPO_TAREA") == "usa_subir" else "publicar")
+    r = subir() if modo == "subir" else publicar()
+    json.dump(r, open("resultado.json", "w"), ensure_ascii=False, default=str)
+
+
+if __name__ == "__main__":
+    main()
