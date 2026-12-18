@@ -116,3 +116,35 @@ def test_proveedor_sigue_buscando_si_el_primero_no_tiene_bodega(monkeypatch):
     monkeypatch.setattr(radar, "cj_post", lambda tok, ruta, body: {"data": [{"logisticPrice": 4, "logisticAging": "2-5"}]})
     r = eu.proveedor_cj({"img": "ref", "titulo": "t", "precio": 39.99}, tok="t")
     assert r["ok"] and r["pid"] == "B" and r["ganancia"] == round(39.99 * 0.92 - 6 - 4, 2)
+
+
+def test_orden_eeuu_luego_aliexpress_eeuu_luego_china_mas_rapido(monkeypatch):
+    cn_cj = {"fuente": "CJ", "origen": "CN", "dias_max": 12, "ganancia": 18}
+    monkeypatch.setattr(eu, "_cj", lambda p, tok, cn: cn.append(cn_cj) or {"ok": False, "motivo": "sin bodega"})
+    # AliExpress: nada en EE. UU., pero una opción desde China más rápida
+    monkeypatch.setattr(eu, "_aliexpress", lambda p, cn: cn.append({"fuente": "AliExpress", "origen": "CN", "dias_max": 9, "ganancia": 15}) or None)
+    r = eu.proveedor_cj({"img": "x", "titulo": "t"})
+    assert r["ok"] and r["fuente"] == "AliExpress" and r["dias_max"] == 9
+    # si AliExpress envía desde EE. UU., gana a China
+    monkeypatch.setattr(eu, "_aliexpress", lambda p, cn: {"fuente": "AliExpress", "origen": "US", "ok": True})
+    assert eu.proveedor_cj({"img": "x", "titulo": "t"})["origen"] == "US"
+    # China más lento que 15 días: no sirve
+    monkeypatch.setattr(eu, "_cj", lambda p, tok, cn: cn.append({"origen": "CN", "dias_max": 25, "ganancia": 30}) or {"ok": False, "motivo": "sin bodega"})
+    monkeypatch.setattr(eu, "_aliexpress", lambda p, cn: None)
+    assert not eu.proveedor_cj({"img": "x", "titulo": "t"})["ok"]
+
+
+def test_ganancia_desde_china_suma_arancel():
+    r = eu._ganancia({}, 39.99, 5.0, 6.0, True)
+    assert r["arancel"] == 4.0 and r["ganancia"] == round(39.99 * 0.92 - 5 - 6 - 4, 2)
+    r = eu._ganancia({}, 39.99, 8.0, 5.0, False)
+    assert r["arancel"] == 0 and r["ganancia"] == round(39.99 * 0.92 - 13, 2)
+
+
+def test_calendario_prefiere_bodega_eeuu():
+    rs = [{"producto": "China", "sirven": 9, "venden": 9, "proveedor": {"ok": True, "origen": "CN"},
+           "videos": [{"url": f"c{i}", "vistas": 1} for i in range(9)]},
+          {"producto": "USA", "sirven": 1, "venden": 0, "proveedor": {"ok": True, "origen": "US"},
+           "videos": [{"url": "u0", "vistas": 1}]}]
+    cal = eu.calendario(rs)
+    assert cal[0]["producto"] == "USA"
