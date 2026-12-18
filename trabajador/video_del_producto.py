@@ -178,6 +178,20 @@ def mismos(img_prov, imgs, que="portadas de videos de TikTok"):
 
 
 # ---------- 3. TikTok Shop ----------
+def _precio(p):
+    """Precio de venta en TikTok Shop (moneda de la región); 0 si no viene."""
+    info = p.get("product_price_info") or p.get("price_info") or {}
+    for x in (info.get("sale_price_decimal"), info.get("sale_price_format"), info.get("min_price"), p.get("price"),
+              p.get("sale_price"), p.get("min_price")):
+        m = re.search(r"\d+(?:[.,]\d+)?", str(x or ""))
+        if m:
+            try:
+                return float(m.group(0).replace(",", "."))
+            except ValueError:
+                pass
+    return 0.0
+
+
 def shop_buscar(q, region):
     d = _pedir("/v1/tiktok/shop/search", query=q, region=region)
     out = []
@@ -188,6 +202,7 @@ def shop_buscar(q, region):
         img = _url_img(p.get("image") or p.get("cover") or p.get("images"))
         if url and img:
             out.append({"id": str(p.get("product_id") or url), "titulo": str(p.get("title") or ""), "url": url, "img": img,
+                        "precio": _precio(p),
                         "vendidos": int(re.sub(r"\D", "", str((p.get("sold_info") or {}).get("sold_count") or 0)) or 0),
                         "region": region})
     return out
@@ -208,9 +223,11 @@ def _video_shop(x, region):
 
 
 def shop_videos(url, region):
-    d = _pedir("/v1/tiktok/product", url=url, region=region)
+    # 18-dic: sin get_related_videos=true la API NO trae los videos de afiliadas (el ensayo de México dio 0 por esto).
+    # Ojo: ese endpoint solo soporta productos de TikTok Shop de EE. UU.
+    d = _pedir("/v1/tiktok/product", url=url, region=region, get_related_videos="true")
     if not d and region != "US":
-        d = _pedir("/v1/tiktok/product", url=url, region="US")
+        d = _pedir("/v1/tiktok/product", url=url, region="US", get_related_videos="true")
     return [v for v in (_video_shop(x, region) for x in d.get("related_videos") or []) if v]
 
 
