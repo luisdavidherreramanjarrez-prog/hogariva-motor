@@ -203,12 +203,13 @@ def detalle(product_id, pais="MX"):
                                                 "target_currency": "USD", "target_language": "ES"})
 
 
-def envio(product_id, sku_id, pais, cantidad=1):
-    """Envío más barato con seguimiento hacia un país: (usd, dias, servicio) o None."""
+def envio(product_id, sku_id, pais, cantidad=1, desde="CN", rapido=False):
+    """Envío con seguimiento hacia un país: (usd, dias, servicio) o None. Por defecto el más barato desde China;
+    18-dic: desde="US" para bodegas de EE. UU. y rapido=True para el que llega antes."""
     # Nombres actuales de aliexpress.ds.freight.query (selectedSkuId, shipToCountry, quantity) y los viejos por compatibilidad.
     dto = json.dumps({"shipToCountry": pais, "productId": int(product_id), "quantity": cantidad,
                       "selectedSkuId": str(sku_id or ""), "language": "es_ES", "currency": "USD", "locale": "es_ES",
-                      "countryCode": pais, "productNum": cantidad, "skuId": str(sku_id or ""), "sendGoodsCountryCode": "CN"})
+                      "countryCode": pais, "productNum": cantidad, "skuId": str(sku_id or ""), "sendGoodsCountryCode": desde})
     for intento in range(4):
         # AliExpress limita las consultas seguidas (ApiCallLimit, y 508 DELIVERY_RATE_LIMIT por producto): esperar y repetir
         d = llamar("aliexpress.ds.freight.query", {"queryDeliveryReq": dto})
@@ -232,7 +233,7 @@ def envio(product_id, sku_id, pais, cantidad=1):
             serv = _primero(o, "company", "service_name", "code") or ""
             if _primero(o, "free_shipping") in (True, "true"):
                 costo = 0.0
-            if mejor is None or costo < mejor[0]:
+            if mejor is None or ((dias, costo) < (mejor[1], mejor[0]) if rapido else costo < mejor[0]):
                 mejor = (round(costo, 2), dias, serv)
         except Exception:
             continue
