@@ -90,3 +90,29 @@ def test_calendario_corto_deja_vacios():
            "videos": [{"url": f"u{i}", "vistas": 1} for i in range(3)]}]
     cal = eu.calendario(rs)
     assert sum(1 for c in cal if c["producto"]) == 3
+
+
+def test_stock_eeuu_lee_el_inventario_por_bodega():
+    r = {"data": [{"countryCode": "CN", "totalInventoryNum": 5000}, {"countryCode": "US", "totalInventoryNum": 120},
+                  {"areaEn": "US Warehouse", "storageNum": "30"}]}
+    assert eu.stock_eeuu(r) == 150
+    assert eu.stock_eeuu({"data": {"inventories": [{"countryCode": "CN", "storageNum": 9}]}}) == 0
+    assert eu.stock_eeuu({}) == 0
+
+
+def test_proveedor_sigue_buscando_si_el_primero_no_tiene_bodega(monkeypatch):
+    import gestor
+    import ia
+    import radar
+    monkeypatch.setattr(ia, "bajar_imagen", lambda u: b"x")
+    monkeypatch.setattr(ia, "comparar_fotos", lambda a, b: {"mismo": "igual"})
+    monkeypatch.setattr(gestor, "cj_por_imagen", lambda tok, u: [{"pid": "A", "img": "a", "precio": 5}, {"pid": "B", "img": "b", "precio": 6}])
+    monkeypatch.setattr(gestor, "cj_por_nombre", lambda tok, en: [])
+    def get(tok, ruta, **k):
+        if ruta == "/product/query":
+            return {"data": {"variants": [{"vid": k["pid"] + "1", "variantSellPrice": 6}]}}
+        return {"data": [{"countryCode": "US", "storageNum": 50 if k["pid"] == "B" else 0}]}
+    monkeypatch.setattr(radar, "cj_get", get)
+    monkeypatch.setattr(radar, "cj_post", lambda tok, ruta, body: {"data": [{"logisticPrice": 4, "logisticAging": "2-5"}]})
+    r = eu.proveedor_cj({"img": "ref", "titulo": "t", "precio": 39.99}, tok="t")
+    assert r["ok"] and r["pid"] == "B" and r["ganancia"] == round(39.99 * 0.92 - 6 - 4, 2)

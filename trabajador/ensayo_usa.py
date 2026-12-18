@@ -29,7 +29,8 @@ sys.path.insert(0, str(RAIZ / "motor"))
 
 from trabajador import ensayo_shop as base  # noqa: E402
 
-VERSION = "u1"
+VERSION = "u2"  # 18-dic: u1 dio 0 proveedores; u2 reusa los videos de u1 y solo vuelve a buscar el proveedor
+ANTERIOR = "u1"
 CANDADO = 771720
 REGION = "US"
 MIN_VISTAS = int(os.environ.get("USA_MIN_VISTAS", "50000"))
@@ -84,6 +85,11 @@ def leer(db=None):
     db.execute(SQL)
     return {c: (d if isinstance(d, (dict, list)) else json.loads(d)) for c, d in db.execute(
         "SELECT clave, datos FROM bm.ensayo_shop WHERE version=%s ORDER BY orden", (VERSION,)).fetchall()}
+
+
+def leer_version(db, version):
+    return {c: (d if isinstance(d, (dict, list)) else json.loads(d)) for c, d in db.execute(
+        "SELECT clave, datos FROM bm.ensayo_shop WHERE version=%s ORDER BY orden", (version,)).fetchall()}
 
 
 def intencion(textos):
@@ -149,6 +155,35 @@ def productos():
 
 
 # ---------- 2. proveedor en CJ con bodega en EE. UU. ----------
+_CANT = ("storageNum", "totalInventoryNum", "totalInventory", "inventoryNum", "warehouseQuantity", "cjInventoryNum",
+         "factoryInventoryNum", "quantity", "num")
+
+
+def stock_eeuu(resp):
+    """Unidades en bodegas de EE. UU. según /product/stock/getInventoryByPid (recorre la respuesta: el formato varía)."""
+    total = 0
+
+    def ver(x):
+        nonlocal total
+        if isinstance(x, dict):
+            pais = str(x.get("countryCode") or x.get("areaCountryCode") or "").upper()
+            area = str(x.get("areaEn") or x.get("areaName") or x.get("countryNameEn") or "")
+            if pais == "US" or "US Warehouse" in area or "United States" in area:
+                for k in _CANT:
+                    try:
+                        if x.get(k) is not None:
+                            total += int(float(x[k]))
+                            return
+                    except (TypeError, ValueError):
+                        pass
+            for v in x.values():
+                ver(v)
+        elif isinstance(x, list):
+            for v in x:
+                ver(v)
+    ver((resp or {}).get("data"))
+    return total
+
 def proveedor_cj(p, tok=None):
     """Busca el mismo producto en CJ (por foto y por nombre en inglés) y mira si tiene stock en bodega de EE. UU."""
     import ia
@@ -161,6 +196,7 @@ def proveedor_cj(p, tok=None):
     ref = ia.bajar_imagen(p["img"])
     cands = (gestor.cj_por_imagen(tok, p["img"]) or []) + gestor.cj_por_nombre(tok, p.get("en") or p["titulo"][:40])
     vistos = set()
+    respaldo = None  # el mismo producto pero sin bodega en EE. UU. (se sigue buscando otro proveedor que sí tenga)
     for c in cands:
         if c["pid"] in vistos or not c.get("img"):
             continue
@@ -172,10 +208,16 @@ def proveedor_cj(p, tok=None):
             continue
         d = (radar.cj_get(tok, "/product/query", pid=c["pid"]).get("data") or {})
         vs = d.get("variants") or []
+        stock_us = stock_eeuu(radar.cj_get(tok, "/product/stock/getInventoryByPid", pid=c["pid"]))
         con_us = [v for v in vs if any(str(i.get("countryCode")) == "US" for i in v.get("inventories") or [])]
-        r = {"pid": c["pid"], "nombre_cj": c.get("nombre"), "link": f"https://cjdropshipping.com/product/producto-p-{c['pid']}.html"}
+        if stock_us > 0 and not con_us:
+            con_us = vs  # el inventario por producto dice que hay en EE. UU.: vale cualquier variante
+        r_stock = stock_us
+        r = {"pid": c["pid"], "nombre_cj": c.get("nombre"), "link": f"https://cjdropshipping.com/product/producto-p-{c['pid']}.html",
+             "stock_us": r_stock}
         if not con_us:
-            return {**r, "ok": False, "motivo": "CJ lo tiene, pero sin stock en bodega de EE. UU."}
+            respaldo = respaldo or {**r, "ok": False, "motivo": "CJ lo tiene, pero sin stock en bodega de EE. UU."}
+            continue
         v = max(con_us, key=lambda x: float(x.get("variantSellPrice") or 0))
         costo = float(v.get("variantSellPrice") or c.get("precio") or 0)
         ms = (radar.cj_post(tok, "/logistic/freightCalculate", {"startCountryCode": "US", "endCountryCode": "US",
@@ -185,7 +227,8 @@ def proveedor_cj(p, tok=None):
         precio = float(p.get("precio") or 0)
         r.update(costo=round(costo, 2), envio=envio and round(envio["fee"], 2), dias=envio and envio["dias"], precio_tiktok=precio)
         if not envio:
-            return {**r, "ok": False, "motivo": "sin envío dentro de EE. UU."}
+            respaldo = {**r, "ok": False, "motivo": "sin envío dentro de EE. UU."}
+            continue
         # precio de venta: el de TikTok Shop si viene; si no, 2.5 veces el costo con envío (referencia del mercado)
         venta = precio if precio > 0 else round((costo + envio["fee"]) * 2.5, 2)
         ganancia = round(venta * (1 - COMISIONES) - costo - envio["fee"], 2)
@@ -195,7 +238,7 @@ def proveedor_cj(p, tok=None):
             r["precio_minimo"] = round((MIN_GANANCIA + costo + envio["fee"]) / (1 - COMISIONES), 2)
         r["ok"] = True
         return r
-    return {"ok": False, "motivo": "CJ no tiene el mismo producto"}
+    return respaldo or {"ok": False, "motivo": "CJ no tiene el mismo producto"}
 
 
 # ---------- 3. videos ----------
@@ -299,6 +342,14 @@ def resumen(rs, cal):
          f"que VENDEN: {sum(x.get('venden', 0) for x in rs)}",
          f"• Productos con proveedor en bodega de EE. UU.: {len(con_prov)} · con {MIN_GANANCIA:.0f}+ USD de ganancia al precio de TikTok: {len(con_margen)}",
          f"• Calendario de la semana (8 al día en 2 cuentas): {llenos} de {meta} lugares llenos."]
+    mot = {}
+    for x in rs:
+        pv = x.get("proveedor") or {}
+        if not pv.get("ok"):
+            m = str(pv.get("motivo") or "?").split(":")[0]
+            mot[m] = mot.get(m, 0) + 1
+    if mot:
+        l.append("• Sin proveedor, por qué: " + " · ".join(f"{k}: {n}" for k, n in sorted(mot.items(), key=lambda z: -z[1])))
     base_url = os.environ.get("PANEL_BASE") or (os.environ.get("MEDIOS_URL") or "").rsplit("/medios", 1)[0]
     rk = os.environ.get("REVISAR_CLAVE", "")
     if base_url and len(rk) >= 32:
@@ -358,8 +409,12 @@ def main():
     if db.execute("SELECT 1 FROM bm.semana_marcas WHERE clave=%s", (f"ensayo_usa_{VERSION}_hecho",)).fetchone():
         return {"nota": "ya se hizo"}
     datos = leer(db)
+    previo = leer_version(db, ANTERIOR)
     if "__productos__" in datos:
         ps = datos["__productos__"]
+    elif "__productos__" in previo:
+        ps = previo["__productos__"]
+        guardar(db, "__productos__", -1, ps)
     else:
         ps = productos()
         if not ps:
@@ -378,7 +433,13 @@ def main():
         if p["nombre"] in datos:
             continue
         try:
-            r = probar(p, tok)
+            viejo = previo.get(p["nombre"])
+            if isinstance(viejo, dict) and not viejo.get("error"):
+                # los videos ya se revisaron en u1: no se gastan créditos otra vez, solo se busca el proveedor
+                r = dict(viejo)
+                r["proveedor"] = proveedor_cj(p, tok) if r.get("sirven") else {"ok": False, "motivo": "no se buscó: ningún video sirve"}
+            else:
+                r = probar(p, tok)
         except Exception as e:
             r = {"producto": p["nombre"], "error": str(e)[:200], "sirven": 0, "venden": 0}
         guardar(db, p["nombre"], i, r)
