@@ -59,6 +59,20 @@ def redondear99(x):
     return round(math.floor(x) + 0.99, 2)
 
 
+def precios3(pv, precio_tiktok=0.0):
+    """18-dic (Luis): 3 ofertas para que "lleve 2" resalte. Buy 3 baja apenas un poco más por unidad que Buy 2,
+    así Buy 2 queda como la mejor compra. Devuelve {"buy1","buy2","buy3","g1","g2","g3"}."""
+    p1, p2, _, g1, g2 = precios(pv, precio_tiktok)
+    costo = float(pv.get("costo") or 0) + float(pv.get("arancel") or 0)
+    envio = float(pv.get("envio") or 0)
+    minimo3 = (3 * MIN_GANANCIA * 0.85 + 3 * costo + envio * 2) / (1 - COMISIONES)
+    p3 = redondear99(max(minimo3, p2 * 1.45))
+    if p3 >= 3 * p1:
+        p3 = round(3 * p1 - 1, 2)
+    g3 = round(p3 * (1 - COMISIONES) - 3 * costo - envio * 2, 2)
+    return {"buy1": p1, "buy2": p2, "buy3": p3, "g1": g1, "g2": g2, "g3": g3}
+
+
 def precios(pv, precio_tiktok=0.0):
     """(buy1, buy2, compare_buy2, ganancia1, ganancia2). Buy 1 deja al menos MIN_GANANCIA; Buy 2 es ~15 % más barato
     por unidad y aun así deja más ganancia total. El 'antes' de Buy 2 es el precio real de 2 sueltos (no inventado)."""
@@ -117,7 +131,7 @@ def descripcion(tx, pv):
         partes.append(f"<p><strong>{html.escape(tx['hook'])}</strong></p>")
     if tx.get("bullets"):
         partes.append("<ul>" + "".join(f"<li>{html.escape(b)}</li>" for b in tx["bullets"]) + "</ul>")
-    partes.append("<p>💛 <strong>Buy 2 and save</strong> — one for you, one for a friend (or a second room).</p>")
+    partes.append("<p>💛 <strong>Most popular: Buy 2 and save</strong> — one for you, one for a friend (or a second room).</p>")
     partes.append(f"<p>🚚 {html.escape(entrega(pv))}</p>")
     partes.append("<p>🔁 Questions or problems with your order? Message us and we'll help.</p>")
     return "".join(partes)
@@ -153,7 +167,8 @@ def armar(r):
     if not pv.get("ok"):
         return None, "sin proveedor"
     tx = textos_en(r.get("titulo") or r.get("producto"))
-    p1, p2, antes, g1, g2 = precios(pv, r.get("precio"))
+    pr = precios3(pv, r.get("precio"))
+    p1, p2, p3 = pr["buy1"], pr["buy2"], pr["buy3"]
     imgs = fotos(pv, r.get("img"))
     if not imgs:
         return None, "sin fotos"
@@ -163,8 +178,11 @@ def armar(r):
         "optionValues": [{"optionName": OPCION, "name": nombre}], "price": f"{precio:.2f}", "sku": sku + suf,
         "inventoryPolicy": "CONTINUE", "inventoryItem": {"tracked": False},
         **({"compareAtPrice": f"{compara:.2f}"} if compara else {})}
-    ahorro = round(100 * (1 - p2 / antes))
-    variantes = [v("Buy 1", p1, ""), v(f"Buy 2 (save {ahorro}%)", p2, "-X2", antes)]
+    a2 = round(100 * (1 - p2 / (2 * p1)))
+    a3 = round(100 * (1 - p3 / (3 * p1)))
+    # el "antes" es el precio real de comprarlos sueltos (no inventado)
+    variantes = [v("Buy 1", p1, ""), v(f"Buy 2 · Most Popular (save {a2}%)", p2, "-X2", round(2 * p1, 2)),
+                 v(f"Buy 3 (save {a3}%)", p3, "-X3", round(3 * p1, 2))]
     mf = [{"namespace": "hogariva", "key": k, "type": "single_line_text_field", "value": str(val)[:250]}
           for k, val in (("proveedor", pv.get("fuente") or "CJ"), ("proveedor_link", pv.get("link") or ""),
                          ("ae_pid" if pv.get("fuente") == "AliExpress" else "cj_pid", pid),
@@ -174,7 +192,8 @@ def armar(r):
                "tags": ["hogariva", "usa", "auto-servidor"], "metafields": mf,
                "productOptions": [{"name": OPCION, "values": [{"name": x["optionValues"][0]["name"]} for x in variantes]}],
                "variants": variantes, "files": [{"originalSource": u, "contentType": "IMAGE"} for u in imgs]}
-    return {"entrada": entrada, "textos": tx, "precios": {"buy1": p1, "buy2": p2, "ganancia1": g1, "ganancia2": g2}}, ""
+    return {"entrada": entrada, "textos": tx, "precios": {"buy1": p1, "buy2": p2, "buy3": p3, "ganancia1": pr["g1"],
+                                                       "ganancia2": pr["g2"], "ganancia3": pr["g3"]}}, ""
 
 
 def subir():
@@ -208,7 +227,7 @@ def subir():
                        (r["producto"], res["handle"], res["url"], a["entrada"]["title"],
                         json.dumps({"precios": a["precios"], "cover": a["textos"]["cover"], "origen": r["proveedor"].get("origen")})))
             nuevos.append(f"• {a['entrada']['title']} — Buy 1 ${a['precios']['buy1']} (gana ${a['precios']['ganancia1']}) · "
-                          f"Buy 2 ${a['precios']['buy2']} {'🇺🇸' if r['proveedor'].get('origen', 'US') == 'US' else '🇨🇳'}")
+                          f"Buy 2 ${a['precios']['buy2']} · Buy 3 ${a['precios']['buy3']} {'🇺🇸' if r['proveedor'].get('origen', 'US') == 'US' else '🇨🇳'}")
         except Exception as e:
             notas.append(f"{r.get('producto')}: {type(e).__name__}: {str(e)[:120]}")
     if nuevos:

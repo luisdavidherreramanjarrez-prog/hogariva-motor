@@ -39,8 +39,12 @@ def test_armar_producto_en_ingles(monkeypatch):
                                          "dias_max": 5, "link": "https://cj/p"}})
     e = a["entrada"]
     assert e["title"] == "Sink Caddy Organizer" and "US warehouse" in e["descriptionHtml"]
-    assert [v["optionValues"][0]["name"].split(" (")[0] for v in e["variants"]] == ["Buy 1", "Buy 2"]
-    assert e["variants"][1]["compareAtPrice"] and a["precios"]["ganancia1"] >= 20
+    nombres = [v["optionValues"][0]["name"] for v in e["variants"]]
+    assert nombres[0] == "Buy 1" and "Most Popular" in nombres[1] and nombres[2].startswith("Buy 3")
+    pr = a["precios"]
+    assert pr["ganancia1"] >= 20 and pr["buy2"] / 2 < pr["buy1"] and pr["buy3"] / 3 < pr["buy2"] / 2
+    assert pr["buy3"] / 3 > pr["buy2"] / 2 * 0.9  # Buy 3 casi no baja más: Buy 2 resalta
+    assert e["variants"][1]["compareAtPrice"] == f"{2 * pr['buy1']:.2f}"
     assert usa.armar({"producto": "x", "proveedor": {"ok": False}})[0] is None
 
 
