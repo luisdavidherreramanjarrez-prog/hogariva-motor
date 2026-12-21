@@ -94,6 +94,38 @@ def mensajes_detalle(url=None, clave=None):
         return [], f"no pude hablar con el asistente ({type(e).__name__})"
 
 
+def leads_por_producto(url=None, clave=None):
+    """{título del producto: {leads, personas}} del asistente. {} si no se puede leer."""
+    url = url or os.environ.get("VENTAS_URL", "")
+    clave = clave or os.environ.get("REVISAR_CLAVE", "")
+    if not (url and clave):
+        return {}
+    try:
+        import requests
+        r = requests.get(url.rstrip("/") + "/panel/leads", headers={"x-clave": clave}, timeout=8)
+        return (r.json() or {}).get("productos") or {} if r.status_code == 200 else {}
+    except Exception:
+        return {}
+
+
+def _k(n):
+    n = float(n or 0)
+    return f"{n / 1e6:.1f}M" if n >= 1e6 else f"{n / 1e3:.1f}k" if n >= 1e3 else f"{n:.0f}"
+
+
+def _rend(r):
+    """Bloque de rendimiento en redes para la ficha del producto."""
+    r = r or {}
+    inter = (r.get("likes", 0) + r.get("comentarios", 0) + r.get("compartidos", 0) + r.get("guardados", 0))
+    tasa = f"{100 * inter / r['vistas']:.1f}%" if r.get("vistas") else "—"
+    celdas = [("👁️", _k(r.get("vistas")), "vistas"), ("❤️", _k(r.get("likes")), "likes"),
+              ("💬", _k(r.get("comentarios")), "coment."), ("🔁", _k(r.get("compartidos")), "compart."),
+              ("🔖", _k(r.get("guardados")), "guard."), ("📩", _k(r.get("leads")), "leads"),
+              ("🛒", _k(r.get("pedidos")), "ventas"), ("⚡", tasa, "interac.")]
+    return ("<div class='rend'>" + "".join(f"<div><b>{i} {v}</b><small>{t}</small></div>" for i, v, t in celdas)
+            + "</div>")
+
+
 def mensajes(url=None, clave=None):
     """Conversaciones del asistente (servicio de ventas, red interna). [] si no se pueden leer."""
     return mensajes_detalle(url, clave)[0]
@@ -128,6 +160,15 @@ def leer(db=None, medios=None, ahora=None, conversaciones=None):
             pr["stock"] = por_handle.get(pr["handle"])
     except Exception:
         pass
+    # 21-dic (Luis): rendimiento de cada producto en redes (vistas, likes, comentarios, compartidos, guardados),
+    # leads del asistente y ventas de la tienda
+    from trabajador import rendimiento_usa
+    redes_carpeta = rendimiento_usa.por_carpeta(db)
+    ventas_h = rendimiento_usa.ventas_por_handle(db)
+    for pr in prods.values():
+        pr["rend"] = {"vistas": 0, "alcance": 0, "likes": 0, "comentarios": 0, "compartidos": 0, "guardados": 0,
+                      "leads": 0, "personas": 0, **(ventas_h.get(pr["handle"]) or {"pedidos": 0, "unidades": 0, "ingresos": 0.0})}
+    titulo_a_prod = {}
     cal = []
     for vid, orden, producto, video, estado, franja, publicado in db.execute(
             "SELECT id, orden, producto, video, estado, franja, publicado FROM bm.usa_videos ORDER BY orden, id").fetchall():
@@ -136,6 +177,11 @@ def leer(db=None, medios=None, ahora=None, conversaciones=None):
         txt, clase = estado_video(estado, m)
         if p:
             p["fila" if estado == "pendiente" else "salieron"] += 1
+            if m:
+                for k, v in (redes_carpeta.get(m["carpeta"]) or {}).items():
+                    p["rend"][k] += v
+                if (m.get("m") or {}).get("producto"):
+                    titulo_a_prod[m["m"]["producto"]] = p
         portada = f"{url_medios}/{m['carpeta']}/portada.jpg" if m and m.get("portada") and url_medios else ""
         reel = f"{url_medios}/{m['carpeta']}/reel.mp4" if m and m.get("reel") and url_medios else ""
         cal.append({"id": vid, "producto": (p or {}).get("titulo") or producto, "url": (p or {}).get("url") or "",
@@ -185,6 +231,14 @@ def leer(db=None, medios=None, ahora=None, conversaciones=None):
     except Exception:
         supervision = []
     convs, problema = mensajes_detalle() if conversaciones is None else (conversaciones, None)
+    try:
+        for t, x in leads_por_producto().items():
+            pr = titulo_a_prod.get(t) or next((q for q in prods.values() if q["titulo"] == t), None)
+            if pr:
+                pr["rend"]["leads"] += x.get("leads") or 0
+                pr["rend"]["personas"] += x.get("personas") or 0
+    except Exception:
+        pass
     return {"cuentas": cuentas, "productos": prods, "calendario": cal, "fila": fila, "enviados": enviados,
             "semana": semana, "barras": barras, "proximos": proximos(ahora, horas, n=4), "gasto": gasto, "tope": tope, "horas": horas,
             "conversaciones": convs, "problema_mensajes": problema, "ahora": ahora, "supervision": supervision}
@@ -311,7 +365,7 @@ border-radius:9px;padding:4px 9px;z-index:1;display:flex;gap:5px;align-items:cen
 .mini>div:last-child{min-width:0}.mini .im{width:30px;height:40px;border-radius:8px;background:#E9EDF4 center/cover no-repeat;flex:none}
 .mini .p{overflow-wrap:anywhere}.mini .t{font-size:11.5px;font-weight:800;color:var(--mut)}.mini .p{font-size:12px;line-height:1.3;font-weight:600;margin:2px 0 4px}
 .mini .pill{padding:2px 7px;font-size:10.5px;max-width:100%;white-space:normal}
-.mini.vacio{opacity:.6}.mini.vacio .im{background:repeating-linear-gradient(135deg,#F1F3F8 0 6px,#EAEEF4 6px 12px)}
+.rend{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:8px 0}.rend div{background:#F6F8FC;border-radius:10px;padding:6px 4px;text-align:center}.rend b{display:block;font-size:13px}.rend small{font-size:10px;color:var(--mut);white-space:nowrap}.rend div{min-width:0;overflow:hidden}.mini.vacio{opacity:.6}.mini.vacio .im{background:repeating-linear-gradient(135deg,#F1F3F8 0 6px,#EAEEF4 6px 12px)}
 .leg{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--mut)}.leg span{display:flex;gap:6px;align-items:center}
 .leg i{width:10px;height:10px;border-radius:3px;display:inline-block}
 /* productos */
@@ -652,7 +706,8 @@ def _productos(d):
              "Un producto con 0 en fila deja de salir.</p></div><div class='leg'><span><i style='background:#1F9D55'></i>ya salieron</span>"
              "<span><i style='background:#3B6FD8'></i>en fila</span></div></div><table class='tabla'><thead><tr><th>Producto</th>"
              "<th style='text-align:center'>Total</th><th style='text-align:center'>Salieron</th><th style='text-align:center'>En fila</th>"
-             "<th style='text-align:center'>Stock</th>"
+             "<th style='text-align:center'>Stock</th><th style='text-align:center'>Vistas</th>"
+             "<th style='text-align:center'>Leads</th><th style='text-align:center'>Ventas</th>"
              "<th class='col-bar'></th></tr></thead><tbody>"]
     for p in filas:
         tot = p["fila"] + p["salieron"]
@@ -660,6 +715,8 @@ def _productos(d):
                      f"<span>{_e(p['titulo'])}</span></a></td><td class='n {'cero' if not tot else ''}'>{tot}</td>"
                      f"<td class='n'>{p['salieron']}</td><td class='n {'cero' if not p['fila'] else ''}'>{p['fila']}</td>"
                      f"<td class='n'><span class='pill {_stock(p['stock'])[1]}'>{_e(_stock(p['stock'])[0].replace(' en el proveedor', ''))}</span></td>"
+                     f"<td class='n'>{_k((p.get('rend') or {}).get('vistas'))}</td><td class='n'>{_k((p.get('rend') or {}).get('leads'))}</td>"
+                     f"<td class='n'>{_k((p.get('rend') or {}).get('pedidos'))}</td>"
                      f"<td class='col-bar'><div class='bar' style='width:{max(8, 100 * tot / mx):.0f}%'>"
                      f"<i style='width:{100 * p['salieron'] / max(tot, 1):.0f}%;background:#1F9D55'></i>"
                      f"<i style='width:{100 * p['fila'] / max(tot, 1):.0f}%;background:#3B6FD8'></i></div></td></tr>")
@@ -678,6 +735,7 @@ def _productos(d):
                    + (f"<span class='badge'>Buy 2 ahorra {ah}%</span>" if ah else "")
                    + f"<span class='or'>{origen}</span></div></a><div class='tx'><h4>{_e(p['titulo'])}</h4>"
                    f"<div class='vtot'><b>{p['fila'] + p['salieron']}</b><span>videos · {p['salieron']} salieron · {p['fila']} en fila</span></div>"
+                   + _rend(p.get("rend")) +
                    f"<div class='precios'><div><small>Buy 1</small><b>{_m(b1)}</b></div><div><small>Buy 2</small><b>{_m(b2)}</b></div>"
                    f"<div class='g'><small>Ganas</small><b>{_m(pr.get('ganancia1'))}</b></div></div>"
                    f"<div class='pie'><span class='pill {_stock(p['stock'])[1]}'>📦 {_e(_stock(p['stock'])[0])}</span>"

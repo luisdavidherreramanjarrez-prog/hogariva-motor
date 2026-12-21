@@ -98,6 +98,18 @@ def crear_app(ventas=None, verify_token=None, app_secret=None, cerebro=None):
         a = getattr(ventas, "a", None)
         return {"conversaciones": a.conversaciones() if a and hasattr(a, "conversaciones") else []}
 
+    @app.get("/panel/leads")
+    def panel_leads(request: Request):
+        """21-dic: leads (comentarios con palabra clave) y personas que escribieron, por producto, para el panel."""
+        clave = os.environ.get("REVISAR_CLAVE", "")
+        if len(clave) < 32 or request.headers.get("x-clave") != clave:
+            return Response(status_code=404)
+        a = getattr(ventas, "a", None)
+        if not a:
+            return {"productos": {}}
+        filas = a.db.execute("SELECT coalesce(producto, ''), count(*), count(DISTINCT usuario) FROM leads GROUP BY 1").fetchall()
+        return {"productos": {p: {"leads": n, "personas": u} for p, n, u in filas if p}}
+
     @app.get("/salud")
     def salud():
         return {"ok": True, "leads": ventas.a.contar("leads"), "mensajes": ventas.a.contar("mensajes")}
