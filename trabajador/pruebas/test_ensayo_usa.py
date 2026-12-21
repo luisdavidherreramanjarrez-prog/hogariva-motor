@@ -44,52 +44,98 @@ def _vid(i, vistas, titulo="this changed my kitchen"):
             "title": titulo, "cover": f"c{i}", "author": {"unique_id": f"a{i}"}}
 
 
-def test_probar_ingles_o_sin_voz_y_proveedor(monkeypatch):
+def _probar_con(monkeypatch, vids, proveedor_ok=True, comentarios=None, numeros=None, seguidores=1000, demo=True):
     import ia
     import ojos
-    from trabajador import semana
+    from trabajador import nota_video as nv
+    from trabajador import semana, simulacro
     from trabajador import video_del_producto as vdp
-    vids = [_vid(0, 900_000), _vid(1, 600_000), _vid(2, 500_000, "mira que bueno para la casa de mi mamá"),
-            _vid(3, 400_000), _vid(4, 10_000)]
-    monkeypatch.setattr(vdp, "shop_videos", lambda url, region: [dict(v) for v in vids])
+    llamadas = {"videos": 0}
+
+    def shop(url, region):
+        llamadas["videos"] += 1
+        return [dict(v) for v in vids]
+    monkeypatch.setattr(vdp, "shop_videos", shop)
     monkeypatch.setattr(ia, "bajar_imagen", lambda u: (u or "x").encode())
     monkeypatch.setattr(ojos, "ver", lambda p, b, **k: {"videos": [
         {"n": j, "mismo": True, "texto": "en", "negocio": False} for j in range(1, (len(b) - 2) // 2 + 1)]})
-    monkeypatch.setattr(eu, "idioma_audio", lambda v: "otro" if v["video_id"] == "1" else ("sin_voz" if v["video_id"] == "3" else "ingles"))
-    monkeypatch.setattr(semana, "comentarios", lambda v: (["where can i buy this"] * 4 + ["cute"] * 16) if v["video_id"] == "0" else ["lol"] * 20)
-    monkeypatch.setattr(eu, "proveedor_cj", lambda p, tok=None: {"ok": True, "costo": 5, "envio": 4, "venta": 39.99, "ganancia": 27.79})
+    monkeypatch.setattr(eu, "idioma_audio", lambda v: "otro" if v["video_id"] == "1" else "ingles")
+    monkeypatch.setattr(semana, "comentarios", comentarios or (lambda v: ["where can i buy this"] * 5 + ["cute"] * 15))
+    monkeypatch.setattr(nv, "numeros", numeros or (lambda url: {"compartidos": 6000, "guardados": 12000, "duracion": 15, "hd": True}))
+    monkeypatch.setattr(nv, "seguidores", lambda a: seguidores)
+    monkeypatch.setattr(nv, "demo", lambda mp4, ref, prod: demo)
+    monkeypatch.setattr(simulacro, "_mp4", lambda url: b"mp4")
+    monkeypatch.setattr(eu, "proveedor_cj", lambda p, tok=None: {"ok": True, "costo": 5, "envio": 4, "venta": 39.99, "ganancia": 27.79}
+                        if proveedor_ok else {"ok": False, "motivo": "CJ no tiene el mismo producto"})
     r = eu.probar({"nombre": "Cepillo", "titulo": "Brush", "vendidos": 5000, "url": "u", "img": "ref", "precio": 39.99})
-    m = {v["url"].rsplit("/", 1)[1]: v["motivo"] for v in r["videos"]}
-    assert m["1"] == "habla en otro idioma" and m["2"] == "descripción en otro idioma" and "menos de" in m["4"]
-    assert r["sirven"] == 2 and r["venden"] == 1 and r["proveedor"]["ok"]
+    return r, llamadas
 
 
-def test_calendario_8_al_dia_en_2_cuentas_sin_repetir_producto():
+def test_sin_proveedor_no_se_gastan_videos(monkeypatch):
+    r, ll = _probar_con(monkeypatch, [_vid(0, 900_000)], proveedor_ok=False)
+    assert ll["videos"] == 0 and not r["valido"] and r["sirven"] == 0 and r["motivo"].startswith("sin proveedor")
+
+
+def test_producto_valido_con_3_ganadores(monkeypatch):
+    vids = [_vid(0, 900_000), _vid(1, 600_000), _vid(2, 500_000, "mira que bueno para la casa de mi mamá"),
+            _vid(3, 400_000), _vid(4, 10_000), _vid(5, 800_000), _vid(6, 700_000)]
+    r, _ = _probar_con(monkeypatch, vids)
+    m = {v["url"].rsplit("/", 1)[1]: v for v in r["videos"]}
+    assert m["1"]["motivo"] == "habla en otro idioma" and m["2"]["motivo"] == "descripción en otro idioma"
+    assert "menos de" in m["4"]["motivo"]
+    assert all(m[k]["ganador"] and m[k]["nota"] >= 70 for k in ("0", "3", "5", "6"))
+    assert r["valido"] and r["ganadores"] == 4 and r["sirven"] == 4
+
+
+def test_con_menos_de_3_ganadores_no_se_valida(monkeypatch):
+    r, _ = _probar_con(monkeypatch, [_vid(0, 900_000), _vid(3, 400_000)])
+    assert r["ganadores"] == 2 and not r["valido"] and r["sirven"] == 0 and "hacen falta 3" in r["motivo"]
+
+
+def test_video_flojo_no_es_ganador_y_no_gasta_comentarios(monkeypatch):
+    pedidos = []
+    r, _ = _probar_con(monkeypatch, [_vid(0, 900_000)], seguidores=5_000_000,
+                       numeros=lambda url: {"compartidos": 10, "guardados": 10, "duracion": 120, "hd": False},
+                       comentarios=lambda v: pedidos.append(v) or ["lol"])
+    assert not r["videos"][0]["ganador"] and "no puede llegar a ganador" in r["videos"][0]["motivo"] and pedidos == []
+
+
+def test_nota_video():
+    from trabajador import nota_video as nv
+    top = {"vistas": 1_000_000, "seguidores": 50_000, "compartidos": 8000, "guardados": 15000, "pide": 12, "demo": True,
+           "duracion": 12, "hd": True, "dias": 20}
+    assert nv.nota(top) == 100
+    flojo = {**top, "seguidores": 2_000_000, "compartidos": 100, "guardados": 200, "pide": 1, "demo": False, "duracion": 90}
+    assert nv.nota(flojo) < 40 and "flojo en" in nv.porque(flojo)
+    sin_medir = {"vistas": 1_000_000}
+    assert 40 <= nv.nota(sin_medir) <= 60  # lo que no se midió cuenta la mitad
+    assert nv.techo({**flojo, "pide": None, "demo": None}) > nv.nota(flojo)
+
+
+def test_calendario_pone_todos_los_ganadores_sin_repetir_producto_el_mismo_dia():
     rs = []
     for k in range(4):
-        rs.append({"producto": f"P{k}", "sirven": 20, "venden": k, "proveedor": {"ok": True},
-                   "videos": [{"url": f"https://t/{k}/{i}", "vistas": 1000 * i, "vende": i % 2 == 0} for i in range(20)]})
+        rs.append({"producto": f"P{k}", "sirven": 8, "venden": k, "valido": True, "proveedor": {"ok": True},
+                   "videos": [{"url": f"https://t/{k}/{i}", "vistas": 1000 * i, "ganador": i < 8, "nota": 70 + i}
+                              for i in range(10)]})
+    rs.append({"producto": "NoValido", "sirven": 0, "valido": False, "proveedor": {"ok": True},
+               "videos": [{"url": "x", "vistas": 1, "ganador": True, "nota": 90}] * 2})
     rs.append({"producto": "SinProveedor", "sirven": 50, "venden": 50, "proveedor": {"ok": False},
                "videos": [{"url": "x", "vistas": 1}] * 50})
     cal = eu.calendario(rs)
-    assert len(cal) == 56
-    assert all(c["producto"] != "SinProveedor" for c in cal)
-    llenos = [c for c in cal if c["producto"]]
-    assert len(llenos) == 56  # 4 productos × 20 videos alcanzan para 56
-    for d in eu.DIAS:
-        for cu in eu.CUENTAS:
-            ps = [c["producto"] for c in cal if c["dia"] == d and c["cuenta"] == cu]
-            assert len(ps) == 4 and len(set(ps)) == 4  # cada cuenta: 4 al día, sin repetir producto
-    h = eu.pagina({"__calendario__": cal, **{x["producto"]: x for x in rs}})
-    assert "56 de 56" in h
-    assert "Calendario de la semana (8 al día en 2 cuentas): 56 de 56" in eu.resumen(rs, cal)
+    assert len(cal) == 32 and {c["producto"] for c in cal} == {"P0", "P1", "P2", "P3"}  # 8 días de 4
+    for d in {c["dia"] for c in cal}:
+        ps = [c["producto"] for c in cal if c["dia"] == d]
+        assert len(ps) == 4 and len(set(ps)) == 4
+    assert cal[0]["nota"] == 77  # la mejor nota de cada producto primero
+    assert "Validados" in eu.resumen(rs, cal) and "No validados" in eu.resumen(rs, cal)
 
 
-def test_calendario_corto_deja_vacios():
+def test_calendario_corrida_vieja_sigue_igual():
     rs = [{"producto": "P", "sirven": 3, "venden": 1, "proveedor": {"ok": True},
-           "videos": [{"url": f"u{i}", "vistas": 1} for i in range(3)]}]
+           "videos": [{"url": f"u{i}", "vistas": 1} for i in range(3)] + [{"url": "m", "vistas": 1, "motivo": "otro"}]}]
     cal = eu.calendario(rs)
-    assert sum(1 for c in cal if c["producto"]) == 3
+    assert [c["url"] for c in cal] == ["u0", "u1", "u2"]
 
 
 def test_stock_eeuu_lee_el_inventario_por_bodega():
@@ -122,14 +168,14 @@ def test_orden_eeuu_luego_aliexpress_eeuu_luego_china_mas_rapido(monkeypatch):
     cn_cj = {"fuente": "CJ", "origen": "CN", "dias_max": 12, "ganancia": 18}
     monkeypatch.setattr(eu, "_cj", lambda p, tok, cn: cn.append(cn_cj) or {"ok": False, "motivo": "sin bodega"})
     # AliExpress: nada en EE. UU., pero una opción desde China más rápida
-    monkeypatch.setattr(eu, "_aliexpress", lambda p, cn: cn.append({"fuente": "AliExpress", "origen": "CN", "dias_max": 9, "ganancia": 15}) or None)
+    monkeypatch.setattr(eu, "_aliexpress", lambda p, cn: cn.append({"fuente": "AliExpress", "origen": "CN", "dias_max": 6, "ganancia": 15}) or None)
     r = eu.proveedor_cj({"img": "x", "titulo": "t"})
-    assert r["ok"] and r["fuente"] == "AliExpress" and r["dias_max"] == 9
+    assert r["ok"] and r["fuente"] == "AliExpress" and r["dias_max"] == 6
     # si AliExpress envía desde EE. UU., gana a China
     monkeypatch.setattr(eu, "_aliexpress", lambda p, cn: {"fuente": "AliExpress", "origen": "US", "ok": True})
     assert eu.proveedor_cj({"img": "x", "titulo": "t"})["origen"] == "US"
-    # China más lento que 15 días: no sirve
-    monkeypatch.setattr(eu, "_cj", lambda p, tok, cn: cn.append({"origen": "CN", "dias_max": 25, "ganancia": 30}) or {"ok": False, "motivo": "sin bodega"})
+    # 22-dic: desde China más lento que 7 días: no sirve
+    monkeypatch.setattr(eu, "_cj", lambda p, tok, cn: cn.append({"origen": "CN", "dias_max": 9, "ganancia": 30}) or {"ok": False, "motivo": "sin bodega"})
     monkeypatch.setattr(eu, "_aliexpress", lambda p, cn: None)
     assert not eu.proveedor_cj({"img": "x", "titulo": "t"})["ok"]
 
@@ -148,3 +194,49 @@ def test_calendario_prefiere_bodega_eeuu():
            "videos": [{"url": "u0", "vistas": 1}]}]
     cal = eu.calendario(rs)
     assert cal[0]["producto"] == "USA"
+
+
+import datetime as _dt  # noqa: E402
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
+def test_busca_solo_cuando_falta_y_para_al_pasar_una_semana(monkeypatch):
+    import psycopg
+    from trabajador import cola, semana, usa
+    def con():
+        db = psycopg.connect(host="/tmp/pgt", port=55432, dbname="hogariva", user="hogariva", autocommit=True,
+                             options="-c search_path=bm,public")
+        db.execute(eu.SQL)
+        db.execute(semana.SQL)
+        return db
+    monkeypatch.setattr(cola, "conectar", con)
+    db = con()
+    db.execute(usa.SQL)
+    db.execute("DELETE FROM bm.usa_videos; DELETE FROM bm.ensayo_shop WHERE version LIKE 'u20%'; "
+               "DELETE FROM bm.semana_marcas WHERE clave LIKE 'ensayo_usa_u20%' OR clave LIKE 'usa_busqueda_corta:%'")
+    avisos = []
+    monkeypatch.setattr(semana, "avisar", lambda m: avisos.append(m))
+    ps = [{"id": str(i), "nombre": f"P{i}", "titulo": f"T{i}", "vendidos": 100, "url": "u", "img": "i"} for i in range(10)]
+    monkeypatch.setattr(eu, "productos", lambda excluir=frozenset(): ps)
+    probados = []
+    monkeypatch.setattr(eu, "probar", lambda p, tok=None: probados.append(p["nombre"]) or {
+        "producto": p["nombre"], "valido": True, "sirven": 10, "venden": 0, "ganadores": 10, "proveedor": {"ok": True},
+        "videos": [{"url": f"https://t/{p['nombre']}/{i}", "ganador": True, "nota": 80} for i in range(10)]})
+    import radar
+    monkeypatch.setattr(radar, "cj_token", lambda: "t")
+    # la fila alcanza 10 días: no busca
+    for i in range(40):
+        db.execute("INSERT INTO bm.usa_videos (orden, cuenta, producto, video) VALUES (%s,'A','X',%s)", (i, f"v{i}"))
+    assert "no hace falta" in eu.main()["nota"] and probados == []
+    # queda 1 semana o menos (28 videos = 7 días): busca y para al pasar 1 semana (29 videos = 3 productos de 10)
+    db.execute("DELETE FROM bm.usa_videos WHERE orden >= 28")
+    db.execute("SELECT pg_advisory_unlock_all()")
+    r = eu.main(_dt.datetime(2026, 12, 22, 12, tzinfo=_dt.timezone.utc))
+    assert probados == ["P0", "P1", "P2"] and r["nuevos"] == 30 and r["meta"] == 29
+    assert "Búsqueda Estados Unidos terminada" in avisos[-1]
+    cal = eu.leer_todo(db)["__calendarios__"]
+    assert len([c for c in cal if c["url"].startswith("https://t/P")]) == 30
+    # terminada: no queda abierta; y con la fila llena no vuelve a buscar
+    assert eu.corrida_abierta(db) is None
