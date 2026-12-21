@@ -67,7 +67,7 @@ def test_panel_por_secciones(tmp_path, monkeypatch):
     cal = panel_usa.pagina(d, base="/r/", t="calendario")
     assert "Hoy" in cal and "publicado" in cal and "programado" in cal and "x.jpg" in cal
     pro = panel_usa.pagina(d, base="/r/", t="productos")
-    assert "Buy 2 ahorra 39%" in pro and "archivado" in pro
+    assert "Buy 2 ahorra 39%" in pro and "fuera de la tienda" in pro
     vid = panel_usa.pagina(d, base="/r/", t="videos")
     assert "Instagram ↗" in vid and "Facebook ↗" in vid
     men = panel_usa.pagina(d, base="/r/", t="mensajes")

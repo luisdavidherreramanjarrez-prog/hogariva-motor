@@ -246,22 +246,74 @@ def _ganancia(r, precio, costo, envio, desde_china):
     return r
 
 
-def proveedor_cj(p, tok=None):
-    """Orden (Luis, 21-dic: "nuestro proveedor principal es AliExpress, luego CJ de respaldo por la cantidad de
-    productos"): 1) AliExpress que envía desde EE. UU.; 2) CJ con bodega en EE. UU.; 3) desde China con el envío MÁS
-    CORTO (≤ 7 días; si empatan, AliExpress primero), con arancel en la cuenta. Siempre el MISMO producto (foto)."""
+def _num(x):
+    try:
+        return float(re.sub(r"[^0-9.]", "", str(x or "")) or 0)
+    except ValueError:
+        return 0.0
+
+
+def calificar(c):
+    """21-dic (Luis): nota del proveedor 0-100. Stock 30 · margen 25 · envío 20 · ventas 15 · reseñas 10.
+    Lo que no se pudo medir cuenta la mitad."""
+    import math
+    stock = c.get("stock")
+    p_stock = 15 if stock is None else 30 * min(1, math.log10(stock + 1) / math.log10(5000))
+    p_margen = 25 * max(0, min(1, float(c.get("ganancia") or 0) / 40))
+    d = c.get("dias_max") or 99
+    p_envio = ({True: 20 if d <= 5 else 17 if d <= 7 else 12 if d <= 10 else 0,
+                False: 14 if d <= 5 else 10 if d <= 7 else 0}[c.get("origen") == "US"])
+    ped = c.get("pedidos")
+    p_ventas = 7.5 if not ped else 15 * min(1, math.log10(ped + 1) / 3)
+    res = c.get("resenas")
+    p_resenas = 5 if not res else 10 * max(0, min(1, (res - 90) / 10))
+    return round(p_stock + p_margen + p_envio + p_ventas + p_resenas, 1)
+
+
+MAX_RESPALDOS = 3
+
+
+def proveedor_cj(p, tok=None, unidades=None, coherente=None):
+    """21-dic (Luis: "siempre hay muchos proveedores: calificarlos y escoger el mejor; si se agota uno, pasar a otro").
+    Se juntan TODOS los proveedores del MISMO producto (foto) en AliExpress y CJ, desde EE. UU. o China (≤ 7 días), se
+    descartan los que no dejan ganancia, no tienen stock (< mínimo) o la IA dice que no es el mismo producto completo, y
+    se califican (stock, margen, envío, ventas, reseñas). Gana el de mejor nota; los siguientes quedan como RESPALDO
+    (ya validados) para cambiar solo si el elegido se está agotando."""
     cn = []
-    ae = _aliexpress(p, cn)
-    if ae:
-        return ae
+    _aliexpress(p, cn)
     r = _cj(p, tok, cn)
-    if r and r.get("ok"):
-        return r
-    cn = [x for x in cn if x.get("dias_max", 99) <= MAX_DIAS_CN]
-    if cn:
-        mejor = min(cn, key=lambda x: (x["dias_max"], x.get("fuente") != "AliExpress", -x["ganancia"]))
-        return {**mejor, "ok": True}
-    return r or {"ok": False, "motivo": "ni AliExpress ni CJ tienen el mismo producto"}
+    unidades = unidades or unidades_proveedor
+    coherente = coherente or coherencia_proveedor
+    cands = [x for x in cn if (x.get("origen") == "US" and (x.get("dias_max") or 99) <= 10)
+             or (x.get("origen") != "US" and (x.get("dias_max") or 99) <= MAX_DIAS_CN)]
+    cands = [x for x in cands if float(x.get("ganancia") or 0) >= MIN_GANANCIA]
+    if not cands:
+        return {"ok": False, "motivo": (r or {}).get("motivo") if not cn else
+                "hay proveedores del mismo producto, pero ninguno con envío rápido y ≥ 20 USD de ganancia"}
+    for x in cands:  # nota previa sin stock para no consultar stock de todos
+        x["nota"] = calificar(x)
+    validos = []
+    for x in sorted(cands, key=lambda c: -c["nota"])[:6]:
+        x["stock"] = unidades(x)
+        if x["stock"] is not None and x["stock"] < STOCK_MIN_ENTRADA:
+            continue
+        x["nota"] = calificar(x)
+        validos.append(x)
+    validos.sort(key=lambda c: -c["nota"])
+    elegidos = []
+    for x in validos:
+        if len(elegidos) > MAX_RESPALDOS:
+            break
+        c = coherente(p, x)
+        if c.get("coherente") is True:
+            elegidos.append(x)
+    if not elegidos:
+        return {"ok": False, "motivo": "ningún proveedor del mismo producto pasó stock y revisión de producto completo"}
+    mejor = {**elegidos[0], "ok": True, "coherente_ok": True}
+    mejor["respaldos"] = [{k: x.get(k) for k in ("fuente", "pid", "vid", "variante", "link", "origen", "costo", "envio",
+                                                  "dias", "dias_max", "ganancia", "stock", "nota", "img", "nombre_cj", "nombre")}
+                          for x in elegidos[1:]]
+    return mejor
 
 
 def _dias_max(txt):
@@ -281,7 +333,7 @@ def _aliexpress(p, cn):
     precio = float(p.get("precio") or 0)
     revisados = 0
     for x in lista:
-        if revisados >= 5:
+        if revisados >= 8:
             break
         pid = aliexpress._primero(x, "product_id", "productId", "itemId")
         img = aliexpress._primero(x, "product_main_image_url", "image_url", "imageUrl", "pic")
@@ -298,11 +350,14 @@ def _aliexpress(p, cn):
         if costo <= 0:
             continue
         base = {"fuente": "AliExpress", "pid": str(pid), "img": img, "link": f"https://www.aliexpress.com/item/{pid}.html",
-                "costo": round(costo, 2)}
+                "costo": round(costo, 2), "nombre": aliexpress._primero(x, "product_title", "subject", "title") or "",
+                "pedidos": _num(aliexpress._primero(x, "lastest_volume", "orders", "volume")),
+                "resenas": _num(str(aliexpress._primero(x, "evaluate_rate", "evaluateRate") or "").replace("%", ""))}
         us, _ = aliexpress.envio(pid, "", "US", desde="US", rapido=True)
-        if us and us[1] <= 10:
-            r = {**base, "origen": "US", "envio": us[0], "dias": f"hasta {us[1]}", "dias_max": us[1], "ok": True}
-            return _ganancia(r, precio, costo, us[0], False)
+        if us and us[1] <= 10:  # 21-dic (Luis): se juntan TODOS los proveedores del mismo producto y se califican
+            r = {**base, "origen": "US", "envio": us[0], "dias": f"hasta {us[1]}", "dias_max": us[1]}
+            cn.append(_ganancia(r, precio, costo, us[0], False))
+            continue
         chn, _ = aliexpress.envio(pid, "", "US", desde="CN", rapido=True)
         if chn:
             r = {**base, "origen": "CN", "envio": chn[0], "dias": f"hasta {chn[1]}", "dias_max": chn[1]}
@@ -361,6 +416,7 @@ def _cj(p, tok, cn):
                             key=lambda m: (_dias_max(m["dias"]), m["fee"]))
                 if ms and c0 > 0:
                     rc = {**r, **_variante(v0), "fuente": "CJ", "origen": "CN", "costo": round(c0, 2), "envio": round(ms[0]["fee"], 2),
+                          "pedidos": int(c.get("tiendas") or 0),
                           "dias": ms[0]["dias"], "dias_max": _dias_max(ms[0]["dias"])}
                     cn.append(_ganancia(rc, float(p.get("precio") or 0), c0, ms[0]["fee"], True))
             continue
@@ -379,8 +435,8 @@ def _cj(p, tok, cn):
             continue
         # precio de venta: el de TikTok Shop si viene; si no, 2.5 veces el costo con envío (referencia del mercado)
         _ganancia(r, precio, costo, envio["fee"], False)
-        r["ok"] = True
-        return r
+        r["pedidos"] = int(c.get("tiendas") or 0)  # CJ no da ventas: tiendas que lo venden (señal de demanda)
+        cn.append(r)  # 21-dic: se califica junto con los demás
     return respaldo or {"ok": False, "motivo": "CJ no tiene el mismo producto"}
 
 
@@ -394,7 +450,9 @@ def coherencia_proveedor(p, pv):
                                        coherencia._imagen(p["img"]) if p.get("img") else None)
 
 
-STOCK_MIN_ENTRADA = int(os.environ.get("USA_STOCK_MIN", "300"))
+# 21-dic (Luis: "siempre hay stock en productos ganadores… no seamos tan exigentes"): mínimo razonable para entrar;
+# si baja, el vigilante busca otro proveedor del mismo producto antes de que se acabe
+STOCK_MIN_ENTRADA = int(os.environ.get("USA_STOCK_MIN", "50"))
 
 
 def unidades_proveedor(pv):
@@ -433,7 +491,8 @@ def probar(p, tok=None):
     # 21-dic (Luis: "el orden era primero proveedor y después videos"): el proveedor tiene que mandar EL MISMO producto
     # completo (no un repuesto, recambio o accesorio: pasó con el trapeador, cuyo proveedor era un engranaje). Se revisa
     # AQUÍ, antes de gastar en videos.
-    r["coherencia"] = coherencia_proveedor(p, r["proveedor"])
+    r["coherencia"] = ({"coherente": True, "motivo": ""} if r["proveedor"].get("coherente_ok")
+                       else coherencia_proveedor(p, r["proveedor"]))
     if r["coherencia"]["coherente"] is not True:
         r["proveedor"] = {**r["proveedor"], "ok": False}
         r["motivo"] = "el proveedor no manda el mismo producto completo: " + (r["coherencia"]["motivo"] or "sin revisar")

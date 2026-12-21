@@ -188,6 +188,10 @@ def revisar_coherencia(r, pv, tx, imgs):
                                   [foto_prov] + [coherencia._imagen(u) for u in buenas[1:3]])
     if t["ok"] is False and t["titulo"]:
         tx["title"] = t["titulo"]
+    b = coherencia.revisar_bullets(tx.get("title"), tx.get("bullets") or [], pv.get("nombre_cj") or pv.get("nombre") or "",
+                                   [foto_prov] + [coherencia._imagen(u) for u in buenas[1:3]])
+    if b["ok"] is False and b["bullets"]:
+        tx["bullets"] = b["bullets"]
     foto_ref = coherencia._imagen(r.get("img")) if r.get("img") else None
     promesa = " ".join([tx.get("title") or "", tx.get("hook") or ""] + list(tx.get("bullets") or []))
     res = coherencia.revisar_producto(tx.get("title") or r.get("titulo"), promesa,
@@ -229,8 +233,11 @@ def armar(r):
           for k, val in (("proveedor", pv.get("fuente") or "CJ"), ("proveedor_link", pv.get("link") or ""),
                          ("ae_pid" if pv.get("fuente") == "AliExpress" else "cj_pid", pid),
                          ("origen_envio", pv.get("origen", "US")), ("mercado", "US"), ("producto_ensayo", r.get("producto")),
-                         ("variante", pv.get("variante")), ("cj_vid", pv.get("vid")),
+                         ("variante", pv.get("variante")), ("cj_vid", pv.get("vid")), ("proveedor_nota", pv.get("nota")),
                          ("publicado_por", "servidor-usa")) if val]
+    if pv.get("respaldos"):  # 21-dic: proveedores de respaldo ya validados (para cambiar solo si se agota)
+        mf.append({"namespace": "hogariva", "key": "proveedores_respaldo", "type": "json",
+                   "value": json.dumps(pv["respaldos"], ensure_ascii=False)[:60000]})
     entrada = {"title": tx["title"], "descriptionHtml": descripcion(tx, pv), "vendor": "Hogariva", "status": "ACTIVE",
                "tags": ["hogariva", "usa", "auto-servidor"], "metafields": mf,
                "productOptions": [{"name": OPCION, "values": [{"name": x["optionValues"][0]["name"]} for x in variantes]}],

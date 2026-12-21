@@ -10,6 +10,7 @@ siempre la verdad) y reabre la venta. Si no encuentra, deja el producto Agotado 
 intentar al día siguiente. IA: solo gratis.
 """
 import datetime as dt
+import json
 import html as _html
 import re
 import sys
@@ -72,6 +73,9 @@ def aplicar(gql, tok, producto_id, pv, html, viejas=()):
            ("variante", pv.get("variante") or ""), ("cj_vid", str(pv.get("vid") or ""))]
     sets = [{"ownerId": producto_id, "namespace": "hogariva", "key": k, "type": "single_line_text_field", "value": str(v)}
             for k, v in mfs if v]
+    if pv.get("respaldos"):  # 21-dic: la búsqueda nueva también deja sus respaldos calificados
+        sets.append({"ownerId": producto_id, "namespace": "hogariva", "key": "proveedores_respaldo", "type": "json",
+                     "value": json.dumps(pv["respaldos"], ensure_ascii=False)})
     sobran = ["cj_pid", "cj_vid"] if ae else ["ae_pid"]
     if not pv.get("variante"):
         sobran.append("variante")
@@ -90,16 +94,38 @@ def aplicar(gql, tok, producto_id, pv, html, viejas=()):
 
 
 DATOS = """query($id: ID!) { product(id: $id) { id handle title descriptionHtml featuredMedia { preview { image { url } } }
+  respaldo: metafield(namespace: "hogariva", key: "proveedores_respaldo") { value }
   variants(first: 1) { nodes { price } } metafields(first: 30, namespace: "hogariva") { nodes { key value } } } }"""
 
 
-def intentar(db, gql, tok, producto_id, por_que, buscar_fn=None):
+def de_respaldo(d, actual, unidades_fn=None):
+    """21-dic (Luis: "si se agota uno, pasa a otro que también tenga"): el primer proveedor de RESPALDO (ya validado al
+    entrar: mismo producto, envío, margen) que hoy tenga stock de sobra. (pv, los demás) o (None, lista)."""
+    try:
+        lista = json.loads(((d.get("respaldo") or {}).get("value")) or "[]")
+    except ValueError:
+        lista = []
+    if unidades_fn is None:
+        from trabajador import ensayo_usa as eu
+        unidades_fn = eu.unidades_proveedor
+    from trabajador import ensayo_usa as eu
+    for i, pv in enumerate(lista):
+        if not pv.get("pid") or str(pv["pid"]) == str(actual or ""):
+            continue
+        try:
+            u = unidades_fn(pv)
+        except Exception:
+            u = None
+        if u is not None and u >= eu.STOCK_MIN_ENTRADA:
+            return {**pv, "stock": u, "ok": True, "_de_respaldo": True}, lista[:i] + lista[i + 1:]
+    return None, lista
+
+
+def intentar(db, gql, tok, producto_id, por_que, buscar_fn=None, unidades_fn=None):
     """Busca y aplica un proveedor nuevo para un producto. (texto para Luis, cambió: bool)."""
     d = gql(tok, DATOS, {"id": producto_id}) or {}
     d = (d.get("data", d) or {}).get("product") or {}
     if not d:
-        return "", False
-    if not toca(db, d["handle"]):
         return "", False
     mf = {m["key"]: m["value"] for m in (d.get("metafields") or {}).get("nodes") or []}
     img = (((d.get("featuredMedia") or {}).get("preview") or {}).get("image") or {}).get("url")
@@ -111,14 +137,26 @@ def intentar(db, gql, tok, producto_id, por_que, buscar_fn=None):
     precio = float(((d.get("variants") or {}).get("nodes") or [{}])[0].get("price") or 0)
     if not img:
         return f"• {d['title'][:50]}: {por_que} y no pude buscar reemplazo (no tiene foto)", False
-    pv, motivo = (buscar_fn or buscar)({"titulo": d["title"], "img": img, "precio": precio},
-                                       actual_pid=mf.get("ae_pid") or mf.get("cj_pid"))
+    actual = mf.get("ae_pid") or mf.get("cj_pid")
+    pv, resto = de_respaldo(d, actual, unidades_fn)  # los respaldos se prueban siempre (no gastan IA)
+    motivo = ""
+    if not pv and not toca(db, d["handle"]):  # la búsqueda completa, 1 vez al día por producto
+        return "", False
+    if not pv:
+        pv, motivo = (buscar_fn or buscar)({"titulo": d["title"], "img": img, "precio": precio}, actual_pid=actual)
     if not pv:
         return f"• {d['title'][:50]}: {por_que}. Busqué otro proveedor y {motivo} → queda Agotado (nadie paga sin proveedor); mañana lo intento otra vez", False
     err = aplicar(gql, tok, producto_id, pv, d.get("descriptionHtml") or "", viejas=tuple(mf))
+    if not err and pv.get("_de_respaldo"):  # el que se agotó queda al final de la lista (puede reponer)
+        viejo = {"fuente": mf.get("proveedor"), "pid": actual, "vid": mf.get("cj_vid"), "variante": mf.get("variante"),
+                 "link": mf.get("proveedor_link"), "origen": mf.get("origen_envio")}
+        gql(tok, "mutation($m: [MetafieldsSetInput!]!) { metafieldsSet(metafields: $m) { userErrors { message } } }",
+            {"m": [{"ownerId": producto_id, "namespace": "hogariva", "key": "proveedores_respaldo", "type": "json",
+                    "value": json.dumps(resto + [viejo], ensure_ascii=False)}]})
     if err:
         return f"• {d['title'][:50]}: encontré otro proveedor pero Shopify no dejó guardarlo ({err[:80]})", False
     donde = "bodega EE. UU." if pv.get("origen") == "US" else f"China, {pv.get('dias') or '≤ 7 días'}"
-    return (f"• {d['title'][:50]}: {por_que} → lo SOLUCIONÉ: cambié a {pv.get('fuente')} ({donde}), mismo producto, "
+    return (f"• {d['title'][:50]}: {por_que} → lo SOLUCIONÉ: cambié al proveedor {'de respaldo ' if pv.get('_de_respaldo') else ''}"
+            f"{pv.get('fuente')} ({donde}), mismo producto, "
             f"{pv.get('stock') or '?'} unidades, costo ${float(pv.get('costo') or 0):.2f} + envío ${float(pv.get('envio') or 0):.2f}, ganas ${float(pv.get('ganancia') or 0):.2f}. "
             f"Pedidos nuevos: {pv.get('link')}"), True

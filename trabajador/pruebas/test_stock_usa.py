@@ -13,7 +13,8 @@ def test_unidades_por_bodega():
 def test_decidir_ofertas():
     vs = [{"id": "1", "title": "Buy 1"}, {"id": "2", "title": "Buy 2 · BEST DEAL"}, {"id": "3", "title": "Buy 3 (save 24%)"}]
     assert su.decidir(vs, 0) == (["1", "2", "3"], [])
-    assert su.decidir(vs, 2) == (["1", "2", "3"], [])  # con menos de 10 se cierra todo (margen)
+    assert su.decidir(vs, 2) == (["3"], [])  # 2 unidades: no alcanza el Buy 3
+    assert su.decidir(vs, 0) == (["1", "2", "3"], [])
     assert su.decidir(vs, 12) == ([], [])
     cerradas = [{**v, "inventoryPolicy": "DENY", "inventoryItem": {"tracked": True}} for v in vs]
     assert su.decidir(cerradas, 80) == ([], ["1", "2", "3"])
@@ -84,12 +85,12 @@ def test_aliexpress_principal():
     assert su.consultar(lambda *a, **k: {"data": [{"countryCode": "US", "storageNum": 0}]}, "c", p, lambda pid: det) == 300
 
 
-def test_orden_aliexpress_primero(monkeypatch):
-    from trabajador import ensayo_usa as eu
-    llamados = []
-    monkeypatch.setattr(eu, "_aliexpress", lambda p, cn: llamados.append("ae") or {"ok": True, "fuente": "AliExpress"})
-    monkeypatch.setattr(eu, "_cj", lambda p, t, cn: llamados.append("cj") or {"ok": True, "fuente": "CJ"})
-    assert eu.proveedor_cj({"img": "i"})["fuente"] == "AliExpress" and llamados == ["ae"]
-    monkeypatch.setattr(eu, "_aliexpress", lambda p, cn: cn.append({"fuente": "AliExpress", "dias_max": 7, "ganancia": 20}))
-    monkeypatch.setattr(eu, "_cj", lambda p, t, cn: cn.append({"fuente": "CJ", "dias_max": 7, "ganancia": 25}) or {"ok": False})
-    assert eu.proveedor_cj({"img": "i"})["fuente"] == "AliExpress"
+def test_si_se_agota_pasa_al_respaldo_ya_validado():
+    """21-dic (Luis): 'si se agota uno, pasa a otro que también tenga'."""
+    import json
+    from trabajador import reemplazo as rz
+    d = {"respaldo": {"value": json.dumps([{"fuente": "CJ", "pid": "SIN", "origen": "US"},
+                                           {"fuente": "AliExpress", "pid": "CON", "origen": "CN"}])}}
+    pv, resto = rz.de_respaldo(d, "ACTUAL", unidades_fn=lambda pv: {"SIN": 3, "CON": 4000}[pv["pid"]])
+    assert pv["pid"] == "CON" and pv["stock"] == 4000 and [x["pid"] for x in resto] == ["SIN"]
+    assert rz.de_respaldo({"respaldo": None}, "X", unidades_fn=lambda pv: 1)[0] is None
