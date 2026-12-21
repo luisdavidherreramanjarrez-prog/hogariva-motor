@@ -56,3 +56,16 @@ def test_cta_sutil_al_final(tmp_path):
         return int((f[1300:1400, :, :].min(axis=2) > 230).sum())
     assert blanco(0.5) == 0 and blanco(5.5) > 500
     assert preparar.sonda(tmp_path / "r.mp4")["audio"]
+
+
+def test_llave_de_zernio_cambia_con_la_cuenta(monkeypatch):
+    """21-dic: el reel de las 2 p. m. falló en Instagram con 'idempotency_key_reused' porque ya había salido en la
+    cuenta vieja con la misma llave."""
+    import zernio
+    llaves = []
+    monkeypatch.setattr(zernio, "_pedir", lambda m, u, s, json=None, headers=None: llaves.append(headers["Idempotency-Key"]) or {"post": {"_id": "p"}})
+    monkeypatch.setattr(zernio, "_resultado", lambda d, plat: {"id": "p"})
+    zernio.publicar("instagram", "VIEJA", "https://m/v.mp4", "t", clave="c:A")
+    zernio.publicar("instagram", "NUEVA", "https://m/v.mp4", "t", clave="c:A")
+    zernio.publicar("instagram", "NUEVA", "https://m/v.mp4", "t", clave="c:A")
+    assert llaves[0] != llaves[1] and llaves[1] == llaves[2]  # otra cuenta, otra llave; misma cuenta, la misma (no duplica)

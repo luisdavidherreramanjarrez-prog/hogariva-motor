@@ -108,7 +108,9 @@ def publicar(plat, cuenta, video_url, texto, ia=False, historia=False, portada_u
         media["thumbnail"] = portada_url
     cuerpo = {"content": "" if historia else texto, "mediaItems": [media], "publishNow": True,
               "platforms": [{"platform": plat, "accountId": cuenta, "platformOptions": opciones}]}
-    idem = hashlib.sha256(f"{clave or video_url}|{plat}|{historia}".encode()).hexdigest()[:40]
+    # 21-dic: la cuenta va en la llave. Sin ella, republicar en la cuenta NUEVA un video que ya salió en la vieja daba
+    # "idempotency_key_reused" (422) y Zernio lo rechazaba (pasó con el reel de las 2 p. m.).
+    idem = hashlib.sha256(f"{clave or video_url}|{plat}|{cuenta}|{historia}".encode()).hexdigest()[:40]
     d = _pedir("POST", f"{API}/posts", sesion, json=cuerpo, headers={"Idempotency-Key": idem})
     return _resultado(d.get("post") if isinstance(d.get("post"), dict) else d, plat)
 
