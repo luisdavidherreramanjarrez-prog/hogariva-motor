@@ -79,15 +79,19 @@ def _html(t, code=200):
 if len(REVISAR) >= 32:
     @lectura.custom_route(f"/revisar/{REVISAR}/", methods=["GET"], include_in_schema=False)
     async def pagina_revisar(request):
-        # 21-dic (Luis): el panel de entrada es el de Estados Unidos; el viejo de Colombia sigue en ?v=inicio
-        if "v" not in request.query_params and "q" not in request.query_params and "aviso" not in request.query_params:
-            import asyncio
-            from herramientas import panel_usa
-            try:
-                datos = await asyncio.to_thread(panel_usa.leer)
-            except Exception as e:
-                return _html(f"<p>No pude leer el panel: {html_escape(str(e)[:200])}</p>", 500)
-            return _html(panel_usa.pagina(datos, base=f"/revisar/{REVISAR}/"))
+        """21-dic (Luis: "cambio total del panel"): la entrada SIEMPRE es el panel de Estados Unidos, con cualquier
+        pestaña vieja (?v=semana, ?v=videos…). El panel viejo de Colombia vive aparte en /colombia/."""
+        import asyncio
+        from herramientas import panel_usa
+        try:
+            datos = await asyncio.to_thread(panel_usa.leer)
+        except Exception as e:
+            return _html(f"<p>No pude leer el panel: {html_escape(str(e)[:200])}</p>", 500)
+        return _html(panel_usa.pagina(datos, base=f"/revisar/{REVISAR}/"))
+
+    @lectura.custom_route(f"/revisar/{REVISAR}/colombia/", methods=["GET"], include_in_schema=False)
+    async def pagina_colombia(request):
+        """El panel viejo (Colombia, sistema de la semana), sin borrar nada."""
         from trabajador import n8n_tablas
         from herramientas import revisar
         with n8n_tablas.conectar() as db:
@@ -96,7 +100,7 @@ if len(REVISAR) >= 32:
         vista = request.query_params.get("v", "inicio")
         tienda, ventas, extra = datos_tienda()
         vids = revisar.videos_listos(os.environ.get("MEDIOS_DIR", "/medios"), ids=extra.get("ids_semana"))
-        return _html(revisar.pagina(fs, vista, decidir=f"/revisar/{REVISAR}/decidir", base=f"/revisar/{REVISAR}/", videos=vids,
+        return _html(revisar.pagina(fs, vista, decidir=f"/revisar/{REVISAR}/decidir", base=f"/revisar/{REVISAR}/colombia/", videos=vids,
                                     q=request.query_params.get("q", ""), tienda=tienda, ventas=ventas, extra=extra,
                                     aviso=request.query_params.get("aviso", "")))
 
@@ -144,6 +148,7 @@ if len(REVISAR) >= 32:
             return _html(f"<p>No pude leer el ensayo: {html_escape(str(e)[:200])}</p>", 500)
         return _html(ensayo_usa.pagina(datos))
 
+    @lectura.custom_route(f"/revisar/{REVISAR}/colombia/accion", methods=["GET"], include_in_schema=False)
     @lectura.custom_route(f"/revisar/{REVISAR}/accion", methods=["GET"], include_in_schema=False)
     async def accion(request):
         """Mandar links a validar o arrancar la búsqueda automática (lo mismo que Hermes con encolar_tarea)."""
@@ -159,14 +164,14 @@ if len(REVISAR) >= 32:
             r = await asyncio.to_thread(s.registrar_pedido_ae, q.get("id", ""), q.get("ae", ""))
             aviso = (f"Listo: pedido {r['pedido']} con AliExpress {r['ae_pedido']}. La guía pasa sola a Shopify cuando despachen."
                      if r.get("ok") else "No guardé: " + str(r.get("error")))
-            return RedirectResponse(f"/revisar/{REVISAR}/?v=pedidos&aviso={quote(aviso)}", status_code=303)
+            return RedirectResponse(f"/revisar/{REVISAR}/colombia/?v=pedidos&aviso={quote(aviso)}", status_code=303)
         elif q.get("t") == "buscar":
             r = await asyncio.to_thread(s.proponer_productos_semana)
             aviso = (f"Listo: estoy buscando los productos ganadores de la semana (tarea #{r['id']}). La lista llega a Telegram "
                      "y a la pestaña Semana en 30 a 60 minutos.") if r.get("id") else "No pude arrancarla: " + str(r.get("error"))
         else:
             aviso = "Acción desconocida"
-        return RedirectResponse(f"/revisar/{REVISAR}/?v=mandar&aviso={quote(aviso)}", status_code=303)
+        return RedirectResponse(f"/revisar/{REVISAR}/colombia/?v=mandar&aviso={quote(aviso)}", status_code=303)
 
     @lectura.custom_route(f"/revisar/{REVISAR}/decidir", methods=["GET"], include_in_schema=False)
     async def decidir(request):

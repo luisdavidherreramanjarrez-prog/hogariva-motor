@@ -163,7 +163,7 @@ def pagina(d, base=""):
     out = [f"<!doctype html><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
            f"<title>Panel Hogariva · EE. UU.</title><style>{CSS}</style>",
            "<header><h1>Hogariva · Estados Unidos 🇺🇸</h1><p>Lo que hace el sistema ahora: productos, calendario y videos.</p>"
-           f"<nav><a href='{base}usa'>Búsqueda de productos</a><a href='{base}?v=inicio'>Panel viejo (Colombia)</a>"
+           f"<nav><a href='{base}usa'>Búsqueda de productos</a><a href='{base}colombia/'>Panel viejo (Colombia)</a>"
            "<a href='https://hogariva.shop' target='_blank'>Ver la tienda</a></nav></header><main>"]
     faltan = [RED[x] for x in ("A", "B") if not c.get(x)]
     if faltan:
