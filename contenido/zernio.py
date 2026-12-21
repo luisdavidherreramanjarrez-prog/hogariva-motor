@@ -105,7 +105,7 @@ def audios_tendencia(cuenta, sesion=None):
 
 
 def publicar(plat, cuenta, video_url, texto, ia=False, historia=False, portada_url="", sesion=None, clave="",
-             lugar=None, audio=None):
+             lugar=None, audio=None, tipo="video"):
     """Publica YA un video. plat: 'instagram' o 'tiktok'. historia=True: historia de Instagram.
     21-dic: lugar = id de página de Facebook de una ciudad de EE. UU. (etiqueta de ubicación); audio = audioId de una
     canción en tendencia (suena bajita debajo del sonido del video)."""
@@ -114,13 +114,15 @@ def publicar(plat, cuenta, video_url, texto, ia=False, historia=False, portada_u
         opciones = {"contentType": "story"} if historia else {"shareToFeed": True}
         if lugar and not historia:
             opciones["locationId"] = str(lugar)
-        if audio and not historia:
+        if audio and not historia and tipo == "video":
             opciones["audioConfiguration"] = {"audioId": str(audio), "audioVolume": 20, "videoVolume": 100}
+    elif plat == "facebook" and historia:  # 21-dic: historias también en la página de Facebook
+        opciones = {"contentType": "story"}
     elif plat == "tiktok":
         opciones = {"privacyLevel": "PUBLIC_TO_EVERYONE", "allowComment": True, "allowDuet": False, "allowStitch": False}
     if ia and not historia:
         opciones["isAiGenerated"] = True
-    media = {"type": "video", "url": video_url}
+    media = {"type": tipo, "url": video_url}
     if portada_url and not historia and plat == "instagram":
         media["thumbnail"] = portada_url
     cuerpo = {"content": "" if historia else texto, "mediaItems": [media], "publishNow": True,
