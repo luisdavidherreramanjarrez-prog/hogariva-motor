@@ -290,14 +290,14 @@ border-radius:9px;padding:4px 9px;z-index:1;display:flex;gap:5px;align-items:cen
 .hb .f .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600;margin:0 0 5px}
 .hb .f em{font-style:normal;font-weight:800;text-align:right}
 /* calendario */
-.semana{display:grid;grid-template-columns:repeat(7,minmax(138px,1fr));gap:10px;overflow-x:auto;padding-bottom:6px}
+.semana{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px}@media(max-width:1250px){.semana{grid-template-columns:repeat(4,minmax(0,1fr))}}@media(max-width:860px){.semana{grid-template-columns:1fr}.dia .slots-d{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.dia .slots-d .mini{margin:0}}
 .dia{background:#F8F9FC;border:1px solid var(--line);border-radius:14px;padding:10px}
 .dia h3{margin:0 0 10px;font-size:13.5px;display:flex;justify-content:space-between;align-items:center}
 .dia h3 small{color:var(--mut);font-weight:600}.dia.hoyd{background:#FFF7F7;border-color:#F2C2C4}
 .dia.hoyd h3 span{background:var(--rosa);color:var(--navy);border-radius:7px;padding:2px 8px}
 .mini{display:flex;gap:9px;background:#fff;border:1px solid var(--line);border-radius:11px;padding:6px;margin:0 0 7px;position:relative}
 .mini:before{content:'';position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:var(--c,#C9D3E3)}
-.mini>div:last-child{min-width:0}.mini .im{width:34px;height:44px;border-radius:8px;background:#E9EDF4 center/cover no-repeat;flex:none}
+.mini>div:last-child{min-width:0}.mini .im{width:30px;height:40px;border-radius:8px;background:#E9EDF4 center/cover no-repeat;flex:none}
 .mini .p{overflow-wrap:anywhere}.mini .t{font-size:11.5px;font-weight:800;color:var(--mut)}.mini .p{font-size:12px;line-height:1.3;font-weight:600;margin:2px 0 4px}
 .mini .pill{padding:2px 7px;font-size:10.5px;max-width:100%;white-space:normal}
 .mini.vacio{opacity:.6}.mini.vacio .im{background:repeating-linear-gradient(135deg,#F1F3F8 0 6px,#EAEEF4 6px 12px)}
@@ -589,14 +589,14 @@ COLOR_CLASE = {"ok": "#1F9D55", "mal": "#D14343", "va": "#E3A21A", "fila": "#3B6
 
 
 def _calendario(d):
-    out = ["<section class='card'><div class='cab'><div><h2>Esta semana</h2><p class='sub'>Horas de Colombia. "
-           "En el celular desliza a los lados.</p></div><div class='leg'>"
+    out = ["<section class='card'><div class='cab'><div><h2>Esta semana</h2><p class='sub'>Horas de Colombia."
+           "</p></div><div class='leg'>"
            "<span><i style='background:#1F9D55'></i>publicado</span><span><i style='background:#3B6FD8'></i>programado</span>"
            "<span><i style='background:#E3A21A'></i>publicando</span><span><i style='background:#D14343'></i>con problema</span></div></div>"
            "<div class='semana'>"]
     for k, dia in enumerate(d["semana"]):
         out.append(f"<div class='dia {'hoyd' if k == 0 else ''}'><h3><span>{'Hoy' if k == 0 else DIAS[dia['dia'].weekday()]}</span>"
-                   f"<small>{dia['dia']:%d/%m}</small></h3>")
+                   f"<small>{dia['dia']:%d/%m}</small></h3><div class='slots-d'>")
         for s in dia["slots"]:
             v = s.get("v")
             if not v:
@@ -608,7 +608,7 @@ def _calendario(d):
             out.append(f"<div class='mini' style='--c:{COLOR_CLASE.get(clase, '#C9D3E3')}'><div class='im'{_bg(v['imagen'])}></div><div>"
                        f"<div class='t'>{_co(s['t'])}</div><div class='p'>{_e(v['producto'][:46])}</div>"
                        f"<span class='pill {clase}'>{_e(est)}</span></div></div>")
-        out.append("</div>")
+        out.append("</div></div>")
     out.append("</div></section>")
     return "".join(out)
 

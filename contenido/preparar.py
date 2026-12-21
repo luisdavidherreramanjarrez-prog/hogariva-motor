@@ -563,21 +563,50 @@ TAGS_US = ["#homehacks", "#organizedhome", "#cleaninghacks", "#momhacks", "#home
            "#kitchenorganization", "#laundryroom", "#pantryorganization", "#homefinds"]
 
 
-def escribir_textos_en(producto):
+def momento_us(hoy=None):
+    """21-dic (Luis): la temporada que viven hoy en EE. UU. (para nombrarla en el texto) y sus hashtags."""
+    import datetime as _dt
+    hoy = hoy or _dt.date.today()
+    m, d = hoy.month, hoy.day
+    if m == 12 and d <= 25:
+        return "the holidays (hosting family for Christmas, guests coming over)", ["#holidayhome", "#christmasprep"]
+    if (m == 12 and d > 25) or m == 1:
+        return "the New Year reset (decluttering and getting organized for the new year)", ["#newyearreset", "#declutter"]
+    if m == 2:
+        return "late winter at home (Valentine's week, cozy nights in)", ["#cozyhome", "#winterhome"]
+    if m in (3, 4):
+        return "spring cleaning season", ["#springcleaning", "#cleanwithme"]
+    if m == 5:
+        return "Mother's Day and getting the house ready for summer", ["#mothersday", "#summerready"]
+    if m in (6, 7):
+        return "summer (kids home, 4th of July cookouts)", ["#summerhome", "#momlife"]
+    if m == 8 or (m == 9 and d <= 15):
+        return "back-to-school season (busy mornings, routines)", ["#backtoschool", "#momhacks"]
+    if m in (9, 10):
+        return "fall at home (cozy season, Halloween)", ["#fallhome", "#cozyseason"]
+    return "Thanksgiving (hosting family, holiday prep)", ["#thanksgivingprep", "#holidayhome"]
+
+
+def escribir_textos_en(producto, hoy=None):
     """Textos del reel para Estados Unidos. 21-dic (Luis): que se note que es para clientas de EE. UU.: inglés
     americano (spelling, medidas en pulgadas, palabras como apartment, laundry room, pantry), hashtags que usan allá
     y la línea honesta "Free shipping in the US 🇺🇸" (solo enviamos a EE. UU.). Solo con el nombre del producto."""
     titulo = producto.get("titulo") or "Home find"
+    momento, tags_momento = momento_us(hoy)
+    import zlib
+    giro = TAGS_US[zlib.crc32(titulo.encode()) % len(TAGS_US)]
     respaldo = {"portada": producto.get("portada") or " ".join(titulo.split()[:5]),
                 "descripcion": f"{titulo} — the little upgrade your home needed. Free shipping in the US 🇺🇸",
-                "cta": "It's in our shop — link in bio", "hashtags": TAGS_US[:4] + ["#hogariva"], "origen": "plantilla"}
+                "cta": "It's in our shop — link in bio",
+                "hashtags": list(dict.fromkeys(tags_momento[:1] + [giro] + TAGS_US[:2] + ["#hogariva"])), "origen": "plantilla"}
     try:
         import ia
         r = ia.texto(f"""You write Instagram/Facebook Reel captions for Hogariva, an online store that ONLY ships within the United
 States. Readers: American women 30-55 who run their home (moms, homeowners, apartment renters).
 Product: "{titulo}". Use ONLY this; do not invent discounts, guarantees, sizes or health claims.
 Write in casual American English (US spelling, inches not cm, everyday US words like apartment, laundry room, pantry,
-mudroom, Target run). It must read like an American woman talking to a friend, not like an ad.
+mudroom, Target run, Costco haul, HOA, guest room). It must read like an American woman talking to a friend, not like an ad.
+Right now in the US it is {momento}: mention it naturally ONLY if it fits the product.
 Answer ONLY JSON: {{"portada": "max 5 words, curiosity hook", "descripcion": "1-2 short, warm sentences about the everyday
 problem it solves", "hashtags": ["4 hashtags American home and mom accounts really use, e.g. #homehacks #organizedhome
 #cleaninghacks #momhacks #apartmentliving #pantryorganization"]}}""", json_mode=True)
@@ -587,7 +616,8 @@ problem it solves", "hashtags": ["4 hashtags American home and mom accounts real
     if isinstance(r, dict) and str(r.get("descripcion") or "").strip() and _seguro(str(r.get("descripcion")), producto):
         tags = [t if str(t).startswith("#") else "#" + str(t) for t in (r.get("hashtags") or [])][:4]
         tags = [re.sub(r"[^#A-Za-z0-9]", "", t) for t in tags]
-        tags = [t for t in tags if len(t) > 2] or TAGS_US[:4]
+        tags = [t for t in tags if len(t) > 2][:2] or TAGS_US[:2]
+        tags = list(dict.fromkeys(tags_momento[:1] + tags + [giro]))[:4]
         desc = str(r["descripcion"]).strip()[:280]
         if "free shipping" not in desc.lower():
             desc += " Free shipping in the US 🇺🇸"

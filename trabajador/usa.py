@@ -427,6 +427,14 @@ def publicar(t=None):
     import publicar as pub
     marca = turno(t)
     if not marca:
+        # 21-dic: cada 30 min se mira la tienda igual, para que el calendario no muestre productos en borrador
+        if dt.datetime.now().minute % 30 < 5:
+            try:
+                db = conectar()
+                cargar(db)
+                sincronizar(db)
+            except Exception:
+                pass
         return {"nota": "fuera de horario"}
     db = conectar()
     cargar(db)

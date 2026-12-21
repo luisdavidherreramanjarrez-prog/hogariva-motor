@@ -27,6 +27,7 @@ Uso:
   python -m contenido.publicar CARPETA [--solo instagram|facebook] [--prueba]
 """
 import argparse
+import hashlib
 import json
 import os
 import time
@@ -319,6 +320,33 @@ def cuentas_vistas(sesion=None):
     return ", ".join(f"{c['red']} @{c['usuario'] or c['nombre']}" for c in cs) or "ninguna"
 
 
+def lugares_usa():
+    """Ciudades de EE. UU. para la etiqueta de ubicación: USA_LUGARES="Houston, TX=1234;Dallas, TX=5678" (id de la
+    página de Facebook del lugar). Vacío = sin etiqueta."""
+    out = []
+    for parte in os.environ.get("USA_LUGARES", "").split(";"):
+        nombre, _, pid = parte.rpartition("=")
+        if nombre.strip() and pid.strip().isdigit():
+            out.append((nombre.strip(), pid.strip()))
+    return out
+
+
+def alcance_usa(red, cuenta, clave, sesion=None):
+    """21-dic (Luis): que los reels lleguen a EE. UU.: una ciudad de EE. UU. y una canción en tendencia (bajita).
+    Se reparte por video (siempre la misma para el mismo video). Si algo falla, el reel sale igual sin eso."""
+    import zernio
+    n = int(hashlib.sha1(str(clave).encode()).hexdigest()[:8], 16)
+    out = {}
+    lugares = lugares_usa()
+    if lugares:
+        out["lugar"] = lugares[n % len(lugares)][1]
+    if os.environ.get("USA_AUDIO", "1") != "0":
+        tops = zernio.audios_tendencia(cuenta, sesion)[:10]
+        if tops:
+            out["audio"] = tops[n % len(tops)]["audioId"]
+    return out
+
+
 def publicar_usa(carpeta, letra, sesion=None, prueba=False):
     """Publica un reel de Estados Unidos en la cuenta A o B. Nunca dos veces (queda anotado en el manifiesto)."""
     import zernio
@@ -345,8 +373,17 @@ def publicar_usa(carpeta, letra, sesion=None, prueba=False):
             pubs[clave] = {"estado": "prueba", "red": red, "texto": leyenda(t)}
         else:
             try:
-                r = zernio.publicar(red, cid, base + "/reel.mp4", leyenda(t), ia=bool(m.get("tiene_ia")),
-                                    portada_url=base + "/portada.jpg", sesion=sesion, clave=f"{carpeta.name}:{letra}")
+                extra = alcance_usa(red, cid, carpeta.name, sesion) if red == "instagram" else {}
+                try:
+                    r = zernio.publicar(red, cid, base + "/reel.mp4", leyenda(t), ia=bool(m.get("tiene_ia")),
+                                        portada_url=base + "/portada.jpg", sesion=sesion, clave=f"{carpeta.name}:{letra}", **extra)
+                except zernio.ErrorZernio as e:
+                    if not extra or e.pasajero:
+                        raise
+                    extra = {}  # si la ciudad o la canción dan problema, sale igual sin ellas
+                    r = zernio.publicar(red, cid, base + "/reel.mp4", leyenda(t), ia=bool(m.get("tiene_ia")),
+                                        portada_url=base + "/portada.jpg", sesion=sesion, clave=f"{carpeta.name}:{letra}")
+                r = {**r, **{k: v for k, v in extra.items() if v}}
                 pubs[clave] = {"estado": "publicado", "red": red, "cuenta": cid, "fecha": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **r}
             except zernio.ErrorZernio as e:
                 prev = pubs.get(clave) or {}

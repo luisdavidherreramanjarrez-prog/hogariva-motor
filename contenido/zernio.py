@@ -94,11 +94,28 @@ def _resultado(d, plat):
             "id_red": leg.get("platformPostId"), "enlace": leg.get("platformPostUrl"), "via": "zernio"}
 
 
-def publicar(plat, cuenta, video_url, texto, ia=False, historia=False, portada_url="", sesion=None, clave=""):
-    """Publica YA un video. plat: 'instagram' o 'tiktok'. historia=True: historia de Instagram."""
+def audios_tendencia(cuenta, sesion=None):
+    """21-dic (Luis): canciones en tendencia del catálogo de Instagram de la cuenta (lo que Meta deja usar a esa
+    cuenta). [] si no se puede (p. ej. la cuenta se conectó sin Facebook Login)."""
+    try:
+        d = _pedir("GET", f"{API_V1}/accounts/{cuenta}/instagram/audio", sesion, intentos=1, params={"audioType": "music"})
+    except Exception:
+        return []
+    return [a for a in (d or {}).get("audio") or [] if a.get("audioId")]
+
+
+def publicar(plat, cuenta, video_url, texto, ia=False, historia=False, portada_url="", sesion=None, clave="",
+             lugar=None, audio=None):
+    """Publica YA un video. plat: 'instagram' o 'tiktok'. historia=True: historia de Instagram.
+    21-dic: lugar = id de página de Facebook de una ciudad de EE. UU. (etiqueta de ubicación); audio = audioId de una
+    canción en tendencia (suena bajita debajo del sonido del video)."""
     opciones = {}
     if plat == "instagram":
         opciones = {"contentType": "story"} if historia else {"shareToFeed": True}
+        if lugar and not historia:
+            opciones["locationId"] = str(lugar)
+        if audio and not historia:
+            opciones["audioConfiguration"] = {"audioId": str(audio), "audioVolume": 20, "videoVolume": 100}
     elif plat == "tiktok":
         opciones = {"privacyLevel": "PUBLIC_TO_EVERYONE", "allowComment": True, "allowDuet": False, "allowStitch": False}
     if ia and not historia:
@@ -110,7 +127,7 @@ def publicar(plat, cuenta, video_url, texto, ia=False, historia=False, portada_u
               "platforms": [{"platform": plat, "accountId": cuenta, "platformOptions": opciones}]}
     # 21-dic: la cuenta va en la llave. Sin ella, republicar en la cuenta NUEVA un video que ya salió en la vieja daba
     # "idempotency_key_reused" (422) y Zernio lo rechazaba (pasó con el reel de las 2 p. m.).
-    idem = hashlib.sha256(f"{clave or video_url}|{plat}|{cuenta}|{historia}".encode()).hexdigest()[:40]
+    idem = hashlib.sha256(f"{clave or video_url}|{plat}|{cuenta}|{historia}|{lugar or ''}|{audio or ''}".encode()).hexdigest()[:40]
     d = _pedir("POST", f"{API}/posts", sesion, json=cuerpo, headers={"Idempotency-Key": idem})
     return _resultado(d.get("post") if isinstance(d.get("post"), dict) else d, plat)
 

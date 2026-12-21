@@ -148,9 +148,50 @@ def test_textos_en_marcan_eeuu(monkeypatch):
     import preparar
     monkeypatch.setattr(ia, "texto", lambda p, json_mode=True: {"portada": "No more mess", "descripcion": "My pantry finally makes sense.",
                                                               "hashtags": ["pantryorganization", "#momhacks", "#home hacks!"]})
-    t = preparar.escribir_textos_en({"titulo": "Pantry Bins"})
+    import datetime as _dt
+    t = preparar.escribir_textos_en({"titulo": "Pantry Bins"}, hoy=_dt.date(2026, 12, 21))
     assert t["descripcion"].endswith("Free shipping in the US 🇺🇸")
-    assert t["hashtags"] == ["#pantryorganization", "#momhacks", "#homehacks", "#hogariva"]
+    # 21-dic: 1 de la temporada en EE. UU. + 2 de la IA + 1 que rota por producto + la marca
+    assert t["hashtags"][:3] == ["#holidayhome", "#pantryorganization", "#momhacks"] and t["hashtags"][-1] == "#hogariva"
+    assert 4 <= len(t["hashtags"]) <= 5 and all(h in t["hashtags"] for h in ["#holidayhome", "#hogariva"])
+
+
+def test_temporada_eeuu():
+    import datetime as _dt
+    import preparar
+    assert "Thanksgiving" in preparar.momento_us(_dt.date(2027, 11, 10))[0]
+    assert preparar.momento_us(_dt.date(2027, 1, 5))[1][0] == "#newyearreset"
+    assert preparar.momento_us(_dt.date(2027, 4, 2))[1][0] == "#springcleaning"
+
+
+def test_ciudad_y_cancion_en_instagram(monkeypatch):
+    import publicar
+    import zernio
+    monkeypatch.setenv("USA_LUGARES", "Houston, TX=111;Dallas, TX=222;malo")
+    assert publicar.lugares_usa() == [("Houston, TX", "111"), ("Dallas, TX", "222")]
+    monkeypatch.setattr(zernio, "audios_tendencia", lambda c, s=None: [{"audioId": "A1"}, {"audioId": "A2"}])
+    e = publicar.alcance_usa("instagram", "c", "video-1")
+    assert e["lugar"] in ("111", "222") and e["audio"] in ("A1", "A2") and e == publicar.alcance_usa("instagram", "c", "video-1")
+    cuerpos = []
+
+    class R:
+        status_code, content = 200, b"x"
+
+        def __init__(self, b):
+            self.b = b
+
+        def json(self):
+            return {"post": {"id": "p1"}}
+
+    class S:
+        def request(self, metodo, url, headers=None, timeout=None, json=None, **k):
+            cuerpos.append(json)
+            return R(json)
+    zernio.publicar("instagram", "c", "https://v/reel.mp4", "hola", sesion=S(), lugar="111", audio="A1")
+    op = cuerpos[-1]["platforms"][0]["platformOptions"]
+    assert op["locationId"] == "111" and op["audioConfiguration"]["audioId"] == "A1" and op["audioConfiguration"]["audioVolume"] == 20
+    zernio.publicar("instagram", "c", "https://v/reel.mp4", "hola", historia=True, sesion=S(), lugar="111", audio="A1")
+    assert "locationId" not in cuerpos[-1]["platforms"][0]["platformOptions"]
 
 
 def test_parecidas_detecta_repetidos():
