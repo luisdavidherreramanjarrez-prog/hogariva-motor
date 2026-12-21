@@ -82,7 +82,7 @@ PROGRAMADAS = [("vigilante", 11, 7), ("aprender", 10, 30), ("retro", 10, 45),
                ]
 PRIMERA = {("vigilante", 11), ("aprender", 10), ("retro", 10)}
 # Trabajos cada N minutos
-PERIODICAS = [("semana_preparar", 30), ("medir_videos", 360), ("memoria_visual", 360), ("finanzas", 60), ("pedidos_ae", 15), ("vigilancia", 5), ("avisar_fichas", 3), ("publicar_tienda", 5), ("ficha_producto", 60), ("panel_tienda", 180), ("ensayo_usa", 30), ("usa_subir", 60), ("usa_publicar", 5), ("renovar_token_ig", 10080), ("subnichos", 60), ("seguimiento", 60), ("especialistas", 15), ("supervisor_catalogo", 1440), ("stock_usa", 120), ("rescate", 1440)]
+PERIODICAS = [("semana_preparar", 30), ("medir_videos", 360), ("memoria_visual", 360), ("finanzas", 60), ("pedidos_ae", 15), ("vigilancia", 5), ("avisar_fichas", 3), ("publicar_tienda", 5), ("ficha_producto", 60), ("panel_tienda", 180), ("ensayo_usa", 30), ("usa_subir", 60), ("usa_publicar", 5), ("renovar_token_ig", 10080), ("subnichos", 60), ("seguimiento", 60), ("especialistas", 15), ("supervisor_catalogo", 360), ("stock_usa", 120), ("rescate", 1440)]
 
 
 def conectar():

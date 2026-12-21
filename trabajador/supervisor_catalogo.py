@@ -131,6 +131,40 @@ def referencias(db):
     return out
 
 
+MIN_FOTOS_PAGINA = 4
+
+
+def completar_fotos(gql, tok, p, coh=None, candidatas=None):
+    """21-dic (Luis: "por qué solo dos imágenes si el proveedor muestra varias"): si la página tiene menos de 4 fotos,
+    trae más del proveedor, SOLO del modelo exacto (misma revisión de siempre) y sin repetir. Devuelve cuántas agregó."""
+    faltan = MIN_FOTOS_PAGINA - len(p["fotos"])
+    if faltan <= 0 or not p["fotos"]:
+        return 0
+    if coh is None:
+        from trabajador import coherencia as coh
+    mf = p.get("mf") or {}
+    if candidatas is None:
+        from trabajador import usa
+        ae = mf.get("ae_pid")
+        pv = {"fuente": "AliExpress" if ae else "CJ", "pid": ae or mf.get("cj_pid")}
+        candidatas = usa.fotos(pv, None) if pv["pid"] else []
+    nuevas = [u for u in candidatas if u and u not in p["fotos"]]
+    if not nuevas:
+        return 0
+    buenas, _ = coh.revisar_fotos(nuevas, p.get("ref") or p["fotos"][0], p["titulo"], modelo=mf.get("variante") or "")
+    if hasattr(coh, "sin_repetidas"):
+        buenas = [u for u in coh.sin_repetidas(list(p["fotos"]) + list(buenas)) if u not in p["fotos"]]
+    buenas = buenas[:max(faltan, 8 - len(p["fotos"]))]
+    if not buenas:
+        return 0
+    r = gql(tok, "mutation($p: ProductUpdateInput!, $m: [CreateMediaInput!]) { productUpdate(product: $p, media: $m) "
+                 "{ userErrors { message } } }",
+            {"p": {"id": p["id"]}, "m": [{"mediaContentType": "IMAGE", "originalSource": u, "alt": p["titulo"][:100]}
+                                         for u in buenas]}) or {}
+    r = r.get("data", r)
+    return 0 if (r.get("productUpdate") or {}).get("userErrors") else len(buenas)
+
+
 def quitar_fotos(gql, tok, p):
     """21-dic (Luis: proactivo): quita del producto las fotos malas (nunca la principal, y siempre quedan 2 o más).
     El archivo queda en Shopify: se puede volver a poner. Devuelve cuántas quitó."""
@@ -149,7 +183,7 @@ def quitar_fotos(gql, tok, p):
     return 0 if (r.get("fileUpdate") or {}).get("userErrors") else len(ids)
 
 
-def correr(db, gql=None, tok=None, enviar=None, coh=None, huella=None, parecidas=None, reemplazar=None):
+def correr(db, gql=None, tok=None, enviar=None, coh=None, huella=None, parecidas=None, reemplazar=None, fotos_extra=None):
     from trabajador import semana
     db.execute(SQL)
     if gql is None:
@@ -209,6 +243,16 @@ def correr(db, gql=None, tok=None, enviar=None, coh=None, huella=None, parecidas
                            "RETURNING (xmax = 0)", (clave, area, p["titulo"], p["url"], problema, detalle)).fetchone()
             if r and r[0]:
                 nuevos.append((area, p, problema, detalle))
+    for p in ps:  # 21-dic: ninguna página con menos de 4 fotos (si el proveedor tiene más del modelo exacto)
+        if p.get("toda_mal"):
+            continue
+        try:
+            n = completar_fotos(gql, tok, p, coh, candidatas=fotos_extra(p) if fotos_extra else None)
+        except Exception:
+            n = 0
+        if n:
+            arreglos.append(f"• {p['titulo'][:50]}: tenía solo {len(p['fotos'])} foto(s) → lo SOLUCIONÉ: agregué {n} foto(s) "
+                            "del mismo modelo, revisadas")
     for a, b in repetidos(ps, huella, parecidas):
         # 21-dic (Luis): "tener el mismo producto, que no vuelva a pasar; sus videos pasan al otro" → se une solo
         try:

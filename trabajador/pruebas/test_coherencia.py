@@ -40,6 +40,9 @@ def test_promesas():
 
 
 def test_armar_no_sube_si_el_proveedor_no_coincide(monkeypatch):
+    from trabajador import usa as _u
+    monkeypatch.setattr(_u, "MIN_FOTOS", 1)
+    monkeypatch.setattr(coh, "sin_repetidas", lambda urls: urls)
     from trabajador import usa
     monkeypatch.setattr(usa, "textos_en", lambda t: {"title": "Spin Mop Set", "hook": "", "bullets": [], "cover": "x"})
     monkeypatch.setattr(usa, "fotos", lambda pv, img: ["https://x/1.jpg", "https://x/2.jpg"])
@@ -95,6 +98,9 @@ def test_supervisor_avisa_una_vez_y_resuelve_solo():
 
 
 def test_modelo_exacto_del_proveedor(monkeypatch):
+    from trabajador import usa as _u
+    monkeypatch.setattr(_u, "MIN_FOTOS", 1)
+    monkeypatch.setattr(coh, "sin_repetidas", lambda urls: urls)
     """21-dic: el carrito tenía 11 modelos en el proveedor y la página no decía cuál llega."""
     from trabajador import ensayo_usa as eu, usa
     v = eu._variante({"vid": "V4", "variantNameEn": "Large 4layer universal wheel Shallow khaki", "variantImage": "https://v/4.jpg"})
@@ -158,3 +164,25 @@ def test_supervisor_detecta_pagina_entera_de_otra_cosa():
     probs = sc.revisar(p, C)
     assert any(a == "proveedor" and "NINGUNA foto" in pq for a, pq, _ in probs) and p["toda_mal"]
     assert sc.quitar_fotos(None, None, {**p, "_malas": p["fotos"], "media": {}}) == 0  # no deja la página sin fotos
+
+
+def test_minimo_de_fotos_para_entrar(monkeypatch):
+    """21-dic (Luis): 'por qué solo dos imágenes' → con menos de 3 fotos buenas del modelo exacto no entra."""
+    from trabajador import usa
+    monkeypatch.setattr(coh, "revisar_fotos", lambda urls, ref, t, **k: (urls[:2], []))
+    monkeypatch.setattr(coh, "sin_repetidas", lambda urls: urls)
+    buenas, motivo = usa.revisar_coherencia({"img": "i", "titulo": "Cart"}, {}, {"title": "Cart"}, ["a", "b", "c"])
+    assert buenas == [] and "solo 2 foto" in motivo
+
+
+def test_supervisor_completa_fotos_del_mismo_modelo():
+    from trabajador import supervisor_catalogo as sc
+
+    class C(_Coh):
+        revisar_fotos = staticmethod(lambda urls, ref, t, **k: ([u for u in urls if "otro" not in u], []))
+        sin_repetidas = staticmethod(lambda urls: urls)
+    muts = []
+    gql = lambda tok, q, v: muts.append(v) or {"productUpdate": {"userErrors": []}}
+    p = {"id": "P", "titulo": "4-Tier Cart Khaki", "fotos": ["https://f/1.jpg", "https://f/2.jpg"], "mf": {"variante": "4 layer khaki"}}
+    n = sc.completar_fotos(gql, "t", p, C, candidatas=["https://f/2.jpg", "https://s/a.jpg", "https://s/otro.jpg", "https://s/b.jpg"])
+    assert n == 2 and [m["originalSource"] for m in muts[0]["m"]] == ["https://s/a.jpg", "https://s/b.jpg"]

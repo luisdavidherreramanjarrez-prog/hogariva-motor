@@ -92,3 +92,15 @@ def test_producto_que_ya_no_se_vende_no_manda_link_muerto(tmp_path):
     v._comentario(valor)
     dm = next(x for x in s.llamadas if x[0].endswith("/inbox/comments/P9/C9/private-reply"))
     assert "sold out" in dm[1]["message"] and "spin-mop" not in dm[1]["message"] and "https://hogariva.shop" in dm[1]["message"]
+
+
+def test_atencion_conoce_stock_y_disponibilidad():
+    """21-dic (Luis): 'que el de atención entienda el stock, el precio, el envío y la disponibilidad'."""
+    from ventas.asistente import _ficha_en, tarjeta_en
+    p = {"titulo": "Cart", "url": "https://hogariva.shop/products/cart", "precios": {"buy1": 76.99, "buy2": 108.99},
+         "entrega": "Ships internationally · up to 9 business days", "stock": 1200, "stock_revisado": "2026-12-21 16:00",
+         "disponible": True, "incluye": "1 four-tier cart with wheels, khaki"}
+    f = _ficha_en(p)
+    assert "1200 units" in f and "Buy 1 $76.99" in f and "9 business days" in f and "khaki" in f
+    agotado = {**p, "disponible": False}
+    assert "SOLD OUT" in _ficha_en(agotado) and "sold out" in tarjeta_en(agotado) and "/products/cart" not in tarjeta_en(agotado)

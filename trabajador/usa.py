@@ -29,6 +29,7 @@ ET = "America/New_York"
 HORAS_ET = [8, 11, 14, 19]          # cada cuenta publica 4 al día (8 en total)
 CUENTAS = ("A", "B")
 MIN_GANANCIA = 20.0
+MIN_FOTOS = 3   # 21-dic: fotos buenas del modelo exacto para que un producto entre
 # 20-dic (Luis): el Buy 2 tiene que ser una ganga DE VERDAD. Si con la ganancia mínima no alcanza a ahorrar
 # al menos esto frente a comprar 2 sueltos, el producto no se sube (la oferta no sería creíble).
 MIN_AHORRO2 = 20
@@ -164,7 +165,7 @@ def fotos(pv, img_tiktok):
         out = []
     if pv.get("variante_img"):  # 21-dic: la foto del modelo que se vende va primero (y es la referencia)
         out = [pv["variante_img"]] + list(out)
-    out = [u for u in dict.fromkeys(out) if str(u or "").startswith("http")][:8]
+    out = [u for u in dict.fromkeys(out) if str(u or "").startswith("http")][:16]  # 21-dic: más candidatas → más fotos buenas
     return out or ([img_tiktok] if img_tiktok else [])
 
 
@@ -179,6 +180,8 @@ def revisar_coherencia(r, pv, tx, imgs):
     buenas = coherencia.sin_repetidas(buenas)
     if not buenas:
         return [], "ninguna foto del proveedor muestra el producto"
+    if len(buenas) < MIN_FOTOS:  # 21-dic (Luis): nunca una página con 1 o 2 fotos
+        return [], f"solo {len(buenas)} foto(s) buenas del modelo exacto (mínimo {MIN_FOTOS})"
     foto_prov = coherencia._imagen(buenas[0])
     # 21-dic (Luis: "cosas verídicas"): los números del título (pisos, cubos, piezas, medidas) tienen que ser los que se ven
     t = coherencia.revisar_titulo(tx.get("title") or r.get("titulo"), pv.get("nombre_cj") or pv.get("nombre") or "",
@@ -231,7 +234,7 @@ def armar(r):
     entrada = {"title": tx["title"], "descriptionHtml": descripcion(tx, pv), "vendor": "Hogariva", "status": "ACTIVE",
                "tags": ["hogariva", "usa", "auto-servidor"], "metafields": mf,
                "productOptions": [{"name": OPCION, "values": [{"name": x["optionValues"][0]["name"]} for x in variantes]}],
-               "variants": variantes, "files": [{"originalSource": u, "contentType": "IMAGE"} for u in imgs]}
+               "variants": variantes, "files": [{"originalSource": u, "contentType": "IMAGE"} for u in imgs[:8]]}
     return {"entrada": entrada, "textos": tx, "precios": {"buy1": p1, "buy2": p2, "buy3": p3, "ganancia1": pr["g1"],
                                                        "ganancia2": pr["g2"], "ganancia3": pr["g3"]}}, ""
 
@@ -404,7 +407,9 @@ def subir():
                        (r["producto"], res["handle"], res["url"], a["entrada"]["title"],
                         json.dumps({"precios": a["precios"], "cover": a["textos"]["cover"], "origen": r["proveedor"].get("origen"),
                                     "bullets": a["textos"].get("bullets") or [], "entrega": entrega(r["proveedor"]),
-                                    "huella": h, "pid": pid, "ref_img": r.get("img") or ""})))
+                                    "huella": h, "pid": pid, "ref_img": r.get("img") or "",
+                                    "incluye_en": f"1 × {a['entrada']['title']}" + (f" (model: {a['textos']['model']})"
+                                                                                    if a["textos"].get("model") else "")})))
             vistos.append((h, pid))
             duenos.append(r["producto"])
             nuevos.append(f"• {a['entrada']['title']} — Buy 1 ${a['precios']['buy1']} (gana ${a['precios']['ganancia1']}) · "
@@ -422,12 +427,22 @@ def escribir_catalogo(db=None):
     """/medios/catalogo_usa.json: lo lee el asistente de mensajes (Vocero) para contestar con datos REALES."""
     db = db or conectar()
     ps = []
+    stock = {}
+    try:  # 21-dic (Luis): el de atención sabe el stock y si se puede vender, igual que el panel
+        for h, u, e, a in db.execute("SELECT handle, unidades, estado, actualizado FROM bm.stock_usa").fetchall():
+            stock[h] = (u, e, a)
+    except Exception:
+        pass
     for producto, handle, url, titulo, datos in db.execute(
             "SELECT producto, handle, url, titulo, datos FROM bm.usa_productos WHERE handle IS NOT NULL "
             "AND NOT coalesce((datos->>'archivado')::boolean, false) ORDER BY creado").fetchall():
         d = datos if isinstance(datos, dict) else json.loads(datos or "{}")
+        u, e, a = stock.get(handle, (None, None, None))
         ps.append({"titulo": titulo, "handle": handle, "url": url, "precios": d.get("precios") or {},
-                   "beneficios": [{"t": b} for b in d.get("bullets") or []], "entrega": d.get("entrega") or ""})
+                   "beneficios": [{"t": b} for b in d.get("bullets") or []], "entrega": d.get("entrega") or "",
+                   "incluye": d.get("incluye_en") or f"1 × {titulo}",
+                   "disponible": not (d.get("agotado") or e == "agotado"), "stock": u,
+                   "stock_revisado": a.strftime("%Y-%m-%d %H:%M") if hasattr(a, "strftime") else None})
     carpeta = Path(os.environ.get("MEDIOS_DIR", "/medios"))
     if not carpeta.exists():
         return len(ps)
