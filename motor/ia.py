@@ -214,10 +214,13 @@ def _cache(clave, texto=None):
         return None
 
 
+_SIN_SALDO = []  # 20-dic: si Anthropic dice que no hay saldo, no se insiste en esta corrida (cada intento es tiempo perdido)
+
+
 def _claude(modelo, prompt, json_mode=True, timeout=90, max_tokens=4000, bloques=None, diario=True):
     """bloques (15-dic): lista de textos y fotos (bytes JPG) en orden, para que Claude VEA. diario=False: la búsqueda
     semanal gasta de una vez lo de la semana (solo respeta el tope del mes, no el reparto por día)."""
-    if not ANTHROPIC_KEY:
+    if not ANTHROPIC_KEY or _SIN_SALDO:
         return None
     import hashlib
     h = hashlib.sha256(f"{modelo}|{json_mode}|{prompt}".encode())
@@ -255,6 +258,9 @@ def _claude(modelo, prompt, json_mode=True, timeout=90, max_tokens=4000, bloques
                           json={"model": modelo, "max_tokens": max_tokens, "messages": [{"role": "user", "content": contenido}]})
         if r.status_code != 200:
             print(f"  Claude {modelo}: HTTP {r.status_code} {r.text[:120]}", flush=True)
+            if "credit balance" in r.text.lower() or r.status_code in (401, 402):
+                _SIN_SALDO.append(1)
+                print("  Claude sin saldo: el resto de esta corrida usa solo las IA gratis", flush=True)
             return None
         j = r.json()
         _anotar_gasto(modelo, j.get("usage") or {})
@@ -271,7 +277,11 @@ def _claude(modelo, prompt, json_mode=True, timeout=90, max_tokens=4000, bloques
 
 
 def texto_barato(prompt, json_mode=True):
-    """Leer mucho y resumir (comentarios, reseñas): Claude Haiku; si no, las IA gratis."""
+    """Leer mucho y resumir (comentarios, reseñas). 20-dic (Luis, saldo de Claude casi en 0): primero las IA gratis
+    (Groq/Gemini); Claude Haiku solo si las gratis no responden."""
+    o = texto(prompt, json_mode)
+    if o is not None:
+        return o
     for m in CLAUDE_BARATO:
         t = _claude(m, prompt, json_mode)
         if t:
@@ -279,12 +289,15 @@ def texto_barato(prompt, json_mode=True):
             if o is not None:
                 _anotar("texto_barato", "claude:" + m)
                 return o
-    return texto(prompt, json_mode)
+    return None
 
 
 def texto_fino(prompt, json_mode=True):
-    """Trabajo que necesita criterio y buen español (paquete de venta, textos del CM, auditoría de promesas):
-    Claude Sonnet primero; si no hay llave, no hay cupo o falla, las IA gratis de siempre."""
+    """Textos que lee la clienta (paquete de venta, textos del reel). 20-dic: primero las IA gratis; Claude Sonnet solo
+    de respaldo si ninguna gratis responde."""
+    o = texto(prompt, json_mode)
+    if o is not None:
+        return o
     for m in CLAUDE_FINO:
         t = _claude(m, prompt, json_mode)
         if t:
@@ -292,7 +305,38 @@ def texto_fino(prompt, json_mode=True):
             if o is not None:
                 _anotar("texto_fino", "claude:" + m)
                 return o
-    return texto(prompt, json_mode)
+    return None
+
+
+def corto(prompt, max_tokens=400):
+    """JSON corto (búsquedas, hashtags, elegir una variante): IA gratis primero, Claude Haiku de respaldo."""
+    o = texto(prompt, True)
+    if o is not None:
+        return o
+    t = _claude(CLAUDE_BARATO[0], prompt, max_tokens=max_tokens, diario=False)
+    return limpiar_json(t) if t else None
+
+
+def ver_json(prompt, bloques, max_tokens=2000, modelo=None, gemini=None):
+    """Ver fotos (bytes JPG) + textos y devolver JSON. 20-dic: Gemini gratis primero; Claude solo de respaldo."""
+    partes = []
+    for b in bloques or []:
+        if isinstance(b, bytes):
+            partes.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(b).decode()}})
+        else:
+            partes.append({"text": str(b)})
+    partes.append({"text": prompt})
+    for m in (gemini or GEMINI_VISION):
+        o = limpiar_json(_gemini(m, partes, timeout=120))
+        if o is not None:
+            _anotar("ver", m)
+            return o
+    modelo = modelo or CLAUDE_BARATO[0]
+    t = _claude(modelo, prompt, json_mode=True, timeout=120, max_tokens=max_tokens, bloques=bloques, diario=False)
+    o = limpiar_json(t) if t else None
+    if o is not None:
+        _anotar("ver", modelo)
+    return o
 
 
 def texto(prompt, json_mode=True):

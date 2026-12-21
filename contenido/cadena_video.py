@@ -91,8 +91,7 @@ def detectar_ia(video_url, mp4, d):
         import ia
         caps = tiktok.fotogramas(mp4)
         if caps:
-            t = ia._claude(ia.CLAUDE_BARATO[0], PROMPT_IA, max_tokens=150, bloques=caps)
-            r = ia.limpiar_json(t) if t else None
+            r = ia.ver_json(PROMPT_IA, caps, max_tokens=150)
             if isinstance(r, dict) and str(r.get("ia")).lower() in ("si", "sí"):
                 return True, "la IA lo vio generado con IA: " + str(r.get("por_que") or "")[:80]
             if isinstance(r, dict):

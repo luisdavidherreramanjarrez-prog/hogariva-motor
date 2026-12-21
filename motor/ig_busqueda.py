@@ -177,10 +177,10 @@ def hashtags_producto(producto):
     out = []
     try:
         import ia
-        t = ia._claude(ia.CLAUDE_BARATO[0], "Producto para el hogar que venden tiendas en Instagram (Colombia/México): "
+        r = ia.corto("Producto para el hogar que venden tiendas en Instagram (Colombia/México): "
                        f"{producto}. Dame los 2 hashtags en español MÁS usados para este producto exacto (sin #, sin "
-                       'espacios, ej. organizadordecocina). JSON: {"hashtags": ["...", "..."]}', max_tokens=80, diario=False)
-        out = [limpio(h) for h in (ia.limpiar_json(t) or {}).get("hashtags") or []] if t else []
+                       'espacios, ej. organizadordecocina). JSON: {"hashtags": ["...", "..."]}', max_tokens=80)
+        out = [limpio(h) for h in (r or {}).get("hashtags") or []] if isinstance(r, dict) else []
     except Exception:
         out = []
     if not out:
