@@ -407,7 +407,9 @@ def subir():
                        (r["producto"], res["handle"], res["url"], a["entrada"]["title"],
                         json.dumps({"precios": a["precios"], "cover": a["textos"]["cover"], "origen": r["proveedor"].get("origen"),
                                     "bullets": a["textos"].get("bullets") or [], "entrega": entrega(r["proveedor"]),
-                                    "huella": h, "pid": pid, "ref_img": r.get("img") or ""})))
+                                    "huella": h, "pid": pid, "ref_img": r.get("img") or "",
+                                    "incluye_en": f"1 × {a['entrada']['title']}" + (f" (model: {a['textos']['model']})"
+                                                                                    if a["textos"].get("model") else "")})))
             vistos.append((h, pid))
             duenos.append(r["producto"])
             nuevos.append(f"• {a['entrada']['title']} — Buy 1 ${a['precios']['buy1']} (gana ${a['precios']['ganancia1']}) · "
@@ -438,7 +440,7 @@ def escribir_catalogo(db=None):
         u, e, a = stock.get(handle, (None, None, None))
         ps.append({"titulo": titulo, "handle": handle, "url": url, "precios": d.get("precios") or {},
                    "beneficios": [{"t": b} for b in d.get("bullets") or []], "entrega": d.get("entrega") or "",
-                   "incluye": d.get("incluye_en") or "",
+                   "incluye": d.get("incluye_en") or f"1 × {titulo}",
                    "disponible": not (d.get("agotado") or e == "agotado"), "stock": u,
                    "stock_revisado": a.strftime("%Y-%m-%d %H:%M") if hasattr(a, "strftime") else None})
     carpeta = Path(os.environ.get("MEDIOS_DIR", "/medios"))
