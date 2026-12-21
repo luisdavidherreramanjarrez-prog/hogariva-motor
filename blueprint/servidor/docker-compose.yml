@@ -136,6 +136,8 @@ services:
       META_TOKEN: ${META_TOKEN:-}
       IG_USER_ID: ${IG_USER_ID:-}
       ZERNIO_KEY: ${ZERNIO_KEY:-}        # 14-dic: publicar en Instagram (reel + historia) y TikTok por Zernio
+      USA_CUENTA_A: ${USA_CUENTA_A:-}    # 21-dic: Instagram de EE. UU. (instagram:ID de Zernio)
+      USA_CUENTA_B: ${USA_CUENTA_B:-}    # 21-dic: página de Facebook de EE. UU. (facebook:ID de Zernio)
       IG_TOKEN: ${IG_TOKEN:-}            # Instagram con inicio de sesión de Instagram: publicar reels e historias
       IG_ID: ${IG_ID:-}
       UPLOADPOST_KEY: ${UPLOADPOST_KEY:-}         # 16-dic: último repuesto de Instagram (plan gratis, 10 al mes)
