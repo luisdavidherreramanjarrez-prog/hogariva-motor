@@ -29,11 +29,13 @@ def toca(db, handle, hoy=None):
     return semana.marcar(db, f"reemplazo:{handle}:{(hoy or dt.date.today()).isoformat()}")
 
 
-def buscar(p, actual_pid=None, proveedor=None, coherente=None):
-    """p: {"titulo", "img", "precio"}. Devuelve el proveedor nuevo (dict) o (None, motivo)."""
+def buscar(p, actual_pid=None, proveedor=None, coherente=None, unidades=None):
+    """p: {"titulo", "img", "precio"}. Devuelve el proveedor nuevo (dict) o (None, motivo). 21-dic (Luis): el nuevo
+    tiene que ser el MISMO producto exacto y tener stock de sobra (mínimo el de entrada: 300 unidades)."""
     from trabajador import ensayo_usa as eu
     proveedor = proveedor or eu.proveedor_cj
     coherente = coherente or eu.coherencia_proveedor
+    unidades = unidades or eu.unidades_proveedor
     q = {"titulo": p["titulo"], "nombre": p["titulo"], "en": p["titulo"][:40], "img": p["img"], "precio": p.get("precio")}
     pv = proveedor(q)
     if not pv or not pv.get("ok"):
@@ -45,6 +47,11 @@ def buscar(p, actual_pid=None, proveedor=None, coherente=None):
     c = coherente(q, pv)
     if c.get("coherente") is not True:
         return None, "encontré uno parecido pero no es el mismo producto completo" + (f" ({c.get('motivo')})" if c.get("motivo") else "")
+    u = unidades(pv)
+    if u is None or u < eu.STOCK_MIN_ENTRADA:
+        return None, ("encontré el mismo producto pero no pude confirmar su stock" if u is None
+                      else f"encontré el mismo producto pero solo tiene {u} unidades (mínimo {eu.STOCK_MIN_ENTRADA})")
+    pv["stock"] = u
     return pv, ""
 
 
@@ -108,5 +115,5 @@ def intentar(db, gql, tok, producto_id, por_que, buscar_fn=None):
         return f"• {d['title'][:50]}: encontré otro proveedor pero Shopify no dejó guardarlo ({err[:80]})", False
     donde = "bodega EE. UU." if pv.get("origen") == "US" else f"China, {pv.get('dias') or '≤ 7 días'}"
     return (f"• {d['title'][:50]}: {por_que} → lo SOLUCIONÉ: cambié a {pv.get('fuente')} ({donde}), mismo producto, "
-            f"costo ${float(pv.get('costo') or 0):.2f} + envío ${float(pv.get('envio') or 0):.2f}, ganas ${float(pv.get('ganancia') or 0):.2f}. "
+            f"{pv.get('stock') or '?'} unidades, costo ${float(pv.get('costo') or 0):.2f} + envío ${float(pv.get('envio') or 0):.2f}, ganas ${float(pv.get('ganancia') or 0):.2f}. "
             f"Pedidos nuevos: {pv.get('link')}"), True
