@@ -60,33 +60,31 @@ def redondear99(x):
 
 
 def precios3(pv, precio_tiktok=0.0):
-    """18-dic (Luis): 3 ofertas para que "lleve 2" resalte. Buy 3 baja apenas un poco más por unidad que Buy 2,
-    así Buy 2 queda como la mejor compra. Devuelve {"buy1","buy2","buy3","g1","g2","g3"}."""
-    p1, p2, _, g1, g2 = precios(pv, precio_tiktok)
+    """18-dic (Luis): 3 ofertas, y "el lleva 2 debe verse como que me estoy estafando a mí mismo".
+    - Buy 1: deja al menos MIN_GANANCIA (20 USD).
+    - Buy 2: la oferta "loca": cuesta apenas un poco más que 1 (la 2.ª unidad sale casi a costo) y deja AL MENOS la
+      misma ganancia que Buy 1 (se gana igual o más, pero la clienta siente que se llevó una ganga).
+    - Buy 3: el señuelo: por unidad sale PEOR que Buy 2, para que Buy 2 resalte.
+    El precio tachado es siempre el real de comprarlas sueltas (no inventado)."""
     costo = float(pv.get("costo") or 0) + float(pv.get("arancel") or 0)
     envio = float(pv.get("envio") or 0)
-    minimo3 = (3 * MIN_GANANCIA * 0.85 + 3 * costo + envio * 2) / (1 - COMISIONES)
-    p3 = redondear99(max(minimo3, p2 * 1.45))
-    if p3 >= 3 * p1:
-        p3 = round(3 * p1 - 1, 2)
-    g3 = round(p3 * (1 - COMISIONES) - 3 * costo - envio * 2, 2)
+    neto = 1 - COMISIONES
+    minimo1 = (MIN_GANANCIA + costo + envio) / neto
+    p1 = redondear99(max(minimo1, float(precio_tiktok or 0), float(pv.get("venta") or 0)))
+    g1 = round(p1 * neto - costo - envio, 2)
+    # 2 unidades: el envío de 2 en un paquete ≈ 1,5 envíos; ganar al menos lo mismo que con 1
+    minimo2 = (g1 + 2 * costo + envio * 1.5) / neto
+    p2 = redondear99(minimo2)
+    p3 = redondear99(p2 + p1 * 0.85)  # la 3.ª casi a precio completo: por unidad, peor que Buy 2
+    g2 = round(p2 * neto - 2 * costo - envio * 1.5, 2)
+    g3 = round(p3 * neto - 3 * costo - envio * 2, 2)
     return {"buy1": p1, "buy2": p2, "buy3": p3, "g1": g1, "g2": g2, "g3": g3}
 
 
 def precios(pv, precio_tiktok=0.0):
-    """(buy1, buy2, compare_buy2, ganancia1, ganancia2). Buy 1 deja al menos MIN_GANANCIA; Buy 2 es ~15 % más barato
-    por unidad y aun así deja más ganancia total. El 'antes' de Buy 2 es el precio real de 2 sueltos (no inventado)."""
-    costo = float(pv.get("costo") or 0) + float(pv.get("arancel") or 0)
-    envio = float(pv.get("envio") or 0)
-    minimo1 = (MIN_GANANCIA + costo + envio) / (1 - COMISIONES)
-    p1 = redondear99(max(minimo1, float(precio_tiktok or 0), float(pv.get("venta") or 0)))
-    minimo2 = (2 * MIN_GANANCIA * 0.9 + 2 * costo + envio * 1.5) / (1 - COMISIONES)
-    p2 = redondear99(max(minimo2, p1 * 1.7))
-    if p2 >= 2 * p1:  # Buy 2 siempre tiene que convenir
-        p2 = round(2 * p1 - 1, 2)
-    g1 = round(p1 * (1 - COMISIONES) - costo - envio, 2)
-    g2 = round(p2 * (1 - COMISIONES) - 2 * costo - envio * 1.5, 2)
-    return p1, p2, round(2 * p1, 2), g1, g2
+    """(buy1, buy2, compare_buy2, ganancia1, ganancia2) — compatibilidad."""
+    pr = precios3(pv, precio_tiktok)
+    return pr["buy1"], pr["buy2"], round(2 * pr["buy1"], 2), pr["g1"], pr["g2"]
 
 
 # ---------- textos en inglés ----------
@@ -131,7 +129,8 @@ def descripcion(tx, pv):
         partes.append(f"<p><strong>{html.escape(tx['hook'])}</strong></p>")
     if tx.get("bullets"):
         partes.append("<ul>" + "".join(f"<li>{html.escape(b)}</li>" for b in tx["bullets"]) + "</ul>")
-    partes.append("<p>💛 <strong>Most popular: Buy 2 and save</strong> — one for you, one for a friend (or a second room).</p>")
+    partes.append("<p>🔥 <strong>Best deal: get 2 for barely more than 1</strong> — one for you, one for a friend "
+                  "(or a second room).</p>")
     partes.append(f"<p>🚚 {html.escape(entrega(pv))}</p>")
     partes.append("<p>🔁 Questions or problems with your order? Message us and we'll help.</p>")
     return "".join(partes)
@@ -181,7 +180,7 @@ def armar(r):
     a2 = round(100 * (1 - p2 / (2 * p1)))
     a3 = round(100 * (1 - p3 / (3 * p1)))
     # el "antes" es el precio real de comprarlos sueltos (no inventado)
-    variantes = [v("Buy 1", p1, ""), v(f"Buy 2 · Most Popular (save {a2}%)", p2, "-X2", round(2 * p1, 2)),
+    variantes = [v("Buy 1", p1, ""), v(f"Buy 2 · BEST DEAL (save {a2}%)", p2, "-X2", round(2 * p1, 2)),
                  v(f"Buy 3 (save {a3}%)", p3, "-X3", round(3 * p1, 2))]
     mf = [{"namespace": "hogariva", "key": k, "type": "single_line_text_field", "value": str(val)[:250]}
           for k, val in (("proveedor", pv.get("fuente") or "CJ"), ("proveedor_link", pv.get("link") or ""),
@@ -201,9 +200,10 @@ def subir():
     from trabajador import avisar, ensayo_usa, finanzas, publicar_tienda
     db = conectar()
     hechos = {f[0] for f in db.execute("SELECT producto FROM bm.usa_productos WHERE handle IS NOT NULL").fetchall()}
-    rs = [v for k, v in ensayo_usa.leer().items() if not k.startswith("__") and isinstance(v, dict)]
+    rs = [v for k, v in ensayo_usa.leer_todo().items() if not k.startswith("__") and isinstance(v, dict)]
     rs = [x for x in rs if (x.get("proveedor") or {}).get("ok") and x.get("sirven") and x.get("producto") not in hechos]
     if not rs:
+        escribir_catalogo(db)
         return {"nota": "no hay productos nuevos del ensayo por subir"}
     tok = finanzas.token()
     notas, nuevos = [], []
@@ -225,15 +225,35 @@ def subir():
                        "ON CONFLICT (producto) DO UPDATE SET handle=EXCLUDED.handle, url=EXCLUDED.url, titulo=EXCLUDED.titulo, "
                        "datos=EXCLUDED.datos",
                        (r["producto"], res["handle"], res["url"], a["entrada"]["title"],
-                        json.dumps({"precios": a["precios"], "cover": a["textos"]["cover"], "origen": r["proveedor"].get("origen")})))
+                        json.dumps({"precios": a["precios"], "cover": a["textos"]["cover"], "origen": r["proveedor"].get("origen"),
+                                    "bullets": a["textos"].get("bullets") or [], "entrega": entrega(r["proveedor"])})))
             nuevos.append(f"• {a['entrada']['title']} — Buy 1 ${a['precios']['buy1']} (gana ${a['precios']['ganancia1']}) · "
                           f"Buy 2 ${a['precios']['buy2']} · Buy 3 ${a['precios']['buy3']} {'🇺🇸' if r['proveedor'].get('origen', 'US') == 'US' else '🇨🇳'}")
         except Exception as e:
             notas.append(f"{r.get('producto')}: {type(e).__name__}: {str(e)[:120]}")
+    escribir_catalogo(db)
     if nuevos:
         avisar.enviar("🇺🇸 Subí a la tienda (en inglés y en dólares):\n" + "\n".join(nuevos)
                       + (("\n⚠️ No subí: " + "; ".join(notas)[:600]) if notas else ""))
     return {"nota": f"{len(nuevos)} productos subidos" + (f" · {len(notas)} con problema" if notas else ""), "problemas": notas}
+
+
+def escribir_catalogo(db=None):
+    """/medios/catalogo_usa.json: lo lee el asistente de mensajes (Vocero) para contestar con datos REALES."""
+    db = db or conectar()
+    ps = []
+    for producto, handle, url, titulo, datos in db.execute(
+            "SELECT producto, handle, url, titulo, datos FROM bm.usa_productos WHERE handle IS NOT NULL ORDER BY creado").fetchall():
+        d = datos if isinstance(datos, dict) else json.loads(datos or "{}")
+        ps.append({"titulo": titulo, "handle": handle, "url": url, "precios": d.get("precios") or {},
+                   "beneficios": [{"t": b} for b in d.get("bullets") or []], "entrega": d.get("entrega") or ""})
+    carpeta = Path(os.environ.get("MEDIOS_DIR", "/medios"))
+    if not carpeta.exists():
+        return len(ps)
+    tmp = carpeta / "catalogo_usa.json.tmp"
+    tmp.write_text(json.dumps({"productos": ps}, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(carpeta / "catalogo_usa.json")
+    return len(ps)
 
 
 # ---------- calendario → cola ----------
@@ -241,7 +261,7 @@ def cargar(db=None):
     """Pasa el calendario del ensayo a bm.usa_videos (una sola vez por video)."""
     from trabajador import ensayo_usa
     db = db or conectar()
-    cal = ensayo_usa.leer().get("__calendario__") or []
+    cal = ensayo_usa.leer_todo(db).get("__calendarios__") or []
     n = 0
     for i, c in enumerate(cal):
         if not c.get("producto") or not c.get("url"):

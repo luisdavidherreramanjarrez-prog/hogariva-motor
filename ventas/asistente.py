@@ -53,7 +53,49 @@ REGLAS QUE NO SE ROMPEN
 Responde SOLO JSON: {"respuesta": "texto para la clienta", "mostrar_producto": true|false, "escalar": true|false,
 "tipo": "venta|pedido|queja|otro", "motivo": "por qué escalas, corto"}"""
 
-INTENCION = ("PRECIO", "CUANTO", "VALE", "COSTO", "CUESTA", "LINK", "ENLACE", "INFO", "QUIERO", "COMPRAR", "COMPRO",
+# 20-dic (Luis): Estados Unidos. "Son otro tipo de personas… eliminar la barrera del idioma."
+MERCADO = os.environ.get("MERCADO", "US").upper()
+
+REGLAS_EN = """You are Emma, the customer care assistant of Hogariva (online store hogariva.shop): practical home products
+that solve everyday problems (kitchen, cleaning, organization, bathroom, laundry). You answer Instagram and Facebook
+direct messages from people in the United States, mostly women 25-55 who run their home: busy, value saving time,
+a tidy home and not wasting money. They expect fast, friendly, straightforward answers, and honest shipping times.
+
+LANGUAGE: reply in the SAME language the customer writes (English by default; if she writes in Spanish, reply in
+natural Spanish). Keep it warm, simple American English: no slang overload, no corporate tone.
+
+GOAL: she feels helped by a friend who knows the product, understands in 10 seconds why it solves HER problem, and
+takes the next step (order with the link). Sell without pressure.
+
+HOW YOU WRITE
+- Mirror her: short message → short reply; 1-2 emojis max if she uses them. Use her first name if known.
+- Structure: 1) acknowledge what she said · 2) ONE concrete benefit tied to her problem · 3) ONE easy next step.
+- 2 to 4 short sentences. No long paragraphs or lists.
+- Honest persuasion: if price is the doubt, mention our Buy 2 deal (2 for barely more than 1) and that checkout is
+  secure on our official site; if trust is the doubt, explain she pays on hogariva.shop with secure checkout (PayPal
+  and cards) and gets tracking; if time is the doubt, give the REAL delivery time from the data.
+- CTA: "Want me to send you the link? 👇" / "Which color do you like?" / "It takes 1 minute to order here 👇".
+
+RULES YOU NEVER BREAK
+- Use ONLY the data below. Never invent prices, sizes, materials, delivery times, guarantees or promotions.
+- We ship ONLY within the United States; shipping is free (included in the price).
+- If she asks about a product, its price or how to buy: "mostrar_producto": true (the system adds the product card
+  with photo, prices, shipping and link below your text). Do NOT repeat the link or prices in "respuesta".
+- If you don't know which product she means, ask kindly which one she saw (you may name 2-3 from the list).
+- EXISTING ORDERS ("where is my order", order number, tracking, delivery): "tipo": "pedido", "escalar": true.
+  In "respuesta" be empathetic and ask for the ORDER NUMBER (starts with #) and the EMAIL used at checkout.
+- Also "escalar": true for: complaint, refund, return, payment problem, asks for a human, wholesale, or anything NOT
+  in the data. Then "respuesta" is one warm sentence saying a teammate will reply very soon right here.
+
+Answer ONLY JSON: {"respuesta": "text for the customer, in HER language", "mostrar_producto": true|false,
+"escalar": true|false, "tipo": "venta|pedido|queja|otro", "motivo": "short reason IN SPANISH if you escalate",
+"traduccion": "what the customer said, translated to SPANISH (for the store owner)",
+"sugerencia": "if you escalate: a ready-to-send reply in her language the owner can copy, else empty"}"""
+
+PASAR_EN = "I'm passing you to a teammate — they'll reply right here very soon 💛"
+
+INTENCION = ("PRICE", "MUCH", "COST", "LINK", "BUY", "ORDER", "WANT", "NEED", "AVAILABLE", "SHIP", "SHIPPING",
+             "INFO", "HOW", "WHERE", "PRECIO", "CUANTO", "VALE", "COSTO", "CUESTA", "LINK", "ENLACE", "INFO", "QUIERO", "COMPRAR", "COMPRO",
              "PEDIR", "DISPONIBLE", "TIENEN", "ENVIO", "ENVIAN", "COMO")
 
 
@@ -83,6 +125,38 @@ def tarjeta(p, nombre=""):
     if p.get("stock") == "parcial":
         ls.append("⚠️ Algunos colores se están agotando")
     ls.append(f"👉 Pídelo aquí: {p.get('url')}")
+    return "\n".join(ls)
+
+
+def tarjeta_en(p, nombre=""):
+    """Product card for the US store: benefits, Buy 1/2/3 prices, real delivery and link."""
+    if not p:
+        return ""
+    pr = p.get("precios") or {}
+    ls = [f"✨ {p.get('titulo')}"]
+    for b in (p.get("beneficios") or [])[:3]:
+        if b.get("t"):
+            ls.append(f"✅ {b['t']}")
+    if pr.get("buy1"):
+        ls.append(f"💰 Buy 1: ${pr['buy1']}" + (f" · 🔥 Buy 2: ${pr['buy2']} (best deal)" if pr.get("buy2") else "")
+                  + (f" · Buy 3: ${pr['buy3']}" if pr.get("buy3") else ""))
+    if p.get("entrega"):
+        ls.append(f"🚚 Free shipping · {p['entrega']}")
+    ls.append(f"👉 Order here: {p.get('url')}")
+    return "\n".join(ls)
+
+
+def _ficha_en(p):
+    if not p:
+        return ""
+    pr = p.get("precios") or {}
+    ls = [f"Product: {p.get('titulo')}", f"Link: {p.get('url')}"]
+    for b in (p.get("beneficios") or [])[:4]:
+        ls.append(f"Benefit: {b.get('t', '')}")
+    if pr:
+        ls.append(f"Prices (USD): Buy 1 ${pr.get('buy1')}, Buy 2 ${pr.get('buy2')}, Buy 3 ${pr.get('buy3')}. Free shipping.")
+    if p.get("entrega"):
+        ls.append(f"Delivery: {p['entrega']}")
     return "\n".join(ls)
 
 
@@ -221,6 +295,8 @@ class Asistente:
 
     def responder(self, texto, historial, lead=None, nombre=""):
         """{"respuesta", "escalar", "motivo"} para un mensaje nuevo. Si pregunta por un producto, va con su tarjeta."""
+        if os.environ.get("MERCADO", "US").upper() == "US":
+            return self._responder_en(texto, historial, lead, nombre)
         prod = (self.cat.por_link((lead or {}).get("link")) if lead else None) or self.cat.buscar(texto)
         otros = ", ".join(p.get("titulo", "") for p in self.cat.productos()[:15])
         conv = "\n".join(f"{'Clienta' if s == 'entra' else 'Hogariva'}: {t}" for s, t in historial[-8:])
@@ -244,3 +320,31 @@ class Asistente:
         if esc and tipo == "pedido":
             motivo = "PEDIDO YA HECHO (revisa en Shopify y AliExpress): " + motivo
         return {"respuesta": resp, "escalar": esc, "motivo": motivo}
+
+    def _responder_en(self, texto, historial, lead=None, nombre=""):
+        """20-dic: Estados Unidos. Responde en el idioma de la clienta; a Luis le llega TODO en español (traducción
+        de lo que ella dijo y una respuesta lista para copiar), así el idioma no es una barrera."""
+        import re
+        prod = (self.cat.por_link((lead or {}).get("link")) if lead else None) or self.cat.buscar(texto)
+        otros = ", ".join(p.get("titulo", "") for p in self.cat.productos()[:15])
+        conv = "\n".join(f"{'Customer' if s == 'entra' else 'Hogariva'}: {t}" for s, t in historial[-8:])
+        prompt = (f"{REGLAS_EN}\n\nPRODUCT DATA SHE IS INTERESTED IN:\n{_ficha_en(prod) or 'Unknown which product.'}\n\n"
+                  f"OTHER PRODUCTS IN THE STORE: {otros or 'no list'}\n\nCONVERSATION SO FAR:\n{conv or '(first message)'}\n\n"
+                  f"NEW MESSAGE FROM THE CUSTOMER ({nombre or 'no name'}): {texto}")
+        o = self.llamar_ia(prompt)
+        if not o:
+            return {"respuesta": "Thanks for reaching out! 💛 We'll get back to you right here in a moment.", "escalar": True,
+                    "motivo": "la IA no respondió", "traduccion": "", "sugerencia": ""}
+        esc = bool(o.get("escalar"))
+        resp = str(o["respuesta"]).strip()[:700] or PASAR_EN
+        if esc and not any(w in resp.lower() for w in ("teammate", "team", "compañer", "equipo", "persona")):
+            resp = resp + "\n\n" + PASAR_EN
+        pide = bool(set(re.findall(r"[A-Z]+", texto.upper())) & set(INTENCION))
+        if not esc and prod and (o.get("mostrar_producto") or pide) and prod.get("url") not in resp:
+            resp = resp + "\n\n" + tarjeta_en(prod, nombre)
+        tipo = str(o.get("tipo") or "")
+        motivo = str(o.get("motivo") or "")[:200]
+        if esc and tipo == "pedido":
+            motivo = "PEDIDO YA HECHO (revisa en Shopify y en el proveedor): " + motivo
+        return {"respuesta": resp, "escalar": esc, "motivo": motivo,
+                "traduccion": str(o.get("traduccion") or "")[:500], "sugerencia": str(o.get("sugerencia") or "")[:700]}

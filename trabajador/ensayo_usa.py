@@ -29,7 +29,13 @@ sys.path.insert(0, str(RAIZ / "motor"))
 
 from trabajador import ensayo_shop as base  # noqa: E402
 
-VERSION = "u2"  # 18-dic: u1 dio 0 proveedores; u2 reusa los videos de u1 y solo vuelve a buscar el proveedor
+import datetime as _dt
+
+# 20-dic (Luis): "no ha hecho la búsqueda". La búsqueda de Estados Unidos corre UNA vez por semana (lunes a domingo),
+# con productos NUEVOS (los ya probados no se repiten: no se gastan créditos dos veces en lo mismo).
+# (u1 = primer ensayo; u2 = reuso de los videos de u1 con el proveedor arreglado.)
+_iso = _dt.date.today().isocalendar()
+VERSION = f"u{_iso[0]}w{_iso[1]:02d}"
 ANTERIOR = "u1"
 CANDADO = 771720
 REGION = "US"
@@ -91,6 +97,33 @@ def leer(db=None):
         "SELECT clave, datos FROM bm.ensayo_shop WHERE version=%s ORDER BY orden", (VERSION,)).fetchall()}
 
 
+def probados(db):
+    """ids y nombres de los productos ya probados en ensayos anteriores (cualquier versión)."""
+    out = set()
+    for (d,) in db.execute("SELECT datos FROM bm.ensayo_shop WHERE version LIKE 'u%%' AND clave='__productos__'").fetchall():
+        for p in (d if isinstance(d, list) else json.loads(d or "[]")):
+            out.add(str(p.get("id")))
+            out.add(str(p.get("nombre")).lower())
+    return out
+
+
+def leer_todo(db=None):
+    """Resultados de TODOS los ensayos de Estados Unidos (u1, u2 y los semanales). Para la tienda y la publicación.
+    Los calendarios de cada semana se juntan en "__calendarios__"."""
+    db = db or conectar()
+    db.execute(SQL)
+    out, cals = {}, []
+    for v, c, d in db.execute("SELECT version, clave, datos FROM bm.ensayo_shop WHERE version LIKE 'u%%' "
+                              "ORDER BY creado, orden").fetchall():
+        d = d if isinstance(d, (dict, list)) else json.loads(d)
+        if c == "__calendario__":
+            cals.extend(d)
+        elif not c.startswith("__"):
+            out[c] = d
+    out["__calendarios__"] = cals
+    return out
+
+
 def leer_version(db, version):
     return {c: (d if isinstance(d, (dict, list)) else json.loads(d)) for c, d in db.execute(
         "SELECT clave, datos FROM bm.ensayo_shop WHERE version=%s ORDER BY orden", (version,)).fetchall()}
@@ -132,13 +165,14 @@ def idioma_audio(v):
 
 
 # ---------- 1. productos ----------
-def productos():
+def productos(excluir=frozenset()):
     import ojos
     from trabajador import video_del_producto as vdp
     todos = {}
     for q in CONSULTAS:
         for p in vdp.shop_buscar(q, REGION):
-            todos.setdefault(p["id"], p)
+            if str(p["id"]) not in excluir:
+                todos.setdefault(p["id"], p)
     lista = sorted(todos.values(), key=lambda p: -p["vendidos"])[:80]
     if not lista:
         return []
@@ -155,6 +189,7 @@ def productos():
         en = {str(k): str(v) for k, v in (o.get("en") or {}).items()}
     out = [{**p, "nombre": nombres.get(str(i + 1)) or p["titulo"][:50], "en": en.get(str(i + 1)) or p["titulo"][:40]}
            for i, p in enumerate(lista) if i in sirven]
+    out = [p for p in out if p["nombre"].lower() not in excluir]
     return out[:MAX_PRODUCTOS]
 
 
@@ -500,20 +535,18 @@ def main():
     if db.execute("SELECT 1 FROM bm.semana_marcas WHERE clave=%s", (f"ensayo_usa_{VERSION}_hecho",)).fetchone():
         return {"nota": "ya se hizo"}
     datos = leer(db)
-    previo = leer_version(db, ANTERIOR)
+    previo = {}
     if "__productos__" in datos:
         ps = datos["__productos__"]
-    elif "__productos__" in previo:
-        ps = previo["__productos__"]
-        guardar(db, "__productos__", -1, ps)
     else:
-        ps = productos()
+        vistos = probados(db)
+        ps = [p for p in productos(excluir=vistos)]
         if not ps:
             semana.avisar("⛔ Ensayo Estados Unidos: ScrapeCreators no devolvió productos. Lo reintento solo en 30 min.")
             return {"nota": "sin productos"}
         guardar(db, "__productos__", -1, ps)
-        semana.avisar(f"🇺🇸 Empecé el ensayo de Estados Unidos con {len(ps)} productos de hogar (no se publica nada). "
-                      "Tarda 1 a 3 horas; te aviso al terminar.")
+        semana.avisar(f"🇺🇸 Empecé la búsqueda semanal de Estados Unidos con {len(ps)} productos de hogar NUEVOS. "
+                      "Tarda 1 a 3 horas; los que pasen se suben solos a la tienda y entran al calendario.")
     tok = None
     try:
         import radar

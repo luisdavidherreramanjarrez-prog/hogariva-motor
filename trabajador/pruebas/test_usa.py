@@ -14,11 +14,16 @@ sys.path.insert(0, str(RAIZ)); sys.path.insert(0, str(RAIZ / "motor")); sys.path
 from trabajador import usa  # noqa: E402
 
 
-def test_precios_dejan_la_ganancia_y_buy2_conviene():
+def test_precios_buy2_parece_una_locura_pero_gana_igual():
     pv = {"costo": 5.0, "envio": 4.0, "arancel": 0, "venta": 19.99}
-    p1, p2, antes, g1, g2 = usa.precios(pv, 19.99)
-    assert str(p1).endswith(".99") and g1 >= 20
-    assert p2 < antes == round(2 * p1, 2) and g2 > g1
+    pr = usa.precios3(pv, 19.99)
+    p1, p2, p3 = pr["buy1"], pr["buy2"], pr["buy3"]
+    assert str(p1).endswith(".99") and pr["g1"] >= 20
+    assert p2 < p1 * 1.5           # la 2.ª unidad sale casi regalada
+    assert pr["g2"] >= pr["g1"]    # pero se gana igual o más
+    assert p3 / 3 > p2 / 2         # Buy 3 por unidad es peor: Buy 2 resalta
+    p1_, p2_, antes, g1, g2 = usa.precios(pv, 19.99)
+    assert antes == round(2 * p1_, 2) and g2 >= g1
     # desde China: el arancel entra en la cuenta
     p1c, *_ , g1c, _ = usa.precios({"costo": 5.0, "envio": 6.0, "arancel": 4.0}, 0)
     assert g1c >= 20 and p1c > p1
@@ -40,10 +45,9 @@ def test_armar_producto_en_ingles(monkeypatch):
     e = a["entrada"]
     assert e["title"] == "Sink Caddy Organizer" and "US warehouse" in e["descriptionHtml"]
     nombres = [v["optionValues"][0]["name"] for v in e["variants"]]
-    assert nombres[0] == "Buy 1" and "Most Popular" in nombres[1] and nombres[2].startswith("Buy 3")
+    assert nombres[0] == "Buy 1" and "BEST DEAL" in nombres[1] and nombres[2].startswith("Buy 3")
     pr = a["precios"]
-    assert pr["ganancia1"] >= 20 and pr["buy2"] / 2 < pr["buy1"] and pr["buy3"] / 3 < pr["buy2"] / 2
-    assert pr["buy3"] / 3 > pr["buy2"] / 2 * 0.9  # Buy 3 casi no baja más: Buy 2 resalta
+    assert pr["ganancia1"] >= 20 and pr["buy2"] / 2 < pr["buy1"] and pr["buy3"] / 3 > pr["buy2"] / 2
     assert e["variants"][1]["compareAtPrice"] == f"{2 * pr['buy1']:.2f}"
     assert usa.armar({"producto": "x", "proveedor": {"ok": False}})[0] is None
 
@@ -88,7 +92,7 @@ def test_publicar_turno_reparte_a_y_b_sin_repetir(monkeypatch):
     cal = [{"cuenta": "A", "producto": "P1", "url": "https://t/@a/video/1", "vende": True},
            {"cuenta": "B", "producto": "P2", "url": "https://t/@b/video/2"},
            {"cuenta": "A", "producto": "P2", "url": "https://t/@a/video/3"}]
-    monkeypatch.setattr(ensayo_usa, "leer", lambda db=None: {"__calendario__": cal})
+    monkeypatch.setattr(ensayo_usa, "leer_todo", lambda db=None: {"__calendarios__": cal})
     for p in ("P1", "P2"):
         db.execute("INSERT INTO bm.usa_productos (producto, handle, url, titulo, datos) VALUES (%s,%s,%s,%s,%s)",
                    (p, p.lower(), f"https://hogariva.shop/products/{p.lower()}", f"Title {p}", json.dumps({"cover": "x"})))

@@ -74,8 +74,10 @@ class CerebroVocero:
         if r.get("escalar"):
             self._post("/api/bot/handoff", {"conversationId": cid, "reason": "modelo"})
             if self.avisar:
+                trad = f"\n🇪🇸 En español: {r['traduccion'][:300]}" if r.get("traduccion") else ""
+                sug = (f"\n\n✍️ Respuesta lista para copiar y pegar en Vocero:\n{r['sugerencia']}" if r.get("sugerencia") else "")
                 self.avisar(f"🙋 Vocero ({conv.get('channel')}): {contacto.get('displayName') or 'una clienta'} necesita una "
-                            f"persona — {r.get('motivo') or 'el asistente no supo'}.\nElla dijo: {texto[:300]}\n"
+                            f"persona — {r.get('motivo') or 'el asistente no supo'}.\nElla dijo: {texto[:300]}{trad}{sug}\n"
                             "Contesta desde la bandeja de Vocero.")
         return {"hecho": "contestado", "escalar": bool(r.get("escalar"))}
 
