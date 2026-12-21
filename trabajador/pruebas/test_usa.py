@@ -105,3 +105,16 @@ def test_publicar_turno_reparte_a_y_b_sin_repetir(monkeypatch):
     assert len(tareas) == 2 and all((d if isinstance(d, dict) else json.loads(d))["usa"] for (d,) in tareas)
     r = usa.publicar(t.replace(hour=11))
     assert "cuenta A: Title P2" in r["nota"] and "cuenta B: no hay videos" in r["nota"]
+
+
+def test_armar_rechaza_si_el_buy2_no_es_ganga_real(monkeypatch):
+    """20-dic: un producto caro (costo alto) no deja hacer un Buy 2 con 20%+ de ahorro sin perder la ganancia: no se sube,
+    y la descripción ya no promete "2 por casi el precio de 1"."""
+    monkeypatch.setattr(usa, "textos_en", lambda t: {"title": "Deck Box", "hook": "", "bullets": [], "cover": "x"})
+    monkeypatch.setattr(usa, "fotos", lambda pv, img: ["https://x/1.jpg"])
+    a, motivo = usa.armar({"producto": "Caja", "titulo": "Deck box", "precio": 0, "img": "i",
+                           "proveedor": {"ok": True, "fuente": "CJ", "pid": "P2", "origen": "US", "costo": 250, "envio": 30}})
+    assert a is None and "Buy 2" in motivo
+    a, _ = usa.armar({"producto": "Org", "titulo": "Sink caddy", "precio": 14.99, "img": "i",
+                      "proveedor": {"ok": True, "fuente": "CJ", "pid": "P1", "origen": "US", "costo": 5, "envio": 4}})
+    assert "barely" not in a["entrada"]["descriptionHtml"]
