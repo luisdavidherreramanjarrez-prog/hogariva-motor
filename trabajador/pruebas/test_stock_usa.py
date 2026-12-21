@@ -1,0 +1,54 @@
+import os
+import pytest
+from trabajador import stock_usa as su
+
+
+def test_unidades_por_bodega():
+    r = {"data": [{"countryCode": "US", "totalInventoryNum": 12}, {"countryCode": "CN", "totalInventoryNum": 900}]}
+    assert su.unidades(r, "US") == 12 and su.unidades(r, "CN") == 900
+    assert su.unidades({"data": [{"countryCode": "CN", "storageNum": 5}]}, "US") == 0
+    assert su.unidades({}, "US") is None and su.unidades({"data": None}, "US") is None
+
+
+def test_decidir_ofertas():
+    vs = [{"id": "1", "title": "Buy 1"}, {"id": "2", "title": "Buy 2 · BEST DEAL"}, {"id": "3", "title": "Buy 3 (save 24%)"}]
+    assert su.decidir(vs, 0) == (["1", "2", "3"], [])
+    assert su.decidir(vs, 2) == (["3"], [])
+    cerradas = [{**v, "inventoryPolicy": "DENY", "inventoryItem": {"tracked": True}} for v in vs]
+    assert su.decidir(cerradas, 80) == ([], ["1", "2", "3"])
+
+
+@pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="sin Postgres")
+def test_agota_reabre_y_no_toca_si_cj_falla():
+    import psycopg
+    with psycopg.connect(host="/tmp/pgt", port=55432, dbname="hogariva", user="hogariva", autocommit=True) as db:
+        db.execute("CREATE SCHEMA IF NOT EXISTS bm")
+        db.execute("DROP TABLE IF EXISTS bm.stock_usa")
+        db.execute("CREATE TABLE IF NOT EXISTS bm.usa_productos (producto text PRIMARY KEY, handle text, url text, titulo text, datos jsonb, creado timestamptz DEFAULT now())")
+        db.execute("INSERT INTO bm.usa_productos (producto, handle, datos) VALUES ('Mopa','mopa','{}') ON CONFLICT DO NOTHING")
+        vs = [{"id": "v1", "title": "Buy 1"}, {"id": "v2", "title": "Buy 2"}]
+        prod = {"data": {"products": {"nodes": [{"id": "P", "handle": "mopa", "title": "Mopa", "variants": {"nodes": vs},
+                "metafields": {"nodes": [{"key": "mercado", "value": "US"}, {"key": "cj_pid", "value": "X"},
+                                         {"key": "origen_envio", "value": "US"}]}}], "pageInfo": {"hasNextPage": False}}}}
+        cambios, avisos = [], []
+
+        def gql(tok, q, v):
+            if "productVariantsBulkUpdate" in q:
+                cambios.append(v["v"])
+                return {"productVariantsBulkUpdate": {"userErrors": []}}
+            return prod
+        stock = {"n": 0}
+        cj = lambda t, ruta, **k: {"data": [{"countryCode": "US", "storageNum": stock["n"]}]} if stock["n"] is not None else {}
+        su.correr(db, gql, "t", cj, "c", avisos.append)
+        assert [x["id"] for x in cambios[-1]] == ["v1", "v2"] and "SIN unidades" in avisos[-1]
+        assert db.execute("SELECT datos->>'agotado' FROM bm.usa_productos WHERE handle='mopa'").fetchone()[0] == "true"
+        for v in vs:
+            v.update(inventoryPolicy="DENY", inventoryItem={"tracked": True})
+        stock["n"] = None  # CJ no responde: no se toca nada
+        n = len(cambios)
+        su.correr(db, gql, "t", cj, "c", avisos.append)
+        assert len(cambios) == n
+        stock["n"] = 120
+        su.correr(db, gql, "t", cj, "c", avisos.append)
+        assert cambios[-1][0]["inventoryPolicy"] == "CONTINUE" and "repuso" in avisos[-1]
+        assert db.execute("SELECT datos->>'agotado' FROM bm.usa_productos WHERE handle='mopa'").fetchone()[0] == "false"

@@ -408,6 +408,7 @@ def siguiente(db, cuenta=None):
     return db.execute("SELECT v.id, v.video, v.producto, p.url, p.titulo, p.datos FROM bm.usa_videos v "
                       "JOIN bm.usa_productos p ON p.producto = v.producto AND p.handle IS NOT NULL "
                       "AND NOT coalesce((p.datos->>'archivado')::boolean, false) "
+                      "AND NOT coalesce((p.datos->>'agotado')::boolean, false) "  # 21-dic: sin stock no se anuncia
                       "WHERE v.estado = 'pendiente' " + ("AND v.cuenta = %s " if cuenta else "") +
                       "ORDER BY v.orden, v.id LIMIT 1", ((cuenta,) if cuenta else ())).fetchone()
 
