@@ -141,6 +141,8 @@ def tarjeta_en(p, nombre=""):
     if pr.get("buy1"):
         ls.append(f"💰 Buy 1: ${pr['buy1']}" + (f" · 🔥 Buy 2: ${pr['buy2']} (best deal)" if pr.get("buy2") else "")
                   + (f" · Buy 3: ${pr['buy3']}" if pr.get("buy3") else ""))
+    if p.get("disponible") is False:
+        return f"😔 {p.get('titulo')} is sold out right now. Here's everything available: https://hogariva.shop"
     if p.get("entrega"):
         ls.append(f"🚚 Free shipping · {p['entrega']}")
     ls.append(f"👉 Order here: {p.get('url')}")
@@ -158,6 +160,15 @@ def _ficha_en(p):
         ls.append(f"Prices (USD): Buy 1 ${pr.get('buy1')}, Buy 2 ${pr.get('buy2')}, Buy 3 ${pr.get('buy3')}. Free shipping.")
     if p.get("entrega"):
         ls.append(f"Delivery: {p['entrega']}")
+    # 21-dic (Luis): el de atención conoce el stock y la disponibilidad REAL (del panel/vigilante de stock)
+    if p.get("disponible") is False:
+        ls.append("Availability: SOLD OUT right now. Do NOT offer it or send its link; say so honestly and suggest "
+                  "browsing the store.")
+    elif p.get("stock") is not None:
+        ls.append(f"Availability: in stock ({p['stock']} units at the supplier, checked {p.get('stock_revisado') or 'recently'}). "
+                  "Never promise more units than that.")
+    if p.get("incluye"):
+        ls.append(f"What the customer receives: {p['incluye']}")
     return "\n".join(ls)
 
 
