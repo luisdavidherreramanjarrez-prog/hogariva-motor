@@ -44,7 +44,7 @@ def _vid(i, vistas, titulo="this changed my kitchen"):
             "title": titulo, "cover": f"c{i}", "author": {"unique_id": f"a{i}"}}
 
 
-def _probar_con(monkeypatch, vids, proveedor_ok=True, comentarios=None, numeros=None, seguidores=1000, demo=True,
+def _probar_con(monkeypatch, vids, proveedor_ok=True, stock=5000, comentarios=None, numeros=None, seguidores=1000, demo=True,
                 coherente=True):
     import ia
     import ojos
@@ -69,6 +69,7 @@ def _probar_con(monkeypatch, vids, proveedor_ok=True, comentarios=None, numeros=
     monkeypatch.setattr(eu, "proveedor_cj", lambda p, tok=None: {"ok": True, "costo": 5, "envio": 4, "venta": 39.99, "ganancia": 27.79}
                         if proveedor_ok else {"ok": False, "motivo": "CJ no tiene el mismo producto"})
     monkeypatch.setattr(eu, "coherencia_proveedor", lambda p, pv: {"coherente": coherente, "motivo": "es un engranaje de repuesto"})
+    monkeypatch.setattr(eu, "unidades_proveedor", lambda pv: stock)
     r = eu.probar({"nombre": "Cepillo", "titulo": "Brush", "vendidos": 5000, "url": "u", "img": "ref", "precio": 39.99})
     return r, llamadas
 
@@ -253,3 +254,9 @@ def test_busca_solo_cuando_falta_y_para_al_pasar_una_semana(monkeypatch):
     import ia
     assert "busqueda_solo_gratis" in ia._SIN_SALDO and ia._claude("m", "p") is None  # nunca gasta en Claude
     ia._SIN_SALDO.clear()
+
+
+def test_poco_stock_no_entra_ni_gasta_en_videos(monkeypatch):
+    """21-dic (Luis: "no podemos tener stock tan bajo"): con menos de 300 unidades el producto no entra."""
+    r, _ = _probar_con(monkeypatch, [], stock=120)
+    assert r["valido"] is False and "120 unidades" in r["motivo"] and r["videos_total"] == 0

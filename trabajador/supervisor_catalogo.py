@@ -65,9 +65,12 @@ def revisar(p, coh=None):
     if coh is None:
         from trabajador import coherencia as coh
     probs = []
-    # 1. fotos (la principal es la referencia)
+    # 1. fotos (la principal es la referencia); 21-dic: también las repetidas
     if len(p["fotos"]) > 1:
-        _, malas = coh.revisar_fotos(p["fotos"][1:], p["fotos"][0], p["titulo"])
+        unicas = coh.sin_repetidas(p["fotos"]) if hasattr(coh, "sin_repetidas") else p["fotos"]
+        repetidas = [(u, "foto repetida") for u in p["fotos"] if u not in unicas]
+        _, malas = coh.revisar_fotos(unicas[1:], p["fotos"][0], p["titulo"])
+        malas = repetidas + list(malas)
         malas = [(u, pq) for u, pq in malas if "no respondió" not in pq and "no se pudo" not in pq]
         if malas:
             p["_malas"] = [u for u, _ in malas]
@@ -80,6 +83,13 @@ def revisar(p, coh=None):
         r = coh.revisar_producto(p["titulo"], coh.resumen_promesa(p["titulo"], p["html"]), prov)
         if r["coherente"] is False:
             probs.append(("proveedor", "lo que manda el proveedor no es lo que promete la página", r["motivo"]))
+    # 2b. 21-dic (Luis: "cosas verídicas"): los números del título tienen que ser los que se ven
+    if hasattr(coh, "revisar_titulo") and p["fotos"]:
+        t = coh.revisar_titulo(p["titulo"], prov or "",
+                               [coh._imagen(u) for u in p["fotos"][:3]])
+        if t["ok"] is False and t["titulo"] and t["titulo"] != p["titulo"]:
+            p["_titulo"] = t["titulo"]
+            probs.append(("titulo", f"el título no dice la verdad ({t['motivo'] or 'número que no coincide'})", t["titulo"]))
     # 3. promesas
     for pr in coh.promesas(p["html"], p["mf"].get("origen_envio"), p["variantes"]):
         probs.append(("promesas", pr, ""))
@@ -139,6 +149,13 @@ def correr(db, gql=None, tok=None, enviar=None, coh=None, huella=None, parecidas
                 if n:
                     arreglos.append(f"• {p['titulo'][:50]}: {problema} → lo SOLUCIONÉ: quité {n} foto(s) ({detalle[:100]})")
                     continue
+            if area == "titulo" and p.get("_titulo"):
+                r = gql(tok, "mutation($p: ProductUpdateInput!) { productUpdate(product: $p) { userErrors { message } } }",
+                        {"p": {"id": p["id"], "title": p["_titulo"]}}) or {}
+                r = r.get("data", r)
+                if not (r.get("productUpdate") or {}).get("userErrors"):
+                    arreglos.append(f"• {p['titulo'][:50]}: {problema} → lo SOLUCIONÉ: ahora se llama «{p['_titulo']}»")
+                    continue
             if area == "proveedor" and intentos < MAX_REEMPLAZOS:
                 intentos += 1
                 try:
@@ -158,6 +175,21 @@ def correr(db, gql=None, tok=None, enviar=None, coh=None, huella=None, parecidas
             if r and r[0]:
                 nuevos.append((area, p, problema, detalle))
     for a, b in repetidos(ps, huella, parecidas):
+        # 21-dic (Luis): "tener el mismo producto, que no vuelva a pasar; sus videos pasan al otro" → se une solo
+        try:
+            from trabajador import usa
+            pa = db.execute("SELECT producto, creado FROM bm.usa_productos WHERE handle = %s", (a["handle"],)).fetchone()
+            pb = db.execute("SELECT producto, creado FROM bm.usa_productos WHERE handle = %s", (b["handle"],)).fetchone()
+        except Exception:
+            pa = pb = None
+        if pa and pb:
+            queda, sale = (b, a) if pb[1] <= pa[1] else (a, b)  # queda el que se subió primero
+            q, r_ = (pb, pa) if queda is b else (pa, pb)
+            n = usa.unir(db, r_[0], q[0], "repetido (supervisor)", gql, tok)
+            arreglos.append(f"• «{sale['titulo'][:45]}» era el mismo producto que «{queda['titulo'][:45]}» → lo SOLUCIONÉ: "
+                            f"quedó uno solo (el otro en borrador) y sus {n} video(s) pasaron al que queda, en el mismo lugar "
+                            "del calendario")
+            continue
         problema = f"parece el mismo producto que «{b['titulo']}» (misma foto principal)"
         clave = hashlib.sha1(f"{a['handle']}|repetido|{b['handle']}".encode()).hexdigest()[:20]
         vistos.add(clave)
@@ -168,11 +200,11 @@ def correr(db, gql=None, tok=None, enviar=None, coh=None, huella=None, parecidas
             nuevos.append(("repetidos", a, problema, ""))
     # lo que ya no aparece quedó resuelto
     abiertos = db.execute("SELECT clave FROM bm.supervision WHERE resuelto IS NULL AND area IN "
-                          "('fotos','proveedor','promesas','repetidos')").fetchall()
+                          "('fotos','proveedor','promesas','repetidos','titulo')").fetchall()
     for (c,) in abiertos:
         if c not in vistos:
             db.execute("UPDATE bm.supervision SET resuelto = now() WHERE clave = %s", (c,))
-    QUE_HACER = {"fotos": "quitar esas fotos del producto en Shopify",
+    QUE_HACER = {"fotos": "quitar esas fotos del producto en Shopify", "titulo": "cambiar el título por el sugerido",
                  "proveedor": "pasarlo a borrador y buscar el proveedor correcto",
                  "promesas": "corregir el texto o los precios de la página",
                  "repetidos": "dejar uno solo y pasar sus videos al que queda"}

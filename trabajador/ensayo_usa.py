@@ -394,6 +394,25 @@ def coherencia_proveedor(p, pv):
                                        coherencia._imagen(p["img"]) if p.get("img") else None)
 
 
+STOCK_MIN_ENTRADA = int(os.environ.get("USA_STOCK_MIN", "300"))
+
+
+def unidades_proveedor(pv):
+    """Unidades del proveedor elegido (mismo cálculo que el vigilante de stock). None si no se sabe."""
+    from trabajador import stock_usa
+    mf = ({"ae_pid": pv.get("pid")} if pv.get("fuente") == "AliExpress" else
+          {"cj_pid": pv.get("pid"), "cj_vid": pv.get("vid"), "origen_envio": pv.get("origen")})
+    try:
+        import radar
+        try:
+            tok = radar.cj_token()
+        except BaseException:
+            tok = None
+        return stock_usa.consultar(radar.cj_get if tok else None, tok, {"mf": mf, "skus": []})
+    except Exception:
+        return None
+
+
 def probar(p, tok=None):
     """22-dic (Luis): PRIMERO el proveedor (lo básico: bodega en EE. UU.; si no, desde China en 7 días o menos). Sin
     proveedor no se gasta nada en videos. Con proveedor (ya sabemos exactamente qué producto es), se buscan sus videos
@@ -418,6 +437,15 @@ def probar(p, tok=None):
     if r["coherencia"]["coherente"] is not True:
         r["proveedor"] = {**r["proveedor"], "ok": False}
         r["motivo"] = "el proveedor no manda el mismo producto completo: " + (r["coherencia"]["motivo"] or "sin revisar")
+        r["minutos"] = round((time.time() - t0) / 60, 1)
+        return r
+    # 21-dic (Luis: "no podemos tener stock tan bajo"): sin stock de sobra el producto no entra (no se gasta en videos)
+    u = unidades_proveedor(r["proveedor"])
+    r["proveedor"]["stock"] = u
+    if u is None or u < STOCK_MIN_ENTRADA:
+        r["proveedor"] = {**r["proveedor"], "ok": False}
+        r["motivo"] = ("no pude confirmar el stock del proveedor" if u is None
+                       else f"el proveedor tiene solo {u} unidades (mínimo {STOCK_MIN_ENTRADA})")
         r["minutos"] = round((time.time() - t0) / 60, 1)
         return r
     vids = vdp.shop_videos(p["url"], REGION)
@@ -618,7 +646,8 @@ def dias_en_fila(db):
     """Días de publicaciones que quedan: videos pendientes (de productos no archivados) + los ganadores de corridas
     terminadas que todavía no entraron a la fila, a 4 por día."""
     pend = db.execute("SELECT count(*) FROM bm.usa_videos v LEFT JOIN bm.usa_productos p ON p.producto = v.producto "
-                      "WHERE v.estado = 'pendiente' AND NOT coalesce((p.datos->>'archivado')::boolean, false)").fetchone()[0]
+                      "WHERE v.estado = 'pendiente' AND NOT coalesce((p.datos->>'archivado')::boolean, false) "
+                      "AND NOT coalesce((p.datos->>'agotado')::boolean, false)").fetchone()[0]
     # lo que ya encontró una búsqueda terminada y todavía no pasó a la fila (usa.cargar corre cada 5 min)
     cargados = {u for (u,) in db.execute("SELECT video FROM bm.usa_videos").fetchall()}
     sin_cargar = {c.get("url") for c in leer_todo(db).get("__calendarios__") or [] if c.get("url")} - cargados

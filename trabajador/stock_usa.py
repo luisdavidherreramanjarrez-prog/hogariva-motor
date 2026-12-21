@@ -4,14 +4,14 @@ Antes NO había ninguno: en Shopify los productos de EE. UU. no llevan inventari
 precios viejo solo miraba el stock de AliExpress (Colombia). Si el proveedor de CJ se quedaba sin unidades, la clienta
 pagaba algo que no se podía mandar.
 
-Cada 6 horas, por cada producto activo de EE. UU.:
+Cada 2 horas (y justo antes de publicar cada video), por cada producto activo de EE. UU.:
   1. Pregunta al proveedor cuántas unidades quedan. AliExpress (principal): unidades del SKU que se vende (o de todo
      el producto). CJ (respaldo): del MODELO que se vende (cj_vid; si no, del producto) en la bodega de la que sale.
   2. Sin unidades → busca SOLO otro proveedor del mismo producto (trabajador/reemplazo.py) y, si lo hay, lo cambia y la
      venta sigue. Si no hay → las ofertas quedan "Agotado" (nadie paga sin proveedor), los videos se pausan y al día
      siguiente lo vuelve a intentar.
      Si quedan menos de 3 / 2 unidades, se cierran solo los Buy 3 / Buy 2 (no alcanzan).
-  3. Pocas unidades (< 50) → aviso a Luis UNA vez.
+  3. Menos de 100 unidades → ya busca otro proveedor (no espera a que se acabe). Menos de 10 → se cierra la venta.
   4. Cuando el proveedor repone → se reabre solo y los videos vuelven.
   5. Si CJ no responde → no toca nada (nunca agota por un error) y avisa si pasa 2 veces seguidas.
 Nunca pasa productos a borrador ni borra nada. No usa IA: costo 0.
@@ -24,7 +24,8 @@ RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(RAIZ / "motor"))
 
-POCAS = 50
+POCAS = 100   # 21-dic (Luis: "no podemos tener stock tan bajo"): por debajo de esto ya se busca otro proveedor
+CERRAR = 10   # por debajo de esto no se vende (el stock cambia entre revisiones: margen de seguridad)
 SQL = """CREATE TABLE IF NOT EXISTS bm.stock_usa (
   handle text PRIMARY KEY, titulo text, unidades int, estado text, fallos int NOT NULL DEFAULT 0,
   avisado text, actualizado timestamptz NOT NULL DEFAULT now())"""
@@ -81,7 +82,8 @@ def necesita(titulo_variante):
 
 
 def decidir(variantes, u):
-    """([ids a cerrar], [ids a reabrir]) según las unidades u."""
+    """([ids a cerrar], [ids a reabrir]) según las unidades u. Con menos de CERRAR se cierra todo."""
+    u = u if u >= CERRAR else 0
     cerrar, abrir = [], []
     for v in variantes:
         cerrada = v.get("inventoryPolicy") == "DENY" and (v.get("inventoryItem") or {}).get("tracked")
@@ -198,12 +200,13 @@ def correr(db, gql=None, tok=None, cj_get=None, tok_cj=None, enviar=None, ae_det
                 msgs.append(f"• {p['titulo'][:50]}: CJ no me dice cuántas unidades quedan (2 veces seguidas). "
                             "No toqué nada → revísalo en CJ")
             continue
-        estado = "agotado" if u == 0 else "pocas" if u < POCAS else "ok"
+        estado = "agotado" if u < CERRAR else "pocas" if u < POCAS else "ok"
         txt_r = ""
-        if estado == "agotado" and intentos < 3:  # 21-dic (Luis): proactivo → busca otro proveedor solo
+        if estado != "ok" and intentos < 3:  # 21-dic (Luis): proactivo → con poco stock ya busca otro proveedor
             intentos += 1
             try:
-                txt_r, cambio = reemplazar(p["id"], "el proveedor se quedó sin unidades")
+                txt_r, cambio = reemplazar(p["id"], "el proveedor se quedó sin unidades" if estado == "agotado"
+                                           else f"al proveedor le quedan solo {u} unidades")
             except Exception as e:
                 txt_r, cambio = f"• {p['titulo'][:50]}: sin unidades y la búsqueda de otro proveedor falló ({str(e)[:60]})", False
             if cambio:
@@ -228,6 +231,8 @@ def correr(db, gql=None, tok=None, cj_get=None, tok_cj=None, enviar=None, ae_det
             aviso = f"• {p['titulo'][:50]}: el proveedor se quedó SIN unidades → quedó Agotado en la tienda y sus videos pausados"
         elif estado != "agotado" and antes_estado == "agotado":
             aviso = f"• {p['titulo'][:50]}: el proveedor repuso ({u} unidades) → reabierto y sus videos vuelven"
+        elif estado == "pocas" and txt_r and avisado != "pocas":
+            aviso = txt_r.replace("queda Agotado (nadie paga sin proveedor)", "sigue a la venta mientras queden unidades")
         elif estado == "pocas" and avisado != "pocas":
             aviso = (f"• {p['titulo'][:50]}: al proveedor le quedan solo {u} unidades"
                      + (f" (cerré {len(cerrar)} oferta(s) que ya no alcanzan)" if cerrar else "") + " → ojo")
@@ -242,6 +247,47 @@ def correr(db, gql=None, tok=None, cj_get=None, tok_cj=None, enviar=None, ae_det
     if msgs:
         enviar("📦 Stock EE. UU.:\n" + "\n".join(msgs[:15]))
     return res
+
+
+UNO = """query($h: String!) { productByIdentifier(identifier: {handle: $h}) { id handle title
+  variants(first: 5) { nodes { id title sku inventoryPolicy inventoryItem { tracked } } }
+  metafields(first: 30, namespace: "hogariva") { nodes { key value } } } }"""
+
+
+def revisar_producto(db, producto, gql=None, tok=None, cj_get=None, tok_cj=None, ae_detalle=None):
+    """21-dic (Luis): justo antes de publicar un video, el stock EN VIVO de su producto. False = no hay (queda Agotado y
+    el video no sale); True = hay; None = no se pudo saber."""
+    db.execute(SQL)
+    fila = db.execute("SELECT handle FROM bm.usa_productos WHERE producto = %s", (producto,)).fetchone()
+    if not fila or not fila[0]:
+        return None
+    if gql is None:
+        from trabajador import finanzas
+        gql, tok = finanzas.gql, tok or finanzas.token()
+    if cj_get is None:
+        import radar
+        try:
+            cj_get, tok_cj = radar.cj_get, tok_cj or radar.cj_token()
+        except BaseException:
+            cj_get = None
+    d = gql(tok, UNO, {"h": fila[0]}) or {}
+    n = (d.get("data", d) or {}).get("productByIdentifier")
+    if not n:
+        return None
+    mf = {m["key"]: m["value"] for m in (n.get("metafields") or {}).get("nodes") or []}
+    vs = (n.get("variants") or {}).get("nodes") or []
+    u = consultar(cj_get, tok_cj, {"mf": mf, "skus": [v.get("sku") or "" for v in vs]}, ae_detalle)
+    if u is None:
+        return None
+    if u >= CERRAR:
+        return True
+    cerrar, _ = decidir(vs, 0)
+    aplicar(gql, tok, n["id"], cerrar, [])
+    marcar_videos(db, n["handle"], True)
+    db.execute("INSERT INTO bm.stock_usa (handle, titulo, unidades, estado, fallos) VALUES (%s,%s,%s,'agotado',0) "
+               "ON CONFLICT (handle) DO UPDATE SET unidades = EXCLUDED.unidades, estado = 'agotado', actualizado = now()",
+               (n["handle"], n["title"], u))
+    return False
 
 
 def resumen(db):

@@ -257,3 +257,26 @@ def test_rehacer_cuenta_vieja_vuelve_a_la_fila():
     assert len(usa.rehacer_cuenta_vieja(db)) == 1
     assert db.execute("SELECT video, estado FROM bm.usa_videos ORDER BY orden").fetchall() == [
         ("https://t/v/1", "pendiente"), ("https://t/v/2", "en_cola")]
+
+
+@pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
+def test_repetido_une_y_sus_videos_no_desordenan_el_calendario():
+    """21-dic (Luis): 'no desordenemos el calendario: sus videos pasan al otro porque es el mismo producto'."""
+    import psycopg
+    db = psycopg.connect(host="/tmp/pgt", port=55432, dbname="hogariva", user="hogariva", autocommit=True,
+                         options="-c search_path=bm,public")
+    db.execute(usa.SQL)
+    db.execute("DELETE FROM bm.usa_videos; DELETE FROM bm.usa_productos; DELETE FROM bm.usa_alias")
+    db.execute("INSERT INTO bm.usa_productos (producto, handle, datos) VALUES ('Guante','guante','{}'), ('Guante 2','guante-2','{}')")
+    for i, prod in enumerate(["Guante", "Guante 2", "Guante", "Guante 2"], 1):
+        db.execute("INSERT INTO bm.usa_videos (orden, producto, video) VALUES (%s,%s,%s)", (i, prod, f"https://t/v/{i}"))
+    llamadas = []
+    gql = lambda tok, q, v: llamadas.append(v) or {"productByIdentifier": {"id": "P2"}, "productUpdate": {"userErrors": []}}
+    assert usa.unir(db, "Guante 2", "Guante", gql=gql, tok="t") == 2
+    assert {"p": {"id": "P2", "status": "DRAFT"}} in llamadas
+    assert [r for r in db.execute("SELECT orden, producto FROM bm.usa_videos ORDER BY orden").fetchall()] == \
+        [(1, "Guante"), (2, "Guante"), (3, "Guante"), (4, "Guante")]
+    # lo que llegue después con el nombre repetido también va al que queda
+    db.execute("INSERT INTO bm.usa_videos (orden, producto, video) VALUES (5, 'Guante 2', 'https://t/v/5')")
+    usa.fusionar(db)
+    assert db.execute("SELECT producto FROM bm.usa_videos WHERE orden = 5").fetchone()[0] == "Guante"
