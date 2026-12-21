@@ -21,8 +21,10 @@ Image R is the reference photo of that product. Then come numbered candidate pho
 For EACH candidate decide if it is GOOD for the product page:
 - good = it shows the SAME product as R (same type, shape and function; color may differ), alone or in use;
 - bad  = it shows a DIFFERENT product or several different products (collage of other items, accessories, "you may
-         also like"), OR it shows a multi-pack ("x2", "x3", "2PCS", "3PCS", several units for sale), OR it is mostly
-         a size chart / text with no product.
+         also like"), OR it shows a multi-pack ("x2", "x3", "2PCS", "3PCS", several units for sale), OR it shows
+         MORE THAN ONE unit of this product even as decoration (two or three trees in a room, several shelves stacked
+         or installed one above another, two identical bags side by side) because the customer buys ONE, OR it is a
+         different design/model than R, OR it is mostly a size chart / text with no product, OR an unrelated close-up.
 Answer ONLY JSON: {{"fotos": [{{"n": number, "ok": true/false, "por_que": "max 8 words"}}]}}"""
 
 PROMPT_PRODUCTO = """A US store page sells: "{titulo}".
@@ -105,6 +107,58 @@ def revisar_producto(titulo, promesa, proveedor, foto_proveedor=None, foto_ref=N
     if not isinstance(o, dict) or "coherente" not in o:
         return {"coherente": None, "motivo": "la IA no pudo revisarlo"}
     return {"coherente": bool(o.get("coherente")), "motivo": str(o.get("motivo") or "")[:160]}
+
+
+def sin_repetidas(urls, huella=None, parecidas=None, bajar=None):
+    """21-dic (Luis): fotos casi iguales (la misma foto dos veces) → queda una."""
+    if huella is None or parecidas is None:
+        from trabajador import usa
+        huella, parecidas = huella or usa.huella, parecidas or usa.parecidas
+    out, hs = [], []
+    for u in urls:
+        try:
+            h = huella(u)
+        except Exception:
+            h = None
+        if h is not None and any(parecidas(h, x) for x in hs):
+            continue
+        out.append(u)
+        if h is not None:
+            hs.append(h)
+    return out
+
+
+PROMPT_TITULO = """A US store sells this product with the title: "{titulo}".
+Supplier data: "{proveedor}". The images are the product photos the customer will see.
+Check every NUMBER or QUANTITY claim in the title (tiers, layers, shelves, cubes, pieces, pack size, inches, gallons,
+etc.) against what the photos clearly show and the supplier data. The customer receives ONE unit.
+If every claim is correct (or the title has no number), answer ok=true and repeat the title.
+If any claim is wrong or not supported, answer ok=false and write a corrected title (max 60 characters, American
+English, no hype) that only states what is clearly true.
+Answer ONLY JSON: {{"ok": true/false, "titulo": "...", "motivo": "short reason in Spanish (max 15 words)"}}"""
+
+
+def revisar_titulo(titulo, proveedor, fotos, ver=None):
+    """21-dic (Luis: "cosas verídicas"): {'ok': bool|None, 'titulo': str, 'motivo': str}. fotos = bytes (máx. 3)."""
+    fotos = [f for f in fotos or [] if f][:3]
+    if not fotos:
+        return {"ok": None, "titulo": titulo, "motivo": "sin fotos"}
+    if ver is None:
+        import ojos
+        ver = ojos.ver
+    bloques = []
+    for i, f in enumerate(fotos, 1):
+        bloques += [f"Photo {i}:", f]
+    try:
+        o = ver(PROMPT_TITULO.format(titulo=str(titulo)[:120], proveedor=str(proveedor or "?")[:300]), bloques, max_tokens=250)
+    except Exception:
+        o = None
+    if not isinstance(o, dict) or "ok" not in o:
+        return {"ok": None, "titulo": titulo, "motivo": "la IA no pudo revisarlo"}
+    nuevo = re.sub(r"\s+", " ", str(o.get("titulo") or "")).strip().strip('"')[:70]
+    if o.get("ok") or not nuevo:
+        return {"ok": bool(o.get("ok")) if nuevo or o.get("ok") else None, "titulo": titulo, "motivo": str(o.get("motivo") or "")[:120]}
+    return {"ok": False, "titulo": nuevo, "motivo": str(o.get("motivo") or "")[:120]}
 
 
 # ---------- promesas (sin IA) ----------

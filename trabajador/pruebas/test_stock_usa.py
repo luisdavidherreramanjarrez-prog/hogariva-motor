@@ -13,7 +13,8 @@ def test_unidades_por_bodega():
 def test_decidir_ofertas():
     vs = [{"id": "1", "title": "Buy 1"}, {"id": "2", "title": "Buy 2 · BEST DEAL"}, {"id": "3", "title": "Buy 3 (save 24%)"}]
     assert su.decidir(vs, 0) == (["1", "2", "3"], [])
-    assert su.decidir(vs, 2) == (["3"], [])
+    assert su.decidir(vs, 2) == (["1", "2", "3"], [])  # con menos de 10 se cierra todo (margen)
+    assert su.decidir(vs, 12) == ([], [])
     cerradas = [{**v, "inventoryPolicy": "DENY", "inventoryItem": {"tracked": True}} for v in vs]
     assert su.decidir(cerradas, 80) == ([], ["1", "2", "3"])
 
@@ -25,7 +26,7 @@ def test_agota_reabre_y_no_toca_si_cj_falla():
         db.execute("CREATE SCHEMA IF NOT EXISTS bm")
         db.execute("DROP TABLE IF EXISTS bm.stock_usa")
         db.execute("CREATE TABLE IF NOT EXISTS bm.usa_productos (producto text PRIMARY KEY, handle text, url text, titulo text, datos jsonb, creado timestamptz DEFAULT now())")
-        db.execute("INSERT INTO bm.usa_productos (producto, handle, datos) VALUES ('Mopa','mopa','{}') ON CONFLICT DO NOTHING")
+        db.execute("INSERT INTO bm.usa_productos (producto, handle, datos) VALUES ('Mopa','mopa','{}') ON CONFLICT (producto) DO UPDATE SET handle='mopa', datos='{}'")
         vs = [{"id": "v1", "title": "Buy 1"}, {"id": "v2", "title": "Buy 2"}]
         prod = {"data": {"products": {"nodes": [{"id": "P", "handle": "mopa", "title": "Mopa", "variants": {"nodes": vs},
                 "metafields": {"nodes": [{"key": "mercado", "value": "US"}, {"key": "cj_pid", "value": "X"},
@@ -39,18 +40,25 @@ def test_agota_reabre_y_no_toca_si_cj_falla():
             return prod
         stock = {"n": 0}
         cj = lambda t, ruta, **k: {"data": [{"countryCode": "US", "storageNum": stock["n"]}]} if stock["n"] is not None else {}
-        su.correr(db, gql, "t", cj, "c", avisos.append)
+        nada = lambda pid, pq: ("", False)
+        su.correr(db, gql, "t", cj, "c", avisos.append, reemplazar=nada)
         assert [x["id"] for x in cambios[-1]] == ["v1", "v2"] and "SIN unidades" in avisos[-1]
         assert db.execute("SELECT datos->>'agotado' FROM bm.usa_productos WHERE handle='mopa'").fetchone()[0] == "true"
         for v in vs:
             v.update(inventoryPolicy="DENY", inventoryItem={"tracked": True})
         stock["n"] = None  # CJ no responde: no se toca nada
         n = len(cambios)
-        su.correr(db, gql, "t", cj, "c", avisos.append)
+        su.correr(db, gql, "t", cj, "c", avisos.append, reemplazar=nada)
         assert len(cambios) == n
         stock["n"] = 120
-        su.correr(db, gql, "t", cj, "c", avisos.append)
+        su.correr(db, gql, "t", cj, "c", avisos.append, reemplazar=nada)
         assert cambios[-1][0]["inventoryPolicy"] == "CONTINUE" and "repuso" in avisos[-1]
+        # proactivo: si se agota y hay otro proveedor, lo cambia y la venta sigue abierta
+        stock["n"] = 0
+        n = len(cambios)
+        su.correr(db, gql, "t", cj, "c", avisos.append, reemplazar=lambda pid, pq: ("• Mopa: lo SOLUCIONÉ", True))
+        assert len(cambios) == n + 1 and cambios[-1][0]["inventoryPolicy"] == "CONTINUE" and "SOLUCIONÉ" in avisos[-1]
+        assert db.execute("SELECT datos->>'agotado' FROM bm.usa_productos WHERE handle='mopa'").fetchone()[0] == "false"
         assert db.execute("SELECT datos->>'agotado' FROM bm.usa_productos WHERE handle='mopa'").fetchone()[0] == "false"
 
 

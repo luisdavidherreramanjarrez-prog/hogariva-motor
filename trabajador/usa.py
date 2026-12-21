@@ -41,6 +41,8 @@ CREATE TABLE IF NOT EXISTS bm.usa_productos (
 CREATE TABLE IF NOT EXISTS bm.usa_videos (
   id serial PRIMARY KEY, orden int, cuenta text, producto text, video text UNIQUE, vende boolean,
   estado text DEFAULT 'pendiente', franja text UNIQUE, publicado timestamptz, creado timestamptz DEFAULT now());
+CREATE TABLE IF NOT EXISTS bm.usa_alias (
+  producto text PRIMARY KEY, destino text NOT NULL, motivo text, creado timestamptz DEFAULT now());
 """
 
 
@@ -174,9 +176,15 @@ def revisar_coherencia(r, pv, tx, imgs):
     modelo = pv.get("variante") or ""
     buenas, malas = coherencia.revisar_fotos(imgs, pv.get("variante_img") or r.get("img"), tx.get("title") or r.get("titulo"),
                                              modelo=modelo)
+    buenas = coherencia.sin_repetidas(buenas)
     if not buenas:
         return [], "ninguna foto del proveedor muestra el producto"
     foto_prov = coherencia._imagen(buenas[0])
+    # 21-dic (Luis: "cosas verídicas"): los números del título (pisos, cubos, piezas, medidas) tienen que ser los que se ven
+    t = coherencia.revisar_titulo(tx.get("title") or r.get("titulo"), pv.get("nombre_cj") or pv.get("nombre") or "",
+                                  [foto_prov] + [coherencia._imagen(u) for u in buenas[1:3]])
+    if t["ok"] is False and t["titulo"]:
+        tx["title"] = t["titulo"]
     foto_ref = coherencia._imagen(r.get("img")) if r.get("img") else None
     promesa = " ".join([tx.get("title") or "", tx.get("hook") or ""] + list(tx.get("bullets") or []))
     res = coherencia.revisar_producto(tx.get("title") or r.get("titulo"), promesa,
@@ -276,14 +284,38 @@ FUSIONES = {"winter-pet-care-deal-electrostatic-pet-hair-remover-glove-fo": "pet
 
 
 def fusionar(db):
-    n = 0
+    """21-dic (Luis): "no desordenemos el calendario: sus videos pasan al otro porque es el mismo producto". Los videos
+    pendientes de un producto repetido pasan al que queda, en su MISMO lugar de la fila (no se mueve el orden)."""
+    db.execute(SQL)
     for viejo, nuevo in FUSIONES.items():
         a = db.execute("SELECT producto FROM bm.usa_productos WHERE handle = %s", (viejo,)).fetchone()
         b = db.execute("SELECT producto FROM bm.usa_productos WHERE handle = %s", (nuevo,)).fetchone()
-        if a and b:
-            n += len(db.execute("UPDATE bm.usa_videos SET producto = %s WHERE producto = %s AND estado = 'pendiente' "
-                                "RETURNING id", (b[0], a[0])).fetchall())
-    return n
+        if a and b and a[0] != b[0]:
+            db.execute("INSERT INTO bm.usa_alias (producto, destino, motivo) VALUES (%s,%s,'repetido') ON CONFLICT DO NOTHING",
+                       (a[0], b[0]))
+    return len(db.execute("UPDATE bm.usa_videos v SET producto = a.destino FROM bm.usa_alias a "
+                          "WHERE v.producto = a.producto AND v.estado = 'pendiente' RETURNING v.id").fetchall())
+
+
+def unir(db, repetido, queda, motivo="repetido", gql=None, tok=None):
+    """Junta dos productos que son el mismo: el repetido queda en borrador en Shopify (si tiene página), sus videos
+    pendientes pasan al que queda y todo lo que llegue después con ese nombre también (alias). Devuelve videos movidos."""
+    db.execute(SQL)
+    if repetido == queda:
+        return 0
+    db.execute("INSERT INTO bm.usa_alias (producto, destino, motivo) VALUES (%s,%s,%s) ON CONFLICT (producto) DO UPDATE "
+               "SET destino = EXCLUDED.destino", (repetido, queda, motivo))
+    db.execute("UPDATE bm.usa_alias SET destino = %s WHERE destino = %s", (queda, repetido))  # cadenas: A→B→C = A→C
+    fila = db.execute("SELECT handle FROM bm.usa_productos WHERE producto = %s", (repetido,)).fetchone()
+    if fila and fila[0] and gql:
+        d = gql(tok, "query($h: String!) { productByIdentifier(identifier: {handle: $h}) { id } }", {"h": fila[0]}) or {}
+        pid = ((d.get("data", d) or {}).get("productByIdentifier") or {}).get("id")
+        if pid:
+            gql(tok, "mutation($p: ProductUpdateInput!) { productUpdate(product: $p) { userErrors { message } } }",
+                {"p": {"id": pid, "status": "DRAFT"}})
+        db.execute("UPDATE bm.usa_productos SET datos = coalesce(datos, '{}'::jsonb) || jsonb_build_object('archivado', true) "
+                   "WHERE producto = %s", (repetido,))
+    return fusionar(db)
 
 
 def sincronizar(db, tok=None):
@@ -305,12 +337,14 @@ def sincronizar(db, tok=None):
             "SELECT producto, handle, datos FROM bm.usa_productos WHERE handle IS NOT NULL").fetchall():
         d = datos if isinstance(datos, dict) else json.loads(datos or "{}")
         nuevo = {"archivado": handle not in ok}
+        if nuevo["archivado"] and not d.get("archivado"):  # 21-dic: desde cuándo (para el rescate de 7 días)
+            nuevo["archivado_desde"] = dt.date.today().isoformat()
         if fotos.get(handle):
             nuevo["imagen"] = fotos[handle]
         if TITULOS.get(handle):
             db.execute("UPDATE bm.usa_productos SET titulo = %s WHERE producto = %s AND titulo IS DISTINCT FROM %s",
                        (TITULOS[handle], producto, TITULOS[handle]))
-        if any(d.get(k) != v for k, v in nuevo.items()):
+        if any(d.get(k) != v for k, v in nuevo.items() if k != "archivado_desde"):
             db.execute("UPDATE bm.usa_productos SET datos = coalesce(datos, '{}'::jsonb) || %s::jsonb WHERE producto = %s",
                        (json.dumps(nuevo), producto))
             n += 1
@@ -324,6 +358,8 @@ def subir():
     sincronizar(db)
     hechos = {f[0] for f in db.execute("SELECT producto FROM bm.usa_productos WHERE handle IS NOT NULL").fetchall()}
     rs = [v for k, v in ensayo_usa.leer_todo().items() if not k.startswith("__") and isinstance(v, dict)]
+    db.execute(SQL)
+    hechos |= {a for (a,) in db.execute("SELECT producto FROM bm.usa_alias").fetchall()}
     rs = [x for x in rs if (x.get("proveedor") or {}).get("ok") and x.get("sirven") and x.get("producto") not in hechos]
     if not rs:
         escribir_catalogo(db)
@@ -332,9 +368,12 @@ def subir():
     notas, nuevos = [], []
     # 21-dic (Luis: "repitió producto"): no subir uno que ya está en la tienda con otro nombre (misma foto o mismo pid)
     vistos = []
-    for (d,) in db.execute("SELECT datos FROM bm.usa_productos WHERE handle IS NOT NULL").fetchall():
+    duenos = []
+    for (prod, d) in db.execute("SELECT producto, datos FROM bm.usa_productos WHERE handle IS NOT NULL "
+                                "AND NOT coalesce((datos->>'archivado')::boolean, false)").fetchall():
         d = d if isinstance(d, dict) else json.loads(d or "{}")
         vistos.append((d.get("huella"), str(d.get("pid") or "")))
+        duenos.append(prod)
     for r in rs:
         try:
             a, motivo = armar(r)
@@ -344,8 +383,12 @@ def subir():
             pid = str((r.get("proveedor") or {}).get("pid") or "")
             fotos_a = [f["originalSource"] for f in a["entrada"].get("files") or []]
             h = huella(fotos_a[0]) if fotos_a else None
-            if any((pid and pid == p) or parecidas(h, x) for x, p in vistos):
-                notas.append(f"{r['producto']}: ya hay uno igual en la tienda (misma foto o mismo proveedor)")
+            igual = next((i for i, (x, p) in enumerate(vistos) if (pid and pid == p) or parecidas(h, x)), None)
+            if igual is not None:
+                # 21-dic (Luis): "que no vuelva a pasar" → no se crea; sus videos van al que ya está, sin desordenar
+                n = unir(db, r["producto"], duenos[igual], "repetido al subir")
+                notas.append(f"{r['producto']}: ya estaba en la tienda (misma foto o mismo proveedor) → no lo dupliqué; "
+                             f"sus {n} video(s) pasaron al que ya está")
                 continue
             existe = publicar_tienda.ya_existe(finanzas.gql, tok, a["entrada"]["title"], "")
             if existe:
@@ -361,8 +404,9 @@ def subir():
                        (r["producto"], res["handle"], res["url"], a["entrada"]["title"],
                         json.dumps({"precios": a["precios"], "cover": a["textos"]["cover"], "origen": r["proveedor"].get("origen"),
                                     "bullets": a["textos"].get("bullets") or [], "entrega": entrega(r["proveedor"]),
-                                    "huella": h, "pid": pid})))
+                                    "huella": h, "pid": pid, "ref_img": r.get("img") or ""})))
             vistos.append((h, pid))
+            duenos.append(r["producto"])
             nuevos.append(f"• {a['entrada']['title']} — Buy 1 ${a['precios']['buy1']} (gana ${a['precios']['ganancia1']}) · "
                           f"Buy 2 ${a['precios']['buy2']} · Buy 3 ${a['precios']['buy3']} {'🇺🇸' if r['proveedor'].get('origen', 'US') == 'US' else '🇨🇳'}")
         except Exception as e:
@@ -416,6 +460,16 @@ def turno(t=None):
     if t.hour in HORAS_ET and t.minute < 45:
         return f"{t:%Y-%m-%d}:{t.hour:02d}"
     return None
+
+
+def hay_stock(db, producto):
+    """True/False según el proveedor AHORA; None si no se pudo saber (entonces se publica: el vigilante cuida la tienda).
+    Si está en 0, el producto queda Agotado (videos fuera del calendario) en el acto."""
+    try:
+        from trabajador import stock_usa
+        return stock_usa.revisar_producto(db, producto)
+    except Exception:
+        return None
 
 
 def siguiente(db, cuenta=None):
@@ -477,6 +531,10 @@ def publicar(t=None):
     if not listas:
         return {"nota": "sin cuentas configuradas: los videos esperan"}
     f = siguiente(db)
+    for _ in range(5):  # 21-dic (Luis): nunca anunciar algo que no hay → stock en vivo antes de publicar
+        if not f or hay_stock(db, f[2]) is not False:
+            break
+        f = siguiente(db)
     if not f:
         return {"nota": "no hay videos con producto en la tienda"}
     vid_id, video, producto, url, titulo, datos = f

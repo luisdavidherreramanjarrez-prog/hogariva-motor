@@ -116,7 +116,8 @@ def leer(db=None, medios=None, ahora=None, conversaciones=None):
             "SELECT producto, handle, url, titulo, datos FROM bm.usa_productos WHERE handle IS NOT NULL ORDER BY creado").fetchall():
         d = datos if isinstance(datos, dict) else json.loads(datos or "{}")
         prods[producto] = {"titulo": titulo, "url": url, "d": d, "imagen": d.get("imagen") or "",
-                           "archivado": bool(d.get("archivado")), "fila": 0, "salieron": 0, "handle": handle, "stock": None}
+                           "archivado": bool(d.get("archivado") or d.get("agotado")), "fila": 0, "salieron": 0, "handle": handle,
+                           "stock": None}
     try:  # 21-dic (Luis): el stock del proveedor en la ficha de cada producto
         from trabajador import stock_usa
         db.execute(stock_usa.SQL)
