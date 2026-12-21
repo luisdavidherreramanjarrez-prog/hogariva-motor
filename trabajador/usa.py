@@ -218,10 +218,48 @@ def parecidas(a, b, max_bits=8):
     return bool(a and b) and bin(int(a, 16) ^ int(b, 16)).count("1") <= max_bits
 
 
+def activos(tok=None):
+    """21-dic: handles de los productos ACTIVOS en Shopify (si Luis archiva uno, sus videos no deben salir)."""
+    from trabajador import finanzas
+    tok = tok or finanzas.token()
+    out, cur = set(), None
+    for _ in range(20):
+        d = finanzas.gql(tok, "query($c:String){ products(first:100, after:$c, query:\"status:active\"){ nodes{ handle } "
+                              "pageInfo{ hasNextPage endCursor } } }", {"c": cur})
+        d = d.get("data", d)
+        out |= {n["handle"] for n in d["products"]["nodes"]}
+        if not d["products"]["pageInfo"]["hasNextPage"]:
+            break
+        cur = d["products"]["pageInfo"]["endCursor"]
+    return out
+
+
+def sincronizar(db, tok=None):
+    """Marca 'archivado' los productos que ya no están activos en la tienda (y vuelve a activarlos si Luis los
+    reactiva). Así nunca se publica un video que lleva a una página que no existe."""
+    try:
+        ok = activos(tok)
+    except Exception:
+        return 0
+    if not ok:
+        return 0  # sin respuesta útil de Shopify: mejor no tocar nada
+    n = 0
+    for producto, handle, archivado in db.execute(
+            "SELECT producto, handle, coalesce((datos->>'archivado')::boolean, false) FROM bm.usa_productos "
+            "WHERE handle IS NOT NULL").fetchall():
+        nuevo = handle not in ok
+        if nuevo != archivado:
+            db.execute("UPDATE bm.usa_productos SET datos = coalesce(datos, '{}'::jsonb) || jsonb_build_object('archivado', %s) "
+                       "WHERE producto = %s", (nuevo, producto))
+            n += 1
+    return n
+
+
 def subir():
     """Crea en Shopify los productos del ensayo que todavía no están. Devuelve las notas."""
     from trabajador import avisar, ensayo_usa, finanzas, publicar_tienda
     db = conectar()
+    sincronizar(db)
     hechos = {f[0] for f in db.execute("SELECT producto FROM bm.usa_productos WHERE handle IS NOT NULL").fetchall()}
     rs = [v for k, v in ensayo_usa.leer_todo().items() if not k.startswith("__") and isinstance(v, dict)]
     rs = [x for x in rs if (x.get("proveedor") or {}).get("ok") and x.get("sirven") and x.get("producto") not in hechos]
@@ -279,7 +317,8 @@ def escribir_catalogo(db=None):
     db = db or conectar()
     ps = []
     for producto, handle, url, titulo, datos in db.execute(
-            "SELECT producto, handle, url, titulo, datos FROM bm.usa_productos WHERE handle IS NOT NULL ORDER BY creado").fetchall():
+            "SELECT producto, handle, url, titulo, datos FROM bm.usa_productos WHERE handle IS NOT NULL "
+            "AND NOT coalesce((datos->>'archivado')::boolean, false) ORDER BY creado").fetchall():
         d = datos if isinstance(datos, dict) else json.loads(datos or "{}")
         ps.append({"titulo": titulo, "handle": handle, "url": url, "precios": d.get("precios") or {},
                    "beneficios": [{"t": b} for b in d.get("bullets") or []], "entrega": d.get("entrega") or ""})
@@ -322,6 +361,7 @@ def siguiente(db, cuenta=None):
     ningún video, solo salen uno detrás de otro."""
     return db.execute("SELECT v.id, v.video, v.producto, p.url, p.titulo, p.datos FROM bm.usa_videos v "
                       "JOIN bm.usa_productos p ON p.producto = v.producto AND p.handle IS NOT NULL "
+                      "AND NOT coalesce((p.datos->>'archivado')::boolean, false) "
                       "WHERE v.estado = 'pendiente' " + ("AND v.cuenta = %s " if cuenta else "") +
                       "ORDER BY v.orden, v.id LIMIT 1", ((cuenta,) if cuenta else ())).fetchone()
 
@@ -339,6 +379,7 @@ def publicar(t=None):
     cargar(db)
     if db.execute("SELECT 1 FROM bm.usa_videos WHERE franja=%s", (marca,)).fetchone():
         return {"nota": "nada que hacer"}
+    sincronizar(db)  # 21-dic: si Luis archivó un producto, sus videos no salen
     listas, faltan = [], []
     for letra in CUENTAS:
         try:

@@ -155,3 +155,30 @@ def test_parecidas_detecta_repetidos():
     assert usa.parecidas("ffff0000ffff0000", "ffff0000ffff0001")
     assert not usa.parecidas("ffff0000ffff0000", "0000ffff0000ffff")
     assert not usa.parecidas(None, "ffff0000ffff0000")
+
+
+@pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
+def test_producto_archivado_no_publica(monkeypatch):
+    """21-dic: Luis archivó un portarrollos repetido: sus videos ya no salen (llevarían a una página que no existe)."""
+    from zoneinfo import ZoneInfo
+    import publicar as pub
+    import psycopg
+    from trabajador import cola, ensayo_usa
+    db = psycopg.connect(host="/tmp/pgt", port=55432, dbname="hogariva", user="hogariva", autocommit=True,
+                         options="-c search_path=bm,public")
+    db.execute(usa.SQL)
+    monkeypatch.setattr(usa, "conectar", lambda: db)
+    monkeypatch.setattr(cola, "conectar", lambda: db)
+    db.execute("DELETE FROM bm.usa_videos; DELETE FROM bm.usa_productos; DELETE FROM tareas WHERE tipo='preparar_video'")
+    cal = [{"cuenta": "A", "producto": "P1", "url": "https://t/@a/video/1"}, {"cuenta": "B", "producto": "P2", "url": "https://t/@b/video/2"}]
+    monkeypatch.setattr(ensayo_usa, "leer_todo", lambda db=None: {"__calendarios__": cal})
+    for p in ("P1", "P2"):
+        db.execute("INSERT INTO bm.usa_productos (producto, handle, url, titulo, datos) VALUES (%s,%s,%s,%s,%s)",
+                   (p, p.lower(), f"https://hogariva.shop/products/{p.lower()}", f"Title {p}", json.dumps({"cover": "x"})))
+    monkeypatch.setattr(pub, "cuenta_usa", lambda letra, sesion=None: ("instagram", "id" + letra))
+    monkeypatch.setattr(usa, "activos", lambda tok=None: {"p2"})
+    t = dt.datetime(2026, 12, 21, 8, 5, tzinfo=ZoneInfo(usa.ET))
+    assert usa.publicar(t)["nota"].startswith("Title P2")
+    assert usa.publicar(t.replace(hour=11))["nota"] == "no hay videos con producto en la tienda"
+    monkeypatch.setattr(usa, "activos", lambda tok=None: {"p1", "p2"})  # lo reactivó
+    assert usa.publicar(t.replace(hour=14))["nota"].startswith("Title P1")
