@@ -51,3 +51,11 @@ def test_panel_completo(tmp_path, monkeypatch):
     h = panel_usa.pagina(d, base="/revisar/x/")
     assert "Sink Caddy" in h and "ver en Instagram" in h and "Falta configurar Facebook" in h
     assert "producto archivado: no sale" in h and "39%" in h
+
+
+def test_rutas_panel_total():
+    """21-dic: cualquier pestaña vieja (?v=semana) abre el panel de EE. UU.; el viejo vive en /colombia/."""
+    src = (Path(__file__).resolve().parents[1] / "lectura.py").read_text(encoding="utf-8")
+    assert 'f"/revisar/{REVISAR}/colombia/"' in src and 'f"/revisar/{REVISAR}/colombia/accion"' in src
+    i = src.index("async def pagina_revisar")
+    assert "panel_usa.leer" in src[i:i + 700] and "query_params" not in src[i:i + 700]
