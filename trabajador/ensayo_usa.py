@@ -31,24 +31,26 @@ from trabajador import ensayo_shop as base  # noqa: E402
 
 import datetime as _dt
 
-# 20-dic (Luis): "no ha hecho la búsqueda". La búsqueda de Estados Unidos corre UNA vez por semana (lunes a domingo),
-# con productos NUEVOS (los ya probados no se repiten: no se gastan créditos dos veces en lo mismo).
-# (u1 = primer ensayo; u2 = reuso de los videos de u1 con el proveedor arreglado.)
-_iso = _dt.date.today().isocalendar()
-VERSION = f"u{_iso[0]}w{_iso[1]:02d}"
+# 22-dic (Luis): la búsqueda ya NO tiene fecha fija. Arranca sola cuando a la fila le queda 1 semana o menos y sigue
+# hasta sumar MÁS de 1 semana de videos ganadores nuevos; ahí para y espera a que vuelva a faltar. Cada búsqueda es
+# una "corrida" con su propia versión (u + fecha y hora). Las semanales viejas (u2026w51…) siguen valiendo igual.
+VERSION = f"u{_dt.date.today().isocalendar()[0]}w{_dt.date.today().isocalendar()[1]:02d}"
 ANTERIOR = "u1"
 CANDADO = 771720
+POR_DIA_REAL = 4           # 4 horarios al día; cada video sale en Instagram y Facebook a la vez
+META_DIAS = 7              # buscar cuando a la fila le quedan 7 días o menos, y sumar más de 7 días nuevos
+ESPERA_SI_FALTA_H = 24     # si una búsqueda no alcanzó la meta, la siguiente espera 24 h (no quemar créditos)
 REGION = "US"
 MIN_VISTAS = int(os.environ.get("USA_MIN_VISTAS", "50000"))
 VENDE_PIDE = 10
 VENDE_LEIDOS = 15
-MAX_PRODUCTOS = int(os.environ.get("USA_MAX_PRODUCTOS", "25"))
-MAX_VIDEOS = 15
+MAX_PRODUCTOS = int(os.environ.get("USA_MAX_PRODUCTOS", "40"))
+MAX_VIDEOS = 60          # 22-dic (Luis): 3 ganadores es el MÍNIMO; se revisan todos los videos y entran todos los ganadores
 MIN_GANANCIA = 20.0        # USD por venta
 # 18-dic (Luis): "primero bodegas de EE. UU.; si no, desde China con el envío más corto".
 ARANCEL_CN = 0.40          # arancel estimado sobre el costo del producto chino (MFN + Sección 301 25 % + 12,5 %)
 ADUANA_CN = 2.0            # USD de trámite de aduana por paquete (estimado)
-MAX_DIAS_CN = 15           # desde China solo envíos que lleguen en 15 días o menos
+MAX_DIAS_CN = 7            # 22-dic (Luis): desde China solo envíos que lleguen en 7 días o menos
 COMISIONES = 0.08          # pasarela + otros, sobre el precio de venta
 POR_DIA = 8
 CUENTAS = ("A", "B")
@@ -90,11 +92,22 @@ def guardar(db, clave, orden, datos):
                (VERSION, clave, orden, json.dumps(datos, ensure_ascii=False, default=str)))
 
 
+_EN_CORRIDA = [False]
+
+
+def ultima(db):
+    r = db.execute("SELECT version FROM bm.ensayo_shop WHERE version LIKE 'u%%' AND clave = '__productos__' "
+                   "ORDER BY creado DESC LIMIT 1").fetchone()
+    return r[0] if r else VERSION
+
+
 def leer(db=None):
+    """Datos de la búsqueda en curso (dentro de main) o de la ÚLTIMA búsqueda (panel /usa)."""
     db = db or conectar()
     db.execute(SQL)
+    v = VERSION if _EN_CORRIDA[0] else ultima(db)
     return {c: (d if isinstance(d, (dict, list)) else json.loads(d)) for c, d in db.execute(
-        "SELECT clave, datos FROM bm.ensayo_shop WHERE version=%s ORDER BY orden", (VERSION,)).fetchall()}
+        "SELECT clave, datos FROM bm.ensayo_shop WHERE version=%s ORDER BY orden", (v,)).fetchall()}
 
 
 def probados(db):
@@ -363,122 +376,166 @@ def _cj(p, tok, cn):
 
 # ---------- 3. videos ----------
 def probar(p, tok=None):
+    """22-dic (Luis): PRIMERO el proveedor (lo básico: bodega en EE. UU.; si no, desde China en 7 días o menos). Sin
+    proveedor no se gasta nada en videos. Con proveedor (ya sabemos exactamente qué producto es), se buscan sus videos
+    y cada uno saca su nota (trabajador/nota_video.py). El producto queda VALIDADO con al menos 3 videos ganadores."""
+    import ia
+    from trabajador import nota_video as nv
     from trabajador import semana, simulacro
     from trabajador import video_del_producto as vdp
     t0 = time.time()
-    vids = vdp.shop_videos(p["url"], REGION)
     r = {"producto": p["nombre"], "titulo": p["titulo"], "region": REGION, "vendidos": p["vendidos"], "url": p["url"],
-         "img": p["img"], "precio": p.get("precio"), "videos_total": len(vids)}
+         "img": p["img"], "precio": p.get("precio"), "videos_total": 0, "sirven": 0, "venden": 0, "ganadores": 0,
+         "valido": False, "videos": [], "motivos": {}}
+    r["proveedor"] = proveedor_cj(p, tok)
+    if not r["proveedor"].get("ok"):
+        r["motivo"] = "sin proveedor: " + str(r["proveedor"].get("motivo") or "?")
+        r["minutos"] = round((time.time() - t0) / 60, 1)
+        return r
+    vids = vdp.shop_videos(p["url"], REGION)
+    r["videos_total"] = len(vids)
     vids = sorted(vids, key=lambda v: -v["play_count"])[:MAX_VIDEOS]
     r["con_numeros"] = sum(1 for v in vids if v["play_count"] >= MIN_VISTAS)
     base.revisar_portadas(p, vids)
-    hace_30 = time.time() - 30 * 86400
-    sirven = []
+    ref = ia.bajar_imagen(p["img"])
+    ahora = time.time()
     for v in vids:
-        motivo = None
+        motivo, m = None, {"vistas": v["play_count"],
+                           "dias": round((ahora - v["create_time"]) / 86400) if v.get("create_time") else None}
+        # obligatorios (los baratos primero)
         if v["play_count"] < MIN_VISTAS:
             motivo = f"menos de {MIN_VISTAS // 1000} mil vistas"
         elif v.get("mismo") is False:
             motivo = "otro producto"
         elif v.get("negocio"):
-            motivo = "negocio"
+            motivo = "de un negocio"
         elif v.get("texto_pantalla") in ("es", "pt", "otro"):
             motivo = f"texto en pantalla en {v['texto_pantalla']}"
         elif descripcion_no_inglesa(v.get("title")):
             motivo = "descripción en otro idioma"
-        else:
+        if not motivo:
+            m.update(nv.numeros(v["url"]))
+            m["seguidores"] = nv.seguidores((v.get("author") or {}).get("unique_id"))
+            if nv.techo(m) < nv.GANADOR:
+                motivo = f"no puede llegar a ganador (máximo {nv.techo(m)})"
+        if not motivo:
             v["idioma"] = idioma_audio(v)
             if v["idioma"] == "otro":
                 motivo = "habla en otro idioma"
             elif v["idioma"] is None:
                 motivo = "no se pudo escuchar"
-        v["motivo"] = motivo
         if not motivo:
             c = intencion(semana.comentarios(v))
             v["comentarios"] = c
+            m["pide"] = c["pide"] if c["leidos"] >= 5 else None
             v["vende"] = c["leidos"] >= VENDE_LEIDOS and c["pide"] >= VENDE_PIDE
-            sirven.append(v)
+            if nv.techo(m) < nv.GANADOR:
+                motivo = f"no puede llegar a ganador (máximo {nv.techo(m)})"
+        if not motivo:
+            m["demo"] = nv.demo(simulacro._mp4(v["url"]), ref, p.get("en") or p["nombre"])
+        if not motivo:
+            m["nota"] = nv.nota(m)
+            v["ganador"] = m["nota"] >= nv.GANADOR
+            if not v["ganador"]:
+                motivo = f"nota {m['nota']} (ganador desde {nv.GANADOR})"
+        v["motivo"], v["medidas"] = motivo, m
     simulacro.MP4S.clear()
-    r["sirven"] = len(sirven)
-    r["venden"] = sum(1 for v in sirven if v.get("vende"))
-    r["recientes"] = sum(1 for v in sirven if (v.get("create_time") or 0) >= hace_30)
-    r["motivos"] = {}
+    ganadores = [v for v in vids if v.get("ganador")]
+    r["ganadores"] = len(ganadores)
+    r["valido"] = len(ganadores) >= nv.MIN_GANADORES
+    # 'sirven' = videos que entran a la fila (usa.subir sube el producto solo si es > 0)
+    r["sirven"] = len(ganadores) if r["valido"] else 0
+    r["venden"] = sum(1 for v in ganadores if v.get("vende")) if r["valido"] else 0
+    if not r["valido"]:
+        r["motivo"] = f"solo {len(ganadores)} video(s) ganador(es); hacen falta {nv.MIN_GANADORES}"
     for v in vids:
         if v.get("motivo"):
-            r["motivos"][v["motivo"]] = r["motivos"].get(v["motivo"], 0) + 1
+            k = re.sub(r"\(.*?\)|\d+", "", v["motivo"]).strip()
+            r["motivos"][k] = r["motivos"].get(k, 0) + 1
     r["videos"] = [{"url": v["url"], "vistas": v["play_count"], "autor": (v.get("author") or {}).get("unique_id"),
                     "fecha": dt.datetime.fromtimestamp(v["create_time"], dt.timezone.utc).strftime("%Y-%m-%d") if v.get("create_time") else "",
                     "texto": str(v.get("title") or "")[:100], "idioma": v.get("idioma"), "motivo": v.get("motivo"),
                     "pide": (v.get("comentarios") or {}).get("pide"), "leidos": (v.get("comentarios") or {}).get("leidos"),
-                    "vende": v.get("vende")} for v in vids]
-    # el proveedor solo se busca si hay videos que sirven (CJ no gasta créditos, pero sí tiempo)
-    r["proveedor"] = proveedor_cj(p, tok) if sirven else {"ok": False, "motivo": "no se buscó: ningún video sirve"}
+                    "vende": v.get("vende"), "ganador": bool(v.get("ganador")), "nota": (v.get("medidas") or {}).get("nota"),
+                    "medidas": v.get("medidas"),
+                    "porque": nv.porque(v["medidas"]) if (v.get("medidas") or {}).get("nota") is not None else None}
+                   for v in vids]
     r["minutos"] = round((time.time() - t0) / 60, 1)
     return r
 
 
 # ---------- 4. calendario: 8 al día en 2 cuentas ----------
+def _usables(x):
+    """Videos de un producto que entran a la fila: corridas nuevas = solo ganadores de productos validados; las
+    viejas (antes del 22-dic) = los que no tenían motivo."""
+    if "valido" in x:
+        vs = [v for v in x.get("videos") or [] if v.get("ganador")] if x.get("valido") else []
+        return sorted(vs, key=lambda v: -(v.get("nota") or 0))
+    vs = [v for v in x.get("videos") or [] if not v.get("motivo")]
+    return sorted(vs, key=lambda v: (not v.get("vende"), -(v.get("vistas") or 0)))
+
+
 def calendario(rs):
-    """Reparte los videos que sirven de productos con proveedor en EE. UU.: primero los que venden. Rota productos para
-    que una cuenta no repita el mismo producto el mismo día."""
+    """Reparte TODOS los videos que entran (los días que hagan falta), rotando productos: el mismo producto no sale
+    dos veces el mismo día. Primero los de bodega en EE. UU."""
     colas = []
+
     def _cn(x):
         return (x.get("proveedor") or {}).get("origen", "US") != "US"
-    for x in sorted(rs, key=lambda x: (_cn(x), -x.get("venden", 0), -x.get("sirven", 0))):  # primero bodega en EE. UU.
+    for x in sorted(rs, key=lambda x: (_cn(x), -x.get("venden", 0), -x.get("sirven", 0))):
         if not (x.get("proveedor") or {}).get("ok"):
             continue
-        vs = [v for v in x.get("videos") or [] if not v.get("motivo")]
-        vs.sort(key=lambda v: (not v.get("vende"), -(v.get("vistas") or 0)))
+        vs = _usables(x)
         if vs:
-            colas.append([x["producto"], vs])
-    cal = []
-    for dia in DIAS:
-        hoy = {c: set() for c in CUENTAS}
+            colas.append([x["producto"], list(vs)])
+    cal, n = [], 0
+    while any(c[1] for c in colas) and n < 400:
+        dia = DIAS[n % 7] if n < 7 else f"Día {n + 1}"
+        hoy = set()
         for h in HORAS:
-            for cuenta in CUENTAS:
-                elegido = None
-                for item in colas:
-                    if item[1] and item[0] not in hoy[cuenta]:
-                        elegido = item
-                        break
-                if not elegido:
-                    cal.append({"dia": dia, "hora": h, "cuenta": cuenta, "producto": None})
-                    continue
-                v = elegido[1].pop(0)
-                hoy[cuenta].add(elegido[0])
-                colas.remove(elegido)
-                colas.append(elegido)  # rota: el siguiente turno toma otro producto
-                cal.append({"dia": dia, "hora": h, "cuenta": cuenta, "producto": elegido[0], "url": v["url"],
-                            "vende": bool(v.get("vende")), "vistas": v.get("vistas")})
+            elegido = next((c for c in colas if c[1] and c[0] not in hoy), None)
+            if not elegido:
+                elegido = next((c for c in colas if c[1]), None)  # solo queda un producto: se repite antes que dejar el hueco
+            if not elegido:
+                break
+            v = elegido[1].pop(0)
+            hoy.add(elegido[0])
+            colas.remove(elegido)
+            colas.append(elegido)
+            cal.append({"dia": dia, "hora": h, "cuenta": CUENTAS[len(cal) % 2], "producto": elegido[0], "url": v["url"],
+                        "vende": bool(v.get("vende")), "vistas": v.get("vistas"), "nota": v.get("nota")})
+        n += 1
     return cal
 
 
 # ---------- reporte ----------
-def resumen(rs, cal):
-    meta = POR_DIA * len(DIAS)
-    llenos = sum(1 for c in cal if c.get("producto"))
+def resumen(rs, cal, falta=None):
+    from trabajador import nota_video as nv
     con_prov = [x for x in rs if (x.get("proveedor") or {}).get("ok")]
     con_us = [x for x in con_prov if x["proveedor"].get("origen", "US") == "US"]
-    con_margen = [x for x in con_prov if (x["proveedor"].get("ganancia") or 0) >= MIN_GANANCIA]
-    l = [f"🇺🇸 Ensayo Estados Unidos (modo prueba, nada se publicó): {len(rs)} productos de hogar de TikTok Shop US.",
-         f"• Videos que sirven (inglés o sin voz, mismo producto, {MIN_VISTAS // 1000} mil+): {sum(x.get('sirven', 0) for x in rs)} · "
-         f"que VENDEN: {sum(x.get('venden', 0) for x in rs)}",
-         f"• Productos con proveedor: {len(con_prov)} (🇺🇸 bodega en EE. UU.: {len(con_us)} · 🇨🇳 desde China rápido: {len(con_prov) - len(con_us)}) · "
-         f"con {MIN_GANANCIA:.0f}+ USD de ganancia al precio de TikTok: {len(con_margen)}",
-         f"• Calendario de la semana (8 al día en 2 cuentas): {llenos} de {meta} lugares llenos."]
+    validos = [x for x in rs if x.get("valido")]
+    ganadores = sum(x.get("sirven", 0) for x in validos)
+    l = [f"🇺🇸 Búsqueda Estados Unidos terminada: revisé {len(rs)} productos de hogar de TikTok Shop US.",
+         f"• Con proveedor: {len(con_prov)} (🇺🇸 bodega en EE. UU.: {len(con_us)} · 🇨🇳 desde China en {MAX_DIAS_CN} días o menos: "
+         f"{len(con_prov) - len(con_us)}). Sin proveedor no se revisaron videos.",
+         f"• Validados (al menos {nv.MIN_GANADORES} videos con nota {nv.GANADOR}+): {len(validos)} productos · "
+         f"{ganadores} videos ganadores = {ganadores / POR_DIA_REAL:.1f} días de publicaciones.",
+         ]
+    for x in sorted(validos, key=lambda x: -x.get("sirven", 0))[:10]:
+        notas = sorted((v.get("nota") or 0 for v in x.get("videos") or [] if v.get("ganador")), reverse=True)
+        l.append(f"   ✅ {x['producto']}: {x['sirven']} ganadores (notas {', '.join(map(str, notas[:5]))})")
+    if falta:
+        l.append(f"⚠️ No alcancé la meta: faltan {falta} videos para completar una semana. Vuelvo a buscar en "
+                 f"{ESPERA_SI_FALTA_H} h con productos nuevos.")
     mot = {}
     for x in rs:
-        pv = x.get("proveedor") or {}
-        if not pv.get("ok"):
-            m = str(pv.get("motivo") or "?").split(":")[0]
-            mot[m] = mot.get(m, 0) + 1
+        if not x.get("valido"):
+            k = str(x.get("motivo") or "?").split(":")[0]
+            k = re.sub(r"\d+", "N", k)
+            mot[k] = mot.get(k, 0) + 1
     if mot:
-        l.append("• Sin proveedor, por qué: " + " · ".join(f"{k}: {n}" for k, n in sorted(mot.items(), key=lambda z: -z[1])))
-    base_url = os.environ.get("PANEL_BASE") or (os.environ.get("MEDIOS_URL") or "").rsplit("/medios", 1)[0]
-    rk = os.environ.get("REVISAR_CLAVE", "")
-    if base_url and len(rk) >= 32:
-        l.append(f"Detalle: {base_url}/revisar/{rk}/usa")
-    l.append("Mándale esta captura a Claude.")
+        l.append("• No validados: " + " · ".join(f"{k}: {n}" for k, n in sorted(mot.items(), key=lambda z: -z[1])))
+    l.append("Los productos validados se suben solos a la tienda y sus videos entran a la fila.")
     return "\n".join(l)
 
 
@@ -503,7 +560,8 @@ def pagina(datos):
         else:
             prov = "❌ Proveedor: " + _e(pv.get("motivo") or "—")
         vids = "".join(
-            f"<li>{'💰' if v.get('vende') else ('✅' if not v.get('motivo') else '❌')} "
+            f"<li>{'🏆' if v.get('ganador') else ('💰' if v.get('vende') else ('✅' if not v.get('motivo') else '❌'))} "
+            + (f"<b>nota {v['nota']}</b> · " if v.get("nota") is not None else "") + 
             f"<a href='{_e(v['url'])}' target=_blank>{(v.get('vistas') or 0) / 1000:.0f} mil</a> · {_e(v.get('fecha'))} · @{_e(v.get('autor'))} · "
             + (f"{_e(v.get('pide'))} % piden ({_e(v.get('leidos'))} leídos) · {_e(v.get('idioma'))}" if not v.get("motivo") else _e(v.get("motivo")))
             + f" · {_e((v.get('texto') or '')[:60])}</li>" for v in x.get("videos") or [])
@@ -511,7 +569,7 @@ def pagina(datos):
         cards.append(f"""<div class=c><h3>{_e(x['producto'])} <small>(US · {x.get('vendidos', 0):,} vendidos · {_e(x.get('precio') or '?')} USD)</small></h3>
 <p><a href='{_e(x.get('url'))}' target=_blank>Ver en TikTok Shop</a> · {_e(x.get('titulo', '')[:90])}</p>
 <p>Videos de afiliadas: {x.get('videos_total', 0)} · con {MIN_VISTAS // 1000} mil+: {x.get('con_numeros', 0)} ·
-<b>sirven: {x.get('sirven', 0)}</b> · <b>💰 venden: {x.get('venden', 0)}</b> · del último mes: {x.get('recientes', 0)} · {x.get('minutos')} min</p>
+<b>🏆 ganadores: {x.get('ganadores', x.get('sirven', 0))}</b> · <b>{'✅ validado' if x.get('valido', x.get('sirven')) else '❌ no validado'}</b> · del último mes: {x.get('recientes', 0)} · {x.get('minutos')} min</p>
 <p>{prov}</p><p style=color:#777>Descartados: {mot or '—'}</p>{('<p style=color:#b00>' + _e(x['error']) + '</p>') if x.get('error') else ''}<ol>{vids}</ol></div>""")
     filas = "".join(f"<tr><td>{_e(c['dia'])}</td><td>{_e(c['hora'])}</td><td>{_e(c['cuenta'])}</td><td>"
                     + (f"{'💰 ' if c.get('vende') else ''}<a href='{_e(c.get('url'))}' target=_blank>{_e(c['producto'])}</a>" if c.get("producto") else "<span style=color:#b00>vacío</span>")
@@ -519,75 +577,121 @@ def pagina(datos):
     return f"""<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Ensayo Estados Unidos</title><style>body{{font-family:system-ui;background:#f6f2ee;padding:16px;max-width:960px;margin:auto}}
 .c,table{{background:#fff;border-radius:12px;padding:12px 16px;margin:12px 0}}td{{padding:3px 12px}}small{{color:#888;font-weight:normal}}</style>
-<h2>🇺🇸 Ensayo Estados Unidos (modo prueba: nada se publicó)</h2>
-<p>Sirve = video de afiliada del MISMO producto, en inglés o sin voz, {MIN_VISTAS // 1000} mil+ vistas, sin negocio.
-💰 Vende = de {VENDE_LEIDOS}+ comentarios, {VENDE_PIDE} %+ piden comprarlo. Entra al calendario si hay proveedor: primero bodega en EE. UU.; si no, desde China con envío de 15 días o menos.</p>
+<h2>🇺🇸 Última búsqueda de Estados Unidos</h2>
+<p>Orden: primero el proveedor (bodega en EE. UU.; si no, desde China en {MAX_DIAS_CN} días o menos), después los videos.
+Cada video: mismo producto, en inglés o sin voz, {MIN_VISTAS // 1000} mil+ vistas, sin negocio, y su NOTA de 0 a 100.
+🏆 Ganador = nota 70+. El producto se valida con al menos 3 ganadores y solo sus ganadores entran a la fila.</p>
 <h3>Calendario de la semana: {llenos} de {meta} (8 al día, cuentas A y B)</h3>
 <table><tr><td><b>Día</b></td><td><b>Hora (este)</b></td><td><b>Cuenta</b></td><td><b>Video</b></td></tr>{filas}</table>
 {''.join(cards) or '<p>Todavía no hay resultados: tarda 1 a 3 horas.</p>'}"""
 
 
-def main():
+def dias_en_fila(db):
+    """Días de publicaciones que quedan: videos pendientes (de productos no archivados) + los ganadores de corridas
+    terminadas que todavía no entraron a la fila, a 4 por día."""
+    pend = db.execute("SELECT count(*) FROM bm.usa_videos v LEFT JOIN bm.usa_productos p ON p.producto = v.producto "
+                      "WHERE v.estado = 'pendiente' AND NOT coalesce((p.datos->>'archivado')::boolean, false)").fetchone()[0]
+    # lo que ya encontró una búsqueda terminada y todavía no pasó a la fila (usa.cargar corre cada 5 min)
+    cargados = {u for (u,) in db.execute("SELECT video FROM bm.usa_videos").fetchall()}
+    sin_cargar = {c.get("url") for c in leer_todo(db).get("__calendarios__") or [] if c.get("url")} - cargados
+    return (pend + len(sin_cargar)) / POR_DIA_REAL
+
+
+def corrida_abierta(db):
+    """Versión de una búsqueda que empezó y no terminó (para seguirla sin repetir gasto), o None."""
+    for (v,) in db.execute("SELECT DISTINCT version FROM bm.ensayo_shop WHERE version LIKE 'u20%%' "
+                           "AND clave = '__productos__' ORDER BY version DESC").fetchall():
+        if not db.execute("SELECT 1 FROM bm.semana_marcas WHERE clave = %s", (f"ensayo_usa_{v}_hecho",)).fetchone():
+            return v
+    return None
+
+
+def en_espera(db, ahora=None):
+    ahora = ahora or dt.datetime.now(dt.timezone.utc)
+    r = db.execute("SELECT max(creada) FROM bm.semana_marcas WHERE clave LIKE 'usa_busqueda_corta:%%'").fetchone()
+    return bool(r and r[0] and ahora - r[0] < dt.timedelta(hours=ESPERA_SI_FALTA_H))
+
+
+def main(ahora=None):
+    global VERSION
+    from trabajador import nota_video as nv
+    from trabajador import semana
     db = conectar()
     if not db.execute("SELECT pg_try_advisory_lock(%s)", (CANDADO,)).fetchone()[0]:
         return {"nota": "ya está corriendo"}
-    from trabajador import semana
-    if db.execute("SELECT 1 FROM bm.semana_marcas WHERE clave=%s", (f"ensayo_usa_{VERSION}_hecho",)).fetchone():
-        return {"nota": "ya se hizo"}
+    ahora = ahora or dt.datetime.now(dt.timezone.utc)
+    abierta = corrida_abierta(db)
+    if abierta:
+        VERSION = abierta
+    else:
+        dias = dias_en_fila(db)
+        if dias > META_DIAS:
+            return {"nota": f"la fila alcanza {dias:.1f} días: todavía no hace falta buscar"}
+        if en_espera(db, ahora):
+            return {"nota": "la última búsqueda no alcanzó la meta: espero 24 h antes de otra"}
+        VERSION = f"u{ahora:%Y%m%d%H%M}"
+    _EN_CORRIDA[0] = True
     datos = leer(db)
-    previo = {}
+    meta = int(META_DIAS * POR_DIA_REAL) + 1   # MÁS de una semana de videos nuevos
     if "__productos__" in datos:
         ps = datos["__productos__"]
     else:
-        vistos = probados(db)
-        ps = [p for p in productos(excluir=vistos)]
+        ps = productos(excluir=probados(db))
         if not ps:
-            semana.avisar("⛔ Ensayo Estados Unidos: ScrapeCreators no devolvió productos. Lo reintento solo en 30 min.")
+            semana.avisar("⛔ Búsqueda Estados Unidos: ScrapeCreators no devolvió productos nuevos. Lo reintento solo en 30 min.")
             return {"nota": "sin productos"}
         guardar(db, "__productos__", -1, ps)
-        semana.avisar(f"🇺🇸 Empecé la búsqueda semanal de Estados Unidos con {len(ps)} productos de hogar NUEVOS. "
-                      "Tarda 1 a 3 horas; los que pasen se suben solos a la tienda y entran al calendario.")
+        semana.avisar(f"🇺🇸 A la fila le queda 1 semana o menos: empecé a buscar productos ganadores ({len(ps)} candidatos). "
+                      f"Primero el proveedor, luego los videos; paro al sumar más de una semana ({meta} videos ganadores).")
     tok = None
     try:
         import radar
         tok = radar.cj_token()
     except BaseException:
         pass
+    nuevos = sum(v.get("sirven", 0) for k, v in datos.items() if not k.startswith("__") and isinstance(v, dict))
     for i, p in enumerate(ps):
+        if nuevos >= meta:
+            break
         if p["nombre"] in datos:
             continue
         try:
-            viejo = previo.get(p["nombre"])
-            if isinstance(viejo, dict) and not viejo.get("error"):
-                # los videos ya se revisaron en u1: no se gastan créditos otra vez, solo se busca el proveedor
-                r = dict(viejo)
-                r["proveedor"] = proveedor_cj(p, tok) if r.get("sirven") else {"ok": False, "motivo": "no se buscó: ningún video sirve"}
-            else:
-                r = probar(p, tok)
+            r = probar(p, tok)
         except Exception as e:
-            r = {"producto": p["nombre"], "error": str(e)[:200], "sirven": 0, "venden": 0}
+            r = {"producto": p["nombre"], "error": str(e)[:200], "sirven": 0, "venden": 0, "valido": False,
+                 "motivo": "error: " + str(e)[:80]}
         guardar(db, p["nombre"], i, r)
-        print(f"· {p['nombre']}: sirven {r.get('sirven')} · venden {r.get('venden')} · "
-              f"proveedor {(r.get('proveedor') or {}).get('ok')} · {r.get('minutos')} min", flush=True)
+        nuevos += r.get("sirven", 0)
+        print(f"· {p['nombre']}: proveedor {(r.get('proveedor') or {}).get('ok')} · ganadores {r.get('ganadores')} · "
+              f"válido {r.get('valido')} · llevo {nuevos}/{meta} · {r.get('minutos')} min", flush=True)
     rs = [v for k, v in leer(db).items() if not k.startswith("__")]
     cal = calendario(rs)
     guardar(db, "__calendario__", 9999, cal)
     semana.marcar(db, f"ensayo_usa_{VERSION}_hecho")
-    semana.avisar(resumen(rs, cal))
-    return {"nota": resumen(rs, cal)}
+    falta = max(0, meta - nuevos)
+    if falta:
+        semana.marcar(db, f"usa_busqueda_corta:{VERSION}")
+    txt = resumen(rs, cal, falta)
+    semana.avisar(txt)
+    return {"nota": txt, "nuevos": nuevos, "meta": meta, "version": VERSION}
 
 
 def lanzar():
+    """Cada 30 min: solo arranca la búsqueda (aparte, tarda horas) si hace falta o si hay una a medias."""
     import subprocess
     db = conectar()
-    if db.execute("SELECT 1 FROM bm.semana_marcas WHERE clave=%s", (f"ensayo_usa_{VERSION}_hecho",)).fetchone():
-        return {"nota": "ya se hizo"}
+    if not corrida_abierta(db):
+        dias = dias_en_fila(db)
+        if dias > META_DIAS:
+            return {"nota": f"la fila alcanza {dias:.1f} días: no hace falta buscar"}
+        if en_espera(db):
+            return {"nota": "la última búsqueda no alcanzó la meta: espero 24 h"}
     if not db.execute("SELECT pg_try_advisory_lock(%s)", (CANDADO,)).fetchone()[0]:
         return {"nota": "ya está corriendo aparte"}
     db.execute("SELECT pg_advisory_unlock(%s)", (CANDADO,))
     subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--fondo"], cwd=str(RAIZ),
                      stdout=open("/tmp/ensayo_usa.log", "a"), stderr=subprocess.STDOUT, start_new_session=True)
-    return {"nota": "ensayo de Estados Unidos lanzado aparte"}
+    return {"nota": "búsqueda de Estados Unidos lanzada aparte"}
 
 
 if __name__ == "__main__":

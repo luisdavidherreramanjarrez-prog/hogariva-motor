@@ -53,7 +53,7 @@ TIPOS = {
     "ensayo_validacion":  ("trabajador/ensayo.py", 5, {}),    # 17-dic: lanza la prueba de volumen APARTE (no frena la cola)
     "simulacro_semana":   ("trabajador/simulacro.py", 5, {}),  # 17-dic: lanza el simulacro de una semana APARTE
     "ensayo_shop":        ("trabajador/ensayo_shop.py", 5, {}),  # 17-dic: ensayo de TikTok Shop APARTE (una sola vez)
-    "ensayo_usa":         ("trabajador/ensayo_usa.py", 5, {}),   # 18-dic: ensayo Estados Unidos APARTE (una sola vez)
+    "ensayo_usa":         ("trabajador/ensayo_usa.py", 5, {}),   # 22-dic: busca solo cuando a la fila le queda 1 semana o menos
     # 18-dic (Luis): "pasemos al gringo". Productos del ensayo → tienda en inglés; calendario → 8 reels al día (A y B)
     "usa_subir":          ("trabajador/usa.py", 20, {}),
     "usa_publicar":       ("trabajador/usa.py", 5, {}),
