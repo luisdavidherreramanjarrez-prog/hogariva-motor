@@ -58,3 +58,38 @@ def test_el_equipo_cubre_todas_las_areas():
     nombres = {e[0] for e in es.EQUIPO}
     assert {"Buscador de productos", "Validador", "Tienda Shopify", "Editor de videos", "Publicador",
             "Atención al cliente", "Pedidos y envíos", "Aprendizaje"} <= nombres
+
+
+def test_tienda_sin_productos_no_avisa_cada_15_min(monkeypatch):
+    from trabajador import especialistas as e
+    from trabajador import finanzas
+    monkeypatch.setattr(finanzas, "token", lambda: "t")
+    monkeypatch.setattr(finanzas, "gql", lambda t, q, v: {"productsCount": {"count": 0}})
+    ok, det, arreglo = e.tienda(object())
+    assert ok and arreglo == "" and "0 productos" in det
+
+
+def test_mismo_arreglo_se_avisa_una_vez(monkeypatch):
+    from trabajador import especialistas as e
+
+    class R:
+        def __init__(self, v): self.v = v
+        def fetchone(self): return self.v
+
+    class DB:
+        def __init__(self): self.marcas = set()
+        def execute(self, sql, p=()):
+            if "FROM bm.semana_marcas" in sql:
+                return R((1,) if p[0] in self.marcas else None)
+            if "INSERT INTO bm.semana_marcas" in sql:
+                self.marcas.add(p[0])
+                return R(None)
+            if "SELECT ok, escalado" in sql:
+                return R((True, False))
+            return R(None)
+    db = DB()
+    eq = [("Tienda Shopify", "", lambda db: (True, "x", "puse al día el panel"), [])]
+    enviados = []
+    e.ronda(db, enviados.append, None, eq)
+    e.ronda(db, enviados.append, None, eq)
+    assert len(enviados) == 1
