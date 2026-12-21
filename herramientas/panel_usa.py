@@ -311,6 +311,16 @@ text-transform:uppercase;letter-spacing:.04em}.precios b{font-size:15.5px}.preci
 .prod .pie{display:flex;justify-content:space-between;align-items:center;font-size:12.5px;color:var(--mut);margin-top:12px}
 .prod.arch{opacity:.5;filter:grayscale(.6)}
 .resumen{display:flex;gap:24px;flex-wrap:wrap}.resumen div b{display:block;font-size:22px}.resumen div span{font-size:12.5px;color:var(--mut)}
+.tabla{width:100%;border-collapse:collapse;font-size:13.5px}
+.tabla th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);font-weight:700;padding:0 10px 10px}
+.tabla td{padding:10px;border-top:1px solid var(--line);vertical-align:middle}
+.tabla td.n{text-align:center;font-weight:800;font-size:15px;width:84px}.tabla td.n.cero{color:var(--rojo)}
+.tabla .pr{display:flex;align-items:center;gap:10px;min-width:0}.tabla .pr .im{width:40px;height:40px;border-radius:10px;
+background:#EEF1F6 center/cover no-repeat;flex:none}.tabla .pr span{font-weight:600}
+.tabla .bar{display:flex;height:10px;border-radius:99px;overflow:hidden;background:#EDF0F5;min-width:120px}
+.tabla .bar i{display:block;height:100%}
+.vtot{display:flex;align-items:baseline;gap:6px;margin:0 0 10px}.vtot b{font-size:26px;letter-spacing:-.02em}.vtot span{font-size:12.5px;color:var(--mut)}
+@media(max-width:860px){.tabla .col-bar{display:none}.tabla td.n{width:56px;font-size:14px}.tabla{font-size:12.5px}}
 /* videos */
 .vids{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:14px}
 .vids .slot .img{aspect-ratio:9/14}
@@ -603,7 +613,24 @@ def _productos(d):
     activos = [p for p in ps if not p["archivado"]]
     ganancias = [float((p["d"].get("precios") or {}).get("ganancia1") or 0) for p in activos]
     prom = sum(ganancias) / len(ganancias) if ganancias else 0
-    out = ["<section class='card' style='margin-bottom:16px'><div class='resumen'>"
+    filas = sorted(activos, key=lambda p: (-(p["fila"] + p["salieron"]), p["titulo"] or ""))
+    mx = max([p["fila"] + p["salieron"] for p in filas] + [1])
+    tabla = ["<section class='card' style='margin-bottom:16px'><div class='cab'><div><h2>Videos por producto</h2>"
+             f"<p class='sub'>{sum(p['fila'] + p['salieron'] for p in filas)} videos en total entre {len(filas)} productos activos. "
+             "Un producto con 0 en fila deja de salir.</p></div><div class='leg'><span><i style='background:#1F9D55'></i>ya salieron</span>"
+             "<span><i style='background:#3B6FD8'></i>en fila</span></div></div><table class='tabla'><thead><tr><th>Producto</th>"
+             "<th style='text-align:center'>Total</th><th style='text-align:center'>Salieron</th><th style='text-align:center'>En fila</th>"
+             "<th class='col-bar'></th></tr></thead><tbody>"]
+    for p in filas:
+        tot = p["fila"] + p["salieron"]
+        tabla.append(f"<tr><td><a class='pr' href='{_e(p['url'])}' target='_blank'><div class='im'{_bg(p['imagen'])}></div>"
+                     f"<span>{_e(p['titulo'])}</span></a></td><td class='n {'cero' if not tot else ''}'>{tot}</td>"
+                     f"<td class='n'>{p['salieron']}</td><td class='n {'cero' if not p['fila'] else ''}'>{p['fila']}</td>"
+                     f"<td class='col-bar'><div class='bar' style='width:{max(8, 100 * tot / mx):.0f}%'>"
+                     f"<i style='width:{100 * p['salieron'] / max(tot, 1):.0f}%;background:#1F9D55'></i>"
+                     f"<i style='width:{100 * p['fila'] / max(tot, 1):.0f}%;background:#3B6FD8'></i></div></td></tr>")
+    tabla.append("</tbody></table></section>")
+    out = ["".join(tabla) + "<section class='card' style='margin-bottom:16px'><div class='resumen'>"
            f"<div><b>{len(activos)}</b><span>activos</span></div><div><b>{len(ps) - len(activos)}</b><span>archivados</span></div>"
            f"<div><b>${prom:.2f}</b><span>ganancia promedio (Buy 1)</span></div>"
            f"<div><b>{sum(p['fila'] for p in activos)}</b><span>videos en fila</span></div></div></section><div class='prods'>"]
@@ -616,9 +643,10 @@ def _productos(d):
                    f"<div class='img'{_bg(p['imagen'])}>"
                    + (f"<span class='badge'>Buy 2 ahorra {ah}%</span>" if ah else "")
                    + f"<span class='or'>{origen}</span></div></a><div class='tx'><h4>{_e(p['titulo'])}</h4>"
-                   f"<div class='precios'><div><small>Buy 1</small><b>${_e(b1)}</b></div><div><small>Buy 2</small><b>${_e(b2)}</b></div>"
-                   f"<div class='g'><small>Ganas</small><b>${_e(pr.get('ganancia1'))}</b></div></div>"
-                   f"<div class='pie'><span>{p['fila']} en fila · {p['salieron']} enviados</span>"
+                   f"<div class='vtot'><b>{p['fila'] + p['salieron']}</b><span>videos · {p['salieron']} salieron · {p['fila']} en fila</span></div>"
+                   f"<div class='precios'><div><small>Buy 1</small><b>{_m(b1)}</b></div><div><small>Buy 2</small><b>{_m(b2)}</b></div>"
+                   f"<div class='g'><small>Ganas</small><b>{_m(pr.get('ganancia1'))}</b></div></div>"
+                   f"<div class='pie'><span></span>"
                    + ("<span class='pill mal'>archivado</span>" if p["archivado"] else "<span class='pill ok'>activo</span>")
                    + "</div></div></div>")
     out.append("</div>")
@@ -644,6 +672,13 @@ def _videos(d):
                        "</div></div>" for i, v in enumerate(d["fila"][:12], 1)) or "<p class='vacio-g'>La fila está vacía.</p>")
     out.append("</div></section>")
     return "".join(out)
+
+
+def _m(x):
+    try:
+        return f"${float(x):.2f}"
+    except (TypeError, ValueError):
+        return "—"
 
 
 def _nombre(c):
