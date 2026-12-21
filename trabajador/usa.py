@@ -97,7 +97,8 @@ Use ONLY what the title says: do not invent sizes, materials, discounts, guarant
 Answer ONLY JSON: {{"title": "clear product name, max 60 characters, Title Case, no brand names",
 "hook": "one short sentence about the problem it solves",
 "bullets": ["3 to 4 short benefits, each max 12 words"],
-"cover": "max 5 words for a video cover"}}"""
+"cover": "max 5 words for a video cover",
+"model": "if the title names an exact model (size, tiers, color), describe it in max 8 plain words; else empty"}}"""
 
 
 def textos_en(titulo):
@@ -113,7 +114,7 @@ def textos_en(titulo):
         return respaldo
     return {"title": str(r["title"]).strip()[:70], "hook": str(r.get("hook") or "").strip()[:160],
             "bullets": [str(b).strip()[:100] for b in (r.get("bullets") or []) if str(b).strip()][:4],
-            "cover": str(r.get("cover") or respaldo["cover"]).strip()[:40]}
+            "cover": str(r.get("cover") or respaldo["cover"]).strip()[:40], "model": str(r.get("model") or "").strip()[:80]}
 
 
 def entrega(pv):
@@ -132,6 +133,8 @@ def descripcion(tx, pv):
         partes.append(f"<p><strong>{html.escape(tx['hook'])}</strong></p>")
     if tx.get("bullets"):
         partes.append("<ul>" + "".join(f"<li>{html.escape(b)}</li>" for b in tx["bullets"]) + "</ul>")
+    if tx.get("model"):
+        partes.append(f"<p>Model: {html.escape(tx['model'])}.</p>")
     partes.append(f"<p>🚚 {html.escape(entrega(pv))}</p>")
     partes.append("<p>🔁 Questions or problems with your order? Message us and we'll help.</p>")
     return "".join(partes)
@@ -157,7 +160,9 @@ def fotos(pv, img_tiktok):
             out = [d.get("bigImage")] + list(imgs)
     except Exception:
         out = []
-    out = [u for u in dict.fromkeys(out) if str(u or "").startswith("http")][:6]
+    if pv.get("variante_img"):  # 21-dic: la foto del modelo que se vende va primero (y es la referencia)
+        out = [pv["variante_img"]] + list(out)
+    out = [u for u in dict.fromkeys(out) if str(u or "").startswith("http")][:8]
     return out or ([img_tiktok] if img_tiktok else [])
 
 
@@ -166,7 +171,9 @@ def revisar_coherencia(r, pv, tx, imgs):
     Solo quedan las fotos del MISMO producto (sin collages de otros productos ni packs x2/x3), y el producto se sube
     solo si lo que manda el proveedor es lo que promete la página (no un repuesto, recambio o accesorio)."""
     from trabajador import coherencia
-    buenas, malas = coherencia.revisar_fotos(imgs, r.get("img"), tx.get("title") or r.get("titulo"))
+    modelo = pv.get("variante") or ""
+    buenas, malas = coherencia.revisar_fotos(imgs, pv.get("variante_img") or r.get("img"), tx.get("title") or r.get("titulo"),
+                                             modelo=modelo)
     if not buenas:
         return [], "ninguna foto del proveedor muestra el producto"
     foto_prov = coherencia._imagen(buenas[0])
@@ -184,7 +191,8 @@ def armar(r):
     pv = r.get("proveedor") or {}
     if not pv.get("ok"):
         return None, "sin proveedor"
-    tx = textos_en(r.get("titulo") or r.get("producto"))
+    base_titulo = r.get("titulo") or r.get("producto")
+    tx = textos_en(f"{base_titulo} (model: {pv['variante']})" if pv.get("variante") else base_titulo)
     pr = precios3(pv, r.get("precio"))
     p1, p2, p3 = pr["buy1"], pr["buy2"], pr["buy3"]
     imgs = fotos(pv, r.get("img"))
@@ -210,6 +218,7 @@ def armar(r):
           for k, val in (("proveedor", pv.get("fuente") or "CJ"), ("proveedor_link", pv.get("link") or ""),
                          ("ae_pid" if pv.get("fuente") == "AliExpress" else "cj_pid", pid),
                          ("origen_envio", pv.get("origen", "US")), ("mercado", "US"), ("producto_ensayo", r.get("producto")),
+                         ("variante", pv.get("variante")), ("cj_vid", pv.get("vid")),
                          ("publicado_por", "servidor-usa")) if val]
     entrada = {"title": tx["title"], "descriptionHtml": descripcion(tx, pv), "vendor": "Hogariva", "status": "ACTIVE",
                "tags": ["hogariva", "usa", "auto-servidor"], "metafields": mf,
@@ -239,6 +248,9 @@ def parecidas(a, b, max_bits=8):
     return bool(a and b) and bin(int(a, 16) ^ int(b, 16)).count("1") <= max_bits
 
 
+TITULOS = {}  # 21-dic: título actual en Shopify (si se corrige en la tienda, el panel y los videos usan el nuevo)
+
+
 def activos(tok=None):
     """21-dic: {handle: foto principal} de los productos ACTIVOS en Shopify (si Luis archiva uno, sus videos no salen;
     la foto la usa el panel)."""
@@ -246,11 +258,12 @@ def activos(tok=None):
     tok = tok or finanzas.token()
     out, cur = {}, None
     for _ in range(20):
-        d = finanzas.gql(tok, "query($c:String){ products(first:100, after:$c, query:\"status:active\"){ nodes{ handle "
+        d = finanzas.gql(tok, "query($c:String){ products(first:100, after:$c, query:\"status:active\"){ nodes{ handle title "
                               "featuredImage{ url } } pageInfo{ hasNextPage endCursor } } }", {"c": cur})
         d = d.get("data", d)
         for n in d["products"]["nodes"]:
             out[n["handle"]] = ((n.get("featuredImage") or {}).get("url") or "")
+            TITULOS[n["handle"]] = n.get("title") or ""
         if not d["products"]["pageInfo"]["hasNextPage"]:
             break
         cur = d["products"]["pageInfo"]["endCursor"]
@@ -294,6 +307,9 @@ def sincronizar(db, tok=None):
         nuevo = {"archivado": handle not in ok}
         if fotos.get(handle):
             nuevo["imagen"] = fotos[handle]
+        if TITULOS.get(handle):
+            db.execute("UPDATE bm.usa_productos SET titulo = %s WHERE producto = %s AND titulo IS DISTINCT FROM %s",
+                       (TITULOS[handle], producto, TITULOS[handle]))
         if any(d.get(k) != v for k, v in nuevo.items()):
             db.execute("UPDATE bm.usa_productos SET datos = coalesce(datos, '{}'::jsonb) || %s::jsonb WHERE producto = %s",
                        (json.dumps(nuevo), producto))
