@@ -108,3 +108,18 @@ def test_conversaciones_con_traduccion():
     c = a.conversaciones()
     assert c[0]["usuario"] == "vocero:1"
     assert [(m["texto"], m["es"]) for m in c[0]["mensajes"]] == [("how much?", "¿cuánto?"), ("It's $31.99", "Cuesta $31.99")]
+
+
+def test_asistente_prueba_openrouter_gratis_antes_de_claude(monkeypatch):
+    from ventas import asistente as A
+    orden = []
+    monkeypatch.setenv("GROQ_KEY", "g")
+    monkeypatch.setenv("GEMINI_KEY", "m")
+    monkeypatch.setenv("OPENROUTER_KEY", "o")
+    monkeypatch.setenv("ANTHROPIC_KEY", "a")
+    monkeypatch.setattr(A, "_groq", lambda mo, p, c: orden.append("groq"))
+    monkeypatch.setattr(A, "_gemini", lambda mo, p, c: orden.append("gemini"))
+    monkeypatch.setattr(A, "_openrouter", lambda mo, p, c: orden.append("openrouter:" + mo) or '{"respuesta": "Hi!"}')
+    monkeypatch.setattr(A, "_claude", lambda mo, p, c: orden.append("claude"))
+    assert A.ia("x")["respuesta"] == "Hi!"
+    assert "claude" not in orden and all(o.endswith(":free") for o in orden if o.startswith("openrouter"))

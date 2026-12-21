@@ -241,6 +241,21 @@ def _gemini(modelo, prompt, clave):
 
 
 CLAUDE = ["claude-haiku-5-5"]
+# 22-dic: OpenRouter SOLO con modelos gratis (terminan en ":free"), antes de Claude.
+OPENROUTER = ["meta-llama/llama-3.3-70b-instruct:free", "qwen/qwen3-235b-a22b:free"]
+
+
+def _openrouter(modelo, prompt, clave):
+    if not modelo.endswith(":free"):  # nunca un modelo de pago
+        return None
+    try:
+        r = requests.post("https://openrouter.ai/api/v1/chat/completions", timeout=40,
+                          headers={"Authorization": "Bearer " + clave, "X-Title": "Hogariva"},
+                          json={"model": modelo, "messages": [{"role": "user", "content": prompt}],
+                                "response_format": {"type": "json_object"}})
+        return r.json()["choices"][0]["message"]["content"] if r.status_code == 200 else None
+    except Exception:
+        return None
 
 
 def _claude(modelo, prompt, clave):
@@ -257,9 +272,11 @@ def _claude(modelo, prompt, clave):
 
 
 def ia(prompt):
-    """JSON de la IA. 20-dic (saldo de Claude casi en 0): Groq y Gemini gratis primero; Claude Haiku de respaldo."""
+    """JSON de la IA. 20-dic (saldo de Claude casi en 0): Groq y Gemini gratis primero; 22-dic: luego OpenRouter
+    (solo modelos gratis); Claude Haiku de último respaldo."""
     a, g, m = os.environ.get("ANTHROPIC_KEY", ""), os.environ.get("GROQ_KEY", ""), os.environ.get("GEMINI_KEY", "")
-    for f, modelos, clave in ((_groq, GROQ, g), (_gemini, GEMINI, m), (_claude, CLAUDE, a)):
+    o_r = os.environ.get("OPENROUTER_KEY", "")
+    for f, modelos, clave in ((_groq, GROQ, g), (_gemini, GEMINI, m), (_openrouter, OPENROUTER, o_r), (_claude, CLAUDE, a)):
         if not clave:
             continue
         for mo in modelos:

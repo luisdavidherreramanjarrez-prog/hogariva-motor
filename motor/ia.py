@@ -15,6 +15,7 @@ import requests
 GEMINI_KEY = os.environ.get("GEMINI_KEY", "")
 GROQ_KEY = os.environ.get("GROQ_KEY", "")
 ANTHROPIC_KEY = os.environ.get("ANTHROPIC_KEY", "")
+OPENROUTER_KEY = os.environ.get("OPENROUTER_KEY", "")
 CLAUDE_FINO = ["claude-sonnet-5-5"]      # escribir lo que lee la clienta (textos del reel): pocos tokens, máxima calidad
 CLAUDE_BARATO = ["claude-haiku-5-5"]     # leer mucho (cientos de comentarios): 20 veces más barato que Sonnet
 # Precios oficiales USD por millón de tokens (entrada, salida) — platform.claude.com/docs/en/about-claude/pricing, 10-dic-2026
@@ -139,6 +140,85 @@ def _groq(modelo, contenido, json_mode=True, timeout=60):
         return r.json()["choices"][0]["message"]["content"]
     except Exception:
         return None
+
+
+# ---------- OpenRouter: SOLO modelos gratis (22-dic, Luis: "¿es totalmente gratis?") ----------
+# Se usa de respaldo cuando Groq y Gemini no responden (antes de Claude o de CLIP). Nunca un modelo de pago: la lista
+# se pide a OpenRouter y solo entran los que cobran 0 por entrada Y por salida (y cuyo nombre termina en ":free").
+# Si OpenRouter no responde la lista, se usan los de respaldo (también ":free").
+OR_RESPALDO_TEXTO = ["qwen/qwen3-235b-a22b:free", "meta-llama/llama-3.3-70b-instruct:free", "deepseek/deepseek-r1:free"]
+OR_RESPALDO_VISION = ["qwen/qwen2.5-vl-72b-instruct:free", "qwen/qwen-2.5-vl-7b-instruct:free", "google/gemma-3-27b-it:free"]
+_OR_LISTA = {}
+
+
+def es_gratis(m):
+    """True solo si el modelo cobra 0 por entrada y por salida y su id termina en ':free'."""
+    if not str(m.get("id") or "").endswith(":free"):
+        return False
+    pr = m.get("pricing") or {}
+    try:
+        return float(pr.get("prompt") or 1) == 0 and float(pr.get("completion") or 1) == 0
+    except (TypeError, ValueError):
+        return False
+
+
+def modelos_gratis(vision=False):
+    """ids de modelos GRATIS de OpenRouter (texto o que ven imágenes). Se piden una vez por corrida."""
+    if not OPENROUTER_KEY:
+        return []
+    clave = "vision" if vision else "texto"
+    if clave in _OR_LISTA:
+        return _OR_LISTA[clave]
+    lista = []
+    try:
+        r = requests.get("https://openrouter.ai/api/v1/models", timeout=30)
+        for m in (r.json() or {}).get("data") or []:
+            if not es_gratis(m):
+                continue
+            entra = ((m.get("architecture") or {}).get("input_modalities")) or []
+            if vision and "image" not in entra:
+                continue
+            lista.append((m["id"], int(m.get("context_length") or 0)))
+        lista = [i for i, _ in sorted(lista, key=lambda x: -x[1])][:6]
+    except Exception:
+        lista = []
+    _OR_LISTA[clave] = lista or (OR_RESPALDO_VISION if vision else OR_RESPALDO_TEXTO)
+    return _OR_LISTA[clave]
+
+
+def _openrouter(modelo, contenido, json_mode=True, timeout=90):
+    """Llamada a OpenRouter SOLO con modelos ':free' (si no termina en ':free' no se llama: nunca cobra)."""
+    if not OPENROUTER_KEY or modelo in _agotados or not modelo.endswith(":free"):
+        return None
+    body = {"model": modelo, "messages": [{"role": "user", "content": contenido}]}
+    if json_mode:
+        body["response_format"] = {"type": "json_object"}
+    try:
+        r = requests.post("https://openrouter.ai/api/v1/chat/completions", timeout=timeout,
+                          headers={"Authorization": "Bearer " + OPENROUTER_KEY, "X-Title": "Hogariva"}, json=body)
+    except Exception:
+        return None
+    if r.status_code in (402, 429):  # 402 = pediría pagar; 429 = cupo gratis del día: se salta
+        _agotados.add(modelo)
+        return None
+    if r.status_code != 200:
+        return None
+    try:
+        return r.json()["choices"][0]["message"]["content"]
+    except Exception:
+        return None
+
+
+def _openai_partes(bloques, prompt):
+    """Textos y fotos (bytes) en formato OpenAI (OpenRouter)."""
+    out = []
+    for b in bloques or []:
+        if isinstance(b, bytes):
+            out.append({"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(b).decode()}})
+        else:
+            out.append({"type": "text", "text": str(b)})
+    out.append({"type": "text", "text": prompt})
+    return out
 
 
 def _gasto_db():
@@ -331,6 +411,11 @@ def ver_json(prompt, bloques, max_tokens=2000, modelo=None, gemini=None):
         if o is not None:
             _anotar("ver", m)
             return o
+    for m in modelos_gratis(vision=True):
+        o = limpiar_json(_openrouter(m, _openai_partes(bloques, prompt), timeout=120))
+        if o is not None:
+            _anotar("ver", "openrouter:" + m)
+            return o
     modelo = modelo or CLAUDE_BARATO[0]
     t = _claude(modelo, prompt, json_mode=True, timeout=120, max_tokens=max_tokens, bloques=bloques, diario=False)
     o = limpiar_json(t) if t else None
@@ -355,6 +440,13 @@ def texto(prompt, json_mode=True):
             o = limpiar_json(t) if json_mode else t.strip()
             if o is not None:
                 _anotar("texto", m)
+                return o
+    for m in modelos_gratis():
+        t = _openrouter(m, prompt, json_mode)
+        if t:
+            o = limpiar_json(t) if json_mode else t.strip()
+            if o is not None:
+                _anotar("texto", "openrouter:" + m)
                 return o
     _anotar("texto", "ninguna")
     return None
@@ -495,6 +587,12 @@ def comparar_fotos(img_prov, img_video):
         if isinstance(o, dict) and o.get("mismo"):
             _anotar("fotos", "groq:" + m)
             o["motor"] = "groq:" + m
+            return o
+    for m in modelos_gratis(vision=True):
+        o = limpiar_json(_openrouter(m, contenido))
+        if isinstance(o, dict) and o.get("mismo"):
+            _anotar("fotos", "openrouter:" + m)
+            o["motor"] = "openrouter:" + m
             return o
     from clip_local import comparar  # plan final: sin créditos, corre aquí mismo
 
