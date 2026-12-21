@@ -312,8 +312,11 @@ def publicar(t=None):
         if not destino:
             from trabajador import semana
             if semana.marcar(db, f"usa_sin_cuenta:{cuenta}:{marca[:10]}"):
-                avisar.enviar(f"⚠️ La cuenta {cuenta} de Estados Unidos no está conectada en Zernio: sus videos esperan. "
-                              "Conéctala en Zernio (o dime su id) y empiezan a salir solos.")
+                red = "Instagram" if cuenta == "A" else "Facebook"
+                avisar.enviar(f"⚠️ La cuenta {cuenta} de Estados Unidos ({red}) no está configurada: sus videos esperan "
+                              "(no se publica en ninguna cuenta vieja). Conéctala en Zernio y pon su usuario con "
+                              f"claves.sh en USA_CUENTA_{cuenta} (ej. {red.lower()}:@tuusuario). "
+                              f"Zernio ve ahora: {pub.cuentas_vistas() or 'nada'}.")
             notas.append(f"cuenta {cuenta}: sin conectar")
             continue
         f = siguiente(db, cuenta)

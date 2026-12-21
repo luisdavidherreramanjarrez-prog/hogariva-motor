@@ -118,3 +118,19 @@ def test_armar_rechaza_si_el_buy2_no_es_ganga_real(monkeypatch):
     a, _ = usa.armar({"producto": "Org", "titulo": "Sink caddy", "precio": 14.99, "img": "i",
                       "proveedor": {"ok": True, "fuente": "CJ", "pid": "P1", "origen": "US", "costo": 5, "envio": 4}})
     assert "barely" not in a["entrada"]["descriptionHtml"]
+
+
+def test_cuenta_usa_nunca_cae_en_la_cuenta_vieja(monkeypatch):
+    """21-dic: sin USA_CUENTA_A no se publica, aunque Zernio tenga un Instagram conectado (era la cuenta vieja)."""
+    import publicar
+    import zernio
+    monkeypatch.delenv("USA_CUENTA_A", raising=False)
+    monkeypatch.setenv("ZERNIO_KEY", "k")
+    monkeypatch.setattr(zernio, "cuentas", lambda s=None: {"instagram": "viejo"})
+    monkeypatch.setattr(zernio, "lista_cuentas", lambda s=None: [{"red": "instagram", "id": "viejo", "usuario": "hogariva.co", "nombre": ""},
+                                                                {"red": "instagram", "id": "nuevo", "usuario": "hogariva.us", "nombre": ""}])
+    assert publicar.cuenta_usa("A") is None
+    monkeypatch.setenv("USA_CUENTA_A", "instagram:@Hogariva.US")
+    assert publicar.cuenta_usa("A") == ("instagram", "nuevo")
+    monkeypatch.setenv("USA_CUENTA_A", "instagram:@otra")
+    assert publicar.cuenta_usa("A") is None
