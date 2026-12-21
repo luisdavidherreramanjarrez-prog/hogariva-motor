@@ -26,7 +26,9 @@ def crear_app(ventas=None, verify_token=None, app_secret=None, cerebro=None):
         ventas = Ventas(Almacen(os.environ.get("VENTAS_DB", "/datos/ventas.db")),
                         Productos(os.environ.get("MEDIOS_DIR", "/medios")),
                         Instagram(os.environ.get("IG_TOKEN", ""), os.environ.get("IG_ID", "")),
-                        asistente=Asistente(Catalogo(os.path.join(os.environ.get("MEDIOS_DIR", "/medios"), "catalogo.json"))))
+                        asistente=Asistente(Catalogo(os.path.join(os.environ.get("MEDIOS_DIR", "/medios"),
+                                                         "catalogo_usa.json" if os.environ.get("MERCADO", "US").upper() == "US"
+                                                         else "catalogo.json"))))
     if cerebro is None:
         cerebro = CerebroVocero(getattr(ventas, "asis", None), getattr(ventas, "a", None), avisar=avisar_luis)
     app = FastAPI(title="Hogariva · Ventas", docs_url=None, redoc_url=None)

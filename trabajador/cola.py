@@ -54,6 +54,9 @@ TIPOS = {
     "simulacro_semana":   ("trabajador/simulacro.py", 5, {}),  # 17-dic: lanza el simulacro de una semana APARTE
     "ensayo_shop":        ("trabajador/ensayo_shop.py", 5, {}),  # 17-dic: ensayo de TikTok Shop APARTE (una sola vez)
     "ensayo_usa":         ("trabajador/ensayo_usa.py", 5, {}),   # 18-dic: ensayo Estados Unidos APARTE (una sola vez)
+    # 18-dic (Luis): "pasemos al gringo". Productos del ensayo → tienda en inglés; calendario → 8 reels al día (A y B)
+    "usa_subir":          ("trabajador/usa.py", 20, {}),
+    "usa_publicar":       ("trabajador/usa.py", 5, {}),
     "renovar_token_ig":   ("contenido/publicar.py", 5, {}),     # 16-dic: el token de Instagram (repuesto) dura 60 días   # 16-dic: cada 6 h mira la cola; si baja de 12, busca
 }
 ESPERAR = 75  # código de salida "todavía no se puede (falta un permiso o un dato)": se espera sin contar como error
@@ -72,10 +75,11 @@ PROGRAMADAS = [("vigilante", 11, 7), ("aprender", 10, 30), ("retro", 10, 45),
                # 15-dic (Luis): "llegar el lunes y encontrar opciones ya validadas": el domingo 2 p. m. Colombia se prepara
                # la lista completa (proveedor, presupuesto e Instagram revisado) y el lunes 6 a. m. llega a Telegram.
                # 16-dic (Luis): la búsqueda ya no tiene día fijo: la lanza semana_vigilar cuando la cola baja de 12 videos.
-               ("semana_publicar", 16, 30), ("semana_publicar", 22, 30)]
+               # 18-dic (Luis): el sistema en español queda EN PAUSA (no se borra): ya no salen sus 2 reels diarios.
+               ]
 PRIMERA = {("vigilante", 11), ("aprender", 10), ("retro", 10)}
 # Trabajos cada N minutos
-PERIODICAS = [("semana_preparar", 30), ("medir_videos", 360), ("memoria_visual", 360), ("finanzas", 60), ("pedidos_ae", 15), ("vigilancia", 5), ("avisar_fichas", 3), ("publicar_tienda", 5), ("ficha_producto", 60), ("panel_tienda", 180), ("semana_vigilar", 360), ("ensayo_usa", 30), ("renovar_token_ig", 10080), ("subnichos", 60), ("seguimiento", 60), ("especialistas", 15)]
+PERIODICAS = [("semana_preparar", 30), ("medir_videos", 360), ("memoria_visual", 360), ("finanzas", 60), ("pedidos_ae", 15), ("vigilancia", 5), ("avisar_fichas", 3), ("publicar_tienda", 5), ("ficha_producto", 60), ("panel_tienda", 180), ("ensayo_usa", 30), ("usa_subir", 60), ("usa_publicar", 5), ("renovar_token_ig", 10080), ("subnichos", 60), ("seguimiento", 60), ("especialistas", 15)]
 
 
 def conectar():

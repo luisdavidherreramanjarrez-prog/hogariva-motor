@@ -61,3 +61,38 @@ def test_recibir_rechaza_firma_mala():
     cuerpo = json.dumps(turno()).encode()
     assert c.recibir(cuerpo, "sha256=mal")[0] == 401
     assert c.recibir(cuerpo, "sha256=" + hmac.new(b"k", cuerpo, hashlib.sha256).hexdigest())[0] == 200
+
+
+def test_usa_responde_en_su_idioma_y_a_luis_le_llega_en_espanol(monkeypatch, tmp_path):
+    import json
+    from ventas.asistente import Asistente, Catalogo
+    from ventas.vocero import CerebroVocero
+    monkeypatch.setenv("MERCADO", "US")
+    cat = tmp_path / "c.json"
+    cat.write_text(json.dumps({"productos": [{"titulo": "Sink Caddy Organizer", "handle": "sink", "url": "https://hogariva.shop/products/sink",
+                                              "precios": {"buy1": 31.99, "buy2": 39.99, "buy3": 67.99},
+                                              "beneficios": [{"t": "Fits any sink"}], "entrega": "Ships from a US warehouse"}]}))
+    vistos = []
+    ia = lambda prompt: vistos.append(prompt) or {"respuesta": "So sorry! A teammate will check it.", "escalar": True,
+                                                  "tipo": "pedido", "motivo": "pedido no llega", "traduccion": "¿Dónde está mi pedido?",
+                                                  "sugerencia": "Hi! Could you send me your order number?"}
+    a = Asistente(Catalogo(cat), llamar_ia=ia, avisar=lambda t: None)
+    r = a.responder("where is my order??", [], None, "Kim")
+    assert "Emma" in vistos[0] and r["escalar"] and r["traduccion"].startswith("¿Dónde")
+    ia2 = lambda prompt: {"respuesta": "Yes! It fits most sinks 😊", "mostrar_producto": True, "escalar": False}
+    r2 = Asistente(Catalogo(cat), llamar_ia=ia2).responder("how much is the sink caddy?", [], None)
+    assert "Buy 2: $39.99" in r2["respuesta"] and "Order here" in r2["respuesta"]
+
+    class A:
+        def primera_vez(self, k): return True
+        def mensaje(self, *x): pass
+        def historial(self, u): return []
+        def ultimo_lead(self, u): return None
+
+    class S:
+        def post(self, *a, **k): return None
+    avisos = []
+    c = CerebroVocero(a, A(), llave="k", url="http://v", sesion=S(), avisar=avisos.append)
+    c.atender({"dispatchId": "d1", "conversation": {"id": "c1", "channel": "instagram"}, "contact": {"displayName": "Kim"},
+               "messages": [{"type": "text", "text": "where is my order??"}]})
+    assert "En español: ¿Dónde está mi pedido?" in avisos[0] and "copiar" in avisos[0]
