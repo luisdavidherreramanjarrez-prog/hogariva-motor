@@ -256,9 +256,9 @@ def _claude(modelo, prompt, clave):
 
 
 def ia(prompt):
-    """JSON de la IA (16-dic: Claude Haiku primero, por trato y persuasión; Groq y Gemini gratis de respaldo)."""
+    """JSON de la IA. 20-dic (saldo de Claude casi en 0): Groq y Gemini gratis primero; Claude Haiku de respaldo."""
     a, g, m = os.environ.get("ANTHROPIC_KEY", ""), os.environ.get("GROQ_KEY", ""), os.environ.get("GEMINI_KEY", "")
-    for f, modelos, clave in ((_claude, CLAUDE, a), (_groq, GROQ, g), (_gemini, GEMINI, m)):
+    for f, modelos, clave in ((_groq, GROQ, g), (_gemini, GEMINI, m), (_claude, CLAUDE, a)):
         if not clave:
             continue
         for mo in modelos:

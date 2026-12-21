@@ -112,27 +112,9 @@ def recortar(frame, caja, margen=0.06):
 # ---------- ver: Claude primero, Gemini de respaldo ----------
 def ver(prompt, bloques, max_tokens=2000, modelo=None):
     """bloques: textos y fotos (bytes) en orden. Devuelve el JSON que respondió la IA (o None).
-    modelo: Sonnet por defecto (comparar detalles); Haiku para lo fácil (15-dic: 20 veces más barato)."""
-    modelo = modelo or MODELO
-    t = ia._claude(modelo, prompt, json_mode=True, timeout=120, max_tokens=max_tokens, bloques=bloques, diario=False)
-    o = ia.limpiar_json(t) if t else None
-    if o is not None:
-        ia._anotar("ojos", modelo)
-        return o
-    import base64
-    partes = []
-    for b in bloques:
-        if isinstance(b, bytes):
-            partes.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(b).decode()}})
-        else:
-            partes.append({"text": str(b)})
-    partes.append({"text": prompt})
-    for m in ia.GEMINI_CONFIRMA + ia.GEMINI_VISION:
-        o = ia.limpiar_json(ia._gemini(m, partes, timeout=120))
-        if o is not None:
-            ia._anotar("ojos", m)
-            return o
-    return None
+    20-dic: Gemini gratis primero (confirma y visión); Claude (Sonnet o el modelo pedido) solo de respaldo."""
+    return ia.ver_json(prompt, bloques, max_tokens=max_tokens, modelo=modelo or MODELO,
+                       gemini=list(dict.fromkeys(ia.GEMINI_CONFIRMA + ia.GEMINI_VISION)))
 
 
 PROMPT_ELEGIR = """La imagen es una cuadrícula NUMERADA con fotos de un video de TikTok (en orden) que vende un producto.
@@ -361,7 +343,7 @@ otros vendedores del mismo modelo. Responde SOLO JSON: {{"es": ["2 a 4 búsqueda
 def busquedas_de(nombre):
     """16-dic: antes era 1 búsqueda en español con el título de la tienda; ahora varias en español y en inglés."""
     try:
-        o = ia.limpiar_json(ia._claude(ia.CLAUDE_BARATO[0], PROMPT_BUSQUEDAS.format(nombre=nombre[:120]), max_tokens=400))
+        o = ia.corto(PROMPT_BUSQUEDAS.format(nombre=nombre[:120]), max_tokens=400)
     except Exception:
         o = None
     es = [nombre] + [str(x) for x in ((o or {}).get("es") or []) if x][:4]
@@ -444,9 +426,8 @@ def elegir_variante(o, vs):
     if len(vs) == 1:
         return vs[0][0]
     lista = "\n".join(f"{i} · {nom[:90]} · {precio}" for i, (_, precio, nom) in enumerate(vs[:40], 1))
-    t = ia._claude(ia.CLAUDE_BARATO[0], PROMPT_VARIANTE.format(producto=o.get("producto"), rasgos=str(o.get("rasgos") or "")[:200],
-                                                               lista=lista), max_tokens=100, diario=False)
-    r = ia.limpiar_json(t) if t else None
+    r = ia.corto(PROMPT_VARIANTE.format(producto=o.get("producto"), rasgos=str(o.get("rasgos") or "")[:200], lista=lista),
+                 max_tokens=100)
     try:
         n = int((r or {}).get("n"))
     except Exception:
