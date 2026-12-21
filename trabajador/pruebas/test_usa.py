@@ -98,13 +98,17 @@ def test_publicar_turno_reparte_a_y_b_sin_repetir(monkeypatch):
                    (p, p.lower(), f"https://hogariva.shop/products/{p.lower()}", f"Title {p}", json.dumps({"cover": "x"})))
     monkeypatch.setattr(pub, "cuenta_usa", lambda letra, sesion=None: ("instagram", "id" + letra))
     t = dt.datetime(2026, 12, 21, 8, 5, tzinfo=ZoneInfo(usa.ET))
+    # 21-dic: una sola fila con los videos de A y B; cada video va a Instagram y Facebook
     r = usa.publicar(t)
-    assert "cuenta A: Title P1" in r["nota"] and "cuenta B: Title P2" in r["nota"]
+    assert r["nota"] == "Title P1 → Instagram + Facebook"
     assert usa.publicar(t)["nota"] == "nada que hacer"  # la misma franja no se repite
     tareas = db.execute("SELECT datos FROM tareas WHERE tipo='preparar_video'").fetchall()
-    assert len(tareas) == 2 and all((d if isinstance(d, dict) else json.loads(d))["usa"] for (d,) in tareas)
-    r = usa.publicar(t.replace(hour=11))
-    assert "cuenta A: Title P2" in r["nota"] and "cuenta B: no hay videos" in r["nota"]
+    d0 = [(d if isinstance(d, dict) else json.loads(d)) for (d,) in tareas]
+    assert len(d0) == 1 and d0[0]["usa"] and d0[0]["cuenta"] == "AB"
+    assert usa.publicar(t.replace(hour=11))["nota"].startswith("Title P2")  # el de la cuenta B no se perdió
+    assert usa.publicar(t.replace(hour=14))["nota"].startswith("Title P2")
+    assert usa.publicar(t.replace(hour=19))["nota"] == "no hay videos con producto en la tienda"
+    assert db.execute("SELECT count(*) FROM bm.usa_videos").fetchone()[0] == 3
 
 
 def test_armar_rechaza_si_el_buy2_no_es_ganga_real(monkeypatch):
