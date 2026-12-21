@@ -232,6 +232,8 @@ def correr(db, gql=None, tok=None, enviar=None, coh=None, huella=None, parecidas
                 if n:
                     arreglos.append(f"• {p['titulo'][:50]}: {problema} → lo SOLUCIONÉ: quité {n} foto(s) ({detalle[:100]})")
                     continue
+            if area == "titulo" and p.get("toda_mal"):
+                continue  # 21-dic: si la página no muestra el producto de los videos, se rehace entera; no se renombra
             if area == "titulo" and p.get("_titulo"):
                 r = gql(tok, "mutation($p: ProductUpdateInput!) { productUpdate(product: $p) { userErrors { message } } }",
                         {"p": {"id": p["id"], "title": p["_titulo"]}}) or {}
@@ -274,6 +276,28 @@ def correr(db, gql=None, tok=None, enviar=None, coh=None, huella=None, parecidas
         if n:
             arreglos.append(f"• {p['titulo'][:50]}: tenía solo {len(p['fotos'])} foto(s) → lo SOLUCIONÉ: agregué {n} foto(s) "
                             "del mismo modelo, revisadas")
+    # 21-dic (Luis): un producto fuera de la tienda que es el MISMO que uno activo → sus videos pasan al activo
+    try:
+        from trabajador import usa as _usa
+        activos = {}
+        for prod, d in db.execute("SELECT producto, datos FROM bm.usa_productos WHERE handle IS NOT NULL "
+                                  "AND NOT coalesce((datos->>'archivado')::boolean, false)").fetchall():
+            d = d if isinstance(d, dict) else json.loads(d or "{}")
+            activos[prod] = (str(d.get("pid") or ""), d.get("huella"))
+        for prod, d in db.execute("SELECT p.producto, p.datos FROM bm.usa_productos p WHERE p.handle IS NOT NULL "
+                                  "AND coalesce((p.datos->>'archivado')::boolean, false) "
+                                  "AND NOT EXISTS (SELECT 1 FROM bm.usa_alias a WHERE a.producto = p.producto)").fetchall():
+            d = d if isinstance(d, dict) else json.loads(d or "{}")
+            pid, h = str(d.get("pid") or ""), d.get("huella")
+            igual = next((a for a, (pa, ha) in activos.items()
+                          if (pid and pid == pa) or (h and ha and (parecidas or _usa.parecidas)(h, ha))), None)
+            if igual:
+                n = _usa.unir(db, prod, igual, "mismo producto (fuera de la tienda)")
+                if n:
+                    arreglos.append(f"• «{prod[:45]}» estaba fuera de la tienda y es el mismo que «{igual[:45]}» → "
+                                    f"lo SOLUCIONÉ: sus {n} video(s) pasaron al activo, en su mismo lugar del calendario")
+    except Exception:
+        pass
     for a, b in repetidos(ps, huella, parecidas):
         # 21-dic (Luis): "tener el mismo producto, que no vuelva a pasar; sus videos pasan al otro" → se une solo
         try:

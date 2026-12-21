@@ -257,6 +257,6 @@ def test_busca_solo_cuando_falta_y_para_al_pasar_una_semana(monkeypatch):
 
 
 def test_poco_stock_no_entra_ni_gasta_en_videos(monkeypatch):
-    """21-dic (Luis: "no podemos tener stock tan bajo"): con menos de 300 unidades el producto no entra."""
-    r, _ = _probar_con(monkeypatch, [], stock=120)
-    assert r["valido"] is False and "120 unidades" in r["motivo"] and r["videos_total"] == 0
+    """21-dic (Luis: "no podemos tener stock tan bajo"): con menos de 50 unidades el producto no entra."""
+    r, _ = _probar_con(monkeypatch, [], stock=20)
+    assert r["valido"] is False and "20 unidades" in r["motivo"] and r["videos_total"] == 0

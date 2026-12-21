@@ -11,7 +11,7 @@ Cada 2 horas (y justo antes de publicar cada video), por cada producto activo de
      venta sigue. Si no hay → las ofertas quedan "Agotado" (nadie paga sin proveedor), los videos se pausan y al día
      siguiente lo vuelve a intentar.
      Si quedan menos de 3 / 2 unidades, se cierran solo los Buy 3 / Buy 2 (no alcanzan).
-  3. Menos de 100 unidades → ya busca otro proveedor (no espera a que se acabe). Menos de 10 → se cierra la venta.
+  3. Menos de 100 unidades → ya busca otro proveedor (no espera a que se acabe). En 0 → se pausa la venta y sigue buscando.
   4. Cuando el proveedor repone → se reabre solo y los videos vuelven.
   5. Si CJ no responde → no toca nada (nunca agota por un error) y avisa si pasa 2 veces seguidas.
 Nunca pasa productos a borrador ni borra nada. No usa IA: costo 0.
@@ -25,7 +25,7 @@ sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(RAIZ / "motor"))
 
 POCAS = 100   # 21-dic (Luis: "no podemos tener stock tan bajo"): por debajo de esto ya se busca otro proveedor
-CERRAR = 10   # por debajo de esto no se vende (el stock cambia entre revisiones: margen de seguridad)
+CERRAR = 1    # 21-dic (Luis): solo se pausa la venta si de verdad no hay ni una unidad (nunca se cobra lo que no hay)
 SQL = """CREATE TABLE IF NOT EXISTS bm.stock_usa (
   handle text PRIMARY KEY, titulo text, unidades int, estado text, fallos int NOT NULL DEFAULT 0,
   avisado text, actualizado timestamptz NOT NULL DEFAULT now())"""

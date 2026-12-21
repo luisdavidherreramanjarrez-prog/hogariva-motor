@@ -13,7 +13,8 @@ def test_unidades_por_bodega():
 def test_decidir_ofertas():
     vs = [{"id": "1", "title": "Buy 1"}, {"id": "2", "title": "Buy 2 · BEST DEAL"}, {"id": "3", "title": "Buy 3 (save 24%)"}]
     assert su.decidir(vs, 0) == (["1", "2", "3"], [])
-    assert su.decidir(vs, 2) == (["1", "2", "3"], [])  # con menos de 10 se cierra todo (margen)
+    assert su.decidir(vs, 2) == (["3"], [])  # 2 unidades: no alcanza el Buy 3
+    assert su.decidir(vs, 0) == (["1", "2", "3"], [])
     assert su.decidir(vs, 12) == ([], [])
     cerradas = [{**v, "inventoryPolicy": "DENY", "inventoryItem": {"tracked": True}} for v in vs]
     assert su.decidir(cerradas, 80) == ([], ["1", "2", "3"])

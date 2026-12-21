@@ -116,7 +116,8 @@ def leer(db=None, medios=None, ahora=None, conversaciones=None):
             "SELECT producto, handle, url, titulo, datos FROM bm.usa_productos WHERE handle IS NOT NULL ORDER BY creado").fetchall():
         d = datos if isinstance(datos, dict) else json.loads(datos or "{}")
         prods[producto] = {"titulo": titulo, "url": url, "d": d, "imagen": d.get("imagen") or "",
-                           "archivado": bool(d.get("archivado") or d.get("agotado")), "fila": 0, "salieron": 0, "handle": handle,
+                           "archivado": bool(d.get("archivado") or d.get("agotado")), "agotado": bool(d.get("agotado")) and not d.get("archivado"),
+                           "fila": 0, "salieron": 0, "handle": handle,
                            "stock": None}
     try:  # 21-dic (Luis): el stock del proveedor en la ficha de cada producto
         from trabajador import stock_usa
@@ -664,7 +665,7 @@ def _productos(d):
                      f"<i style='width:{100 * p['fila'] / max(tot, 1):.0f}%;background:#3B6FD8'></i></div></td></tr>")
     tabla.append("</tbody></table></section>")
     out = ["".join(tabla) + "<section class='card' style='margin-bottom:16px'><div class='resumen'>"
-           f"<div><b>{len(activos)}</b><span>activos</span></div><div><b>{len(ps) - len(activos)}</b><span>archivados</span></div>"
+           f"<div><b>{len(activos)}</b><span>activos</span></div><div><b>{len(ps) - len(activos)}</b><span>en pausa o fuera</span></div>"
            f"<div><b>${prom:.2f}</b><span>ganancia promedio (Buy 1)</span></div>"
            f"<div><b>{sum(p['fila'] for p in activos)}</b><span>videos en fila</span></div></div></section><div class='prods'>"]
     for p in ps:
@@ -680,7 +681,8 @@ def _productos(d):
                    f"<div class='precios'><div><small>Buy 1</small><b>{_m(b1)}</b></div><div><small>Buy 2</small><b>{_m(b2)}</b></div>"
                    f"<div class='g'><small>Ganas</small><b>{_m(pr.get('ganancia1'))}</b></div></div>"
                    f"<div class='pie'><span class='pill {_stock(p['stock'])[1]}'>📦 {_e(_stock(p['stock'])[0])}</span>"
-                   + ("<span class='pill mal'>archivado</span>" if p["archivado"] else "<span class='pill ok'>activo</span>")
+                   + ("<span class='pill va'>en pausa · buscando proveedor</span>" if p.get("agotado") else
+                      "<span class='pill mal'>fuera de la tienda</span>" if p["archivado"] else "<span class='pill ok'>activo</span>")
                    + "</div></div></div>")
     out.append("</div>")
     return "".join(out)

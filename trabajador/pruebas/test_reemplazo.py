@@ -6,7 +6,7 @@ def test_buscar_solo_acepta_el_mismo_producto_y_que_gane():
     si = lambda q, pv: {"coherente": True}
     p = {"titulo": "Olive Tree", "img": "i", "precio": 60}
     assert rz.buscar(p, "OLD", proveedor=lambda q: ok, coherente=si, unidades=lambda pv: 900)[0]["pid"] == "N1"
-    assert rz.buscar(p, "OLD", proveedor=lambda q: ok, coherente=si, unidades=lambda pv: 50)[0] is None  # poco stock
+    assert rz.buscar(p, "OLD", proveedor=lambda q: ok, coherente=si, unidades=lambda pv: 20)[0] is None  # poco stock
     assert rz.buscar(p, "N1", proveedor=lambda q: ok, coherente=si, unidades=lambda pv: 900)[0] is None  # es el mismo de ahora
     assert rz.buscar(p, "OLD", proveedor=lambda q: {**ok, "ganancia": 9}, coherente=si)[0] is None  # no deja ganar 20
     assert rz.buscar(p, "OLD", proveedor=lambda q: ok, coherente=lambda q, pv: {"coherente": None})[0] is None  # sin confirmar

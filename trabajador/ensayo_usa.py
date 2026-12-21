@@ -394,7 +394,9 @@ def coherencia_proveedor(p, pv):
                                        coherencia._imagen(p["img"]) if p.get("img") else None)
 
 
-STOCK_MIN_ENTRADA = int(os.environ.get("USA_STOCK_MIN", "300"))
+# 21-dic (Luis: "siempre hay stock en productos ganadores… no seamos tan exigentes"): mínimo razonable para entrar;
+# si baja, el vigilante busca otro proveedor del mismo producto antes de que se acabe
+STOCK_MIN_ENTRADA = int(os.environ.get("USA_STOCK_MIN", "50"))
 
 
 def unidades_proveedor(pv):
