@@ -186,3 +186,14 @@ def test_supervisor_completa_fotos_del_mismo_modelo():
     p = {"id": "P", "titulo": "4-Tier Cart Khaki", "fotos": ["https://f/1.jpg", "https://f/2.jpg"], "mf": {"variante": "4 layer khaki"}}
     n = sc.completar_fotos(gql, "t", p, C, candidatas=["https://f/2.jpg", "https://s/a.jpg", "https://s/otro.jpg", "https://s/b.jpg"])
     assert n == 2 and [m["originalSource"] for m in muts[0]["m"]] == ["https://s/a.jpg", "https://s/b.jpg"]
+
+
+def test_descripcion_sin_promesas_sin_respaldo():
+    """21-dic (Luis: credibilidad): '35-gallon' cuando era de 200 → se corrige."""
+    ver = lambda p, b, max_tokens=0: {"ok": False, "bullets": ["200-gallon capacity", "Lockable lid"], "motivo": "capacidad mal"}
+    r = coh.revisar_bullets("Deck Box", ["35-gallon capacity", "Lockable lid"], "200 gallon metal deck box", [b"x"], ver=ver)
+    assert r["ok"] is False and r["bullets"][0] == "200-gallon capacity"
+    html = "<p>Hi</p><ul>\n<li>35-gallon capacity</li>\n<li>Lockable lid</li>\n</ul><p>🚚 Ships</p>"
+    assert coh.bullets_de(html) == ["35-gallon capacity", "Lockable lid"]
+    nuevo = coh.cambiar_bullets(html, r["bullets"])
+    assert "200-gallon" in nuevo and "35-gallon" not in nuevo and nuevo.endswith("<p>🚚 Ships</p>")

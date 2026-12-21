@@ -95,6 +95,13 @@ def revisar(p, coh=None):
         if t["ok"] is False and t["titulo"] and t["titulo"] != p["titulo"]:
             p["_titulo"] = t["titulo"]
             probs.append(("titulo", f"el título no dice la verdad ({t['motivo'] or 'número que no coincide'})", t["titulo"]))
+    # 2c. 21-dic: cada promesa de la descripción tiene que tener respaldo
+    if hasattr(coh, "revisar_bullets") and p["fotos"] and coh.bullets_de(p["html"]):
+        b = coh.revisar_bullets(p.get("_titulo") or p["titulo"], coh.bullets_de(p["html"]), prov or "",
+                                [coh._imagen(u) for u in p["fotos"][:3]])
+        if b["ok"] is False and b["bullets"]:
+            p["_bullets"] = b["bullets"]
+            probs.append(("textos", f"la descripción promete cosas sin respaldo ({b['motivo'] or 'revisado'})", "; ".join(b["bullets"])))
     # 3. promesas
     for pr in coh.promesas(p["html"], p["mf"].get("origen_envio"), p["variantes"]):
         probs.append(("promesas", pr, ""))
@@ -170,6 +177,13 @@ def quitar_fotos(gql, tok, p):
     El archivo queda en Shopify: se puede volver a poner. Devuelve cuántas quitó."""
     if len(p.get("_malas") or []) >= len(p["fotos"]):
         return 0  # toda la página es de otra cosa: eso lo resuelve el reemplazo de proveedor, no quitar fotos
+    principal = (p["fotos"] or [None])[0]
+    if principal in (p.get("_malas") or []):  # 21-dic: la principal mala → sube la primera buena y luego se quita
+        buena = next((u for u in p["fotos"] if u not in p["_malas"]), None)
+        if buena and p.get("media", {}).get(buena):
+            gql(tok, "mutation($id: ID!, $m: [MoveInput!]!) { productReorderMedia(id: $id, moves: $m) { job { id } } }",
+                {"id": p["id"], "m": [{"id": p["media"][buena], "newPosition": "0"}]})
+            p["fotos"] = [buena] + [u for u in p["fotos"] if u != buena]
     malas = [u for u in p.get("_malas") or [] if u != (p["fotos"] or [None])[0]]
     if len(p["fotos"]) - len(malas) < 2:
         malas = malas[:max(0, len(p["fotos"]) - 2)]
@@ -225,6 +239,13 @@ def correr(db, gql=None, tok=None, enviar=None, coh=None, huella=None, parecidas
                 if not (r.get("productUpdate") or {}).get("userErrors"):
                     arreglos.append(f"• {p['titulo'][:50]}: {problema} → lo SOLUCIONÉ: ahora se llama «{p['_titulo']}»")
                     continue
+            if area == "textos" and p.get("_bullets"):
+                r = gql(tok, "mutation($p: ProductUpdateInput!) { productUpdate(product: $p) { userErrors { message } } }",
+                        {"p": {"id": p["id"], "descriptionHtml": coh.cambiar_bullets(p["html"], p["_bullets"])}}) or {}
+                r = r.get("data", r)
+                if not (r.get("productUpdate") or {}).get("userErrors"):
+                    arreglos.append(f"• {p['titulo'][:50]}: {problema} → lo SOLUCIONÉ: descripción corregida")
+                    continue
             if area == "proveedor" and intentos < MAX_REEMPLAZOS:
                 intentos += 1
                 try:
@@ -279,11 +300,11 @@ def correr(db, gql=None, tok=None, enviar=None, coh=None, huella=None, parecidas
             nuevos.append(("repetidos", a, problema, ""))
     # lo que ya no aparece quedó resuelto
     abiertos = db.execute("SELECT clave FROM bm.supervision WHERE resuelto IS NULL AND area IN "
-                          "('fotos','proveedor','promesas','repetidos','titulo')").fetchall()
+                          "('fotos','proveedor','promesas','repetidos','titulo','textos')").fetchall()
     for (c,) in abiertos:
         if c not in vistos:
             db.execute("UPDATE bm.supervision SET resuelto = now() WHERE clave = %s", (c,))
-    QUE_HACER = {"fotos": "quitar esas fotos del producto en Shopify", "titulo": "cambiar el título por el sugerido",
+    QUE_HACER = {"fotos": "quitar esas fotos del producto en Shopify", "titulo": "cambiar el título por el sugerido", "textos": "corregir la descripción",
                  "proveedor": "pasarlo a borrador y buscar el proveedor correcto",
                  "promesas": "corregir el texto o los precios de la página",
                  "repetidos": "dejar uno solo y pasar sus videos al que queda"}

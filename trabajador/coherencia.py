@@ -23,7 +23,9 @@ For EACH candidate decide if it is GOOD for the product page:
 - bad  = it shows a DIFFERENT product or several different products (collage of other items, accessories, "you may
          also like"), OR it shows a multi-pack ("x2", "x3", "2PCS", "3PCS", several units for sale), OR it shows
          MORE THAN ONE unit of this product even as decoration (two or three trees in a room, several shelves stacked
-         or installed one above another, two identical bags side by side) because the customer buys ONE, OR it is a
+         or installed one above another) because the customer buys ONE — but ONE product made of joined parts (a
+         double-compartment bag, a set sold together) is fine, OR it has a black/broken background or a watermark of
+         another brand, OR it is a
          different design/model than R, OR it is mostly a size chart / text with no product, OR an unrelated close-up.
 Answer ONLY JSON: {{"fotos": [{{"n": number, "ok": true/false, "por_que": "max 8 words"}}]}}"""
 
@@ -136,6 +138,52 @@ If every claim is correct (or the title has no number), answer ok=true and repea
 If any claim is wrong or not supported, answer ok=false and write a corrected title (max 60 characters, American
 English, no hype) that only states what is clearly true.
 Answer ONLY JSON: {{"ok": true/false, "titulo": "...", "motivo": "short reason in Spanish (max 15 words)"}}"""
+
+
+PROMPT_TEXTOS = """A US store page sells ONE unit of a product. Title: "{titulo}".
+Bullet points on the page:
+{bullets}
+Supplier data: "{proveedor}". The images are the product photos.
+Check EVERY claim (numbers, sizes, materials, what is included, features) against the photos and supplier data.
+Keep claims that are clearly supported. Rewrite or drop any claim that is wrong or not supported (no guessing about
+materials, sizes, washing, warranties). Same number of bullets, plain American English, max 12 words each.
+Answer ONLY JSON: {{"ok": true/false, "bullets": ["..."], "motivo": "short reason in Spanish (max 15 words)"}}"""
+
+
+def revisar_bullets(titulo, bullets, proveedor, fotos, ver=None):
+    """21-dic (Luis: "perdimos conversión por credibilidad"): ninguna promesa del texto sin respaldo (pasó: '35 gallon'
+    cuando era de 200, 'up to 8 feet' en un árbol de 5 pies, 'machine washable' sin saberlo). {'ok', 'bullets', 'motivo'}."""
+    bullets = [str(b).strip() for b in bullets or [] if str(b).strip()]
+    fotos = [f for f in fotos or [] if f][:3]
+    if not bullets or not fotos:
+        return {"ok": None, "bullets": bullets, "motivo": "sin datos"}
+    if ver is None:
+        import ojos
+        ver = ojos.ver
+    bloques = []
+    for i, f in enumerate(fotos, 1):
+        bloques += [f"Photo {i}:", f]
+    try:
+        o = ver(PROMPT_TEXTOS.format(titulo=str(titulo)[:120], bullets="\n".join(f"- {b}" for b in bullets),
+                                     proveedor=str(proveedor or "?")[:300]), bloques, max_tokens=400)
+    except Exception:
+        o = None
+    if not isinstance(o, dict) or "ok" not in o:
+        return {"ok": None, "bullets": bullets, "motivo": "la IA no pudo revisarlo"}
+    nuevos = [re.sub(r"\s+", " ", str(b)).strip()[:110] for b in o.get("bullets") or [] if str(b).strip()]
+    if o.get("ok") or not nuevos:
+        return {"ok": bool(o.get("ok")) if (o.get("ok") or nuevos) else None, "bullets": bullets, "motivo": str(o.get("motivo") or "")[:120]}
+    return {"ok": False, "bullets": nuevos[:max(len(bullets), 3)], "motivo": str(o.get("motivo") or "")[:120]}
+
+
+def bullets_de(html):
+    return [re.sub(r"<[^>]+>", "", b).strip() for b in re.findall(r"<li>(.*?)</li>", str(html or ""), flags=re.S)]
+
+
+def cambiar_bullets(html, bullets):
+    import html as _h
+    ul = "<ul>\n" + "\n".join(f"<li>{_h.escape(b)}</li>" for b in bullets) + "\n</ul>"
+    return re.sub(r"<ul>.*?</ul>", ul, html, count=1, flags=re.S) if "<ul>" in str(html) else ul + str(html or "")
 
 
 def revisar_titulo(titulo, proveedor, fotos, ver=None):

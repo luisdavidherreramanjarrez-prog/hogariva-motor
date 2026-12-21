@@ -188,6 +188,10 @@ def revisar_coherencia(r, pv, tx, imgs):
                                   [foto_prov] + [coherencia._imagen(u) for u in buenas[1:3]])
     if t["ok"] is False and t["titulo"]:
         tx["title"] = t["titulo"]
+    b = coherencia.revisar_bullets(tx.get("title"), tx.get("bullets") or [], pv.get("nombre_cj") or pv.get("nombre") or "",
+                                   [foto_prov] + [coherencia._imagen(u) for u in buenas[1:3]])
+    if b["ok"] is False and b["bullets"]:
+        tx["bullets"] = b["bullets"]
     foto_ref = coherencia._imagen(r.get("img")) if r.get("img") else None
     promesa = " ".join([tx.get("title") or "", tx.get("hook") or ""] + list(tx.get("bullets") or []))
     res = coherencia.revisar_producto(tx.get("title") or r.get("titulo"), promesa,
