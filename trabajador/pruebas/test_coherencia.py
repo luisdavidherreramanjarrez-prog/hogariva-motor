@@ -144,3 +144,17 @@ def test_supervisor_proactivo_arregla_solo():
     assert muts == [[{"id": "M3", "referencesToRemove": ["P9"]}]]
     assert r["arreglados"] == 2 and r["nuevos"] == 0 and "lo que arreglé solo" in avisos[0]
     assert sc.abiertos(db) == []
+
+
+def test_supervisor_detecta_pagina_entera_de_otra_cosa():
+    """El trapeador: todas las fotos eran del engranaje; con la foto de los videos como referencia se detecta."""
+    from trabajador import supervisor_catalogo as sc
+
+    class C(_Coh):
+        revisar_fotos = staticmethod(lambda urls, ref, t: ([], [(u, "es un engranaje") for u in urls]))
+        sin_repetidas = staticmethod(lambda urls: urls)
+    p = {"titulo": "Spin Mop Set", "html": "", "fotos": ["https://f/g1.jpg", "https://f/g2.jpg"], "variantes": [],
+         "mf": {"incluye": "un trapeador con balde"}, "ref": "https://tiktok/mop.jpg"}
+    probs = sc.revisar(p, C)
+    assert any(a == "proveedor" and "NINGUNA foto" in pq for a, pq, _ in probs) and p["toda_mal"]
+    assert sc.quitar_fotos(None, None, {**p, "_malas": p["fotos"], "media": {}}) == 0  # no deja la página sin fotos

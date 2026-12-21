@@ -3,7 +3,8 @@
 Un producto que salió de la tienda por proveedor o stock (no por repetido: esos ya pasaron sus videos al que queda)
 tiene videos guardados que no se publican. Durante 7 días el sistema le busca SOLO un proveedor con las reglas de
 siempre (mismo producto exacto, ≥ 300 unidades, envío EE. UU. o China ≤ 7 días, ≥ 20 USD de ganancia):
-  - si lo encuentra → actualiza el proveedor, reactiva el producto y sus videos vuelven al calendario en su lugar;
+  - si lo encuentra → rehace la página completa con ese proveedor (fotos reales filtradas, título verídico, precios,
+    entrega), la reactiva en la MISMA dirección y sus videos vuelven al calendario en su lugar;
   - si a los 7 días no hay → sus videos pendientes se descartan (no vuelven a contar) y la búsqueda de productos
     llena ese hueco con productos nuevos. Se avisa una vez.
 No toca productos que Luis archivó a mano si les pone el metacampo hogariva.no_rescatar. IA: solo gratis.
@@ -45,6 +46,39 @@ def descartar(db, producto):
                           "RETURNING id", (producto,)).fetchall())
 
 
+def reconstruir(db, gql, tok, producto, producto_id, rec=None, buscar=None, armar=None, publicar=None):
+    """21-dic (Luis): rehace la página COMPLETA con el proveedor nuevo (fotos de ese proveedor filtradas, título
+    verídico, descripción, precios y entrega), sobre el MISMO producto (misma dirección: los videos ya publicados
+    siguen llevando a la página correcta). La referencia es la foto del producto de TikTok (lo que muestran los
+    videos), NO la foto vieja de la tienda (en el trapeador era un engranaje). (texto, cambió)."""
+    from trabajador import ensayo_usa, publicar_tienda, reemplazo, usa
+    rec = rec if rec is not None else (ensayo_usa.leer_todo(db).get(producto) or {})
+    if not rec.get("img"):
+        return "", False
+    buscar = buscar or reemplazo.buscar
+    pv, motivo = buscar({"titulo": rec.get("titulo") or producto, "img": rec["img"], "precio": rec.get("precio")},
+                        actual_pid=str((rec.get("proveedor") or {}).get("pid") or ""))
+    if not pv:
+        return f"• {producto[:50]}: busqué proveedor y {motivo}; mañana lo intento otra vez", False
+    a, motivo = (armar or usa.armar)({**rec, "proveedor": pv})
+    if not a:
+        return f"• {producto[:50]}: encontré proveedor pero la página no pasó la revisión ({motivo}); mañana otra vez", False
+    entrada = {k: v for k, v in a["entrada"].items() if k != "handle"}
+    entrada["id"] = producto_id
+    res = (publicar or publicar_tienda.publicar)(gql, tok, entrada, ["US"])
+    if not res.get("ok"):
+        return f"• {producto[:50]}: Shopify no dejó rehacer la página ({res.get('error')})", False
+    db.execute("UPDATE bm.usa_productos SET titulo = %s, datos = coalesce(datos, '{}'::jsonb) || %s::jsonb WHERE producto = %s",
+               (entrada["title"], json.dumps({"precios": a["precios"], "cover": a["textos"]["cover"], "origen": pv.get("origen"),
+                                              "bullets": a["textos"].get("bullets") or [], "entrega": usa.entrega(pv),
+                                              "pid": str(pv.get("pid") or ""), "ref_img": rec["img"], "archivado": False,
+                                              "agotado": False}), producto))
+    donde = "bodega EE. UU." if pv.get("origen") == "US" else f"China, {pv.get('dias') or '≤ 7 días'}"
+    return (f"• {producto[:50]}: lo SOLUCIONÉ: proveedor nuevo {pv.get('fuente')} ({donde}, {pv.get('stock') or '?'} unidades), "
+            f"página rehecha «{entrada['title']}» con sus fotos reales, Buy 1 ${a['precios']['buy1']} (ganas "
+            f"${a['precios']['ganancia1']}). Pedidos: {pv.get('link')}"), True
+
+
 def correr(db, gql=None, tok=None, enviar=None, intentar=None, hoy=None):
     if gql is None:
         from trabajador import finanzas
@@ -52,11 +86,13 @@ def correr(db, gql=None, tok=None, enviar=None, intentar=None, hoy=None):
     if enviar is None:
         from trabajador import avisar
         enviar = avisar.enviar
+    from trabajador import reemplazo
+    prod_actual = {}
     if intentar is None:
-        from trabajador import reemplazo
-
         def intentar(pid, por_que):
-            return reemplazo.intentar(db, gql, tok, pid, por_que)
+            if not reemplazo.toca(db, "rescate:" + prod_actual["p"]):
+                return "", False
+            return reconstruir(db, gql, tok, prod_actual["p"], pid)
     msgs = []
     for producto, handle, dias in candidatos(db, hoy):
         d = gql(tok, "query($h: String!) { productByIdentifier(identifier: {handle: $h}) { id title status "
@@ -69,6 +105,7 @@ def correr(db, gql=None, tok=None, enviar=None, intentar=None, hoy=None):
             msgs.append(f"• {n['title'][:50]}: en {DIAS} días no apareció un proveedor que cumpla → descarté sus {k} "
                         "video(s) pendientes; la búsqueda trae productos nuevos para ese espacio del calendario")
             continue
+        prod_actual["p"] = producto
         txt, cambio = intentar(n["id"], "está fuera de la tienda sin proveedor")
         if cambio:
             gql(tok, "mutation($p: ProductUpdateInput!) { productUpdate(product: $p) { userErrors { message } } }",

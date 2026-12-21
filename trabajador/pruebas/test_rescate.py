@@ -36,3 +36,33 @@ def test_rescate_7_dias_y_descarte():
     assert r["descartados"] == 1 and "descarté sus 2" in avisos[-1]
     assert db.execute("SELECT count(*) FROM bm.usa_videos WHERE producto='Mopa' AND estado='descartado'").fetchone()[0] == 2
     assert db.execute("SELECT estado FROM bm.usa_videos WHERE producto='Guante2'").fetchone()[0] == "pendiente"
+
+
+@pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
+def test_reconstruir_rehace_la_pagina_en_la_misma_direccion():
+    """El trapeador: toda la página era de un engranaje → se rehace con el producto de los videos."""
+    import psycopg
+    from trabajador import rescate, usa
+    db = psycopg.connect(host="/tmp/pgt", port=55432, dbname="hogariva", user="hogariva", autocommit=True,
+                         options="-c search_path=bm,public")
+    db.execute(usa.SQL)
+    db.execute("DELETE FROM bm.usa_productos")
+    db.execute("""INSERT INTO bm.usa_productos (producto, handle, datos) VALUES ('Mopa','durable-spin-mop','{"archivado": true}')""")
+    rec = {"producto": "Mopa", "titulo": "Spin Mop and Bucket Set", "img": "https://tiktok/mop.jpg", "precio": 39.99,
+           "proveedor": {"pid": "ENGRANAJE"}}
+    vistos = {}
+
+    def buscar(p, actual_pid=None):
+        vistos["ref"], vistos["actual"] = p["img"], actual_pid
+        return {"ok": True, "fuente": "AliExpress", "pid": "SET1", "origen": "US", "stock": 900, "link": "L"}, ""
+
+    def armar(r):
+        return {"entrada": {"title": "Spin Mop & Bucket Set", "handle": "otro", "files": []},
+                "precios": {"buy1": 44.99, "ganancia1": 21.5}, "textos": {"cover": "x", "bullets": []}}, ""
+    publicados = []
+    txt, ok = rescate.reconstruir(db, None, "t", "Mopa", "gid://P1", rec=rec, buscar=buscar, armar=armar,
+                                  publicar=lambda g, t, e, paises: publicados.append(e) or {"ok": True})
+    assert ok and vistos == {"ref": "https://tiktok/mop.jpg", "actual": "ENGRANAJE"}
+    assert publicados[0]["id"] == "gid://P1" and "handle" not in publicados[0]  # misma dirección
+    d = db.execute("SELECT datos FROM bm.usa_productos WHERE producto='Mopa'").fetchone()[0]
+    assert d["archivado"] is False and d["pid"] == "SET1" and d["ref_img"] == "https://tiktok/mop.jpg"

@@ -103,6 +103,11 @@ def intentar(db, gql, tok, producto_id, por_que, buscar_fn=None):
         return "", False
     mf = {m["key"]: m["value"] for m in (d.get("metafields") or {}).get("nodes") or []}
     img = (((d.get("featuredMedia") or {}).get("preview") or {}).get("image") or {}).get("url")
+    try:  # 21-dic: mejor la foto del producto de los videos (la de la tienda podría estar mal)
+        fila = db.execute("SELECT datos->>'ref_img' FROM bm.usa_productos WHERE handle = %s", (d["handle"],)).fetchone()
+        img = (fila and fila[0]) or img
+    except Exception:
+        pass
     precio = float(((d.get("variants") or {}).get("nodes") or [{}])[0].get("price") or 0)
     if not img:
         return f"• {d['title'][:50]}: {por_que} y no pude buscar reemplazo (no tiene foto)", False

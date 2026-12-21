@@ -404,7 +404,7 @@ def subir():
                        (r["producto"], res["handle"], res["url"], a["entrada"]["title"],
                         json.dumps({"precios": a["precios"], "cover": a["textos"]["cover"], "origen": r["proveedor"].get("origen"),
                                     "bullets": a["textos"].get("bullets") or [], "entrega": entrega(r["proveedor"]),
-                                    "huella": h, "pid": pid})))
+                                    "huella": h, "pid": pid, "ref_img": r.get("img") or ""})))
             vistos.append((h, pid))
             duenos.append(r["producto"])
             nuevos.append(f"• {a['entrada']['title']} — Buy 1 ${a['precios']['buy1']} (gana ${a['precios']['ganancia1']}) · "

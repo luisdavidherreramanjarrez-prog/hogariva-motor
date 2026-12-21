@@ -26,7 +26,7 @@ def test_agota_reabre_y_no_toca_si_cj_falla():
         db.execute("CREATE SCHEMA IF NOT EXISTS bm")
         db.execute("DROP TABLE IF EXISTS bm.stock_usa")
         db.execute("CREATE TABLE IF NOT EXISTS bm.usa_productos (producto text PRIMARY KEY, handle text, url text, titulo text, datos jsonb, creado timestamptz DEFAULT now())")
-        db.execute("INSERT INTO bm.usa_productos (producto, handle, datos) VALUES ('Mopa','mopa','{}') ON CONFLICT DO NOTHING")
+        db.execute("INSERT INTO bm.usa_productos (producto, handle, datos) VALUES ('Mopa','mopa','{}') ON CONFLICT (producto) DO UPDATE SET handle='mopa', datos='{}'")
         vs = [{"id": "v1", "title": "Buy 1"}, {"id": "v2", "title": "Buy 2"}]
         prod = {"data": {"products": {"nodes": [{"id": "P", "handle": "mopa", "title": "Mopa", "variants": {"nodes": vs},
                 "metafields": {"nodes": [{"key": "mercado", "value": "US"}, {"key": "cj_pid", "value": "X"},

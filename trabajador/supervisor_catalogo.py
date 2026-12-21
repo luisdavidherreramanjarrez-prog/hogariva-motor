@@ -65,11 +65,13 @@ def revisar(p, coh=None):
     if coh is None:
         from trabajador import coherencia as coh
     probs = []
-    # 1. fotos (la principal es la referencia); 21-dic: también las repetidas
-    if len(p["fotos"]) > 1:
+    # 1. fotos; 21-dic: la referencia es la foto del producto de los VIDEOS (si la hay): así se detecta una página
+    # entera con fotos de otra cosa (el trapeador tenía todas sus fotos de un engranaje). También las repetidas.
+    ref = p.get("ref")
+    if len(p["fotos"]) > 1 or ref:
         unicas = coh.sin_repetidas(p["fotos"]) if hasattr(coh, "sin_repetidas") else p["fotos"]
         repetidas = [(u, "foto repetida") for u in p["fotos"] if u not in unicas]
-        _, malas = coh.revisar_fotos(unicas[1:], p["fotos"][0], p["titulo"])
+        _, malas = coh.revisar_fotos(unicas if ref else unicas[1:], ref or p["fotos"][0], p["titulo"])
         malas = repetidas + list(malas)
         malas = [(u, pq) for u, pq in malas if "no respondió" not in pq and "no se pudo" not in pq]
         if malas:
@@ -79,7 +81,10 @@ def revisar(p, coh=None):
                           "; ".join(pq for _, pq in malas)[:300]))
     # 2. producto vs proveedor
     prov = coh.proveedor_desde_metacampos(p["mf"])
-    if prov:
+    if ref and p["fotos"] and len(p.get("_malas") or []) >= len(p["fotos"]):
+        p["toda_mal"] = True
+        probs.append(("proveedor", "NINGUNA foto de la página muestra el producto de los videos", "toda la página es de otra cosa"))
+    elif prov:
         r = coh.revisar_producto(p["titulo"], coh.resumen_promesa(p["titulo"], p["html"]), prov)
         if r["coherente"] is False:
             probs.append(("proveedor", "lo que manda el proveedor no es lo que promete la página", r["motivo"]))
@@ -109,9 +114,28 @@ def repetidos(ps, huella=None, parecidas=None):
     return out
 
 
+def referencias(db):
+    """{handle: foto del producto de TikTok} (lo que muestran los videos)."""
+    out = {}
+    try:
+        from trabajador import ensayo_usa
+        todo = ensayo_usa.leer_todo(db)
+        for producto, handle, datos in db.execute("SELECT producto, handle, datos FROM bm.usa_productos "
+                                                  "WHERE handle IS NOT NULL").fetchall():
+            d = datos if isinstance(datos, dict) else json.loads(datos or "{}")
+            img = d.get("ref_img") or (todo.get(producto) or {}).get("img")
+            if img:
+                out[handle] = img
+    except Exception:
+        pass
+    return out
+
+
 def quitar_fotos(gql, tok, p):
     """21-dic (Luis: proactivo): quita del producto las fotos malas (nunca la principal, y siempre quedan 2 o más).
     El archivo queda en Shopify: se puede volver a poner. Devuelve cuántas quitó."""
+    if len(p.get("_malas") or []) >= len(p["fotos"]):
+        return 0  # toda la página es de otra cosa: eso lo resuelve el reemplazo de proveedor, no quitar fotos
     malas = [u for u in p.get("_malas") or [] if u != (p["fotos"] or [None])[0]]
     if len(p["fotos"]) - len(malas) < 2:
         malas = malas[:max(0, len(p["fotos"]) - 2)]
@@ -134,12 +158,23 @@ def correr(db, gql=None, tok=None, enviar=None, coh=None, huella=None, parecidas
     if enviar is None:
         from trabajador import avisar
         enviar = avisar.enviar
+    por_id = {}
     if reemplazar is None:
-        from trabajador import reemplazo
+        from trabajador import reemplazo, rescate
 
         def reemplazar(pid, por_que):
+            p = por_id.get(pid) or {}
+            if p.get("toda_mal"):  # la página entera es de otra cosa → se rehace completa con el producto de los videos
+                fila = db.execute("SELECT producto FROM bm.usa_productos WHERE handle = %s", (p["handle"],)).fetchone()
+                if fila and reemplazo.toca(db, "rehacer:" + p["handle"]):
+                    return rescate.reconstruir(db, gql, tok, fila[0], pid)
+                return "", False
             return reemplazo.intentar(db, gql, tok, pid, por_que)
     ps = productos(gql, tok)
+    por_id.update({p["id"]: p for p in ps})
+    refs = referencias(db)
+    for p in ps:
+        p["ref"] = refs.get(p["handle"])
     vistos, nuevos, arreglos, intentos = set(), [], [], 0
     for p in ps:
         for area, problema, detalle in revisar(p, coh):
