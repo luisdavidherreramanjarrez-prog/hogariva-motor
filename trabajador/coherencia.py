@@ -1,0 +1,149 @@
+"""Coherencia del catálogo (21-dic, Luis): "lo que hay que corregir es que todo genere confianza y mantenga firmemente
+la coherencia… que no vuelva a pasar… necesitamos buenos supervisores en varios campos".
+
+Pasó: "Durable Spin Mop & Bucket Set" se publicó con fotos y proveedor de UN ENGRANAJE de repuesto de $0,50 (la página
+prometía el set completo), y el guante quitapelos tenía collages del proveedor con OTROS productos y fotos de "3PCS".
+
+Este módulo revisa, con las IA gratis (sin Claude):
+  1. FOTOS: de las fotos del proveedor solo quedan las que muestran el MISMO producto que se vende, de a UNA unidad,
+     sin otros productos al lado ni collages de variantes, y sin "x2 / x3 / 3PCS".
+  2. PRODUCTO: que lo que vende el proveedor sea lo que promete la página (no un repuesto, recambio, accesorio o una
+     pieza suelta de un set; no otro producto).
+  3. PROMESAS (sin IA): la entrega que dice la página coincide con de dónde sale; los precios tachados son el precio
+     real de comprarlas sueltas; el Buy 2 ahorra de verdad.
+Si la IA no responde, se queda del lado seguro: solo la foto principal del proveedor y el producto NO se da por bueno.
+"""
+import json
+import re
+
+PROMPT_FOTOS = """We sell ONE product: "{titulo}".
+Image R is the reference photo of that product. Then come numbered candidate photos from the supplier.
+For EACH candidate decide if it is GOOD for the product page:
+- good = it shows the SAME product as R (same type, shape and function; color may differ), alone or in use;
+- bad  = it shows a DIFFERENT product or several different products (collage of other items, accessories, "you may
+         also like"), OR it shows a multi-pack ("x2", "x3", "2PCS", "3PCS", several units for sale), OR it is mostly
+         a size chart / text with no product.
+Answer ONLY JSON: {{"fotos": [{{"n": number, "ok": true/false, "por_que": "max 8 words"}}]}}"""
+
+PROMPT_PRODUCTO = """A US store page sells: "{titulo}".
+Page promises: "{promesa}".
+What the supplier actually ships (supplier data): "{proveedor}".
+{foto_txt}
+Is the supplier shipping the SAME COMPLETE product the page promises? It is NOT the same if the supplier ships a spare
+part, replacement piece, refill, accessory, a single piece of a set the page sells as complete, or a different item.
+Answer ONLY JSON: {{"coherente": true/false, "motivo": "short reason in Spanish (max 20 words)"}}"""
+
+
+def _imagen(url):
+    try:
+        import ia
+        return ia.bajar_imagen(url)
+    except Exception:
+        return None
+
+
+def revisar_fotos(urls, ref_url, titulo, ver=None, bajar=None):
+    """(buenas, malas). malas = [(url, por qué)]. Si la IA no responde: solo la primera (la principal del proveedor)."""
+    bajar = bajar or _imagen
+    if ver is None:
+        import ojos
+        ver = ojos.ver
+    urls = [u for u in dict.fromkeys(urls or []) if u]
+    if not urls:
+        return [], []
+    ref = bajar(ref_url) if ref_url else None
+    ref = ref or bajar(urls[0])
+    imgs = [(u, bajar(u)) for u in urls]
+    imgs = [(u, b) for u, b in imgs if b]
+    if not ref or not imgs:
+        return urls[:1], [(u, "no se pudo revisar") for u in urls[1:]]
+    bloques = ["Image R (reference):", ref]
+    for i, (_, b) in enumerate(imgs, 1):
+        bloques += [f"Candidate {i}:", b]
+    try:
+        o = ver(PROMPT_FOTOS.format(titulo=str(titulo)[:120]), bloques, max_tokens=900)
+    except Exception:
+        o = None
+    if not isinstance(o, dict) or not isinstance(o.get("fotos"), list):
+        return urls[:1], [(u, "la IA no respondió: se deja solo la principal") for u in urls[1:]]
+    veredicto = {}
+    for f in o["fotos"]:
+        try:
+            veredicto[int(f.get("n"))] = (bool(f.get("ok")), str(f.get("por_que") or "")[:80])
+        except (TypeError, ValueError):
+            continue
+    buenas, malas = [], []
+    for i, (u, _) in enumerate(imgs, 1):
+        ok, pq = veredicto.get(i, (False, "sin respuesta para esta foto"))
+        (buenas if ok else malas).append(u if ok else (u, pq))
+    return buenas, malas
+
+
+def revisar_producto(titulo, promesa, proveedor, foto_proveedor=None, foto_ref=None, ver=None, texto=None):
+    """{'coherente': bool|None, 'motivo': str}. None = no se pudo revisar (se trata como NO coherente al subir)."""
+    if not (proveedor or foto_proveedor):
+        return {"coherente": None, "motivo": "sin datos del proveedor"}
+    con_fotos = bool(foto_proveedor and foto_ref)
+    p = PROMPT_PRODUCTO.format(titulo=str(titulo)[:120], promesa=str(promesa)[:400], proveedor=str(proveedor or "?")[:300],
+                               foto_txt=("Image A is the supplier's main photo; image B is the product we promote."
+                                         if con_fotos else ""))
+    try:
+        if con_fotos:
+            if ver is None:
+                import ojos
+                ver = ojos.ver
+            o = ver(p, ["Image A:", foto_proveedor, "Image B:", foto_ref], max_tokens=200)
+        else:
+            if texto is None:
+                import ia
+                texto = ia.texto
+            o = texto(p, json_mode=True)
+    except Exception:
+        o = None
+    if not isinstance(o, dict) or "coherente" not in o:
+        return {"coherente": None, "motivo": "la IA no pudo revisarlo"}
+    return {"coherente": bool(o.get("coherente")), "motivo": str(o.get("motivo") or "")[:160]}
+
+
+# ---------- promesas (sin IA) ----------
+def _txt(html):
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", str(html or ""))).strip()
+
+
+def promesas(descripcion_html, origen, variantes, min_ahorro2=20):
+    """Problemas de promesas: entrega, precios tachados y ahorro real. variantes: [(titulo, precio, tachado)]."""
+    probs = []
+    t = _txt(descripcion_html).lower()
+    if origen == "US" and "ships internationally" in t:
+        probs.append("la página dice que sale del extranjero, pero el proveedor tiene bodega en EE. UU.")
+    if origen and origen != "US" and "us warehouse" in t:
+        probs.append("la página promete bodega en EE. UU., pero sale desde China")
+    precios = {}
+    for titulo, precio, tachado in variantes or []:
+        m = re.match(r"Buy (\d+)", str(titulo or ""))
+        if m:
+            precios[int(m.group(1))] = (float(precio or 0), float(tachado) if tachado else None)
+    p1 = (precios.get(1) or (0, None))[0]
+    for n in (2, 3):
+        if n in precios and p1:
+            precio, tachado = precios[n]
+            if tachado and abs(tachado - round(n * p1, 2)) > 0.02:
+                probs.append(f"el precio tachado del Buy {n} (${tachado:.2f}) no es el real de {n} sueltos (${n * p1:.2f})")
+            if n == 2 and precio and 100 * (1 - precio / (2 * p1)) < min_ahorro2:
+                probs.append(f"el Buy 2 ahorra menos de {min_ahorro2}%: no es la ganga que promete")
+    return probs
+
+
+def resumen_promesa(titulo, descripcion_html):
+    return (str(titulo) + ". " + _txt(descripcion_html).split("🚚")[0])[:400]
+
+
+def proveedor_desde_metacampos(mf):
+    """Lo que el sistema sabe de lo que manda el proveedor (en español, del análisis al subirlo)."""
+    partes = [mf.get("incluye") or "", f"unidad: {mf['unidad']}" if mf.get("unidad") else "",
+              mf.get("producto_ensayo") and f"producto investigado: {mf['producto_ensayo']}" or ""]
+    return " · ".join(p for p in partes if p)
+
+
+def a_json(x):
+    return json.dumps(x, ensure_ascii=False)

@@ -161,6 +161,24 @@ def fotos(pv, img_tiktok):
     return out or ([img_tiktok] if img_tiktok else [])
 
 
+def revisar_coherencia(r, pv, tx, imgs):
+    """21-dic (Luis: "que todo genere confianza y mantenga firmemente la coherencia"). (fotos buenas, motivo).
+    Solo quedan las fotos del MISMO producto (sin collages de otros productos ni packs x2/x3), y el producto se sube
+    solo si lo que manda el proveedor es lo que promete la página (no un repuesto, recambio o accesorio)."""
+    from trabajador import coherencia
+    buenas, malas = coherencia.revisar_fotos(imgs, r.get("img"), tx.get("title") or r.get("titulo"))
+    if not buenas:
+        return [], "ninguna foto del proveedor muestra el producto"
+    foto_prov = coherencia._imagen(buenas[0])
+    foto_ref = coherencia._imagen(r.get("img")) if r.get("img") else None
+    promesa = " ".join([tx.get("title") or "", tx.get("hook") or ""] + list(tx.get("bullets") or []))
+    res = coherencia.revisar_producto(tx.get("title") or r.get("titulo"), promesa,
+                                      pv.get("nombre_cj") or pv.get("nombre") or r.get("titulo"), foto_prov, foto_ref)
+    if res["coherente"] is not True:
+        return [], "lo que manda el proveedor no coincide con lo que promete la página: " + (res["motivo"] or "sin revisar")
+    return buenas, ""
+
+
 def armar(r):
     """Input de productSet para un producto del ensayo, o (None, motivo)."""
     pv = r.get("proveedor") or {}
@@ -182,6 +200,9 @@ def armar(r):
     a3 = round(100 * (1 - p3 / (3 * p1)))
     if a2 < MIN_AHORRO2:
         return None, f"el Buy 2 solo ahorra {a2}% (mínimo {MIN_AHORRO2}%): no sería una ganga real"
+    imgs, motivo = revisar_coherencia(r, pv, tx, imgs)
+    if not imgs:
+        return None, motivo
     # el "antes" es el precio real de comprarlos sueltos (no inventado)
     variantes = [v("Buy 1", p1, ""), v(f"Buy 2 · BEST DEAL (save {a2}%)", p2, "-X2", round(2 * p1, 2)),
                  v(f"Buy 3 (save {a3}%)", p3, "-X3", round(3 * p1, 2))]
@@ -236,6 +257,22 @@ def activos(tok=None):
     return out
 
 
+# 21-dic (Luis: "corrige eso"): productos repetidos. El de la izquierda queda en borrador y sus videos pendientes pasan
+# al de la derecha (mismo producto), así no se pierde ningún video.
+FUSIONES = {"winter-pet-care-deal-electrostatic-pet-hair-remover-glove-fo": "pet-hair-remover-glove"}
+
+
+def fusionar(db):
+    n = 0
+    for viejo, nuevo in FUSIONES.items():
+        a = db.execute("SELECT producto FROM bm.usa_productos WHERE handle = %s", (viejo,)).fetchone()
+        b = db.execute("SELECT producto FROM bm.usa_productos WHERE handle = %s", (nuevo,)).fetchone()
+        if a and b:
+            n += len(db.execute("UPDATE bm.usa_videos SET producto = %s WHERE producto = %s AND estado = 'pendiente' "
+                                "RETURNING id", (b[0], a[0])).fetchall())
+    return n
+
+
 def sincronizar(db, tok=None):
     """Marca 'archivado' los productos que ya no están activos en la tienda (y los vuelve a activar si Luis los
     reactiva) y guarda su foto para el panel. Así nunca se publica un video que lleva a una página que no existe."""
@@ -246,6 +283,10 @@ def sincronizar(db, tok=None):
     if not ok:
         return 0  # sin respuesta útil de Shopify: mejor no tocar nada
     fotos = ok if isinstance(ok, dict) else {}
+    try:
+        fusionar(db)
+    except Exception:
+        pass
     n = 0
     for producto, handle, datos in db.execute(
             "SELECT producto, handle, datos FROM bm.usa_productos WHERE handle IS NOT NULL").fetchall():

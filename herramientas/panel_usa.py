@@ -168,10 +168,15 @@ def leer(db=None, medios=None, ahora=None, conversaciones=None):
         tope = float(getattr(ia, "TOPE_MES_USD", 0) or 0) or None
     except Exception:
         tope = None
+    try:  # 21-dic: problemas abiertos que encontró el supervisor de catálogo
+        from trabajador import supervisor_catalogo
+        supervision = supervisor_catalogo.abiertos(db)
+    except Exception:
+        supervision = []
     convs, problema = mensajes_detalle() if conversaciones is None else (conversaciones, None)
     return {"cuentas": cuentas, "productos": prods, "calendario": cal, "fila": fila, "enviados": enviados,
             "semana": semana, "barras": barras, "proximos": proximos(ahora, horas, n=4), "gasto": gasto, "tope": tope, "horas": horas,
-            "conversaciones": convs, "problema_mensajes": problema, "ahora": ahora}
+            "conversaciones": convs, "problema_mensajes": problema, "ahora": ahora, "supervision": supervision}
 
 
 
@@ -553,6 +558,8 @@ def _inicio(d):
                "<p class='sub'>Horas de Colombia · cada video sale en Instagram y Facebook a la vez</p></div></div>"
                "<div class='slots'>" + "".join(_slot_grande(s) for s in hoy) + "</div></section>")
     aten = []
+    for x in d.get("supervision") or []:
+        aten.append(("alerta", "r", f"Supervisor de catálogo · «{_e(x['objeto'][:50])}»: {_e(x['problema'])}"))
     for x in d["conversaciones"]:
         if x.get("con_persona"):
             aten.append(("mensajes", "p", f"{_e(x.get('nombre') or 'Una clienta')} necesita que le respondas "

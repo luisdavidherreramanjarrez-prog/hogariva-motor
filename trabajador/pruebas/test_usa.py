@@ -39,6 +39,7 @@ def test_armar_producto_en_ingles(monkeypatch):
     monkeypatch.setattr(usa, "textos_en", lambda t: {"title": "Sink Caddy Organizer", "hook": "No more mess.",
                                                      "bullets": ["Fits any sink"], "cover": "Sink hack"})
     monkeypatch.setattr(usa, "fotos", lambda pv, img: ["https://x/1.jpg"])
+    monkeypatch.setattr(usa, "revisar_coherencia", lambda r, pv, tx, imgs: (imgs, ""))
     a, motivo = usa.armar({"producto": "Organizador", "titulo": "Sink caddy", "precio": 14.99, "img": "i",
                            "proveedor": {"ok": True, "fuente": "CJ", "pid": "P1", "origen": "US", "costo": 5, "envio": 4,
                                          "dias_max": 5, "link": "https://cj/p"}})
@@ -116,6 +117,7 @@ def test_armar_rechaza_si_el_buy2_no_es_ganga_real(monkeypatch):
     y la descripción ya no promete "2 por casi el precio de 1"."""
     monkeypatch.setattr(usa, "textos_en", lambda t: {"title": "Deck Box", "hook": "", "bullets": [], "cover": "x"})
     monkeypatch.setattr(usa, "fotos", lambda pv, img: ["https://x/1.jpg"])
+    monkeypatch.setattr(usa, "revisar_coherencia", lambda r, pv, tx, imgs: (imgs, ""))
     a, motivo = usa.armar({"producto": "Caja", "titulo": "Deck box", "precio": 0, "img": "i",
                            "proveedor": {"ok": True, "fuente": "CJ", "pid": "P2", "origen": "US", "costo": 250, "envio": 30}})
     assert a is None and "Buy 2" in motivo
