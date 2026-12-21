@@ -292,19 +292,31 @@ def publicar(carpeta, solo=None, prueba=False, sesion=None, espera=2.0, cada=10)
 
 
 def cuenta_usa(letra, sesion=None):
-    """18-dic (Luis, Estados Unidos: 2 cuentas). (red, id de Zernio) de la cuenta A o B, o None si no está conectada.
-    USA_CUENTA_A / USA_CUENTA_B = "instagram:ID" o "facebook:ID". Sin eso: A = el Instagram conectado en Zernio,
-    B = la página de Facebook conectada en Zernio."""
+    """(red, id de Zernio) de la cuenta A o B de Estados Unidos, o None si no está configurada.
+    USA_CUENTA_A / USA_CUENTA_B = "instagram:@usuario", "facebook:@usuario" o "instagram:ID".
+    21-dic (Luis): ANTES, sin esto, A era "el Instagram conectado en Zernio" y los videos en inglés salieron en la
+    cuenta VIEJA. Ahora sin configurar no se publica nada (llega un aviso con las cuentas que ve Zernio)."""
     v = os.environ.get(f"USA_CUENTA_{letra}", "").strip()
-    if ":" in v:
-        red, cid = v.split(":", 1)
-        return red.strip().lower(), cid.strip()
-    if not os.environ.get("ZERNIO_KEY", "").strip():
+    if ":" not in v:
         return None
-    import zernio
-    cs = zernio.cuentas(sesion)
-    red = {"A": "instagram", "B": "facebook"}.get(letra)
-    return (red, cs[red]) if red and cs.get(red) else None
+    red, cid = (x.strip() for x in v.split(":", 1))
+    red = red.lower()
+    if cid.startswith("@"):
+        import zernio
+        u = cid.lstrip("@").lower()
+        c = next((x for x in zernio.lista_cuentas(sesion) if x["red"] == red and x["usuario"] == u), None)
+        return (red, c["id"]) if c else None
+    return red, cid
+
+
+def cuentas_vistas(sesion=None):
+    """Texto corto con las cuentas que Zernio tiene conectadas (para el aviso de Telegram)."""
+    try:
+        import zernio
+        cs = zernio.lista_cuentas(sesion)
+    except Exception:
+        return ""
+    return ", ".join(f"{c['red']} @{c['usuario'] or c['nombre']}" for c in cs) or "ninguna"
 
 
 def publicar_usa(carpeta, letra, sesion=None, prueba=False):

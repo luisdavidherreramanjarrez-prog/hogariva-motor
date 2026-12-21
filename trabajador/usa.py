@@ -284,14 +284,18 @@ def turno(t=None):
     return None
 
 
-def siguiente(db, cuenta):
+def siguiente(db, cuenta=None):
+    """21-dic (Luis): una sola cuenta por red. Los calendarios A y B se juntan en UNA fila (por su orden): no se borra
+    ningún video, solo salen uno detrás de otro."""
     return db.execute("SELECT v.id, v.video, v.producto, p.url, p.titulo, p.datos FROM bm.usa_videos v "
                       "JOIN bm.usa_productos p ON p.producto = v.producto AND p.handle IS NOT NULL "
-                      "WHERE v.cuenta = %s AND v.estado = 'pendiente' ORDER BY v.orden LIMIT 1", (cuenta,)).fetchone()
+                      "WHERE v.estado = 'pendiente' " + ("AND v.cuenta = %s " if cuenta else "") +
+                      "ORDER BY v.orden, v.id LIMIT 1", ((cuenta,) if cuenta else ())).fetchone()
 
 
 def publicar(t=None):
-    """En cada horario, cada cuenta configurada manda su siguiente video a preparar y publicar."""
+    """21-dic (Luis): Zernio solo deja 2 cuentas → 1 Instagram (A) + 1 Facebook (B). En cada horario sale el siguiente
+    video de la fila única y se publica en las DOS redes configuradas (4 horarios = 8 publicaciones al día)."""
     from trabajador import avisar, cola
     sys.path.insert(0, str(RAIZ / "contenido"))
     import publicar as pub
@@ -300,34 +304,36 @@ def publicar(t=None):
         return {"nota": "fuera de horario"}
     db = conectar()
     cargar(db)
-    notas = []
-    for cuenta in CUENTAS:
-        franja = f"{marca}:{cuenta}"
-        if db.execute("SELECT 1 FROM bm.usa_videos WHERE franja=%s", (franja,)).fetchone():
-            continue
+    if db.execute("SELECT 1 FROM bm.usa_videos WHERE franja=%s", (marca,)).fetchone():
+        return {"nota": "nada que hacer"}
+    listas, faltan = [], []
+    for letra in CUENTAS:
         try:
-            destino = pub.cuenta_usa(cuenta)
+            ok = pub.cuenta_usa(letra)
         except Exception:
-            destino = None
-        if not destino:
-            from trabajador import semana
-            if semana.marcar(db, f"usa_sin_cuenta:{cuenta}:{marca[:10]}"):
-                avisar.enviar(f"⚠️ La cuenta {cuenta} de Estados Unidos no está conectada en Zernio: sus videos esperan. "
-                              "Conéctala en Zernio (o dime su id) y empiezan a salir solos.")
-            notas.append(f"cuenta {cuenta}: sin conectar")
-            continue
-        f = siguiente(db, cuenta)
-        if not f:
-            notas.append(f"cuenta {cuenta}: no hay videos con producto en la tienda")
-            continue
-        vid_id, video, producto, url, titulo, datos = f
-        datos = datos if isinstance(datos, dict) else json.loads(datos or "{}")
-        cola.encolar(db, "preparar_video", {"video": video, "producto": titulo, "link": url, "usa": True, "cuenta": cuenta,
-                                            "portada": datos.get("cover") or "", "inmediato": True},
-                     clave=f"usa:reel:{vid_id}")
-        db.execute("UPDATE bm.usa_videos SET estado='en_cola', franja=%s, publicado=now() WHERE id=%s", (franja, vid_id))
-        notas.append(f"cuenta {cuenta}: {titulo}")
-    return {"nota": " · ".join(notas) or "nada que hacer"}
+            ok = None
+        (listas if ok else faltan).append(letra)
+    if faltan:
+        from trabajador import semana
+        if semana.marcar(db, f"usa_sin_cuenta:{''.join(faltan)}:{marca[:10]}"):
+            redes = " y ".join({"A": "Instagram", "B": "Facebook"}[x] for x in faltan)
+            avisar.enviar(f"⚠️ {redes} de Estados Unidos no está configurado: ahí no se publica (nunca en una cuenta "
+                          "vieja). Conéctalo en Zernio y pon su usuario con claves.sh en "
+                          + ", ".join(f"USA_CUENTA_{x}" for x in faltan) + " (ej. instagram:@tuusuario / facebook:@tupagina). "
+                          f"Zernio ve ahora: {pub.cuentas_vistas() or 'nada'}.")
+    if not listas:
+        return {"nota": "sin cuentas configuradas: los videos esperan"}
+    f = siguiente(db)
+    if not f:
+        return {"nota": "no hay videos con producto en la tienda"}
+    vid_id, video, producto, url, titulo, datos = f
+    datos = datos if isinstance(datos, dict) else json.loads(datos or "{}")
+    cuentas = "".join(listas)
+    cola.encolar(db, "preparar_video", {"video": video, "producto": titulo, "link": url, "usa": True, "cuenta": cuentas,
+                                        "portada": datos.get("cover") or "", "inmediato": True},
+                 clave=f"usa:reel:{vid_id}")
+    db.execute("UPDATE bm.usa_videos SET estado='en_cola', franja=%s, publicado=now() WHERE id=%s", (marca, vid_id))
+    return {"nota": f"{titulo} → " + " + ".join({"A": "Instagram", "B": "Facebook"}[x] for x in listas)}
 
 
 def main():

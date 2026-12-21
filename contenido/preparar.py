@@ -220,10 +220,64 @@ def elegir_musica(semilla=""):
     return pistas[sum(map(ord, str(semilla))) % len(pistas)]
 
 
-def exportar_reel(origen, destino, info, ass=None, ed=None, musica=None):
+def llena_pantalla(ancho, alto, natural=False):
+    """True si el video se puede mostrar a pantalla completa (recortando un poco los lados). 21-dic (Luis, EE. UU.):
+    en modo natural un 3:4 o 4:5 también llena, porque el fondo desenfocado hace que se note editado."""
+    r = ancho / alto
+    if abs(r - ANCHO / ALTO) < 0.03:
+        return True
+    return natural and r <= 0.8
+
+
+def color_natural(video, duracion):
+    """21-dic: corrección de color SUAVE que se adapta a cada video (mide 6 fotogramas). Solo arregla lo que está
+    mal: oscuro → un poco más de luz; lavado → un poco más de color; saturado de más → lo baja. Nunca un "filtro".
+    Devuelve el filtro eq de ffmpeg, o "" si el video ya está bien."""
+    try:
+        import cv2
+        import numpy as np
+    except Exception:
+        return ""
+    cap = cv2.VideoCapture(str(video))
+    lum, sat = [], []
+    for i in range(6):
+        cap.set(cv2.CAP_PROP_POS_MSEC, max(0.2, duracion * (i + 0.5) / 6) * 1000)
+        ok, f = cap.read()
+        if not ok or f is None:
+            continue
+        f = cv2.resize(f, (160, 284))
+        hsv = cv2.cvtColor(f, cv2.COLOR_BGR2HSV)
+        lum.append(float(np.mean(hsv[:, :, 2])) / 255)
+        sat.append(float(np.mean(hsv[:, :, 1])) / 255)
+    cap.release()
+    if not lum:
+        return ""
+    return ajuste_eq(sum(lum) / len(lum), sum(sat) / len(sat))
+
+
+def ajuste_eq(luz, color):
+    """luz y color promedio (0-1) → filtro eq suave. Cambios pequeños a propósito: que no se note."""
+    gamma, saturacion, contraste = 1.0, 1.0, 1.0
+    if luz < 0.38:
+        gamma = round(min(1.18, 1 + (0.38 - luz) * 1.2), 3)
+    elif luz > 0.78:
+        gamma = round(max(0.92, 1 - (luz - 0.78) * 0.6), 3)
+    if color < 0.18:
+        saturacion = round(min(1.15, 1 + (0.18 - color) * 1.2), 3)
+    elif color > 0.55:
+        saturacion = round(max(0.9, 1 - (color - 0.55) * 0.6), 3)
+    if 0.3 < luz < 0.75:
+        contraste = 1.03
+    if (gamma, saturacion, contraste) == (1.0, 1.0, 1.0):
+        return ""
+    return f"eq=gamma={gamma}:saturation={saturacion}:contrast={contraste}"
+
+
+def exportar_reel(origen, destino, info, ass=None, ed=None, musica=None, natural=False, color=""):
     """1080x1920. Si el video no es vertical, lo centra sobre una copia desenfocada (sin recortar el producto).
-    ed (edición para leads): corte del final, silencios, tapas difuminadas y rótulos."""
-    vertical = abs(info["ancho"] / info["alto"] - ANCHO / ALTO) < 0.03
+    ed (edición para leads): corte del final, silencios, tapas difuminadas y rótulos.
+    natural (EE. UU., 21-dic): 3:4/4:5 a pantalla completa y corrección de color suave (color = filtro eq)."""
+    vertical = llena_pantalla(info["ancho"], info["alto"], natural)
     if vertical:
         cadena = f"[0:v]scale={ANCHO}:{ALTO}:force_original_aspect_ratio=increase,crop={ANCHO}:{ALTO}[v0]"
     else:
@@ -238,7 +292,7 @@ def exportar_reel(origen, destino, info, ass=None, ed=None, musica=None):
         extra, ultimo, af = edicion.filtro(ed.get("silencios") or [], ed.get("tapas") or [], ed.get("rotulos") or [], ed.get("corte"))
         if extra:
             cadena += ";" + extra
-    cadena += f";{ultimo}fps={FPS},format=yuv420p"
+    cadena += f";{ultimo}fps={FPS}" + (f",{color}" if color else "") + ",format=yuv420p"
     if ass:
         esc = str(ass).replace("\\", "/").replace(":", "\\:")
         cadena += f",subtitles='{esc}':fontsdir='{FUENTES}'"
@@ -384,6 +438,36 @@ def componer_portada(img_bgr, frase, ruta):
     base.convert("RGB").save(ruta, "JPEG", quality=92)
 
 
+def componer_portada_natural(img_bgr, frase, ruta):
+    """21-dic (Luis, EE. UU.): portada que no parece anuncio. El mismo encuadre del reel, sin caja, sin "hogariva.shop".
+    Si el video ya trae su propio texto, va limpia; si no, una frase corta en blanco con sombra suave, como la pondría
+    una persona en su video."""
+    import cv2
+    from PIL import Image, ImageDraw, ImageFilter
+    foto = Image.fromarray(cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB))
+    escala = max(ANCHO / foto.width, ALTO / foto.height)
+    base = foto.resize((round(foto.width * escala), round(foto.height * escala)), Image.LANCZOS)
+    x0, y0 = (base.width - ANCHO) // 2, (base.height - ALTO) // 2
+    base = base.crop((x0, y0, x0 + ANCHO, y0 + ALTO)).convert("RGB")
+    palabras = (frase or "").split()
+    if palabras and len(palabras) <= 8 and not _texto_del_video(base):
+        sombra = Image.new("RGBA", base.size, (0, 0, 0, 0))
+        d = ImageDraw.Draw(sombra)
+        f, lineas = _ajustar(d, frase, FUENTES / "DMSans-Bold.ttf", 900, tam_max=78, tam_min=54, lineas_max=2)
+        alto_linea = int(f.size * 1.2)
+        y = 300
+        capa = Image.new("RGBA", base.size, (0, 0, 0, 0))
+        dc = ImageDraw.Draw(capa)
+        for l in lineas:
+            w = d.textlength(l, font=f)
+            d.text(((ANCHO - w) / 2 + 2, y + 3), l, font=f, fill=(0, 0, 0, 150))
+            dc.text(((ANCHO - w) / 2, y), l, font=f, fill=(255, 255, 255, 255))
+            y += alto_linea
+        sombra = sombra.filter(ImageFilter.GaussianBlur(6))
+        base = Image.alpha_composite(Image.alpha_composite(base.convert("RGBA"), sombra), capa).convert("RGB")
+    base.save(ruta, "JPEG", quality=92)
+
+
 # ---------- textos ----------
 
 PROHIBIDAS = re.compile(r"\d+\s*%|descuento|gratis|oferta|garant|certificad|cl[ií]nicamente|n[uú]mero 1", re.I)
@@ -453,7 +537,7 @@ def escribir_textos_en(producto):
     titulo = producto.get("titulo") or "Home find"
     respaldo = {"portada": producto.get("portada") or " ".join(titulo.split()[:5]),
                 "descripcion": f"{titulo} — the little upgrade your home needed.",
-                "cta": "Shop it now — link in bio 👆", "hashtags": ["#homefinds", "#homeorganization", "#cleaningtok",
+                "cta": "It's in our shop — link in bio", "hashtags": ["#homefinds", "#homeorganization", "#cleaningtok",
                                                                    "#musthaves", "#hogariva"], "origen": "plantilla"}
     try:
         import ia
@@ -559,7 +643,12 @@ def preparar(video, producto, salida, subtitulos=True):
         m["pasos"]["subtitulos"] = "no aplica (sin audio)" if not info["audio"] else ("sin voz: no se ponen" if subtitulos else "desactivados")
 
     sin_audio = bool(m["pasos"].get("audio")) and not musica
-    exportar_reel(original, salida / "reel.mp4", {**info, "audio": info["audio"] and not sin_audio}, ass, ed, musica=musica)
+    natural = producto.get("idioma") == "en"  # 21-dic: EE. UU. = edición sutil que no se note
+    color = color_natural(original, info["duracion"]) if natural else ""
+    if natural:
+        m["pasos"]["color"] = color or "el video ya estaba bien: sin cambios"
+    exportar_reel(original, salida / "reel.mp4", {**info, "audio": info["audio"] and not sin_audio}, ass, ed, musica=musica,
+                  natural=natural, color=color)
     m["pasos"]["reel"] = sonda(salida / "reel.mp4")
     if ed and info["audio"] and not m["pasos"].get("audio"):
         ok, nota = edicion.verificar(salida / "reel.mp4", transcribir)
@@ -578,7 +667,7 @@ def preparar(video, producto, salida, subtitulos=True):
 
     try:  # sin portada el reel igual sale: la portada nunca tumba el video entero
         img, seg = elegir_fotograma(original, info["duracion"])
-        componer_portada(img, t["portada"], salida / "portada.jpg")
+        (componer_portada_natural if natural else componer_portada)(img, t["portada"], salida / "portada.jpg")
         m["pasos"]["portada"] = {"segundo": seg, "frase": t["portada"]}
     except Exception as e:
         m["pasos"]["portada"] = f"error: {str(e)[:150]}"

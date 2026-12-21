@@ -75,6 +75,18 @@ def cuentas(sesion=None):
     return out
 
 
+def lista_cuentas(sesion=None):
+    """21-dic: todas las cuentas conectadas en Zernio con su usuario: [{"red", "id", "usuario", "nombre"}]."""
+    out = []
+    for x in _lista(_pedir("GET", f"{API}/accounts", sesion)):
+        if x.get("isActive", True) is False:
+            continue
+        out.append({"red": str(x.get("platform") or "").lower(), "id": str(x.get("id") or x.get("_id") or x.get("accountId") or ""),
+                    "usuario": str(x.get("username") or x.get("handle") or "").lstrip("@").lower(),
+                    "nombre": str(x.get("displayName") or x.get("name") or "")})
+    return out
+
+
 def _resultado(d, plat):
     """Id del post de Zernio y, si ya salió, el enlace en la red."""
     leg = next((p for p in d.get("platforms") or [] if str(p.get("platform") or "").lower() == plat), {})

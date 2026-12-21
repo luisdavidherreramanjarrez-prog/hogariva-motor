@@ -20,14 +20,19 @@ def main():
         if not (carpeta / "manifiesto.json").exists():
             json.dump({"nota": "no existe la carpeta del video"}, open("resultado.json", "w"))
             sys.exit(2)
-        letra = d.get("cuenta") or "A"
-        pubs = publicar.publicar_usa(carpeta, letra)
-        est = (pubs.get(f"usa_{letra}") or {}).get("estado")
-        json.dump({"nota": f"cuenta {letra}: {est}", "publicaciones": pubs}, open("resultado.json", "w"),
+        notas, todos, hubo_error, publicado = [], {}, False, False
+        for letra in (d.get("cuenta") or "A"):  # 21-dic: "AB" = el mismo reel en Instagram (A) y Facebook (B)
+            pubs = publicar.publicar_usa(carpeta, letra)
+            est = (pubs.get(f"usa_{letra}") or {}).get("estado")
+            todos.update(pubs)
+            notas.append(f"{ {'A': 'Instagram', 'B': 'Facebook'}.get(letra, letra) }: {est}")
+            hubo_error = hubo_error or est == "error"
+            publicado = publicado or est not in ("no configurada", "error")
+        json.dump({"nota": " · ".join(notas), "publicaciones": todos}, open("resultado.json", "w"),
                   ensure_ascii=False, default=str)
-        if est == "no configurada":
+        if not publicado and not hubo_error:
             sys.exit(ESPERAR)
-        if est == "error":
+        if hubo_error:
             sys.exit(1)
         return
     # 15-dic (Luis): solo se publican los reels del sistema de la semana (2 al día). Los que quedaron esperando de la
