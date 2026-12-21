@@ -43,7 +43,7 @@ def test_armar_no_sube_si_el_proveedor_no_coincide(monkeypatch):
     from trabajador import usa
     monkeypatch.setattr(usa, "textos_en", lambda t: {"title": "Spin Mop Set", "hook": "", "bullets": [], "cover": "x"})
     monkeypatch.setattr(usa, "fotos", lambda pv, img: ["https://x/1.jpg", "https://x/2.jpg"])
-    monkeypatch.setattr(coh, "revisar_fotos", lambda urls, ref, t: (urls[:1], [(urls[1], "otro")]))
+    monkeypatch.setattr(coh, "revisar_fotos", lambda urls, ref, t, **k: (urls[:1], [(urls[1], "otro")]))
     monkeypatch.setattr(coh, "_imagen", lambda u: b"x")
     monkeypatch.setattr(coh, "revisar_producto", lambda *a, **k: {"coherente": False, "motivo": "es un engranaje"})
     a, motivo = usa.armar({"producto": "Mopa", "titulo": "Spin mop", "precio": 31.99, "img": "i",
@@ -92,3 +92,27 @@ def test_supervisor_avisa_una_vez_y_resuelve_solo():
     tienda["ps"][0]["media"]["nodes"] = tienda["ps"][0]["media"]["nodes"][:1]  # y se quitó la foto mala
     sc.correr(db, gql=gql, tok="t", enviar=avisos.append, coh=_Coh, huella=lambda u: None, parecidas=lambda a, b: False)
     assert sc.abiertos(db) == []
+
+
+def test_modelo_exacto_del_proveedor(monkeypatch):
+    """21-dic: el carrito tenía 11 modelos en el proveedor y la página no decía cuál llega."""
+    from trabajador import ensayo_usa as eu, usa
+    v = eu._variante({"vid": "V4", "variantNameEn": "Large 4layer universal wheel Shallow khaki", "variantImage": "https://v/4.jpg"})
+    assert v == {"vid": "V4", "variante": "Large 4layer universal wheel Shallow khaki", "variante_img": "https://v/4.jpg"}
+    pedidos = {}
+    monkeypatch.setattr(usa, "textos_en", lambda t: pedidos.setdefault("t", t) and {"title": "4-Tier Rolling Cart", "hook": "",
+                        "bullets": [], "cover": "x", "model": "4 tiers with wheels, khaki"})
+    monkeypatch.setattr(usa, "fotos", lambda pv, img: [pv["variante_img"], "https://x/2.jpg"])
+    def fotos_mod(urls, ref, t, modelo=""):
+        pedidos["ref"], pedidos["modelo"] = ref, modelo
+        return urls, []
+    monkeypatch.setattr(coh, "revisar_fotos", fotos_mod)
+    monkeypatch.setattr(coh, "_imagen", lambda u: b"x")
+    monkeypatch.setattr(coh, "revisar_producto", lambda *a, **k: {"coherente": True, "motivo": ""})
+    a, _ = usa.armar({"producto": "Carrito", "titulo": "Rolling cart", "precio": 70, "img": "i",
+                      "proveedor": {"ok": True, "fuente": "CJ", "pid": "P", "origen": "CN", "costo": 4, "envio": 18, **v}})
+    e = a["entrada"]
+    assert "model: Large 4layer" in pedidos["t"] and pedidos["ref"] == "https://v/4.jpg" and pedidos["modelo"].startswith("Large 4layer")
+    assert "Model: 4 tiers with wheels, khaki." in e["descriptionHtml"]
+    mf = {m["key"]: m["value"] for m in e["metafields"]}
+    assert mf["variante"].startswith("Large 4layer") and mf["cj_vid"] == "V4"

@@ -16,7 +16,7 @@ Si la IA no responde, se queda del lado seguro: solo la foto principal del prove
 import json
 import re
 
-PROMPT_FOTOS = """We sell ONE product: "{titulo}".
+PROMPT_FOTOS = """We sell ONE product: "{titulo}".{modelo}
 Image R is the reference photo of that product. Then come numbered candidate photos from the supplier.
 For EACH candidate decide if it is GOOD for the product page:
 - good = it shows the SAME product as R (same type, shape and function; color may differ), alone or in use;
@@ -42,7 +42,7 @@ def _imagen(url):
         return None
 
 
-def revisar_fotos(urls, ref_url, titulo, ver=None, bajar=None):
+def revisar_fotos(urls, ref_url, titulo, ver=None, bajar=None, modelo=""):
     """(buenas, malas). malas = [(url, por qué)]. Si la IA no responde: solo la primera (la principal del proveedor)."""
     bajar = bajar or _imagen
     if ver is None:
@@ -61,7 +61,9 @@ def revisar_fotos(urls, ref_url, titulo, ver=None, bajar=None):
     for i, (_, b) in enumerate(imgs, 1):
         bloques += [f"Candidate {i}:", b]
     try:
-        o = ver(PROMPT_FOTOS.format(titulo=str(titulo)[:120]), bloques, max_tokens=900)
+        extra = (f"\nThe customer gets ONE exact model: \"{modelo}\". Photos of a DIFFERENT model (other size, other "
+                 "number of tiers/layers, other color) are BAD." if modelo else "")
+        o = ver(PROMPT_FOTOS.format(titulo=str(titulo)[:120], modelo=extra), bloques, max_tokens=900)
     except Exception:
         o = None
     if not isinstance(o, dict) or not isinstance(o.get("fotos"), list):

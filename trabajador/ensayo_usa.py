@@ -309,6 +309,14 @@ def _aliexpress(p, cn):
     return None
 
 
+def _variante(v):
+    """21-dic (Luis: coherencia): el modelo EXACTO que se vende (tamaño, pisos, color). Antes no se guardaba: la página
+    del carrito mostraba 11 modelos y no decía cuál llega."""
+    v = v or {}
+    nombre = str(v.get("variantNameEn") or v.get("variantKey") or v.get("variantName") or "").strip()
+    return {"vid": v.get("vid"), "variante": nombre[:120], "variante_img": v.get("variantImage") or ""}
+
+
 def _cj(p, tok, cn):
     """CJ por foto y por nombre en inglés: devuelve el de bodega en EE. UU. (ok) o el motivo; los que solo salen de
     China quedan en cn con su envío más rápido."""
@@ -351,7 +359,7 @@ def _cj(p, tok, cn):
                 ms = sorted([{"fee": float(m.get("logisticPrice") or 0), "dias": m.get("logisticAging")} for m in ms],
                             key=lambda m: (_dias_max(m["dias"]), m["fee"]))
                 if ms and c0 > 0:
-                    rc = {**r, "fuente": "CJ", "origen": "CN", "costo": round(c0, 2), "envio": round(ms[0]["fee"], 2),
+                    rc = {**r, **_variante(v0), "fuente": "CJ", "origen": "CN", "costo": round(c0, 2), "envio": round(ms[0]["fee"], 2),
                           "dias": ms[0]["dias"], "dias_max": _dias_max(ms[0]["dias"])}
                     cn.append(_ganancia(rc, float(p.get("precio") or 0), c0, ms[0]["fee"], True))
             continue
@@ -362,6 +370,7 @@ def _cj(p, tok, cn):
         ms = sorted([{"fee": float(m.get("logisticPrice") or 0), "dias": m.get("logisticAging")} for m in ms], key=lambda m: m["fee"])
         envio = ms[0] if ms else None
         precio = float(p.get("precio") or 0)
+        r.update(_variante(v))
         r.update(fuente="CJ", origen="US", costo=round(costo, 2), envio=envio and round(envio["fee"], 2),
                  dias=envio and envio["dias"], dias_max=envio and _dias_max(envio["dias"]), precio_tiktok=precio)
         if not envio:
