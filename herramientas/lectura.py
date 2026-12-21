@@ -87,7 +87,11 @@ if len(REVISAR) >= 32:
             datos = await asyncio.to_thread(panel_usa.leer)
         except Exception as e:
             return _html(f"<p>No pude leer el panel: {html_escape(str(e)[:200])}</p>", 500)
-        return _html(panel_usa.pagina(datos, base=f"/revisar/{REVISAR}/", t=request.query_params.get("t", "inicio")))
+        try:
+            return _html(panel_usa.pagina(datos, base=f"/revisar/{REVISAR}/", t=request.query_params.get("t", "inicio"),
+                                          c=request.query_params.get("c")))
+        except Exception as e:
+            return _html(f"<p>No pude dibujar esta sección: {html_escape(str(e)[:200])}</p>", 500)
 
     @lectura.custom_route(f"/revisar/{REVISAR}/colombia/", methods=["GET"], include_in_schema=False)
     async def pagina_colombia(request):
