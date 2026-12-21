@@ -138,3 +138,20 @@ def test_cuenta_usa_nunca_cae_en_la_cuenta_vieja(monkeypatch):
     assert publicar.cuenta_usa("A") == ("instagram", "nuevo")
     monkeypatch.setenv("USA_CUENTA_A", "instagram:@otra")
     assert publicar.cuenta_usa("A") is None
+
+
+def test_textos_en_marcan_eeuu(monkeypatch):
+    """21-dic: el caption deja claro que es para EE. UU. (envío solo allá) y los hashtags son de cuentas americanas."""
+    import ia
+    import preparar
+    monkeypatch.setattr(ia, "texto", lambda p, json_mode=True: {"portada": "No more mess", "descripcion": "My pantry finally makes sense.",
+                                                              "hashtags": ["pantryorganization", "#momhacks", "#home hacks!"]})
+    t = preparar.escribir_textos_en({"titulo": "Pantry Bins"})
+    assert t["descripcion"].endswith("Free shipping in the US 🇺🇸")
+    assert t["hashtags"] == ["#pantryorganization", "#momhacks", "#homehacks", "#hogariva"]
+
+
+def test_parecidas_detecta_repetidos():
+    assert usa.parecidas("ffff0000ffff0000", "ffff0000ffff0001")
+    assert not usa.parecidas("ffff0000ffff0000", "0000ffff0000ffff")
+    assert not usa.parecidas(None, "ffff0000ffff0000")

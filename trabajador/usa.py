@@ -198,6 +198,26 @@ def armar(r):
                                                        "ganancia2": pr["g2"], "ganancia3": pr["g3"]}}, ""
 
 
+def huella(url):
+    """21-dic: huella de la foto principal (promedio 8x8 en grises, 64 bits en hex). Dos productos con casi la misma
+    foto (ej. dos portarrollos iguales de proveedores distintos) tienen huellas casi iguales. None si no se pudo."""
+    try:
+        import io
+        import requests
+        from PIL import Image
+        r = requests.get(url, timeout=20)
+        im = Image.open(io.BytesIO(r.content)).convert("L").resize((8, 8))
+        px = list(im.getdata())
+        m = sum(px) / len(px)
+        return "%016x" % int("".join("1" if v > m else "0" for v in px), 2)
+    except Exception:
+        return None
+
+
+def parecidas(a, b, max_bits=8):
+    return bool(a and b) and bin(int(a, 16) ^ int(b, 16)).count("1") <= max_bits
+
+
 def subir():
     """Crea en Shopify los productos del ensayo que todavía no están. Devuelve las notas."""
     from trabajador import avisar, ensayo_usa, finanzas, publicar_tienda
@@ -210,11 +230,22 @@ def subir():
         return {"nota": "no hay productos nuevos del ensayo por subir"}
     tok = finanzas.token()
     notas, nuevos = [], []
+    # 21-dic (Luis: "repitió producto"): no subir uno que ya está en la tienda con otro nombre (misma foto o mismo pid)
+    vistos = []
+    for (d,) in db.execute("SELECT datos FROM bm.usa_productos WHERE handle IS NOT NULL").fetchall():
+        d = d if isinstance(d, dict) else json.loads(d or "{}")
+        vistos.append((d.get("huella"), str(d.get("pid") or "")))
     for r in rs:
         try:
             a, motivo = armar(r)
             if not a:
                 notas.append(f"{r['producto']}: {motivo}")
+                continue
+            pid = str((r.get("proveedor") or {}).get("pid") or "")
+            fotos_a = [f["originalSource"] for f in a["entrada"].get("files") or []]
+            h = huella(fotos_a[0]) if fotos_a else None
+            if any((pid and pid == p) or parecidas(h, x) for x, p in vistos):
+                notas.append(f"{r['producto']}: ya hay uno igual en la tienda (misma foto o mismo proveedor)")
                 continue
             existe = publicar_tienda.ya_existe(finanzas.gql, tok, a["entrada"]["title"], "")
             if existe:
@@ -229,7 +260,9 @@ def subir():
                        "datos=EXCLUDED.datos",
                        (r["producto"], res["handle"], res["url"], a["entrada"]["title"],
                         json.dumps({"precios": a["precios"], "cover": a["textos"]["cover"], "origen": r["proveedor"].get("origen"),
-                                    "bullets": a["textos"].get("bullets") or [], "entrega": entrega(r["proveedor"])})))
+                                    "bullets": a["textos"].get("bullets") or [], "entrega": entrega(r["proveedor"]),
+                                    "huella": h, "pid": pid})))
+            vistos.append((h, pid))
             nuevos.append(f"• {a['entrada']['title']} — Buy 1 ${a['precios']['buy1']} (gana ${a['precios']['ganancia1']}) · "
                           f"Buy 2 ${a['precios']['buy2']} · Buy 3 ${a['precios']['buy3']} {'🇺🇸' if r['proveedor'].get('origen', 'US') == 'US' else '🇨🇳'}")
         except Exception as e:
