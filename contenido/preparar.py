@@ -532,27 +532,40 @@ Devuelve JSON: {{"portada": "frase de máximo 5 palabras que despierte curiosida
     return respaldo
 
 
+TAGS_US = ["#homehacks", "#organizedhome", "#cleaninghacks", "#momhacks", "#homeorganization", "#apartmentliving",
+           "#kitchenorganization", "#laundryroom", "#pantryorganization", "#homefinds"]
+
+
 def escribir_textos_en(producto):
-    """18-dic: textos del reel para Estados Unidos (inglés). Solo con el nombre del producto: nada inventado."""
+    """Textos del reel para Estados Unidos. 21-dic (Luis): que se note que es para clientas de EE. UU.: inglés
+    americano (spelling, medidas en pulgadas, palabras como apartment, laundry room, pantry), hashtags que usan allá
+    y la línea honesta "Free shipping in the US 🇺🇸" (solo enviamos a EE. UU.). Solo con el nombre del producto."""
     titulo = producto.get("titulo") or "Home find"
     respaldo = {"portada": producto.get("portada") or " ".join(titulo.split()[:5]),
-                "descripcion": f"{titulo} — the little upgrade your home needed.",
-                "cta": "It's in our shop — link in bio", "hashtags": ["#homefinds", "#homeorganization", "#cleaningtok",
-                                                                   "#musthaves", "#hogariva"], "origen": "plantilla"}
+                "descripcion": f"{titulo} — the little upgrade your home needed. Free shipping in the US 🇺🇸",
+                "cta": "It's in our shop — link in bio", "hashtags": TAGS_US[:4] + ["#hogariva"], "origen": "plantilla"}
     try:
         import ia
-        r = ia.texto(f"""You write Instagram/Facebook Reel captions for Hogariva, a US online store of practical home products.
+        r = ia.texto(f"""You write Instagram/Facebook Reel captions for Hogariva, an online store that ONLY ships within the United
+States. Readers: American women 30-55 who run their home (moms, homeowners, apartment renters).
 Product: "{titulo}". Use ONLY this; do not invent discounts, guarantees, sizes or health claims.
-Answer ONLY JSON: {{"portada": "max 5 words, curiosity hook", "descripcion": "1-2 short, warm sentences about the problem it solves",
-"hashtags": ["max 5 relevant English hashtags"]}}""", json_mode=True)
+Write in casual American English (US spelling, inches not cm, everyday US words like apartment, laundry room, pantry,
+mudroom, Target run). It must read like an American woman talking to a friend, not like an ad.
+Answer ONLY JSON: {{"portada": "max 5 words, curiosity hook", "descripcion": "1-2 short, warm sentences about the everyday
+problem it solves", "hashtags": ["4 hashtags American home and mom accounts really use, e.g. #homehacks #organizedhome
+#cleaninghacks #momhacks #apartmentliving #pantryorganization"]}}""", json_mode=True)
         r = ia.limpiar_json(r) if isinstance(r, str) else r
     except Exception:
         r = None
     if isinstance(r, dict) and str(r.get("descripcion") or "").strip() and _seguro(str(r.get("descripcion")), producto):
-        tags = [t if str(t).startswith("#") else "#" + str(t) for t in (r.get("hashtags") or [])][:5]
+        tags = [t if str(t).startswith("#") else "#" + str(t) for t in (r.get("hashtags") or [])][:4]
+        tags = [re.sub(r"[^#A-Za-z0-9]", "", t) for t in tags]
+        tags = [t for t in tags if len(t) > 2] or TAGS_US[:4]
+        desc = str(r["descripcion"]).strip()[:280]
+        if "free shipping" not in desc.lower():
+            desc += " Free shipping in the US 🇺🇸"
         return {**respaldo, "portada": (producto.get("portada") or str(r.get("portada") or respaldo["portada"]))[:40],
-                "descripcion": str(r["descripcion"]).strip()[:300],
-                "hashtags": [re.sub(r"\s+", "", t) for t in tags] or respaldo["hashtags"], "origen": "ia"}
+                "descripcion": desc, "hashtags": tags + ["#hogariva"], "origen": "ia"}
     return respaldo
 
 
