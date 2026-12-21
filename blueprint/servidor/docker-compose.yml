@@ -89,6 +89,7 @@ services:
       VENTAS_DB: /datos/ventas.db
       PALABRAS_CLAVE: ${PALABRAS_CLAVE:-PRECIO,INFO,LINK,QUIERO,COSTO,CUANTO}
       GROQ_KEY: ${GROQ_KEY:-}            # asistente de mensajes (IA gratis, respaldo)
+      OPENROUTER_KEY: ${OPENROUTER_KEY:-}   # 22-dic: IA gratis de respaldo (solo modelos ':free')
       GEMINI_KEY: ${GEMINI_KEY:-}
       ANTHROPIC_KEY: ${ANTHROPIC_KEY:-}  # 16-dic: Vale responde con Claude Haiku (mejor trato y persuasión; centavos)
       MARCA_USUARIOS: ${MARCA_USUARIOS:-hogariva.shop,hogariva}  # cuentas propias: no se les responde
@@ -128,6 +129,7 @@ services:
       IG_BUSCADOR_USER: ${IG_BUSCADOR_USER:-}
       IG_BUSCADOR_CLAVE: ${IG_BUSCADOR_CLAVE:-}
       GROQ_KEY: ${GROQ_KEY:-}
+      OPENROUTER_KEY: ${OPENROUTER_KEY:-}   # 22-dic: IA gratis de respaldo (solo modelos ':free')
       APIFY_TOKEN: ${APIFY_TOKEN:-}
       SCRAPECREATORS_KEY: ${SCRAPECREATORS_KEY:-}   # 14-dic: búsqueda directa de TikTok (pago por uso)
       ALIEXPRESS_APP_KEY: ${ALIEXPRESS_APP_KEY:-}
