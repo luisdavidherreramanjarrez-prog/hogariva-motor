@@ -64,3 +64,24 @@ def test_panel_muestra_stock():
                              "stock": (0, "agotado", None)}}}
     h = pu._productos(d)
     assert "AGOTADO en el proveedor" in h and "<th style='text-align:center'>Stock</th>" in h
+
+
+def test_aliexpress_principal():
+    det = {"ae_item_sku_info_dtos": {"ae_item_sku_info_d_t_o": [{"sku_id": "11", "sku_available_stock": 7},
+                                                                  {"sku_id": "22", "sku_available_stock": 300}]}}
+    assert su.unidades_ae(det, "999", ["AE-999-11", "AE-999-11-X2"]) == 7
+    assert su.unidades_ae(det, "999", ["AE-999"]) == 300
+    assert su.unidades_ae({}, "999", []) is None
+    p = {"mf": {"ae_pid": "999", "cj_pid": "X"}, "skus": ["AE-999-22"]}
+    assert su.consultar(lambda *a, **k: {"data": [{"countryCode": "US", "storageNum": 0}]}, "c", p, lambda pid: det) == 300
+
+
+def test_orden_aliexpress_primero(monkeypatch):
+    from trabajador import ensayo_usa as eu
+    llamados = []
+    monkeypatch.setattr(eu, "_aliexpress", lambda p, cn: llamados.append("ae") or {"ok": True, "fuente": "AliExpress"})
+    monkeypatch.setattr(eu, "_cj", lambda p, t, cn: llamados.append("cj") or {"ok": True, "fuente": "CJ"})
+    assert eu.proveedor_cj({"img": "i"})["fuente"] == "AliExpress" and llamados == ["ae"]
+    monkeypatch.setattr(eu, "_aliexpress", lambda p, cn: cn.append({"fuente": "AliExpress", "dias_max": 7, "ganancia": 20}))
+    monkeypatch.setattr(eu, "_cj", lambda p, t, cn: cn.append({"fuente": "CJ", "dias_max": 7, "ganancia": 25}) or {"ok": False})
+    assert eu.proveedor_cj({"img": "i"})["fuente"] == "AliExpress"

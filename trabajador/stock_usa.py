@@ -5,8 +5,8 @@ precios viejo solo miraba el stock de AliExpress (Colombia). Si el proveedor de 
 pagaba algo que no se podía mandar.
 
 Cada 6 horas, por cada producto activo de EE. UU.:
-  1. Pregunta a CJ cuántas unidades quedan del MODELO que se vende (cj_vid; si no hay, del producto) en la bodega de
-     la que sale (EE. UU. o China).
+  1. Pregunta al proveedor cuántas unidades quedan. AliExpress (principal): unidades del SKU que se vende (o de todo
+     el producto). CJ (respaldo): del MODELO que se vende (cj_vid; si no, del producto) en la bodega de la que sale.
   2. Sin unidades → las ofertas quedan "Agotado" en la tienda (nadie paga sin proveedor) y sus videos dejan de salir.
      Si quedan menos de 3 / 2 unidades, se cierran solo los Buy 3 / Buy 2 (no alcanzan).
   3. Pocas unidades (< 50) → aviso a Luis UNA vez.
@@ -30,7 +30,7 @@ SQL = """CREATE TABLE IF NOT EXISTS bm.stock_usa (
 CONSULTA = """query($c: String) {
   products(first: 50, after: $c, query: "status:active") {
     nodes { id handle title
-      variants(first: 5) { nodes { id title inventoryPolicy inventoryItem { tracked } } }
+      variants(first: 5) { nodes { id title sku inventoryPolicy inventoryItem { tracked } } }
       metafields(first: 30, namespace: "hogariva") { nodes { key value } } }
     pageInfo { hasNextPage endCursor } } }"""
 
@@ -98,8 +98,9 @@ def productos(gql, tok):
         d = d.get("data", d)
         for n in d["products"]["nodes"]:
             mf = {m["key"]: m["value"] for m in (n.get("metafields") or {}).get("nodes") or []}
-            if mf.get("mercado") == "US" and mf.get("cj_pid"):
+            if mf.get("mercado") == "US" and (mf.get("cj_pid") or mf.get("ae_pid")):
                 out.append({"id": n["id"], "handle": n["handle"], "titulo": n["title"], "mf": mf,
+                            "skus": [v.get("sku") or "" for v in (n.get("variants") or {}).get("nodes") or []],
                             "variantes": (n.get("variants") or {}).get("nodes") or []})
         if not d["products"]["pageInfo"]["hasNextPage"]:
             break
@@ -107,8 +108,33 @@ def productos(gql, tok):
     return out
 
 
-def consultar(cj_get, tok_cj, p):
+def unidades_ae(det, pid, skus=()):
+    """Unidades en AliExpress del SKU que se vende (AE-<pid>-<sku_id>); si no se sabe cuál, el que más tiene.
+    None si AliExpress no dice el stock."""
+    from trabajador import verificar_precios as vp
+    st = vp.stock_ae(det)
+    if not st:
+        return None
+    ids = {vp._sku_id(s, pid) for s in skus} - {None}
+    vals = [st[i] for i in ids if st.get(i) is not None] if ids else [x for x in st.values() if x is not None]
+    if not vals:
+        return None
+    return min(vals) if ids else max(vals)
+
+
+def consultar(cj_get, tok_cj, p, ae_detalle=None):
     mf = p["mf"]
+    if mf.get("ae_pid"):
+        if ae_detalle is None:
+            import aliexpress
+            ae_detalle = lambda pid: aliexpress.detalle(pid, pais="US")
+        try:
+            det = ae_detalle(mf["ae_pid"])
+        except Exception:
+            det = None
+        return unidades_ae(det, mf["ae_pid"], p.get("skus") or ())
+    if not cj_get:
+        return None
     if mf.get("cj_vid"):
         u = unidades(cj_get(tok_cj, "/product/stock/queryByVid", vid=mf["cj_vid"]), mf.get("origen_envio"))
         if u is not None:
@@ -134,14 +160,17 @@ def marcar_videos(db, handle, agotado):
                "WHERE handle = %s", (agotado, handle))
 
 
-def correr(db, gql=None, tok=None, cj_get=None, tok_cj=None, enviar=None):
+def correr(db, gql=None, tok=None, cj_get=None, tok_cj=None, enviar=None, ae_detalle=None):
     db.execute(SQL)
     if gql is None:
         from trabajador import finanzas
         gql, tok = finanzas.gql, tok or finanzas.token()
     if cj_get is None:
         import radar
-        cj_get, tok_cj = radar.cj_get, tok_cj or radar.cj_token()
+        try:
+            cj_get, tok_cj = radar.cj_get, tok_cj or radar.cj_token()
+        except BaseException:  # sin CJ igual se revisa AliExpress
+            cj_get = None
     if enviar is None:
         from trabajador import avisar
         enviar = avisar.enviar
@@ -150,7 +179,7 @@ def correr(db, gql=None, tok=None, cj_get=None, tok_cj=None, enviar=None):
         res["productos"] += 1
         fila = db.execute("SELECT unidades, estado, fallos, avisado FROM bm.stock_usa WHERE handle = %s", (p["handle"],)).fetchone()
         antes_estado, fallos, avisado = (fila[1], fila[2], fila[3]) if fila else (None, 0, None)
-        u = consultar(cj_get, tok_cj, p)
+        u = consultar(cj_get, tok_cj, p, ae_detalle)
         if u is None:
             res["sin_datos"] += 1
             fallos += 1

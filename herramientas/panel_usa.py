@@ -628,7 +628,7 @@ def _stock(st):
         return "stock: sin revisar aún", "no"
     u, e, _ = st
     if e == "sin_datos" or u is None:
-        return "stock: CJ no respondió", "no"
+        return "stock: el proveedor no respondió", "no"
     if e == "agotado" or not u:
         return "AGOTADO en el proveedor", "mal"
     if e == "pocas":
