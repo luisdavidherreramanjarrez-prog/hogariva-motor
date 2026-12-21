@@ -116,7 +116,16 @@ def leer(db=None, medios=None, ahora=None, conversaciones=None):
             "SELECT producto, handle, url, titulo, datos FROM bm.usa_productos WHERE handle IS NOT NULL ORDER BY creado").fetchall():
         d = datos if isinstance(datos, dict) else json.loads(datos or "{}")
         prods[producto] = {"titulo": titulo, "url": url, "d": d, "imagen": d.get("imagen") or "",
-                           "archivado": bool(d.get("archivado")), "fila": 0, "salieron": 0}
+                           "archivado": bool(d.get("archivado")), "fila": 0, "salieron": 0, "handle": handle, "stock": None}
+    try:  # 21-dic (Luis): el stock del proveedor en la ficha de cada producto
+        from trabajador import stock_usa
+        db.execute(stock_usa.SQL)
+        por_handle = {h: (u, e, a) for h, u, e, a in db.execute(
+            "SELECT handle, unidades, estado, actualizado FROM bm.stock_usa").fetchall()}
+        for pr in prods.values():
+            pr["stock"] = por_handle.get(pr["handle"])
+    except Exception:
+        pass
     cal = []
     for vid, orden, producto, video, estado, franja, publicado in db.execute(
             "SELECT id, orden, producto, video, estado, franja, publicado FROM bm.usa_videos ORDER BY orden, id").fetchall():
@@ -613,6 +622,20 @@ def _calendario(d):
     return "".join(out)
 
 
+def _stock(st):
+    """(texto, clase) del stock del proveedor para la ficha."""
+    if not st:
+        return "stock: sin revisar aún", "no"
+    u, e, _ = st
+    if e == "sin_datos" or u is None:
+        return "stock: CJ no respondió", "no"
+    if e == "agotado" or not u:
+        return "AGOTADO en el proveedor", "mal"
+    if e == "pocas":
+        return f"quedan solo {u:,} unidades", "va"
+    return f"{u:,} unidades en el proveedor", "ok"
+
+
 def _productos(d):
     ps = sorted(d["productos"].values(), key=lambda p: (p["archivado"], p["titulo"] or ""))
     if not ps:
@@ -627,12 +650,14 @@ def _productos(d):
              "Un producto con 0 en fila deja de salir.</p></div><div class='leg'><span><i style='background:#1F9D55'></i>ya salieron</span>"
              "<span><i style='background:#3B6FD8'></i>en fila</span></div></div><table class='tabla'><thead><tr><th>Producto</th>"
              "<th style='text-align:center'>Total</th><th style='text-align:center'>Salieron</th><th style='text-align:center'>En fila</th>"
+             "<th style='text-align:center'>Stock</th>"
              "<th class='col-bar'></th></tr></thead><tbody>"]
     for p in filas:
         tot = p["fila"] + p["salieron"]
         tabla.append(f"<tr><td><a class='pr' href='{_e(p['url'])}' target='_blank'><div class='im'{_bg(p['imagen'])}></div>"
                      f"<span>{_e(p['titulo'])}</span></a></td><td class='n {'cero' if not tot else ''}'>{tot}</td>"
                      f"<td class='n'>{p['salieron']}</td><td class='n {'cero' if not p['fila'] else ''}'>{p['fila']}</td>"
+                     f"<td class='n'><span class='pill {_stock(p['stock'])[1]}'>{_e(_stock(p['stock'])[0].replace(' en el proveedor', ''))}</span></td>"
                      f"<td class='col-bar'><div class='bar' style='width:{max(8, 100 * tot / mx):.0f}%'>"
                      f"<i style='width:{100 * p['salieron'] / max(tot, 1):.0f}%;background:#1F9D55'></i>"
                      f"<i style='width:{100 * p['fila'] / max(tot, 1):.0f}%;background:#3B6FD8'></i></div></td></tr>")
@@ -653,7 +678,7 @@ def _productos(d):
                    f"<div class='vtot'><b>{p['fila'] + p['salieron']}</b><span>videos · {p['salieron']} salieron · {p['fila']} en fila</span></div>"
                    f"<div class='precios'><div><small>Buy 1</small><b>{_m(b1)}</b></div><div><small>Buy 2</small><b>{_m(b2)}</b></div>"
                    f"<div class='g'><small>Ganas</small><b>{_m(pr.get('ganancia1'))}</b></div></div>"
-                   f"<div class='pie'><span></span>"
+                   f"<div class='pie'><span class='pill {_stock(p['stock'])[1]}'>📦 {_e(_stock(p['stock'])[0])}</span>"
                    + ("<span class='pill mal'>archivado</span>" if p["archivado"] else "<span class='pill ok'>activo</span>")
                    + "</div></div></div>")
     out.append("</div>")

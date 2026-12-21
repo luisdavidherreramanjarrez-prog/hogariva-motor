@@ -52,3 +52,15 @@ def test_agota_reabre_y_no_toca_si_cj_falla():
         su.correr(db, gql, "t", cj, "c", avisos.append)
         assert cambios[-1][0]["inventoryPolicy"] == "CONTINUE" and "repuso" in avisos[-1]
         assert db.execute("SELECT datos->>'agotado' FROM bm.usa_productos WHERE handle='mopa'").fetchone()[0] == "false"
+
+
+def test_panel_muestra_stock():
+    from herramientas import panel_usa as pu
+    assert pu._stock((0, "agotado", None)) == ("AGOTADO en el proveedor", "mal")
+    assert pu._stock((12, "pocas", None))[1] == "va" and pu._stock((900, "ok", None))[0].startswith("900")
+    assert pu._stock(None)[1] == "no"
+    d = {"productos": {"x": {"titulo": "Mopa", "url": "u", "imagen": "", "archivado": False, "fila": 2, "salieron": 1,
+                             "d": {"precios": {"buy1": 30, "buy2": 50, "ganancia1": 20}}, "handle": "mopa",
+                             "stock": (0, "agotado", None)}}}
+    h = pu._productos(d)
+    assert "AGOTADO en el proveedor" in h and "<th style='text-align:center'>Stock</th>" in h
