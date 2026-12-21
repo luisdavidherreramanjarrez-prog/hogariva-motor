@@ -233,8 +233,11 @@ def armar(r):
           for k, val in (("proveedor", pv.get("fuente") or "CJ"), ("proveedor_link", pv.get("link") or ""),
                          ("ae_pid" if pv.get("fuente") == "AliExpress" else "cj_pid", pid),
                          ("origen_envio", pv.get("origen", "US")), ("mercado", "US"), ("producto_ensayo", r.get("producto")),
-                         ("variante", pv.get("variante")), ("cj_vid", pv.get("vid")),
+                         ("variante", pv.get("variante")), ("cj_vid", pv.get("vid")), ("proveedor_nota", pv.get("nota")),
                          ("publicado_por", "servidor-usa")) if val]
+    if pv.get("respaldos"):  # 21-dic: proveedores de respaldo ya validados (para cambiar solo si se agota)
+        mf.append({"namespace": "hogariva", "key": "proveedores_respaldo", "type": "json",
+                   "value": json.dumps(pv["respaldos"], ensure_ascii=False)[:60000]})
     entrada = {"title": tx["title"], "descriptionHtml": descripcion(tx, pv), "vendor": "Hogariva", "status": "ACTIVE",
                "tags": ["hogariva", "usa", "auto-servidor"], "metafields": mf,
                "productOptions": [{"name": OPCION, "values": [{"name": x["optionValues"][0]["name"]} for x in variantes]}],

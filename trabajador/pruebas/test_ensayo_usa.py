@@ -171,24 +171,38 @@ def test_proveedor_sigue_buscando_si_el_primero_no_tiene_bodega(monkeypatch):
         return {"data": [{"countryCode": "US", "storageNum": 50 if k["pid"] == "B" else 0}]}
     monkeypatch.setattr(radar, "cj_get", get)
     monkeypatch.setattr(radar, "cj_post", lambda tok, ruta, body: {"data": [{"logisticPrice": 4, "logisticAging": "2-5"}]})
-    r = eu.proveedor_cj({"img": "ref", "titulo": "t", "precio": 39.99}, tok="t")
+    monkeypatch.setattr(eu, "_aliexpress", lambda p, cn: None)
+    r = eu.proveedor_cj({"img": "ref", "titulo": "t", "precio": 39.99}, tok="t", unidades=lambda pv: 500,
+                        coherente=lambda p, pv: {"coherente": True})
     assert r["ok"] and r["pid"] == "B" and r["ganancia"] == round(39.99 * 0.92 - 6 - 4, 2)
 
 
-def test_orden_eeuu_luego_aliexpress_eeuu_luego_china_mas_rapido(monkeypatch):
-    cn_cj = {"fuente": "CJ", "origen": "CN", "dias_max": 12, "ganancia": 18}
-    monkeypatch.setattr(eu, "_cj", lambda p, tok, cn: cn.append(cn_cj) or {"ok": False, "motivo": "sin bodega"})
-    # AliExpress: nada en EE. UU., pero una opción desde China más rápida
-    monkeypatch.setattr(eu, "_aliexpress", lambda p, cn: cn.append({"fuente": "AliExpress", "origen": "CN", "dias_max": 6, "ganancia": 15}) or None)
-    r = eu.proveedor_cj({"img": "x", "titulo": "t"})
-    assert r["ok"] and r["fuente"] == "AliExpress" and r["dias_max"] == 6
-    # si AliExpress envía desde EE. UU., gana a China
-    monkeypatch.setattr(eu, "_aliexpress", lambda p, cn: {"fuente": "AliExpress", "origen": "US", "ok": True})
-    assert eu.proveedor_cj({"img": "x", "titulo": "t"})["origen"] == "US"
-    # 22-dic: desde China más lento que 7 días: no sirve
-    monkeypatch.setattr(eu, "_cj", lambda p, tok, cn: cn.append({"origen": "CN", "dias_max": 9, "ganancia": 30}) or {"ok": False, "motivo": "sin bodega"})
-    monkeypatch.setattr(eu, "_aliexpress", lambda p, cn: None)
-    assert not eu.proveedor_cj({"img": "x", "titulo": "t"})["ok"]
+def test_califica_proveedores_y_guarda_respaldos(monkeypatch):
+    """21-dic (Luis): todos los proveedores del mismo producto se califican (stock, margen, envío, ventas, reseñas);
+    gana el mejor y los demás quedan de respaldo. Sin stock suficiente, lento o sin margen: fuera."""
+    todos = [{"fuente": "AliExpress", "pid": "AE1", "origen": "CN", "dias_max": 6, "ganancia": 25, "pedidos": 5000, "resenas": 97},
+             {"fuente": "CJ", "pid": "CJ1", "origen": "US", "dias_max": 4, "ganancia": 30, "pedidos": 40},
+             {"fuente": "CJ", "pid": "CJ2", "origen": "US", "dias_max": 5, "ganancia": 28},
+             {"fuente": "AliExpress", "pid": "LENTO", "origen": "CN", "dias_max": 12, "ganancia": 40},
+             {"fuente": "AliExpress", "pid": "POBRE", "origen": "US", "dias_max": 3, "ganancia": 8}]
+    monkeypatch.setattr(eu, "_aliexpress", lambda p, cn: cn.extend(dict(x) for x in todos if x["fuente"] == "AliExpress"))
+    monkeypatch.setattr(eu, "_cj", lambda p, tok, cn: cn.extend(dict(x) for x in todos if x["fuente"] == "CJ") or {"ok": False})
+    stock = {"AE1": 9000, "CJ1": 3000, "CJ2": 20}
+    r = eu.proveedor_cj({"img": "x", "titulo": "t"}, unidades=lambda pv: stock.get(pv["pid"]),
+                        coherente=lambda p, pv: {"coherente": True})
+    assert r["ok"] and r["pid"] in ("CJ1", "AE1") and r["nota"] > 0
+    pids = {r["pid"]} | {x["pid"] for x in r["respaldos"]}
+    assert pids == {"AE1", "CJ1"}  # CJ2 (20 unidades), LENTO (12 días) y POBRE (8 USD) quedan fuera
+    # si la IA dice que no es el mismo producto completo, no entra ni como respaldo
+    r = eu.proveedor_cj({"img": "x", "titulo": "t"}, unidades=lambda pv: stock.get(pv["pid"]),
+                        coherente=lambda p, pv: {"coherente": pv["pid"] != "CJ1"})
+    assert r["pid"] == "AE1" and r["respaldos"] == []
+
+
+def test_nota_del_proveedor():
+    alto = eu.calificar({"stock": 5000, "ganancia": 40, "origen": "US", "dias_max": 4, "pedidos": 1000, "resenas": 100})
+    bajo = eu.calificar({"stock": 60, "ganancia": 21, "origen": "CN", "dias_max": 7, "pedidos": 3, "resenas": 91})
+    assert alto == 100 and bajo < 60
 
 
 def test_ganancia_desde_china_suma_arancel():
