@@ -99,6 +99,7 @@ services:
       ZERNIO_KEY: ${ZERNIO_KEY:-}         # comentarios de Instagram por Zernio → respuesta privada con la tarjeta
       ZERNIO_WEBHOOK_SECRET: ${ZERNIO_WEBHOOK_SECRET:-}
       DOMINIO: ${DOMINIO}
+      REVISAR_CLAVE: ${REVISAR_CLAVE:-}   # 21-dic: el panel lee las conversaciones traducidas (red interna)
     volumes:
       - ./medios:/medios:ro
       - ventas_datos:/datos
@@ -189,6 +190,10 @@ services:
       REVISAR_CLAVE: ${REVISAR_CLAVE:-}
       HG_CLAVE: ${HG_CLAVE:-}
       MEDIOS_DIR: /medios
+      MEDIOS_URL: https://${DOMINIO}/medios
+      USA_CUENTA_A: ${USA_CUENTA_A:-}   # 21-dic: el panel muestra si Instagram y Facebook están configurados
+      USA_CUENTA_B: ${USA_CUENTA_B:-}
+      VENTAS_URL: http://ventas:8100    # conversaciones traducidas para el panel
     volumes:
       - ./medios:/medios:ro   # solo para listar los videos editados en la pestaña "Videos listos"
     deploy:

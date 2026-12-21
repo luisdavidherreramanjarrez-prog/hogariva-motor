@@ -90,6 +90,7 @@ RULES YOU NEVER BREAK
 Answer ONLY JSON: {"respuesta": "text for the customer, in HER language", "mostrar_producto": true|false,
 "escalar": true|false, "tipo": "venta|pedido|queja|otro", "motivo": "short reason IN SPANISH if you escalate",
 "traduccion": "what the customer said, translated to SPANISH (for the store owner)",
+"respuesta_es": "your reply translated to SPANISH (for the store owner)",
 "sugerencia": "if you escalate: a ready-to-send reply in her language the owner can copy, else empty"}"""
 
 PASAR_EN = "I'm passing you to a teammate — they'll reply right here very soon 💛"
@@ -347,4 +348,5 @@ class Asistente:
         if esc and tipo == "pedido":
             motivo = "PEDIDO YA HECHO (revisa en Shopify y en el proveedor): " + motivo
         return {"respuesta": resp, "escalar": esc, "motivo": motivo,
-                "traduccion": str(o.get("traduccion") or "")[:500], "sugerencia": str(o.get("sugerencia") or "")[:700]}
+                "traduccion": str(o.get("traduccion") or "")[:500], "sugerencia": str(o.get("sugerencia") or "")[:700],
+                "respuesta_es": str(o.get("respuesta_es") or "")[:700]}

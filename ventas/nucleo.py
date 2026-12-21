@@ -57,6 +57,10 @@ class Almacen:
         CREATE TABLE IF NOT EXISTS mensajes(id INTEGER PRIMARY KEY, usuario TEXT, sentido TEXT, texto TEXT, fecha REAL);
         CREATE TABLE IF NOT EXISTS con_persona(usuario TEXT PRIMARY KEY, hasta REAL, motivo TEXT);
         """)
+        try:  # 21-dic: traducción al español de cada mensaje (para el panel de Luis)
+            self.db.execute("ALTER TABLE mensajes ADD COLUMN es TEXT")
+        except sqlite3.OperationalError:
+            pass
 
     def primera_vez(self, evento_id):
         try:
@@ -75,9 +79,32 @@ class Almacen:
         r = self.db.execute("SELECT producto, link FROM leads WHERE usuario=? ORDER BY fecha DESC LIMIT 1", (usuario,)).fetchone()
         return {"producto": r[0], "link": r[1]} if r else None
 
-    def mensaje(self, usuario, sentido, texto):
-        self.db.execute("INSERT INTO mensajes(usuario,sentido,texto,fecha) VALUES (?,?,?,?)", (usuario, sentido, texto, time.time()))
+    def mensaje(self, usuario, sentido, texto, es=""):
+        c = self.db.execute("INSERT INTO mensajes(usuario,sentido,texto,fecha,es) VALUES (?,?,?,?,?)",
+                            (usuario, sentido, texto, time.time(), es or ""))
         self.db.commit()
+        return c.lastrowid
+
+    def traducir(self, mensaje_id, es):
+        if mensaje_id and es:
+            self.db.execute("UPDATE mensajes SET es=? WHERE id=?", (es, mensaje_id))
+            self.db.commit()
+
+    def conversaciones(self, n=30, por_conv=30):
+        """Las n conversaciones más recientes, cada una con sus mensajes (y la traducción al español si la hay)."""
+        us = self.db.execute("SELECT usuario, max(fecha) f FROM mensajes GROUP BY usuario ORDER BY f DESC LIMIT ?", (n,)).fetchall()
+        out = []
+        for u, f in us:
+            ms = self.db.execute("SELECT sentido, texto, coalesce(es,''), fecha FROM mensajes WHERE usuario=? ORDER BY id DESC LIMIT ?",
+                                 (u, por_conv)).fetchall()
+            ld = self.db.execute("SELECT nombre, plataforma, producto FROM leads WHERE usuario=? ORDER BY fecha DESC LIMIT 1",
+                                 (u,)).fetchone()
+            pend = self.db.execute("SELECT hasta, motivo FROM con_persona WHERE usuario=?", (u,)).fetchone()
+            out.append({"usuario": u, "ultima": f, "nombre": (ld or [None])[0] or "", "plataforma": (ld or [None, None])[1] or "",
+                        "producto": (ld or [None, None, None])[2] or "",
+                        "con_persona": bool(pend and pend[0] > time.time()), "motivo": (pend or [None, ""])[1] or "",
+                        "mensajes": [{"sentido": a, "texto": b, "es": c, "fecha": d} for a, b, c, d in reversed(ms)]})
+        return out
 
     def historial(self, usuario, n=10):
         rs = self.db.execute("SELECT sentido, texto FROM mensajes WHERE usuario=? ORDER BY id DESC LIMIT ?", (usuario, n)).fetchall()

@@ -89,6 +89,15 @@ def crear_app(ventas=None, verify_token=None, app_secret=None, cerebro=None):
             return Response("json inválido", status_code=400)
         return {"ok": True, "hechos": ventas.procesar(aviso)}
 
+    @app.get("/panel/mensajes")
+    def panel_mensajes(request: Request):
+        """21-dic: las conversaciones con su traducción al español, para el panel de Luis (red interna, con clave)."""
+        clave = os.environ.get("REVISAR_CLAVE", "")
+        if len(clave) < 32 or request.headers.get("x-clave") != clave:
+            return Response(status_code=404)
+        a = getattr(ventas, "a", None)
+        return {"conversaciones": a.conversaciones() if a and hasattr(a, "conversaciones") else []}
+
     @app.get("/salud")
     def salud():
         return {"ok": True, "leads": ventas.a.contar("leads"), "mensajes": ventas.a.contar("mensajes")}
