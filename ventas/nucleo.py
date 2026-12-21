@@ -183,6 +183,10 @@ def texto_privado(nombre, producto):
 
 TEXTO_SIN_PRODUCTO = ("¡Hola! 👋 Gracias por tu comentario. Ya te estamos buscando el link de este producto; "
                       "respóndeme por aquí y te lo paso enseguida 💛")
+# 21-dic (Luis: nada de fraude): si el producto del video ya no se vende, se dice la verdad y no se manda un link muerto
+TIENDA = os.environ.get("TIENDA_URL", "https://hogariva.shop")
+TEXTO_AGOTADO = ("Hi{nombre}! 👋 Thanks for your comment 💛 This one is sold out right now and we only sell what we can "
+                 "ship fast. You can see what's available here: {tienda} — reply here and I'll help you 😊")
 TEXTO_PUBLICO = "¡Te escribimos por mensaje privado! 📩"
 # Varias respuestas públicas: la misma frase repetida cientos de veces parece spam para Instagram
 PUBLICOS = ["¡Te escribimos por mensaje privado! 📩", "¡Listo! Revisa tu DM 💌", "Te mandé la info por privado 😊",
@@ -222,7 +226,11 @@ class Ventas:
             return {"accion": "sin palabra clave"}
         mensaje = texto_privado(quien.get("username"), prod) if prod else TEXTO_SIN_PRODUCTO
         ficha = self.asis.cat.por_link(prod.get("link")) if (prod and self.asis and getattr(self.asis, "cat", None)) else None
-        if ficha:  # 14-dic: la tarjeta completa (beneficios, precios, envío gratis y link con foto), no solo el link
+        if prod and self.asis and getattr(self.asis, "cat", None) and not ficha:
+            nombre = quien.get("username")
+            mensaje = TEXTO_AGOTADO.format(nombre=" " + nombre if nombre else "", tienda=TIENDA)
+            prod = {**prod, "link": TIENDA, "agotado": True}
+        if ficha and not (prod or {}).get("agotado"):  # 14-dic: la tarjeta completa (beneficios, precios, envío gratis y link con foto), no solo el link
             from ventas.asistente import tarjeta
             nombre = quien.get("username")
             mensaje = (f"¡Hola{' ' + nombre if nombre else ''}! 👋 Gracias por comentar 💛 Aquí tienes toda la info:\n\n"
@@ -262,8 +270,11 @@ class Ventas:
             return {"accion": "tope del día"}
         escalar, motivo = False, ""
         pide_link = bool({"LINK", "ENLACE", "LINKS"} & set(normalizar(texto).split()))
+        vigente = not (self.asis and getattr(self.asis, "cat", None) and lead and lead.get("link")
+                       and lead["link"] != TIENDA and not self.asis.cat.por_link(lead["link"]))
         if lead and lead.get("link") and (pide_link or (not self.asis and tiene_palabra(texto))):
-            respuesta = f"Claro 😊 Aquí está otra vez: {lead['link']}"
+            respuesta = (f"Claro 😊 Aquí está otra vez: {lead['link']}" if vigente else
+                         f"That one is sold out right now 😔 Here's everything available: {TIENDA}")
         elif self.asis:
             r = self.asis.responder(texto, self.a.historial(usuario)[:-1], lead)
             respuesta, escalar, motivo = r["respuesta"], r["escalar"], r["motivo"]

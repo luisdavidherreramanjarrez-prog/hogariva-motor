@@ -74,3 +74,21 @@ def test_firma_de_zernio():
     c = b'{"event":"comment.received"}'
     f = hmac.new(b"sec", c, hashlib.sha256).hexdigest()
     assert zc.firma_ok(c, f, "sec") and not zc.firma_ok(c, f, "otro") and not zc.firma_ok(c, "", "sec")
+
+
+def test_producto_que_ya_no_se_vende_no_manda_link_muerto(tmp_path):
+    """21-dic (Luis: nada de fraude): el video del trapeador sigue publicado pero el producto salió de la tienda."""
+    medios = tmp_path / "medios"
+    (medios / "reel9").mkdir(parents=True)
+    (medios / "reel9" / "manifiesto.json").write_text(json.dumps({"producto": "Spin Mop Set", "publicaciones": {
+        "instagram": {"estado": "publicado", "id": "P9", "id_red": "1999", "via": "zernio"}}}))
+    (medios / "reel9" / "textos.json").write_text(json.dumps({"link": "https://hogariva.shop/products/spin-mop"}))
+    s = Sesion()
+    ig = zc.InstagramZernio(llave="sk", sesion=s)
+    v = Ventas(Almacen(), Productos(str(medios)), ig, asistente=Asistente(catalogo(tmp_path), llamar_ia=lambda p: None))
+    valor = zc.convertir({"event": "comment.received", "account": {"id": "IGZ", "platform": "instagram"},
+                          "comment": {"id": "C9", "text": "LINK", "postId": "P9", "platformPostId": "1999",
+                                      "author": {"id": "u7", "username": "kim"}}})
+    v._comentario(valor)
+    dm = next(x for x in s.llamadas if x[0].endswith("/inbox/comments/P9/C9/private-reply"))
+    assert "sold out" in dm[1]["message"] and "spin-mop" not in dm[1]["message"] and "https://hogariva.shop" in dm[1]["message"]

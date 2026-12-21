@@ -337,12 +337,14 @@ def sincronizar(db, tok=None):
             "SELECT producto, handle, datos FROM bm.usa_productos WHERE handle IS NOT NULL").fetchall():
         d = datos if isinstance(datos, dict) else json.loads(datos or "{}")
         nuevo = {"archivado": handle not in ok}
+        if nuevo["archivado"] and not d.get("archivado"):  # 21-dic: desde cuándo (para el rescate de 7 días)
+            nuevo["archivado_desde"] = dt.date.today().isoformat()
         if fotos.get(handle):
             nuevo["imagen"] = fotos[handle]
         if TITULOS.get(handle):
             db.execute("UPDATE bm.usa_productos SET titulo = %s WHERE producto = %s AND titulo IS DISTINCT FROM %s",
                        (TITULOS[handle], producto, TITULOS[handle]))
-        if any(d.get(k) != v for k, v in nuevo.items()):
+        if any(d.get(k) != v for k, v in nuevo.items() if k != "archivado_desde"):
             db.execute("UPDATE bm.usa_productos SET datos = coalesce(datos, '{}'::jsonb) || %s::jsonb WHERE producto = %s",
                        (json.dumps(nuevo), producto))
             n += 1
