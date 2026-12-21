@@ -127,7 +127,7 @@ def leer(db=None, medios=None, ahora=None, conversaciones=None):
     fila = [c for c in cal if c["clase"] == "fila" and not c["archivado"] and not c["sin_tienda"]]
     enviados = [c for c in cal if c["clase"] != "fila"]
     horas = list(usa.HORAS_ET)
-    por_franja = {c["franja"]: c for c in enviados if c["franja"]}
+    por_franja = {c["franja"][:13]: c for c in enviados if c["franja"]}  # también la franja vieja "…:08:A"
     futuros = proximos(ahora, horas, n=7 * len(horas))
     semana, hoy, i_fila = [], ahora.date(), 0
     for k in range(7):

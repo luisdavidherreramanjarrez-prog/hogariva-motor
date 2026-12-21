@@ -327,9 +327,14 @@ def publicar_usa(carpeta, letra, sesion=None, prueba=False):
     t = json.loads((carpeta / "textos.json").read_text(encoding="utf-8"))
     pubs = m.setdefault("publicaciones", {})
     clave = f"usa_{letra}"
-    if (pubs.get(clave) or {}).get("estado") == "publicado":
-        return pubs
     destino = cuenta_usa(letra, sesion)
+    previo = pubs.get(clave) or {}
+    # 21-dic: "publicado" solo cuenta si fue en la cuenta configurada AHORA. Lo que salió en la cuenta vieja (sin "cuenta"
+    # anotada, o con otra) se vuelve a publicar en la nueva.
+    if previo.get("estado") == "publicado" and (not destino or previo.get("cuenta") == destino[1]):
+        return pubs
+    if previo.get("estado") == "publicado":
+        pubs.setdefault("historial", []).append({**previo, "clave": clave})
     if not destino:
         pubs[clave] = {"estado": "no configurada", "falta": [f"cuenta {letra} de Estados Unidos en Zernio"]}
     else:
@@ -342,7 +347,7 @@ def publicar_usa(carpeta, letra, sesion=None, prueba=False):
             try:
                 r = zernio.publicar(red, cid, base + "/reel.mp4", leyenda(t), ia=bool(m.get("tiene_ia")),
                                     portada_url=base + "/portada.jpg", sesion=sesion, clave=f"{carpeta.name}:{letra}")
-                pubs[clave] = {"estado": "publicado", "red": red, "fecha": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **r}
+                pubs[clave] = {"estado": "publicado", "red": red, "cuenta": cid, "fecha": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **r}
             except zernio.ErrorZernio as e:
                 prev = pubs.get(clave) or {}
                 pubs[clave] = {"estado": "error", "red": red, "mensaje": str(e), "reintentar": e.pasajero,

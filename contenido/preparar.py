@@ -273,7 +273,27 @@ def ajuste_eq(luz, color):
     return f"eq=gamma={gamma}:saturation={saturacion}:contrast={contraste}"
 
 
-def exportar_reel(origen, destino, info, ass=None, ed=None, musica=None, natural=False, color=""):
+def cta_sutil_png(palabra, ruta):
+    """21-dic (Luis): CTA sutil para EE. UU., como lo pondría una persona: texto blanco pequeño con sombra suave, sin
+    caja ni colores de marca. 'Comment LINK and I'll send it to you'. PNG transparente de 1080x1920."""
+    from PIL import Image, ImageDraw, ImageFilter, ImageFont
+    texto = f"Comment {palabra} and I'll send it to you"
+    f = ImageFont.truetype(str(FUENTES / "DMSans-Bold.ttf"), 50)
+    capa = Image.new("RGBA", (ANCHO, ALTO), (0, 0, 0, 0))
+    sombra = Image.new("RGBA", (ANCHO, ALTO), (0, 0, 0, 0))
+    d, ds = ImageDraw.Draw(capa), ImageDraw.Draw(sombra)
+    w = d.textlength(texto, font=f)
+    if w > ANCHO - 120:
+        f = ImageFont.truetype(str(FUENTES / "DMSans-Bold.ttf"), int(50 * (ANCHO - 120) / w))
+        w = d.textlength(texto, font=f)
+    x, y = (ANCHO - w) / 2, int(ALTO * 0.70)
+    ds.text((x + 2, y + 3), texto, font=f, fill=(0, 0, 0, 170))
+    d.text((x, y), texto, font=f, fill=(255, 255, 255, 255))
+    Image.alpha_composite(sombra.filter(ImageFilter.GaussianBlur(5)), capa).save(ruta)
+    return ruta
+
+
+def exportar_reel(origen, destino, info, ass=None, ed=None, musica=None, natural=False, color="", cta=None):
     """1080x1920. Si el video no es vertical, lo centra sobre una copia desenfocada (sin recortar el producto).
     ed (edición para leads): corte del final, silencios, tapas difuminadas y rótulos.
     natural (EE. UU., 21-dic): 3:4/4:5 a pantalla completa y corrección de color suave (color = filtro eq)."""
@@ -285,6 +305,13 @@ def exportar_reel(origen, destino, info, ass=None, ed=None, musica=None, natural
                   f"crop={ANCHO}:{ALTO},boxblur=24:6[fondo];[b]scale={ANCHO}:{ALTO}:"
                   f"force_original_aspect_ratio=decrease[frente];[fondo][frente]overlay=(W-w)/2:(H-h)/2[v0]")
     entradas, af, ultimo = ["-i", str(origen)], "", "[v0]"
+    if cta and not ed:  # 21-dic: CTA sutil en el último 40 % del video (o los últimos 4 s), entra suave
+        dur = float(info.get("duracion") or 0)
+        ini = max(0.0, min(dur * 0.6, dur - 4.0))
+        entradas += ["-loop", "1", "-t", f"{max(dur, 1):.2f}", "-i", str(cta)]
+        cadena += (f";[1:v]format=rgba,fade=t=in:st={ini:.2f}:d=0.6:alpha=1[cta];"
+                   f"[v0][cta]overlay=0:0:enable='gte(t,{ini:.2f})':shortest=1[v1]")
+        ultimo = "[v1]"
     if ed:
         import edicion
         for png, *_r in ed.get("rotulos") or []:
@@ -303,7 +330,7 @@ def exportar_reel(origen, destino, info, ass=None, ed=None, musica=None, natural
     if musica:  # 17-dic: audio en otro idioma → se quita y va música de fondo (que suena todo el video y baja al final)
         dur = float(ed.get("corte") if ed and ed.get("corte") else info["duracion"])
         cmd[cmd.index("-filter_complex"):cmd.index("-filter_complex")] = ["-stream_loop", "-1", "-i", str(musica)]
-        cmd += ["-map", f"{len(entradas) // 2}:a:0", "-af", f"volume=0.55,afade=t=in:d=0.4,afade=t=out:st={max(dur - 1.2, 0):.2f}:d=1.2,"
+        cmd += ["-map", f"{entradas.count('-i')}:a:0", "-af", f"volume=0.55,afade=t=in:d=0.4,afade=t=out:st={max(dur - 1.2, 0):.2f}:d=1.2,"
                 "loudnorm=I=-16:TP=-1.5:LRA=11", "-t", f"{dur:.2f}", "-c:a", "aac", "-b:a", "128k", "-ar", "48000"]
     elif info["audio"]:
         cmd += ["-map", "0:a:0", "-af", (af + "," if af else "") + "loudnorm=I=-14:TP=-1.5:LRA=11", "-c:a", "aac", "-b:a", "128k", "-ar", "48000"]
@@ -660,8 +687,15 @@ def preparar(video, producto, salida, subtitulos=True):
     color = color_natural(original, info["duracion"]) if natural else ""
     if natural:
         m["pasos"]["color"] = color or "el video ya estaba bien: sin cambios"
+    cta = None
+    if natural and producto.get("palabra"):
+        try:
+            cta = cta_sutil_png(producto["palabra"], salida / "cta.png")
+            m["pasos"]["cta"] = f"Comment {producto['palabra']} (sutil, al final)"
+        except Exception as e:
+            m["avisos"].append(f"no pude poner el CTA sutil ({str(e)[:80]})")
     exportar_reel(original, salida / "reel.mp4", {**info, "audio": info["audio"] and not sin_audio}, ass, ed, musica=musica,
-                  natural=natural, color=color)
+                  natural=natural, color=color, cta=cta)
     m["pasos"]["reel"] = sonda(salida / "reel.mp4")
     if ed and info["audio"] and not m["pasos"].get("audio"):
         ok, nota = edicion.verificar(salida / "reel.mp4", transcribir)
@@ -670,6 +704,9 @@ def preparar(video, producto, salida, subtitulos=True):
             m["avisos"].append("La verificación encontró menciones en el audio final: " + nota + ". Míralo antes de publicar.")
 
     t = escribir_textos_en(producto) if producto.get("idioma") == "en" else escribir_textos(producto, transcripcion)
+    if producto.get("idioma") == "en" and producto.get("palabra"):
+        t["cta"] = f"Comment {producto['palabra']} and we'll DM you the link 💬"
+        t["palabra"] = producto["palabra"]
     if producto.get("url"):
         t["link"] = producto["url"]
     if ed and ed.get("palabra"):  # la misma palabra en el rótulo, el caption y el DM

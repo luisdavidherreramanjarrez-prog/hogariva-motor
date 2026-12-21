@@ -371,6 +371,13 @@ def siguiente(db, cuenta=None):
                       "ORDER BY v.orden, v.id LIMIT 1", ((cuenta,) if cuenta else ())).fetchone()
 
 
+def rehacer_cuenta_vieja(db):
+    """21-dic (Luis): los videos que salieron antes del cambio de cuentas (franja vieja 'AAAA-MM-DD:HH:A') se publicaron
+    en la cuenta VIEJA. Vuelven a la fila (los primeros) para salir en @hogariva y en la página nueva."""
+    return db.execute("UPDATE bm.usa_videos SET estado='pendiente', franja=NULL, publicado=NULL "
+                      "WHERE franja ~ '^[0-9-]+:[0-9]{2}:[AB]$' RETURNING id").fetchall()
+
+
 def publicar(t=None):
     """21-dic (Luis): Zernio solo deja 2 cuentas → 1 Instagram (A) + 1 Facebook (B). En cada horario sale el siguiente
     video de la fila única y se publica en las DOS redes configuradas (4 horarios = 8 publicaciones al día)."""
@@ -385,6 +392,7 @@ def publicar(t=None):
     if db.execute("SELECT 1 FROM bm.usa_videos WHERE franja=%s", (marca,)).fetchone():
         return {"nota": "nada que hacer"}
     sincronizar(db)  # 21-dic: si Luis archivó un producto, sus videos no salen
+    rehacer_cuenta_vieja(db)
     listas, faltan = [], []
     for letra in CUENTAS:
         try:
@@ -410,7 +418,7 @@ def publicar(t=None):
     cuentas = "".join(listas)
     cola.encolar(db, "preparar_video", {"video": video, "producto": titulo, "link": url, "usa": True, "cuenta": cuentas,
                                         "portada": datos.get("cover") or "", "inmediato": True},
-                 clave=f"usa:reel:{vid_id}")
+                 clave=f"usa:reel:{vid_id}:{marca}")
     db.execute("UPDATE bm.usa_videos SET estado='en_cola', franja=%s, publicado=now() WHERE id=%s", (marca, vid_id))
     return {"nota": f"{titulo} → " + " + ".join({"A": "Instagram", "B": "Facebook"}[x] for x in listas)}
 
