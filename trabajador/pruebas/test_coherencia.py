@@ -116,3 +116,31 @@ def test_modelo_exacto_del_proveedor(monkeypatch):
     assert "Model: 4 tiers with wheels, khaki." in e["descriptionHtml"]
     mf = {m["key"]: m["value"] for m in e["metafields"]}
     assert mf["variante"].startswith("Large 4layer") and mf["cj_vid"] == "V4"
+
+
+@pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
+def test_supervisor_proactivo_arregla_solo():
+    """21-dic (Luis): 'en vez de avisarme solamente, que también solucione'."""
+    import psycopg
+    from trabajador import supervisor_catalogo as sc
+    db = psycopg.connect(host="/tmp/pgt", port=55432, dbname="hogariva", user="hogariva", autocommit=True,
+                         options="-c search_path=bm,public")
+    db.execute(sc.SQL)
+    db.execute("DELETE FROM bm.supervision")
+    ps = [{"id": "P9", "handle": "tree", "title": "Olive Tree", "descriptionHtml": "", "onlineStoreUrl": None,
+           "media": {"nodes": [{"id": f"M{i}", "image": {"url": f"https://f/{'malo' if i == 3 else 'ok'}{i}.jpg"}} for i in range(1, 5)]},
+           "variants": {"nodes": []},
+           "metafields": {"nodes": [{"key": "mercado", "value": "US"}, {"key": "incluye", "value": "1 engranaje"}]}}]
+    muts = []
+
+    def gql(tok, q, v):
+        if "fileUpdate" in q:
+            muts.append(v["f"])
+            return {"fileUpdate": {"userErrors": []}}
+        return {"data": {"products": {"nodes": ps, "pageInfo": {"hasNextPage": False}}}}
+    avisos = []
+    r = sc.correr(db, gql=gql, tok="t", enviar=avisos.append, coh=_Coh, huella=lambda u: None, parecidas=lambda a, b: False,
+                  reemplazar=lambda pid, pq: ("• Olive Tree: lo SOLUCIONÉ: cambié a AliExpress", True))
+    assert muts == [[{"id": "M3", "referencesToRemove": ["P9"]}]]
+    assert r["arreglados"] == 2 and r["nuevos"] == 0 and "lo que arreglé solo" in avisos[0]
+    assert sc.abiertos(db) == []

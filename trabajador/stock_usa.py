@@ -7,7 +7,9 @@ pagaba algo que no se podía mandar.
 Cada 6 horas, por cada producto activo de EE. UU.:
   1. Pregunta al proveedor cuántas unidades quedan. AliExpress (principal): unidades del SKU que se vende (o de todo
      el producto). CJ (respaldo): del MODELO que se vende (cj_vid; si no, del producto) en la bodega de la que sale.
-  2. Sin unidades → las ofertas quedan "Agotado" en la tienda (nadie paga sin proveedor) y sus videos dejan de salir.
+  2. Sin unidades → busca SOLO otro proveedor del mismo producto (trabajador/reemplazo.py) y, si lo hay, lo cambia y la
+     venta sigue. Si no hay → las ofertas quedan "Agotado" (nadie paga sin proveedor), los videos se pausan y al día
+     siguiente lo vuelve a intentar.
      Si quedan menos de 3 / 2 unidades, se cierran solo los Buy 3 / Buy 2 (no alcanzan).
   3. Pocas unidades (< 50) → aviso a Luis UNA vez.
   4. Cuando el proveedor repone → se reabre solo y los videos vuelven.
@@ -160,7 +162,7 @@ def marcar_videos(db, handle, agotado):
                "WHERE handle = %s", (agotado, handle))
 
 
-def correr(db, gql=None, tok=None, cj_get=None, tok_cj=None, enviar=None, ae_detalle=None):
+def correr(db, gql=None, tok=None, cj_get=None, tok_cj=None, enviar=None, ae_detalle=None, reemplazar=None):
     db.execute(SQL)
     if gql is None:
         from trabajador import finanzas
@@ -174,7 +176,13 @@ def correr(db, gql=None, tok=None, cj_get=None, tok_cj=None, enviar=None, ae_det
     if enviar is None:
         from trabajador import avisar
         enviar = avisar.enviar
-    msgs, res = [], {"productos": 0, "agotados": 0, "pocas": 0, "sin_datos": 0}
+    if reemplazar is None:
+        from trabajador import reemplazo
+
+        def reemplazar(pid, por_que):
+            return reemplazo.intentar(db, gql, tok, pid, por_que)
+    msgs, res = [], {"productos": 0, "agotados": 0, "pocas": 0, "sin_datos": 0, "cambiados": 0}
+    intentos = 0
     for p in productos(gql, tok):
         res["productos"] += 1
         fila = db.execute("SELECT unidades, estado, fallos, avisado FROM bm.stock_usa WHERE handle = %s", (p["handle"],)).fetchone()
@@ -191,12 +199,31 @@ def correr(db, gql=None, tok=None, cj_get=None, tok_cj=None, enviar=None, ae_det
                             "No toqué nada → revísalo en CJ")
             continue
         estado = "agotado" if u == 0 else "pocas" if u < POCAS else "ok"
+        txt_r = ""
+        if estado == "agotado" and intentos < 3:  # 21-dic (Luis): proactivo → busca otro proveedor solo
+            intentos += 1
+            try:
+                txt_r, cambio = reemplazar(p["id"], "el proveedor se quedó sin unidades")
+            except Exception as e:
+                txt_r, cambio = f"• {p['titulo'][:50]}: sin unidades y la búsqueda de otro proveedor falló ({str(e)[:60]})", False
+            if cambio:
+                _, abrir = decidir(p["variantes"], 10 ** 6)
+                aplicar(gql, tok, p["id"], [], abrir)
+                marcar_videos(db, p["handle"], False)
+                msgs.append(txt_r)
+                res["cambiados"] += 1
+                db.execute("INSERT INTO bm.stock_usa (handle, titulo, unidades, estado, fallos, avisado) VALUES (%s,%s,NULL,'ok',0,'ok') "
+                           "ON CONFLICT (handle) DO UPDATE SET unidades = NULL, estado = 'ok', fallos = 0, avisado = 'ok', actualizado = now()",
+                           (p["handle"], p["titulo"]))
+                continue
         cerrar, abrir = decidir(p["variantes"], u)
         err = aplicar(gql, tok, p["id"], cerrar, abrir)
         marcar_videos(db, p["handle"], estado == "agotado")
         aviso = None
         if err:
             aviso = f"• {p['titulo'][:50]}: quedan {u} unidades pero Shopify no dejó cambiarlo ({err[:80]}) → revísalo"
+        elif estado == "agotado" and txt_r:
+            aviso = txt_r
         elif estado == "agotado" and antes_estado != "agotado":
             aviso = f"• {p['titulo'][:50]}: el proveedor se quedó SIN unidades → quedó Agotado en la tienda y sus videos pausados"
         elif estado != "agotado" and antes_estado == "agotado":

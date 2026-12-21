@@ -39,18 +39,25 @@ def test_agota_reabre_y_no_toca_si_cj_falla():
             return prod
         stock = {"n": 0}
         cj = lambda t, ruta, **k: {"data": [{"countryCode": "US", "storageNum": stock["n"]}]} if stock["n"] is not None else {}
-        su.correr(db, gql, "t", cj, "c", avisos.append)
+        nada = lambda pid, pq: ("", False)
+        su.correr(db, gql, "t", cj, "c", avisos.append, reemplazar=nada)
         assert [x["id"] for x in cambios[-1]] == ["v1", "v2"] and "SIN unidades" in avisos[-1]
         assert db.execute("SELECT datos->>'agotado' FROM bm.usa_productos WHERE handle='mopa'").fetchone()[0] == "true"
         for v in vs:
             v.update(inventoryPolicy="DENY", inventoryItem={"tracked": True})
         stock["n"] = None  # CJ no responde: no se toca nada
         n = len(cambios)
-        su.correr(db, gql, "t", cj, "c", avisos.append)
+        su.correr(db, gql, "t", cj, "c", avisos.append, reemplazar=nada)
         assert len(cambios) == n
         stock["n"] = 120
-        su.correr(db, gql, "t", cj, "c", avisos.append)
+        su.correr(db, gql, "t", cj, "c", avisos.append, reemplazar=nada)
         assert cambios[-1][0]["inventoryPolicy"] == "CONTINUE" and "repuso" in avisos[-1]
+        # proactivo: si se agota y hay otro proveedor, lo cambia y la venta sigue abierta
+        stock["n"] = 0
+        n = len(cambios)
+        su.correr(db, gql, "t", cj, "c", avisos.append, reemplazar=lambda pid, pq: ("• Mopa: lo SOLUCIONÉ", True))
+        assert len(cambios) == n + 1 and cambios[-1][0]["inventoryPolicy"] == "CONTINUE" and "SOLUCIONÉ" in avisos[-1]
+        assert db.execute("SELECT datos->>'agotado' FROM bm.usa_productos WHERE handle='mopa'").fetchone()[0] == "false"
         assert db.execute("SELECT datos->>'agotado' FROM bm.usa_productos WHERE handle='mopa'").fetchone()[0] == "false"
 
 

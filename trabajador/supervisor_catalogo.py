@@ -6,8 +6,9 @@ Una vez al día revisa TODOS los productos activos de EE. UU. en Shopify, como l
   3. PROMESAS: ¿la entrega dice la verdad (bodega EE. UU. o internacional)? ¿los precios tachados son reales?
      ¿el Buy 2 ahorra lo que dice?
   4. REPETIDOS: ¿hay dos productos con la misma foto principal?
-No cambia ni borra nada en la tienda: anota cada problema (bm.supervision) y avisa a Luis por Telegram UNA vez por
-problema, con qué arreglar. El panel muestra los abiertos. Cuando un problema ya no aparece, queda resuelto solo.
+21-dic (Luis: "que sea proactivo"): lo que puede ARREGLA solo y avisa qué hizo: quita las fotos malas (nunca la
+principal; siempre quedan 2 o más) y, si el proveedor no manda lo prometido, busca otro del mismo producto
+(trabajador/reemplazo.py). Lo que no puede arreglar lo anota (bm.supervision) y avisa UNA vez, con qué hacer. El panel muestra los abiertos. Cuando un problema ya no aparece, queda resuelto solo.
 Costo: IA gratis (Gemini/Groq/OpenRouter); Claude queda bloqueado en este proceso.
 """
 import hashlib
@@ -20,6 +21,8 @@ RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(RAIZ / "motor"))
 
+MAX_REEMPLAZOS = 2
+
 SQL = """CREATE TABLE IF NOT EXISTS bm.supervision (
   clave text PRIMARY KEY, area text NOT NULL, objeto text NOT NULL, url text, problema text NOT NULL,
   detalle text, primera timestamptz NOT NULL DEFAULT now(), ultima timestamptz NOT NULL DEFAULT now(),
@@ -28,7 +31,7 @@ SQL = """CREATE TABLE IF NOT EXISTS bm.supervision (
 CONSULTA = """query($c: String) {
   products(first: 50, after: $c, query: "status:active") {
     nodes { id handle title descriptionHtml onlineStoreUrl
-      media(first: 10) { nodes { ... on MediaImage { image { url } } } }
+      media(first: 10) { nodes { id ... on MediaImage { image { url } } } }
       variants(first: 5) { nodes { title price compareAtPrice } }
       metafields(first: 30, namespace: "hogariva") { nodes { key value } } }
     pageInfo { hasNextPage endCursor } } }"""
@@ -47,6 +50,8 @@ def productos(gql, tok):
                         "url": n.get("onlineStoreUrl") or f"https://hogariva.shop/products/{n['handle']}",
                         "fotos": [((m or {}).get("image") or {}).get("url") for m in (n.get("media") or {}).get("nodes") or []
                                   if ((m or {}).get("image") or {}).get("url")],
+                        "media": {((m or {}).get("image") or {}).get("url"): (m or {}).get("id")
+                                  for m in (n.get("media") or {}).get("nodes") or [] if ((m or {}).get("image") or {}).get("url")},
                         "variantes": [(v["title"], v["price"], v.get("compareAtPrice"))
                                       for v in (n.get("variants") or {}).get("nodes") or []], "mf": mf})
         if not d["products"]["pageInfo"]["hasNextPage"]:
@@ -65,6 +70,7 @@ def revisar(p, coh=None):
         _, malas = coh.revisar_fotos(p["fotos"][1:], p["fotos"][0], p["titulo"])
         malas = [(u, pq) for u, pq in malas if "no respondió" not in pq and "no se pudo" not in pq]
         if malas:
+            p["_malas"] = [u for u, _ in malas]
             n = [p["fotos"].index(u) + 1 for u, _ in malas]
             probs.append(("fotos", f"{len(malas)} foto(s) no muestran solo este producto (foto {', '.join(map(str, n))})",
                           "; ".join(pq for _, pq in malas)[:300]))
@@ -93,7 +99,23 @@ def repetidos(ps, huella=None, parecidas=None):
     return out
 
 
-def correr(db, gql=None, tok=None, enviar=None, coh=None, huella=None, parecidas=None):
+def quitar_fotos(gql, tok, p):
+    """21-dic (Luis: proactivo): quita del producto las fotos malas (nunca la principal, y siempre quedan 2 o más).
+    El archivo queda en Shopify: se puede volver a poner. Devuelve cuántas quitó."""
+    malas = [u for u in p.get("_malas") or [] if u != (p["fotos"] or [None])[0]]
+    if len(p["fotos"]) - len(malas) < 2:
+        malas = malas[:max(0, len(p["fotos"]) - 2)]
+    ids = [p.get("media", {}).get(u) for u in malas]
+    ids = [i for i in ids if i]
+    if not ids:
+        return 0
+    r = gql(tok, "mutation($f: [FileUpdateInput!]!) { fileUpdate(files: $f) { userErrors { message } } }",
+            {"f": [{"id": i, "referencesToRemove": [p["id"]]} for i in ids]}) or {}
+    r = r.get("data", r)
+    return 0 if (r.get("fileUpdate") or {}).get("userErrors") else len(ids)
+
+
+def correr(db, gql=None, tok=None, enviar=None, coh=None, huella=None, parecidas=None, reemplazar=None):
     from trabajador import semana
     db.execute(SQL)
     if gql is None:
@@ -102,10 +124,32 @@ def correr(db, gql=None, tok=None, enviar=None, coh=None, huella=None, parecidas
     if enviar is None:
         from trabajador import avisar
         enviar = avisar.enviar
+    if reemplazar is None:
+        from trabajador import reemplazo
+
+        def reemplazar(pid, por_que):
+            return reemplazo.intentar(db, gql, tok, pid, por_que)
     ps = productos(gql, tok)
-    vistos, nuevos = set(), []
+    vistos, nuevos, arreglos, intentos = set(), [], [], 0
     for p in ps:
         for area, problema, detalle in revisar(p, coh):
+            # 21-dic (Luis): "en vez de avisarme solamente, que también solucione"
+            if area == "fotos" and p.get("_malas"):
+                n = quitar_fotos(gql, tok, p)
+                if n:
+                    arreglos.append(f"• {p['titulo'][:50]}: {problema} → lo SOLUCIONÉ: quité {n} foto(s) ({detalle[:100]})")
+                    continue
+            if area == "proveedor" and intentos < MAX_REEMPLAZOS:
+                intentos += 1
+                try:
+                    txt, cambio = reemplazar(p["id"], "el proveedor no manda lo que promete la página")
+                except Exception:
+                    txt, cambio = "", False
+                if cambio:
+                    arreglos.append(txt)
+                    continue
+                if txt:
+                    detalle = (detalle + " · " if detalle else "") + txt.split(". ", 1)[-1][:160]
             clave = hashlib.sha1(f"{p['handle']}|{area}|{problema}".encode()).hexdigest()[:20]
             vistos.add(clave)
             r = db.execute("INSERT INTO bm.supervision (clave, area, objeto, url, problema, detalle) VALUES (%s,%s,%s,%s,%s,%s) "
@@ -132,12 +176,14 @@ def correr(db, gql=None, tok=None, enviar=None, coh=None, huella=None, parecidas
                  "proveedor": "pasarlo a borrador y buscar el proveedor correcto",
                  "promesas": "corregir el texto o los precios de la página",
                  "repetidos": "dejar uno solo y pasar sus videos al que queda"}
+    if arreglos:
+        enviar("🛠️ Supervisor de catálogo — lo que arreglé solo:\n" + "\n".join(arreglos[:15]))
     if nuevos:
         lineas = [f"• {p['titulo'][:50]}: {problema}" + (f" ({detalle[:120]})" if detalle else "")
                   + f"\n   → Qué hacer: {QUE_HACER[area]}" for area, p, problema, detalle in nuevos[:15]]
-        enviar("🔎 Supervisor de catálogo — problemas nuevos en la tienda:\n" + "\n".join(lineas)
-               + "\nNo cambié nada: dime y lo corrijo.")
-    return {"productos": len(ps), "nuevos": len(nuevos), "abiertos": len(vistos)}
+        enviar("🔎 Supervisor de catálogo — lo que NO pude arreglar solo:\n" + "\n".join(lineas)
+               + "\nDime y lo corrijo.")
+    return {"productos": len(ps), "nuevos": len(nuevos), "abiertos": len(vistos), "arreglados": len(arreglos)}
 
 
 def abiertos(db):
