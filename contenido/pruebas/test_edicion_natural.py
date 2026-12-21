@@ -37,3 +37,22 @@ def test_reel_y_portada_naturales(tmp_path):
     img = cv2.imread(str(tmp_path / "r.jpg")) if False else cv2.VideoCapture(str(v)).read()[1]
     preparar.componer_portada_natural(img, "This fixed my messy sink", tmp_path / "p.jpg")
     assert Path(tmp_path / "p.jpg").stat().st_size > 10000
+
+
+def test_cta_sutil_al_final(tmp_path):
+    """21-dic: 'Comment LINK and I'll send it to you' pequeño, blanco con sombra, solo en el último tramo del video."""
+    import cv2
+    v = tmp_path / "v.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x334455:size=1080x1920:rate=30:duration=6",
+                    "-f", "lavfi", "-i", "sine=duration=6", "-shortest", "-pix_fmt", "yuv420p", str(v)], check=True)
+    info = preparar.sonda(v)
+    cta = preparar.cta_sutil_png("LINK", tmp_path / "cta.png")
+    preparar.exportar_reel(v, tmp_path / "r.mp4", info, natural=True, cta=cta)
+    cap = cv2.VideoCapture(str(tmp_path / "r.mp4"))
+
+    def blanco(seg):
+        cap.set(cv2.CAP_PROP_POS_MSEC, seg * 1000)
+        ok, f = cap.read()
+        return int((f[1300:1400, :, :].min(axis=2) > 230).sum())
+    assert blanco(0.5) == 0 and blanco(5.5) > 500
+    assert preparar.sonda(tmp_path / "r.mp4")["audio"]

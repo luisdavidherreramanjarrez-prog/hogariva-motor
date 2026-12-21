@@ -182,3 +182,35 @@ def test_producto_archivado_no_publica(monkeypatch):
     assert usa.publicar(t.replace(hour=11))["nota"] == "no hay videos con producto en la tienda"
     monkeypatch.setattr(usa, "activos", lambda tok=None: {"p1", "p2"})  # lo reactivó
     assert usa.publicar(t.replace(hour=14))["nota"].startswith("Title P1")
+
+
+def test_publicado_en_cuenta_vieja_se_republica(tmp_path, monkeypatch):
+    """21-dic: el reel que salió en la cuenta vieja (sin 'cuenta' anotada) se vuelve a publicar en la nueva, una vez."""
+    import publicar
+    import zernio
+    c = tmp_path / "rack-123456"
+    c.mkdir()
+    (c / "manifiesto.json").write_text(json.dumps({"publicaciones": {"usa_A": {"estado": "publicado", "red": "instagram", "id": "viejo"}}}))
+    (c / "textos.json").write_text(json.dumps({"descripcion": "x", "cta": "y", "hashtags": []}))
+    monkeypatch.setenv("USA_CUENTA_A", "instagram:NUEVA")
+    monkeypatch.setattr(publicar, "_config", lambda: {"MEDIOS_URL": "https://m"})
+    llamadas = []
+    monkeypatch.setattr(zernio, "publicar", lambda *a, **k: llamadas.append(a[1]) or {"id": "p1"})
+    pubs = publicar.publicar_usa(c, "A")
+    assert llamadas == ["NUEVA"] and pubs["usa_A"]["cuenta"] == "NUEVA" and pubs["historial"][0]["id"] == "viejo"
+    publicar.publicar_usa(c, "A")
+    assert llamadas == ["NUEVA"]  # ya no se repite
+
+
+@pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
+def test_rehacer_cuenta_vieja_vuelve_a_la_fila():
+    import psycopg
+    db = psycopg.connect(host="/tmp/pgt", port=55432, dbname="hogariva", user="hogariva", autocommit=True,
+                         options="-c search_path=bm,public")
+    db.execute(usa.SQL)
+    db.execute("DELETE FROM bm.usa_videos")
+    db.execute("INSERT INTO bm.usa_videos (orden, cuenta, producto, video, estado, franja) VALUES "
+               "(0,'A','P','https://t/v/1','en_cola','2026-12-21:08:A'), (1,'B','P','https://t/v/2','en_cola','2026-12-21:11')")
+    assert len(usa.rehacer_cuenta_vieja(db)) == 1
+    assert db.execute("SELECT video, estado FROM bm.usa_videos ORDER BY orden").fetchall() == [
+        ("https://t/v/1", "pendiente"), ("https://t/v/2", "en_cola")]
