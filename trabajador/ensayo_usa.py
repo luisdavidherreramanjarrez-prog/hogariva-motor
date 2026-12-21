@@ -620,6 +620,12 @@ def main(ahora=None):
     if not db.execute("SELECT pg_try_advisory_lock(%s)", (CANDADO,)).fetchone()[0]:
         return {"nota": "ya está corriendo"}
     ahora = ahora or dt.datetime.now(dt.timezone.utc)
+    # 22-dic (Luis: "solo me queda un dólar en Anthropic"): la búsqueda usa SOLO IA gratis (Gemini, Groq y CLIP local).
+    # Si Gemini se queda sin cupo, el video queda "sin medir" en ese punto (vale la mitad), pero no se toca Claude.
+    if os.environ.get("USA_BUSQUEDA_CLAUDE") != "1":
+        import ia
+        if "busqueda_solo_gratis" not in ia._SIN_SALDO:
+            ia._SIN_SALDO.append("busqueda_solo_gratis")
     abierta = corrida_abierta(db)
     if abierta:
         VERSION = abierta

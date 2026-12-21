@@ -240,3 +240,6 @@ def test_busca_solo_cuando_falta_y_para_al_pasar_una_semana(monkeypatch):
     assert len([c for c in cal if c["url"].startswith("https://t/P")]) == 30
     # terminada: no queda abierta; y con la fila llena no vuelve a buscar
     assert eu.corrida_abierta(db) is None
+    import ia
+    assert "busqueda_solo_gratis" in ia._SIN_SALDO and ia._claude("m", "p") is None  # nunca gasta en Claude
+    ia._SIN_SALDO.clear()
