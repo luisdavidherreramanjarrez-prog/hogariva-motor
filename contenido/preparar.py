@@ -568,6 +568,17 @@ def escribir_textos_en(producto):
     americano (spelling, medidas en pulgadas, palabras como apartment, laundry room, pantry), hashtags que usan allá
     y la línea honesta "Free shipping in the US 🇺🇸" (solo enviamos a EE. UU.). Solo con el nombre del producto."""
     titulo = producto.get("titulo") or "Home find"
+    # 22-dic (aprendizaje EE. UU.): el estilo del gancho se va probando y gana el que más interés despierta; y lo que ya
+    # está CONFIRMADO con nuestro público entra al prompt.
+    estilo, aprendido = None, ""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from trabajador import aprendizaje_usa
+        estilo, aprendido = aprendizaje_usa.estilo_para_video(), aprendizaje_usa.lecciones_en()
+        guia = aprendizaje_usa.ESTILOS.get(estilo, "")
+    except Exception:
+        guia = ""
+    extra = (f"\nHOOK STYLE for 'portada' and the first sentence: {guia}." if guia else "") + (f"\n{aprendido}" if aprendido else "")
     respaldo = {"portada": producto.get("portada") or " ".join(titulo.split()[:5]),
                 "descripcion": f"{titulo} — the little upgrade your home needed. Free shipping in the US 🇺🇸",
                 "cta": "It's in our shop — link in bio", "hashtags": TAGS_US[:4] + ["#hogariva"], "origen": "plantilla"}
@@ -580,7 +591,7 @@ Write in casual American English (US spelling, inches not cm, everyday US words 
 mudroom, Target run). It must read like an American woman talking to a friend, not like an ad.
 Answer ONLY JSON: {{"portada": "max 5 words, curiosity hook", "descripcion": "1-2 short, warm sentences about the everyday
 problem it solves", "hashtags": ["4 hashtags American home and mom accounts really use, e.g. #homehacks #organizedhome
-#cleaninghacks #momhacks #apartmentliving #pantryorganization"]}}""", json_mode=True)
+#cleaninghacks #momhacks #apartmentliving #pantryorganization"]}}""" + extra, json_mode=True)
         r = ia.limpiar_json(r) if isinstance(r, str) else r
     except Exception:
         r = None
@@ -592,7 +603,7 @@ problem it solves", "hashtags": ["4 hashtags American home and mom accounts real
         if "free shipping" not in desc.lower():
             desc += " Free shipping in the US 🇺🇸"
         return {**respaldo, "portada": (producto.get("portada") or str(r.get("portada") or respaldo["portada"]))[:40],
-                "descripcion": desc, "hashtags": tags + ["#hogariva"], "origen": "ia"}
+                "descripcion": desc, "hashtags": tags + ["#hogariva"], "origen": "ia", "estilo": estilo or ""}
     return respaldo
 
 
