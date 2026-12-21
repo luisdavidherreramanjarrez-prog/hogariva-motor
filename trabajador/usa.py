@@ -29,6 +29,9 @@ ET = "America/New_York"
 HORAS_ET = [8, 11, 14, 19]          # cada cuenta publica 4 al día (8 en total)
 CUENTAS = ("A", "B")
 MIN_GANANCIA = 20.0
+# 20-dic (Luis): el Buy 2 tiene que ser una ganga DE VERDAD. Si con la ganancia mínima no alcanza a ahorrar
+# al menos esto frente a comprar 2 sueltos, el producto no se sube (la oferta no sería creíble).
+MIN_AHORRO2 = 20
 COMISIONES = 0.08
 OPCION = "Bundle"
 
@@ -129,8 +132,6 @@ def descripcion(tx, pv):
         partes.append(f"<p><strong>{html.escape(tx['hook'])}</strong></p>")
     if tx.get("bullets"):
         partes.append("<ul>" + "".join(f"<li>{html.escape(b)}</li>" for b in tx["bullets"]) + "</ul>")
-    partes.append("<p>🔥 <strong>Best deal: get 2 for barely more than 1</strong> — one for you, one for a friend "
-                  "(or a second room).</p>")
     partes.append(f"<p>🚚 {html.escape(entrega(pv))}</p>")
     partes.append("<p>🔁 Questions or problems with your order? Message us and we'll help.</p>")
     return "".join(partes)
@@ -179,6 +180,8 @@ def armar(r):
         **({"compareAtPrice": f"{compara:.2f}"} if compara else {})}
     a2 = round(100 * (1 - p2 / (2 * p1)))
     a3 = round(100 * (1 - p3 / (3 * p1)))
+    if a2 < MIN_AHORRO2:
+        return None, f"el Buy 2 solo ahorra {a2}% (mínimo {MIN_AHORRO2}%): no sería una ganga real"
     # el "antes" es el precio real de comprarlos sueltos (no inventado)
     variantes = [v("Buy 1", p1, ""), v(f"Buy 2 · BEST DEAL (save {a2}%)", p2, "-X2", round(2 * p1, 2)),
                  v(f"Buy 3 (save {a3}%)", p3, "-X3", round(3 * p1, 2))]
