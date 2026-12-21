@@ -16,7 +16,7 @@ CO = "America/Bogota"
 RED = {"A": "Instagram", "B": "Facebook"}
 DIAS = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
 SECCIONES = [("inicio", "🏠", "Inicio"), ("calendario", "📅", "Calendario"), ("productos", "🛍️", "Productos"),
-             ("videos", "🎬", "Videos"), ("mensajes", "💬", "Mensajes")]
+             ("videos", "🎬", "Videos"), ("aprendizaje", "🧠", "Aprende"), ("mensajes", "💬", "Mensajes")]
 
 
 def _e(x):
@@ -168,10 +168,25 @@ def leer(db=None, medios=None, ahora=None, conversaciones=None):
         tope = float(getattr(ia, "TOPE_MES_USD", 0) or 0) or None
     except Exception:
         tope = None
+    apr = {"estado": None, "decisiones": {}, "hallazgos": []}
+    try:  # 22-dic: lo que aprendió el sistema (trabajador/aprendizaje_usa.py)
+        r = db.execute("SELECT datos, actualizado FROM bm.usa_aprendizaje WHERE clave = 'estado'").fetchone()
+        if r:
+            apr["estado"] = {**(r[0] if isinstance(r[0], dict) else json.loads(r[0])), "actualizado": r[1]}
+        for producto, estado, peso, motivo, ev, cambiado in db.execute(
+                "SELECT producto, estado, peso, motivo, evidencia, cambiado FROM bm.usa_decisiones").fetchall():
+            apr["decisiones"][producto] = {"estado": estado, "peso": peso, "motivo": motivo, "cambiado": cambiado,
+                                           "ev": ev if isinstance(ev, dict) else json.loads(ev or "{}")}
+        apr["hallazgos"] = [{"tipo": t, "enunciado": e} for t, e in db.execute(
+            "SELECT tipo::text, enunciado FROM bm.conocimiento WHERE ambito = 'usa' "
+            "ORDER BY (tipo = 'confirmado') DESC, id").fetchall()]
+    except Exception:
+        pass
     convs, problema = mensajes_detalle() if conversaciones is None else (conversaciones, None)
     return {"cuentas": cuentas, "productos": prods, "calendario": cal, "fila": fila, "enviados": enviados,
             "semana": semana, "barras": barras, "proximos": proximos(ahora, horas, n=4), "gasto": gasto, "tope": tope, "horas": horas,
-            "conversaciones": convs, "problema_mensajes": problema, "ahora": ahora}
+            "conversaciones": convs, "problema_mensajes": problema, "ahora": ahora,
+            "aprendizaje": apr}
 
 
 
@@ -195,9 +210,11 @@ ICON = {
     "lupa": '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
     "persona": '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
     "volver": '<path d="M15 18l-6-6 6-6"/>',
+    "aprendizaje": '<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.4 1 1.1 1 1.8V16h5v-.3c0-.7.4-1.4 1-1.8A6 6 0 0 0 12 3z"/>',
+    "subir": '<path d="M7 17 17 7M8 7h9v9"/>',
 }
 NOMBRE_SEC = {"inicio": "Inicio", "calendario": "Calendario", "productos": "Productos", "videos": "Videos",
-              "mensajes": "Mensajes"}
+              "mensajes": "Mensajes", "aprendizaje": "Aprendizaje"}
 
 
 def _i(nombre, cls=""):
@@ -321,6 +338,25 @@ background:#EEF1F6 center/cover no-repeat;flex:none}.tabla .pr span{font-weight:
 .tabla .bar i{display:block;height:100%}
 .vtot{display:flex;align-items:baseline;gap:6px;margin:0 0 10px}.vtot b{font-size:26px;letter-spacing:-.02em}.vtot span{font-size:12.5px;color:var(--mut)}
 @media(max-width:860px){.tabla .col-bar{display:none}.tabla td.n{width:56px;font-size:14px}.tabla{font-size:12.5px}}
+/* aprendizaje */
+.cuello{display:flex;gap:16px;align-items:flex-start;border-radius:var(--r);padding:20px;border:1px solid var(--line);background:#fff}
+.cuello.grave{background:linear-gradient(135deg,#FFF5F5,#fff);border-color:#F3C4C4}
+.cuello .ic{width:48px;height:48px;border-radius:14px;display:grid;place-items:center;flex:none}
+.cuello h2{margin:0 0 4px;font-size:18px}.cuello p{margin:0 0 10px;color:var(--mut);font-size:14px}
+.cuello .dos{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.cuello .dos div{background:#F6F8FB;border-radius:12px;padding:10px 12px;font-size:13px;line-height:1.4}
+.cuello .dos b{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);margin:0 0 3px}
+.funnel{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}
+.funnel .st{border-radius:14px;padding:14px 12px;background:#F6F8FB;position:relative}
+.funnel .st b{display:block;font-size:22px;letter-spacing:-.02em}.funnel .st span{font-size:12px;color:var(--mut)}
+.funnel .st em{display:block;font-style:normal;font-size:11.5px;font-weight:700;margin-top:6px;color:var(--azul)}
+.funnel .st.mal{background:var(--rojo2);outline:2px solid #F0B4B4}.funnel .st.mal em{color:var(--rojo)}
+.estado-p{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:800}
+.estado-p.ganador{background:var(--verde2);color:#146C3B}.estado-p.pausado{background:var(--rojo2);color:#A22B2B}
+.estado-p.nuevo{background:var(--ambar2);color:#8A5600}.estado-p.prueba{background:var(--azul2);color:#28509F}
+.hall .pill{align-self:flex-start}.hall{display:flex;gap:10px;padding:10px 0;border-top:1px solid var(--line);font-size:13.5px;line-height:1.45}.hall:first-child{border-top:0}
+@media(max-width:980px){.funnel{grid-template-columns:repeat(3,1fr)}.cuello .dos{grid-template-columns:1fr}}
+@media(max-width:860px){.tabla .col-mot,.tabla .col-pub{display:none}.estado-p{font-size:11px;padding:3px 8px}}
 /* videos */
 .vids{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:14px}
 .vids .slot .img{aspect-ratio:9/14}
@@ -355,9 +391,9 @@ background:#EEF1F6 center/cover no-repeat;flex:none}.tabla .pr span{font-weight:
  .top{padding:16px 16px 4px}.top h1{font-size:22px}main{padding:10px 16px 24px}
  .g-kpi{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.kpi b{font-size:25px}.kpi .spark{display:none}
  .card{padding:15px}
- .abajo-m{display:grid;grid-template-columns:repeat(5,1fr);position:fixed;left:0;right:0;bottom:0;background:#fff;
+ .abajo-m{display:grid;grid-template-columns:repeat(6,1fr);position:fixed;left:0;right:0;bottom:0;background:#fff;
  border-top:1px solid var(--line);padding:6px 4px calc(6px + env(safe-area-inset-bottom));z-index:30;box-shadow:0 -4px 18px rgba(11,31,56,.06)}
- .abajo-m a{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11px;font-weight:700;color:#7D8AA0;padding:6px 0;position:relative}
+ .abajo-m a{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:10.5px;letter-spacing:-.01em;font-weight:700;color:#7D8AA0;padding:6px 0;position:relative}
  .abajo-m a.on{color:var(--navy)}.abajo-m a.on .ico{stroke-width:2.3}
  .abajo-m a .n{position:absolute;top:1px;left:calc(50% + 6px);background:var(--rosa);color:var(--navy);border-radius:999px;font-size:10px;padding:0 6px;font-weight:800}
  .marca-m{display:flex}
@@ -396,10 +432,12 @@ def _cabecera(d, base, t):
         pills += (f"<span class='pill' data-t='{int(prox.timestamp())}'>{_i('reloj')}Próxima: {_co(prox)} "
                   f"<em class='falta' style='font-style:normal;color:var(--mut)'></em></span>")
     titulo = {"inicio": "Resumen del sistema", "calendario": "Calendario de publicaciones", "productos": "Productos de la tienda",
-              "videos": "Videos", "mensajes": "Conversaciones con clientas"}[t]
+              "videos": "Videos", "mensajes": "Conversaciones con clientas",
+              "aprendizaje": "Lo que está aprendiendo el sistema"}[t]
     sub = {"inicio": "Estados Unidos · todo en hora de Colombia", "calendario": "Cada video sale en Instagram y Facebook a la vez",
            "productos": "Precios, oferta Buy 2 y videos de cada producto", "videos": "Lo que ya salió y lo que sigue en la fila",
-           "mensajes": "Lo que escriben en inglés, con la traducción al español"}[t]
+           "mensajes": "Lo que escriben en inglés, con la traducción al español",
+           "aprendizaje": "Qué funciona, qué se desecha y dónde se atasca el crecimiento"}[t]
     return ("<!doctype html><html lang='es'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1,viewport-fit=cover'>"
             f"<title>{NOMBRE_SEC[t]} · Hogariva</title><style>{CSS}</style>"
             "<aside class='lado'><div class='marca'><div class='logo'>H</div><div><b>Hogariva</b><small>Panel · Estados Unidos</small></div></div>"
@@ -512,6 +550,10 @@ def _inicio(d):
     if faltan:
         out.append(f"<div class='aviso'>{_i('alerta')}Falta configurar {' y '.join(faltan)} en el servidor: ahí no se publica. "
                    f"({' · '.join(f'{x} sin configurar' for x in faltan)})</div>")
+    pr = ((d.get("aprendizaje") or {}).get("estado") or {}).get("principal")
+    if pr:
+        out.append(f"<div class='aviso' style='{'' if pr.get('grave') else 'background:var(--ambar2);color:#7A4B00'}'>"
+                   f"{_i('aprendizaje')}Cuello de botella: {_e(pr['paso'])} — {_e(pr['que'])}. Detalle en «Aprende».</div>")
     activos = [p for p in d["productos"].values() if not p["archivado"]]
     dias = len(d["fila"]) / max(len(d["horas"]), 1)
     ok = sum(1 for v in d["enviados"] if v["clase"] == "ok")
@@ -730,10 +772,89 @@ def _mensajes(d, base="", sel=None):
     return "".join(out)
 
 
+ESTADO_TXT = {"ganador": ("ganador", "ganador · sale 3× más"), "nuevo": ("nuevo", "nuevo · juntando datos"),
+              "en prueba": ("prueba", "en prueba"), "pausado": ("pausado", "pausado · ya no sale")}
+
+
+def _aprendizaje(d):
+    a = d.get("aprendizaje") or {}
+    est = a.get("estado")
+    out = []
+    if not est:
+        return ("<section class='card'><p class='vacio-g'>El aprendizaje todavía no ha corrido. Corre solo cada 3 horas: "
+                "mide cada video a las 48 horas de publicado y a los 7 días.</p></section>")
+    pr = est.get("principal")
+    if pr:
+        out.append(f"<div class='cuello {'grave' if pr.get('grave') else ''}'><div class='ic {'r' if pr.get('grave') else 'm'}'>"
+                   f"{_i('alerta')}</div><div style='flex:1'><h2>Cuello de botella: {_e(pr['paso'])}</h2><p>{_e(pr['que'])}</p>"
+                   f"<div class='dos'><div><b>Lo hace el sistema solo</b>{_e(pr['solo'])}</div>"
+                   f"<div><b>Lo que necesito de ti</b>{_e(pr['tu'])}</div></div></div></div>")
+    else:
+        out.append(f"<div class='cuello'><div class='ic v'>{_i('check')}</div><div><h2>Sin cuellos de botella</h2>"
+                   "<p>Ningún paso del camino se está atascando ahora mismo.</p></div></div>")
+    e = est.get("embudo") or {}
+    pasos_mal = {c["paso"] for c in est.get("cuellos") or []}
+
+    def pct(a, b):
+        return f"{100 * a / b:.1f} %" if b else "—"
+    etapas = [("videos en fila", e.get("fila", 0), f"≈{e.get('dias_fila', 0):g} días", "videos en fila"),
+              ("publicar", e.get("salieron_3d", 0), "últimos 3 días", "publicados"),
+              ("alcance", f"{e.get('alcance', 0):,}", f"{e.get('medidas', 0)} publicaciones medidas", "personas alcanzadas"),
+              ("interés", e.get("acciones", 0), pct(e.get("acciones", 0), e.get("alcance", 0)) + " de las alcanzadas",
+               "comentarios, guardados y compartidos"),
+              ("comentarios", e.get("comentarios", 0), "posibles clientas", "comentarios"),
+              ("ventas", e.get("pedidos", 0), f"${e.get('usd', 0):,.2f}", "pedidos")]
+    out.append("<section class='card' style='margin-top:16px'><div class='cab'><div><h2>El camino completo</h2>"
+               "<p class='sub'>De los videos a las ventas. En rojo, el paso donde se atasca.</p></div></div><div class='funnel'>"
+               + "".join(f"<div class='st {'mal' if k in pasos_mal else ''}'><b>{_e(n)}</b><span>{_e(lab)}</span><em>{_e(sub)}</em></div>"
+                         for k, n, sub, lab in etapas) + "</div></section>")
+    otros = [c for c in est.get("cuellos") or [] if c is not pr and c != pr]
+    if otros:
+        out.append("<section class='card' style='margin-top:16px'><div class='cab'><div><h2>Otros puntos a mejorar</h2></div></div>"
+                   "<div class='lista'>" + "".join(f"<div class='it'><div class='ic {'r' if c.get('grave') else 'm'}'>{_i('alerta')}</div>"
+                                                   f"<div><b>{_e(c['paso'])}:</b> {_e(c['que'])}<br><span style='color:var(--mut)'>"
+                                                   f"Tú: {_e(c['tu'])}</span></div></div>" for c in otros) + "</div></section>")
+    dec = a.get("decisiones") or {}
+    prods = d.get("productos") or {}
+    orden = {"ganador": 0, "nuevo": 1, "en prueba": 2, "pausado": 3}
+    filas = sorted(dec.items(), key=lambda kv: (orden.get(kv[1]["estado"], 9), -(kv[1]["ev"].get("interes") or 0)))
+    if filas:
+        t = ["<section class='card' style='margin-top:16px'><div class='cab'><div><h2>Decisión por producto</h2>"
+             f"<p class='sub'>Interés promedio: {est.get('promedio_interes', 0):g} por cada 1.000 personas. "
+             "Lo que funciona sale más; lo que no, se pausa (no se archiva solo: tú decides).</p></div></div>"
+             "<table class='tabla'><thead><tr><th>Producto</th><th>Decisión</th><th class='col-pub' style='text-align:center'>Publicaciones</th>"
+             "<th style='text-align:center'>Interés</th><th style='text-align:center'>Ventas</th><th class='col-mot'>Por qué</th>"
+             "</tr></thead><tbody>"]
+        for k, x in filas:
+            p = prods.get(k) or {}
+            ev = x["ev"]
+            cls, txt = ESTADO_TXT.get(x["estado"], ("prueba", x["estado"]))
+            t.append(f"<tr><td><a class='pr' href='{_e(p.get('url') or '#')}' target='_blank'><div class='im'{_bg(p.get('imagen'))}></div>"
+                     f"<span>{_e(ev.get('titulo') or p.get('titulo') or k)}</span></a></td><td><span class='estado-p {cls}'>{_e(txt)}</span></td>"
+                     f"<td class='n col-pub'>{ev.get('pub', 0)}</td><td class='n'>{ev.get('interes', 0):g}</td><td class='n'>{ev.get('pedidos', 0)}</td>"
+                     f"<td class='col-mot' style='color:var(--mut);font-size:12.5px'>{_e(x['motivo'])}</td></tr>")
+        t.append("</tbody></table></section>")
+        out.append("".join(t))
+    hs = a.get("hallazgos") or []
+    out.append("<section class='card' style='margin-top:16px'><div class='cab'><div><h2>Lo que funciona y lo que no</h2>"
+               "<p class='sub'>Solo con casos suficientes. Lo confirmado ya se usa solo en los textos de los videos.</p></div></div>"
+               + ("".join(f"<div class='hall'><span class='pill {'ok' if h['tipo'] == 'confirmado' else 'fila'}'>"
+                          f"{'confirmado' if h['tipo'] == 'confirmado' else 'observación'}</span><div>{_e(h['enunciado'])}</div></div>"
+                          for h in hs)
+                  if hs else "<p class='vacio-g' style='padding:16px'>Todavía no hay suficientes publicaciones medidas para "
+                             "comparar (hacen falta al menos 6 por grupo).</p>") + "</section>")
+    act = est.get("actualizado")
+    out.append(f"<p style='color:var(--mut);font-size:12px;margin:12px 2px'>Actualizado: "
+               f"{_e(act.astimezone(dt.timezone(dt.timedelta(hours=-5))).strftime('%d/%m %I:%M %p') if hasattr(act, 'astimezone') else act)} "
+               "(hora Colombia) · corre solo cada 3 horas.</p>")
+    return "".join(out)
+
+
 def pagina(d, base="", t="inicio", c=None):
     t = t if t in {k for k, _, _ in SECCIONES} else "inicio"
     if t == "mensajes":
         cuerpo = _mensajes(d, base, c)
     else:
-        cuerpo = {"inicio": _inicio, "calendario": _calendario, "productos": _productos, "videos": _videos}[t](d)
+        cuerpo = {"inicio": _inicio, "calendario": _calendario, "productos": _productos, "videos": _videos,
+                  "aprendizaje": _aprendizaje}[t](d)
     return _cabecera(d, base, t) + cuerpo + _pie(d, base, t)

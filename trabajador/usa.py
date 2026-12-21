@@ -363,12 +363,33 @@ def turno(t=None):
 
 def siguiente(db, cuenta=None):
     """21-dic (Luis): una sola cuenta por red. Los calendarios A y B se juntan en UNA fila (por su orden): no se borra
-    ningún video, solo salen uno detrás de otro."""
-    return db.execute("SELECT v.id, v.video, v.producto, p.url, p.titulo, p.datos FROM bm.usa_videos v "
-                      "JOIN bm.usa_productos p ON p.producto = v.producto AND p.handle IS NOT NULL "
-                      "AND NOT coalesce((p.datos->>'archivado')::boolean, false) "
-                      "WHERE v.estado = 'pendiente' " + ("AND v.cuenta = %s " if cuenta else "") +
-                      "ORDER BY v.orden, v.id LIMIT 1", ((cuenta,) if cuenta else ())).fetchone()
+    ningún video, solo salen uno detrás de otro.
+    22-dic (aprendizaje): no sale siempre el siguiente de la lista. Cada producto tiene un peso según lo que aprendió el
+    sistema (ganador 3, nuevo 1.5, en prueba 1, pausado 0 = ya no sale) y le toca al que menos ha salido en los últimos
+    3 días para su peso. Así lo que funciona sale más, lo que no se desecha, y no sale el mismo producto seguido."""
+    filas = db.execute("SELECT v.id, v.video, v.producto, p.url, p.titulo, p.datos FROM bm.usa_videos v "
+                       "JOIN bm.usa_productos p ON p.producto = v.producto AND p.handle IS NOT NULL "
+                       "AND NOT coalesce((p.datos->>'archivado')::boolean, false) "
+                       "WHERE v.estado = 'pendiente' " + ("AND v.cuenta = %s " if cuenta else "") +
+                       "ORDER BY v.orden, v.id", ((cuenta,) if cuenta else ())).fetchall()
+    if not filas:
+        return None
+    try:
+        from trabajador import aprendizaje_usa
+        peso = aprendizaje_usa.pesos(db)
+    except Exception:
+        peso = {}
+    recientes = dict(db.execute("SELECT producto, count(*) FROM bm.usa_videos WHERE publicado > now() - interval '3 days' "
+                                "GROUP BY producto").fetchall())
+    primero, orden = {}, {}
+    for i, f in enumerate(filas):
+        if f[2] not in primero:
+            primero[f[2]], orden[f[2]] = f, i
+    vivos = [k for k in primero if peso.get(k, 1.0) > 0]
+    if not vivos:
+        return filas[0]  # nunca se queda sin publicar: si todo quedara pausado, sigue la lista
+    k = min(vivos, key=lambda k: ((recientes.get(k, 0) + 1) / peso.get(k, 1.0), orden[k]))
+    return primero[k]
 
 
 def rehacer_cuenta_vieja(db):
