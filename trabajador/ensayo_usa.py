@@ -45,7 +45,7 @@ MIN_VISTAS = int(os.environ.get("USA_MIN_VISTAS", "50000"))
 VENDE_PIDE = 10
 VENDE_LEIDOS = 15
 MAX_PRODUCTOS = int(os.environ.get("USA_MAX_PRODUCTOS", "40"))
-MAX_VIDEOS = 15
+MAX_VIDEOS = 60          # 22-dic (Luis): 3 ganadores es el MÍNIMO; se revisan todos los videos y entran todos los ganadores
 MIN_GANANCIA = 20.0        # USD por venta
 # 18-dic (Luis): "primero bodegas de EE. UU.; si no, desde China con el envío más corto".
 ARANCEL_CN = 0.40          # arancel estimado sobre el costo del producto chino (MFN + Sección 301 25 % + 12,5 %)
