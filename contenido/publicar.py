@@ -347,6 +347,28 @@ def alcance_usa(red, cuenta, clave, sesion=None):
     return out
 
 
+def _historia_usa(pubs, carpeta, letra, destino, sesion=None, prueba=False):
+    """21-dic (Luis): el video también como historia (Instagram y Facebook) para más vías de tráfico. Solo después de
+    que el reel salió; si falla no afecta al reel; nunca dos veces (máximo 3 intentos)."""
+    import zernio
+    clave, clave_h = f"usa_{letra}", f"usa_{letra}_historia"
+    if not destino or prueba or (pubs.get(clave) or {}).get("estado") != "publicado":
+        return
+    if (pubs.get(clave_h) or {}).get("estado") == "publicado" or int((pubs.get(clave_h) or {}).get("intentos") or 0) >= 3:
+        return
+    c = _config()
+    if not c["MEDIOS_URL"]:
+        return
+    red, cid = destino
+    try:
+        r = zernio.publicar(red, cid, c["MEDIOS_URL"].rstrip("/") + "/" + Path(carpeta).name + "/reel.mp4", "",
+                            historia=True, sesion=sesion, clave=f"{Path(carpeta).name}:{letra}:h")
+        pubs[clave_h] = {"estado": "publicado", "red": red, "cuenta": cid, "fecha": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **r}
+    except zernio.ErrorZernio as e:
+        prev = pubs.get(clave_h) or {}
+        pubs[clave_h] = {"estado": "error", "red": red, "mensaje": str(e), "intentos": int(prev.get("intentos") or 0) + 1}
+
+
 def publicar_usa(carpeta, letra, sesion=None, prueba=False):
     """Publica un reel de Estados Unidos en la cuenta A o B. Nunca dos veces (queda anotado en el manifiesto)."""
     import zernio
@@ -360,6 +382,10 @@ def publicar_usa(carpeta, letra, sesion=None, prueba=False):
     # 21-dic: "publicado" solo cuenta si fue en la cuenta configurada AHORA. Lo que salió en la cuenta vieja (sin "cuenta"
     # anotada, o con otra) se vuelve a publicar en la nueva.
     if previo.get("estado") == "publicado" and (not destino or previo.get("cuenta") == destino[1]):
+        antes = json.dumps(pubs.get(f"usa_{letra}_historia"), sort_keys=True, default=str)
+        _historia_usa(pubs, carpeta, letra, destino, sesion, prueba)
+        if json.dumps(pubs.get(f"usa_{letra}_historia"), sort_keys=True, default=str) != antes:
+            (carpeta / "manifiesto.json").write_text(json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
         return pubs
     if previo.get("estado") == "publicado":
         pubs.setdefault("historial", []).append({**previo, "clave": clave})
@@ -389,6 +415,7 @@ def publicar_usa(carpeta, letra, sesion=None, prueba=False):
                 prev = pubs.get(clave) or {}
                 pubs[clave] = {"estado": "error", "red": red, "mensaje": str(e), "reintentar": e.pasajero,
                                "intentos": int(prev.get("intentos") or 0) + 1}
+    _historia_usa(pubs, carpeta, letra, destino, sesion, prueba)
     (carpeta / "manifiesto.json").write_text(json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
     return pubs
 

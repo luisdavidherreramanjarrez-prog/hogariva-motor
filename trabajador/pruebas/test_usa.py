@@ -238,11 +238,12 @@ def test_publicado_en_cuenta_vieja_se_republica(tmp_path, monkeypatch):
     monkeypatch.setenv("USA_CUENTA_A", "instagram:NUEVA")
     monkeypatch.setattr(publicar, "_config", lambda: {"MEDIOS_URL": "https://m"})
     llamadas = []
-    monkeypatch.setattr(zernio, "publicar", lambda *a, **k: llamadas.append(a[1]) or {"id": "p1"})
+    monkeypatch.setattr(zernio, "publicar", lambda *a, **k: llamadas.append(a[1] + (":h" if k.get("historia") else "")) or {"id": "p1"})
     pubs = publicar.publicar_usa(c, "A")
-    assert llamadas == ["NUEVA"] and pubs["usa_A"]["cuenta"] == "NUEVA" and pubs["historial"][0]["id"] == "viejo"
+    assert llamadas == ["NUEVA", "NUEVA:h"] and pubs["usa_A"]["cuenta"] == "NUEVA" and pubs["historial"][0]["id"] == "viejo"
+    assert pubs["usa_A_historia"]["estado"] == "publicado"  # 21-dic: el video también como historia
     publicar.publicar_usa(c, "A")
-    assert llamadas == ["NUEVA"]  # ya no se repite
+    assert llamadas == ["NUEVA", "NUEVA:h"]  # ya no se repite (ni el reel ni la historia)
 
 
 @pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
