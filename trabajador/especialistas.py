@@ -98,6 +98,8 @@ def tienda(db):
         return False, f"Shopify no responde ({str(e)[:80]})", ""
     if activos is None:
         return False, "el token de Shopify no deja leer productos", ""
+    if not activos:  # 20-dic: sin productos activos el panel no tiene nada que poner al día (antes avisaba cada 15 min)
+        return True, "0 productos activos (nada que poner al día)", ""
     viejo = _uno(db, "SELECT extract(epoch FROM now() - max(revisado)) / 3600 FROM bm.precios_tienda")
     if viejo is None or viejo > 7:
         cola.encolar(db, "panel_tienda", {}, clave=f"especialista:panel:{int(__import__('time').time() // 3600)}")
@@ -182,6 +184,20 @@ Responde SOLO JSON: {{"falla": "1 frase", "causa": "1 frase", "que_hacer": "1 fr
             + (" (necesita que lo hagas tú)" if o.get("necesita_a_luis") else ""))
 
 
+def _primera_vez(db, clave, horas=12):
+    """True la primera vez que aparece la clave en la ventana de `horas` (y la anota)."""
+    import time
+    marca = f"{clave}:{int(time.time() // (horas * 3600))}"
+    try:
+        db.execute("CREATE TABLE IF NOT EXISTS bm.semana_marcas (clave text PRIMARY KEY, creada timestamptz NOT NULL DEFAULT now())")
+        if db.execute("SELECT 1 FROM bm.semana_marcas WHERE clave = %s", (marca[:300],)).fetchone():
+            return False
+        db.execute("INSERT INTO bm.semana_marcas (clave) VALUES (%s) ON CONFLICT DO NOTHING", (marca[:300],))
+        return True
+    except Exception:
+        return True
+
+
 def ronda(db, enviar, ia=None, equipo=None):
     """Una vuelta del equipo. Avisa solo los cambios (se cae / vuelve) y los arreglos."""
     db.execute(SQL)
@@ -202,7 +218,8 @@ def ronda(db, enviar, ia=None, equipo=None):
         elif ok and not estaba_ok:
             avisos.append(f"✅ {nombre} volvió a la normalidad: {det}")
             escalado = False
-        elif arreglo:
+        elif arreglo and _primera_vez(db, f"esp:{nombre}:{arreglo}"):
+            # 20-dic: el mismo arreglo se avisa máximo 1 vez cada 12 horas (Luis recibió cientos iguales)
             avisos.append(f"🔧 {nombre}: {arreglo} ({det})")
         db.execute("INSERT INTO bm.especialistas (nombre, ok, detalle, arreglo, diagnostico, escalado, revisado) "
                    "VALUES (%s,%s,%s,%s,%s,%s,now()) ON CONFLICT (nombre) DO UPDATE SET ok = EXCLUDED.ok, "
