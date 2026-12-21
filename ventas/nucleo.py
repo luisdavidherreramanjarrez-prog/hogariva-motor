@@ -226,7 +226,7 @@ class Ventas:
             return {"accion": "sin palabra clave"}
         mensaje = texto_privado(quien.get("username"), prod) if prod else TEXTO_SIN_PRODUCTO
         ficha = self.asis.cat.por_link(prod.get("link")) if (prod and self.asis and getattr(self.asis, "cat", None)) else None
-        if prod and self.asis and getattr(self.asis, "cat", None) and not ficha:
+        if prod and self.asis and getattr(self.asis, "cat", None) and (not ficha or ficha.get("disponible") is False):
             nombre = quien.get("username")
             mensaje = TEXTO_AGOTADO.format(nombre=" " + nombre if nombre else "", tienda=TIENDA)
             prod = {**prod, "link": TIENDA, "agotado": True}
@@ -271,7 +271,8 @@ class Ventas:
         escalar, motivo = False, ""
         pide_link = bool({"LINK", "ENLACE", "LINKS"} & set(normalizar(texto).split()))
         vigente = not (self.asis and getattr(self.asis, "cat", None) and lead and lead.get("link")
-                       and lead["link"] != TIENDA and not self.asis.cat.por_link(lead["link"]))
+                       and lead["link"] != TIENDA and (self.asis.cat.por_link(lead["link"]) or {}).get("disponible", True) is not False
+                       and self.asis.cat.por_link(lead["link"]))
         if lead and lead.get("link") and (pide_link or (not self.asis and tiene_palabra(texto))):
             respuesta = (f"Claro 😊 Aquí está otra vez: {lead['link']}" if vigente else
                          f"That one is sold out right now 😔 Here's everything available: {TIENDA}")
