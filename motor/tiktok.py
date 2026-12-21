@@ -79,7 +79,7 @@ def tikwm_video(url):
     TIKWM_ERROR[0] = ""
     for espera in (3, 6, 0):
         try:
-            r = requests.get("https://www.tikwm.com/api/", params={"url": url}, timeout=45)
+            r = requests.get("https://www.tikwm.com/api/", params={"url": url, "hd": "1"}, timeout=45)  # 21-dic: con HD
             try:
                 j = r.json() or {}
             except ValueError:  # tikwm devolvió una página (bloqueo) en vez de datos
@@ -115,7 +115,11 @@ def ytdlp_video(url):
         return {}
     if not i.get("id"):
         return {}
-    fmt = [f for f in i.get("formats") or [] if f.get("vcodec") not in (None, "none") and f.get("url")]
+    # 21-dic: nunca la versión con marca de agua ("download"/"watermarked"); de las limpias, la de más resolución
+    fmt = [f for f in i.get("formats") or [] if f.get("vcodec") not in (None, "none") and f.get("url")
+           and "watermark" not in f"{f.get('format_note') or ''} {f.get('format_id') or ''}".lower()
+           and not str(f.get("format_id") or "").startswith("download")]
+    fmt.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0))
     return {"id": str(i["id"]), "video_id": str(i["id"]), "title": i.get("title") or i.get("description") or "",
             "create_time": int(i.get("timestamp") or 0), "duration": i.get("duration"),
             "play_count": i.get("view_count"), "digg_count": i.get("like_count"), "comment_count": i.get("comment_count"),
@@ -554,17 +558,23 @@ def distancia_huella(img_ig, hs_video):
     return coincidencia(img_ig, hs_video)[0]
 
 
+MAX_MP4 = 60 * 1024 * 1024
+
+
 def bajar_mp4(url):
-    """Baja el mp4 de un TikTok (sin marca de agua) por tikwm. Máx 18 MB. None si no se puede."""
+    """Baja el mp4 de un TikTok SIN marca de agua, en la mejor calidad que haya.
+    21-dic (Luis): primero la versión HD sin marca (hdplay), después la normal sin marca (play). Ya NO se usa la que
+    trae marca de agua (wmplay): si no hay versión limpia, devuelve None y el video no se publica.
+    Hasta 60 MB (antes 18: los HD pesados se perdían). None si no se puede."""
     d = tikwm_video(url) or {}
-    for u in (d.get("play"), d.get("wmplay")):
+    for u in (d.get("hdplay"), d.get("play")):
         if not u:
             continue
         if u.startswith("/"):
             u = "https://www.tikwm.com" + u
         try:
-            r = requests.get(u, timeout=60, headers={"User-Agent": "Mozilla/5.0"})
-            if 50000 < len(r.content) < 18 * 1024 * 1024:
+            r = requests.get(u, timeout=120, headers={"User-Agent": "Mozilla/5.0"})
+            if 50000 < len(r.content) < MAX_MP4:
                 return r.content
         except Exception:
             pass
