@@ -79,6 +79,15 @@ def _html(t, code=200):
 if len(REVISAR) >= 32:
     @lectura.custom_route(f"/revisar/{REVISAR}/", methods=["GET"], include_in_schema=False)
     async def pagina_revisar(request):
+        # 21-dic (Luis): el panel de entrada es el de Estados Unidos; el viejo de Colombia sigue en ?v=inicio
+        if "v" not in request.query_params and "q" not in request.query_params and "aviso" not in request.query_params:
+            import asyncio
+            from herramientas import panel_usa
+            try:
+                datos = await asyncio.to_thread(panel_usa.leer)
+            except Exception as e:
+                return _html(f"<p>No pude leer el panel: {html_escape(str(e)[:200])}</p>", 500)
+            return _html(panel_usa.pagina(datos, base=f"/revisar/{REVISAR}/"))
         from trabajador import n8n_tablas
         from herramientas import revisar
         with n8n_tablas.conectar() as db:
