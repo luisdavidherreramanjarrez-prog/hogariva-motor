@@ -219,15 +219,17 @@ def parecidas(a, b, max_bits=8):
 
 
 def activos(tok=None):
-    """21-dic: handles de los productos ACTIVOS en Shopify (si Luis archiva uno, sus videos no deben salir)."""
+    """21-dic: {handle: foto principal} de los productos ACTIVOS en Shopify (si Luis archiva uno, sus videos no salen;
+    la foto la usa el panel)."""
     from trabajador import finanzas
     tok = tok or finanzas.token()
-    out, cur = set(), None
+    out, cur = {}, None
     for _ in range(20):
-        d = finanzas.gql(tok, "query($c:String){ products(first:100, after:$c, query:\"status:active\"){ nodes{ handle } "
-                              "pageInfo{ hasNextPage endCursor } } }", {"c": cur})
+        d = finanzas.gql(tok, "query($c:String){ products(first:100, after:$c, query:\"status:active\"){ nodes{ handle "
+                              "featuredImage{ url } } pageInfo{ hasNextPage endCursor } } }", {"c": cur})
         d = d.get("data", d)
-        out |= {n["handle"] for n in d["products"]["nodes"]}
+        for n in d["products"]["nodes"]:
+            out[n["handle"]] = ((n.get("featuredImage") or {}).get("url") or "")
         if not d["products"]["pageInfo"]["hasNextPage"]:
             break
         cur = d["products"]["pageInfo"]["endCursor"]
@@ -235,22 +237,25 @@ def activos(tok=None):
 
 
 def sincronizar(db, tok=None):
-    """Marca 'archivado' los productos que ya no están activos en la tienda (y vuelve a activarlos si Luis los
-    reactiva). Así nunca se publica un video que lleva a una página que no existe."""
+    """Marca 'archivado' los productos que ya no están activos en la tienda (y los vuelve a activar si Luis los
+    reactiva) y guarda su foto para el panel. Así nunca se publica un video que lleva a una página que no existe."""
     try:
         ok = activos(tok)
     except Exception:
         return 0
     if not ok:
         return 0  # sin respuesta útil de Shopify: mejor no tocar nada
+    fotos = ok if isinstance(ok, dict) else {}
     n = 0
-    for producto, handle, archivado in db.execute(
-            "SELECT producto, handle, coalesce((datos->>'archivado')::boolean, false) FROM bm.usa_productos "
-            "WHERE handle IS NOT NULL").fetchall():
-        nuevo = handle not in ok
-        if nuevo != archivado:
-            db.execute("UPDATE bm.usa_productos SET datos = coalesce(datos, '{}'::jsonb) || jsonb_build_object('archivado', %s) "
-                       "WHERE producto = %s", (nuevo, producto))
+    for producto, handle, datos in db.execute(
+            "SELECT producto, handle, datos FROM bm.usa_productos WHERE handle IS NOT NULL").fetchall():
+        d = datos if isinstance(datos, dict) else json.loads(datos or "{}")
+        nuevo = {"archivado": handle not in ok}
+        if fotos.get(handle):
+            nuevo["imagen"] = fotos[handle]
+        if any(d.get(k) != v for k, v in nuevo.items()):
+            db.execute("UPDATE bm.usa_productos SET datos = coalesce(datos, '{}'::jsonb) || %s::jsonb WHERE producto = %s",
+                       (json.dumps(nuevo), producto))
             n += 1
     return n
 

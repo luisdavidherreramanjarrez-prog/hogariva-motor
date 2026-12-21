@@ -59,7 +59,7 @@ class CerebroVocero:
         texto = texto_del_turno(d)
         if not texto:
             return {"hecho": "sin texto"}
-        self.a.mensaje(usuario, "entra", texto)
+        mid = self.a.mensaje(usuario, "entra", texto)
         if not conv.get("windowOpen", True):
             return {"hecho": "ventana cerrada"}
         try:
@@ -70,7 +70,9 @@ class CerebroVocero:
                                 contacto.get("displayName") or "")
         self._post("/api/bot/messages", {"conversationId": cid, "text": r["respuesta"], "dispatchId": d.get("dispatchId"),
                                          "dropIfSuperseded": True})
-        self.a.mensaje(usuario, "sale", r["respuesta"])
+        self.a.mensaje(usuario, "sale", r["respuesta"], r.get("respuesta_es") or "")
+        if hasattr(self.a, "traducir"):
+            self.a.traducir(mid, r.get("traduccion") or "")
         if r.get("escalar"):
             self._post("/api/bot/handoff", {"conversationId": cid, "reason": "modelo"})
             if self.avisar:

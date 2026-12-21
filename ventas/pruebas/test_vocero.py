@@ -96,3 +96,15 @@ def test_usa_responde_en_su_idioma_y_a_luis_le_llega_en_espanol(monkeypatch, tmp
     c.atender({"dispatchId": "d1", "conversation": {"id": "c1", "channel": "instagram"}, "contact": {"displayName": "Kim"},
                "messages": [{"type": "text", "text": "where is my order??"}]})
     assert "En español: ¿Dónde está mi pedido?" in avisos[0] and "copiar" in avisos[0]
+
+
+def test_conversaciones_con_traduccion():
+    """21-dic: cada mensaje guarda su traducción al español para el panel."""
+    from ventas.nucleo import Almacen
+    a = Almacen()
+    mid = a.mensaje("vocero:1", "entra", "how much?")
+    a.traducir(mid, "¿cuánto?")
+    a.mensaje("vocero:1", "sale", "It's $31.99", "Cuesta $31.99")
+    c = a.conversaciones()
+    assert c[0]["usuario"] == "vocero:1"
+    assert [(m["texto"], m["es"]) for m in c[0]["mensajes"]] == [("how much?", "¿cuánto?"), ("It's $31.99", "Cuesta $31.99")]
