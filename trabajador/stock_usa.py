@@ -1,0 +1,237 @@
+"""Vigilante de stock EE. UU. (21-dic, Luis: "otro problema es el stock, ¿estamos bien?").
+
+Antes NO había ninguno: en Shopify los productos de EE. UU. no llevan inventario (se venden siempre), y el agente de
+precios viejo solo miraba el stock de AliExpress (Colombia). Si el proveedor de CJ se quedaba sin unidades, la clienta
+pagaba algo que no se podía mandar.
+
+Cada 6 horas, por cada producto activo de EE. UU.:
+  1. Pregunta al proveedor cuántas unidades quedan. AliExpress (principal): unidades del SKU que se vende (o de todo
+     el producto). CJ (respaldo): del MODELO que se vende (cj_vid; si no, del producto) en la bodega de la que sale.
+  2. Sin unidades → las ofertas quedan "Agotado" en la tienda (nadie paga sin proveedor) y sus videos dejan de salir.
+     Si quedan menos de 3 / 2 unidades, se cierran solo los Buy 3 / Buy 2 (no alcanzan).
+  3. Pocas unidades (< 50) → aviso a Luis UNA vez.
+  4. Cuando el proveedor repone → se reabre solo y los videos vuelven.
+  5. Si CJ no responde → no toca nada (nunca agota por un error) y avisa si pasa 2 veces seguidas.
+Nunca pasa productos a borrador ni borra nada. No usa IA: costo 0.
+"""
+import json
+import sys
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(RAIZ))
+sys.path.insert(0, str(RAIZ / "motor"))
+
+POCAS = 50
+SQL = """CREATE TABLE IF NOT EXISTS bm.stock_usa (
+  handle text PRIMARY KEY, titulo text, unidades int, estado text, fallos int NOT NULL DEFAULT 0,
+  avisado text, actualizado timestamptz NOT NULL DEFAULT now())"""
+
+CONSULTA = """query($c: String) {
+  products(first: 50, after: $c, query: "status:active") {
+    nodes { id handle title
+      variants(first: 5) { nodes { id title sku inventoryPolicy inventoryItem { tracked } } }
+      metafields(first: 30, namespace: "hogariva") { nodes { key value } } }
+    pageInfo { hasNextPage endCursor } } }"""
+
+_CANT = ("storageNum", "totalInventoryNum", "totalInventory", "inventoryNum", "warehouseQuantity", "cjInventoryNum", "quantity", "num")
+
+
+def unidades(resp, origen):
+    """Unidades en las bodegas del país de salida (US o CN). None si CJ no dio datos."""
+    if not resp or not isinstance(resp, dict) or resp.get("data") in (None, "", [], {}):
+        return None
+    origen = (origen or "US").upper()
+    total, visto = 0, False
+
+    def es_origen(x):
+        pais = str(x.get("countryCode") or x.get("areaCountryCode") or "").upper()
+        area = str(x.get("areaEn") or x.get("areaName") or x.get("countryNameEn") or "")
+        if origen == "US":
+            return pais == "US" or "US Warehouse" in area or "United States" in area
+        return pais == "CN" or "China" in area
+
+    def ver(x):
+        nonlocal total, visto
+        if isinstance(x, dict):
+            if es_origen(x):
+                for k in _CANT:
+                    try:
+                        if x.get(k) is not None:
+                            total += max(0, int(float(x[k])))
+                            visto = True
+                            return
+                    except (TypeError, ValueError):
+                        pass
+            for v in x.values():
+                ver(v)
+        elif isinstance(x, list):
+            for v in x:
+                ver(v)
+    ver(resp.get("data"))
+    return total if visto else 0
+
+
+def necesita(titulo_variante):
+    """Unidades que pide cada oferta: Buy 1 → 1, Buy 2 → 2, Buy 3 → 3."""
+    t = str(titulo_variante or "").lower()
+    return 3 if t.startswith("buy 3") else 2 if t.startswith("buy 2") else 1
+
+
+def decidir(variantes, u):
+    """([ids a cerrar], [ids a reabrir]) según las unidades u."""
+    cerrar, abrir = [], []
+    for v in variantes:
+        cerrada = v.get("inventoryPolicy") == "DENY" and (v.get("inventoryItem") or {}).get("tracked")
+        alcanza = u >= necesita(v.get("title"))
+        if not alcanza and not cerrada:
+            cerrar.append(v["id"])
+        elif alcanza and cerrada:
+            abrir.append(v["id"])
+    return cerrar, abrir
+
+
+def productos(gql, tok):
+    out, cur = [], None
+    for _ in range(20):
+        d = gql(tok, CONSULTA, {"c": cur})
+        d = d.get("data", d)
+        for n in d["products"]["nodes"]:
+            mf = {m["key"]: m["value"] for m in (n.get("metafields") or {}).get("nodes") or []}
+            if mf.get("mercado") == "US" and (mf.get("cj_pid") or mf.get("ae_pid")):
+                out.append({"id": n["id"], "handle": n["handle"], "titulo": n["title"], "mf": mf,
+                            "skus": [v.get("sku") or "" for v in (n.get("variants") or {}).get("nodes") or []],
+                            "variantes": (n.get("variants") or {}).get("nodes") or []})
+        if not d["products"]["pageInfo"]["hasNextPage"]:
+            break
+        cur = d["products"]["pageInfo"]["endCursor"]
+    return out
+
+
+def unidades_ae(det, pid, skus=()):
+    """Unidades en AliExpress del SKU que se vende (AE-<pid>-<sku_id>); si no se sabe cuál, el que más tiene.
+    None si AliExpress no dice el stock."""
+    from trabajador import verificar_precios as vp
+    st = vp.stock_ae(det)
+    if not st:
+        return None
+    ids = {vp._sku_id(s, pid) for s in skus} - {None}
+    vals = [st[i] for i in ids if st.get(i) is not None] if ids else [x for x in st.values() if x is not None]
+    if not vals:
+        return None
+    return min(vals) if ids else max(vals)
+
+
+def consultar(cj_get, tok_cj, p, ae_detalle=None):
+    mf = p["mf"]
+    if mf.get("ae_pid"):
+        if ae_detalle is None:
+            import aliexpress
+            ae_detalle = lambda pid: aliexpress.detalle(pid, pais="US")
+        try:
+            det = ae_detalle(mf["ae_pid"])
+        except Exception:
+            det = None
+        return unidades_ae(det, mf["ae_pid"], p.get("skus") or ())
+    if not cj_get:
+        return None
+    if mf.get("cj_vid"):
+        u = unidades(cj_get(tok_cj, "/product/stock/queryByVid", vid=mf["cj_vid"]), mf.get("origen_envio"))
+        if u is not None:
+            return u
+    return unidades(cj_get(tok_cj, "/product/stock/getInventoryByPid", pid=mf["cj_pid"]), mf.get("origen_envio"))
+
+
+def aplicar(gql, tok, pid, cerrar, abrir):
+    vs = ([{"id": i, "inventoryPolicy": "DENY", "inventoryItem": {"tracked": True}} for i in cerrar]
+          + [{"id": i, "inventoryPolicy": "CONTINUE", "inventoryItem": {"tracked": False}} for i in abrir])
+    if not vs:
+        return ""
+    r = gql(tok, "mutation($p: ID!, $v: [ProductVariantsBulkInput!]!) { productVariantsBulkUpdate(productId: $p, variants: $v) "
+                 "{ userErrors { message } } }", {"p": pid, "v": vs}) or {}
+    r = r.get("data", r)
+    err = (r.get("productVariantsBulkUpdate") or {}).get("userErrors") or []
+    return err[0]["message"] if err else ""
+
+
+def marcar_videos(db, handle, agotado):
+    """Los videos de un producto agotado no salen (siguiente() salta los 'agotado')."""
+    db.execute("UPDATE bm.usa_productos SET datos = coalesce(datos, '{}'::jsonb) || jsonb_build_object('agotado', %s::boolean) "
+               "WHERE handle = %s", (agotado, handle))
+
+
+def correr(db, gql=None, tok=None, cj_get=None, tok_cj=None, enviar=None, ae_detalle=None):
+    db.execute(SQL)
+    if gql is None:
+        from trabajador import finanzas
+        gql, tok = finanzas.gql, tok or finanzas.token()
+    if cj_get is None:
+        import radar
+        try:
+            cj_get, tok_cj = radar.cj_get, tok_cj or radar.cj_token()
+        except BaseException:  # sin CJ igual se revisa AliExpress
+            cj_get = None
+    if enviar is None:
+        from trabajador import avisar
+        enviar = avisar.enviar
+    msgs, res = [], {"productos": 0, "agotados": 0, "pocas": 0, "sin_datos": 0}
+    for p in productos(gql, tok):
+        res["productos"] += 1
+        fila = db.execute("SELECT unidades, estado, fallos, avisado FROM bm.stock_usa WHERE handle = %s", (p["handle"],)).fetchone()
+        antes_estado, fallos, avisado = (fila[1], fila[2], fila[3]) if fila else (None, 0, None)
+        u = consultar(cj_get, tok_cj, p, ae_detalle)
+        if u is None:
+            res["sin_datos"] += 1
+            fallos += 1
+            db.execute("INSERT INTO bm.stock_usa (handle, titulo, estado, fallos) VALUES (%s,%s,'sin_datos',%s) "
+                       "ON CONFLICT (handle) DO UPDATE SET fallos = EXCLUDED.fallos, actualizado = now()",
+                       (p["handle"], p["titulo"], fallos))
+            if fallos == 2:
+                msgs.append(f"• {p['titulo'][:50]}: CJ no me dice cuántas unidades quedan (2 veces seguidas). "
+                            "No toqué nada → revísalo en CJ")
+            continue
+        estado = "agotado" if u == 0 else "pocas" if u < POCAS else "ok"
+        cerrar, abrir = decidir(p["variantes"], u)
+        err = aplicar(gql, tok, p["id"], cerrar, abrir)
+        marcar_videos(db, p["handle"], estado == "agotado")
+        aviso = None
+        if err:
+            aviso = f"• {p['titulo'][:50]}: quedan {u} unidades pero Shopify no dejó cambiarlo ({err[:80]}) → revísalo"
+        elif estado == "agotado" and antes_estado != "agotado":
+            aviso = f"• {p['titulo'][:50]}: el proveedor se quedó SIN unidades → quedó Agotado en la tienda y sus videos pausados"
+        elif estado != "agotado" and antes_estado == "agotado":
+            aviso = f"• {p['titulo'][:50]}: el proveedor repuso ({u} unidades) → reabierto y sus videos vuelven"
+        elif estado == "pocas" and avisado != "pocas":
+            aviso = (f"• {p['titulo'][:50]}: al proveedor le quedan solo {u} unidades"
+                     + (f" (cerré {len(cerrar)} oferta(s) que ya no alcanzan)" if cerrar else "") + " → ojo")
+        if aviso:
+            msgs.append(aviso)
+        res["agotados"] += estado == "agotado"
+        res["pocas"] += estado == "pocas"
+        db.execute("INSERT INTO bm.stock_usa (handle, titulo, unidades, estado, fallos, avisado) VALUES (%s,%s,%s,%s,0,%s) "
+                   "ON CONFLICT (handle) DO UPDATE SET titulo = EXCLUDED.titulo, unidades = EXCLUDED.unidades, "
+                   "estado = EXCLUDED.estado, fallos = 0, avisado = EXCLUDED.avisado, actualizado = now()",
+                   (p["handle"], p["titulo"], u, estado, estado if aviso or estado == "ok" else avisado))
+    if msgs:
+        enviar("📦 Stock EE. UU.:\n" + "\n".join(msgs[:15]))
+    return res
+
+
+def resumen(db):
+    """[(titulo, unidades, estado)] para el panel."""
+    try:
+        db.execute(SQL)
+        return db.execute("SELECT titulo, unidades, estado FROM bm.stock_usa ORDER BY unidades NULLS FIRST").fetchall()
+    except Exception:
+        return []
+
+
+def main():
+    from trabajador import cola
+    with cola.conectar() as db:
+        r = correr(db)
+    json.dump(r, open("resultado.json", "w"), ensure_ascii=False)
+
+
+if __name__ == "__main__":
+    main()

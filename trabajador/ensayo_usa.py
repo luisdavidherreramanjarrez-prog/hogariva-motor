@@ -247,20 +247,21 @@ def _ganancia(r, precio, costo, envio, desde_china):
 
 
 def proveedor_cj(p, tok=None):
-    """Orden (Luis, 18-dic): 1) CJ con bodega en EE. UU.; 2) AliExpress que envía desde EE. UU.;
-    3) desde China con el envío MÁS CORTO (CJ o AliExpress), con arancel en la cuenta. Siempre el MISMO producto (foto)."""
+    """Orden (Luis, 21-dic: "nuestro proveedor principal es AliExpress, luego CJ de respaldo por la cantidad de
+    productos"): 1) AliExpress que envía desde EE. UU.; 2) CJ con bodega en EE. UU.; 3) desde China con el envío MÁS
+    CORTO (≤ 7 días; si empatan, AliExpress primero), con arancel en la cuenta. Siempre el MISMO producto (foto)."""
     cn = []
-    r = _cj(p, tok, cn)
-    if r and r.get("ok"):
-        return r
     ae = _aliexpress(p, cn)
     if ae:
         return ae
+    r = _cj(p, tok, cn)
+    if r and r.get("ok"):
+        return r
     cn = [x for x in cn if x.get("dias_max", 99) <= MAX_DIAS_CN]
     if cn:
-        mejor = min(cn, key=lambda x: (x["dias_max"], -x["ganancia"]))
+        mejor = min(cn, key=lambda x: (x["dias_max"], x.get("fuente") != "AliExpress", -x["ganancia"]))
         return {**mejor, "ok": True}
-    return r or {"ok": False, "motivo": "ni CJ ni AliExpress tienen el mismo producto"}
+    return r or {"ok": False, "motivo": "ni AliExpress ni CJ tienen el mismo producto"}
 
 
 def _dias_max(txt):

@@ -166,6 +166,18 @@ def catalogo(db):
     return not abiertos, det, ""
 
 
+def stock(db):
+    """21-dic: el vigilante de stock EE. UU. corrió en las últimas 12 h; avisa si hay agotados o con pocas unidades."""
+    from trabajador import stock_usa as su
+    filas = su.resumen(db)
+    hace = _uno(db, "SELECT extract(epoch FROM now() - max(actualizado)) / 3600 FROM bm.tareas WHERE tipo = 'stock_usa' "
+                    "AND estado = 'hecha'")
+    ag = sum(1 for _, _, e in filas if e == "agotado")
+    po = sum(1 for _, _, e in filas if e == "pocas")
+    det = f"{len(filas)} productos · {ag} agotado(s) · {po} con pocas unidades" + (f" · revisó hace {hace:.0f} h" if hace is not None else "")
+    return (hace is not None and hace < 12), det, ""
+
+
 EQUIPO = [
     ("Buscador de productos", "semana.py · TikTok · productos ganadores", buscador, ["semana_proponer", "semana_preparar", "semana_publicar"]),
     ("Validador", "gestor.py · Instagram · IA de video", validador, ["validar_links"]),
@@ -176,6 +188,7 @@ EQUIPO = [
     ("Pedidos y envíos", "AliExpress · CJ · guías", pedidos, ["pedidos_ae", "seguimiento"]),
     ("Aprendizaje", "bitácora · reglas · retro", aprendizaje, ["aprendizaje", "retro", "aprender"]),
     ("Supervisor de catálogo", "fotos · proveedor · promesas · repetidos", catalogo, ["supervisor_catalogo"]),
+    ("Vigilante de stock", "CJ · unidades del modelo · agota y reabre solo", stock, ["stock_usa"]),
 ]
 
 
