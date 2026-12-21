@@ -1,0 +1,164 @@
+"""Supervisor de catálogo (21-dic, Luis: "que no vuelva a pasar… necesitamos buenos supervisores en varios campos").
+
+Una vez al día revisa TODOS los productos activos de EE. UU. en Shopify, como los vería una clienta desconfiada:
+  1. FOTOS: ¿todas muestran el mismo producto, de a una unidad? (sin collages de otros productos ni "x3 / 3PCS")
+  2. PRODUCTO: ¿lo que manda el proveedor es lo que promete la página? (no un repuesto, recambio o accesorio)
+  3. PROMESAS: ¿la entrega dice la verdad (bodega EE. UU. o internacional)? ¿los precios tachados son reales?
+     ¿el Buy 2 ahorra lo que dice?
+  4. REPETIDOS: ¿hay dos productos con la misma foto principal?
+No cambia ni borra nada en la tienda: anota cada problema (bm.supervision) y avisa a Luis por Telegram UNA vez por
+problema, con qué arreglar. El panel muestra los abiertos. Cuando un problema ya no aparece, queda resuelto solo.
+Costo: IA gratis (Gemini/Groq/OpenRouter); Claude queda bloqueado en este proceso.
+"""
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(RAIZ))
+sys.path.insert(0, str(RAIZ / "motor"))
+
+SQL = """CREATE TABLE IF NOT EXISTS bm.supervision (
+  clave text PRIMARY KEY, area text NOT NULL, objeto text NOT NULL, url text, problema text NOT NULL,
+  detalle text, primera timestamptz NOT NULL DEFAULT now(), ultima timestamptz NOT NULL DEFAULT now(),
+  resuelto timestamptz)"""
+
+CONSULTA = """query($c: String) {
+  products(first: 50, after: $c, query: "status:active") {
+    nodes { id handle title descriptionHtml onlineStoreUrl
+      media(first: 10) { nodes { ... on MediaImage { image { url } } } }
+      variants(first: 5) { nodes { title price compareAtPrice } }
+      metafields(first: 30, namespace: "hogariva") { nodes { key value } } }
+    pageInfo { hasNextPage endCursor } } }"""
+
+
+def productos(gql, tok):
+    out, cur = [], None
+    for _ in range(20):
+        d = gql(tok, CONSULTA, {"c": cur})
+        d = d.get("data", d)
+        for n in d["products"]["nodes"]:
+            mf = {m["key"]: m["value"] for m in (n.get("metafields") or {}).get("nodes") or []}
+            if mf.get("mercado") != "US":
+                continue
+            out.append({"id": n["id"], "handle": n["handle"], "titulo": n["title"], "html": n.get("descriptionHtml") or "",
+                        "url": n.get("onlineStoreUrl") or f"https://hogariva.shop/products/{n['handle']}",
+                        "fotos": [((m or {}).get("image") or {}).get("url") for m in (n.get("media") or {}).get("nodes") or []
+                                  if ((m or {}).get("image") or {}).get("url")],
+                        "variantes": [(v["title"], v["price"], v.get("compareAtPrice"))
+                                      for v in (n.get("variants") or {}).get("nodes") or []], "mf": mf})
+        if not d["products"]["pageInfo"]["hasNextPage"]:
+            break
+        cur = d["products"]["pageInfo"]["endCursor"]
+    return out
+
+
+def revisar(p, coh=None):
+    """[(area, problema, detalle)] de un producto."""
+    if coh is None:
+        from trabajador import coherencia as coh
+    probs = []
+    # 1. fotos (la principal es la referencia)
+    if len(p["fotos"]) > 1:
+        _, malas = coh.revisar_fotos(p["fotos"][1:], p["fotos"][0], p["titulo"])
+        malas = [(u, pq) for u, pq in malas if "no respondió" not in pq and "no se pudo" not in pq]
+        if malas:
+            n = [p["fotos"].index(u) + 1 for u, _ in malas]
+            probs.append(("fotos", f"{len(malas)} foto(s) no muestran solo este producto (foto {', '.join(map(str, n))})",
+                          "; ".join(pq for _, pq in malas)[:300]))
+    # 2. producto vs proveedor
+    prov = coh.proveedor_desde_metacampos(p["mf"])
+    if prov:
+        r = coh.revisar_producto(p["titulo"], coh.resumen_promesa(p["titulo"], p["html"]), prov)
+        if r["coherente"] is False:
+            probs.append(("proveedor", "lo que manda el proveedor no es lo que promete la página", r["motivo"]))
+    # 3. promesas
+    for pr in coh.promesas(p["html"], p["mf"].get("origen_envio"), p["variantes"]):
+        probs.append(("promesas", pr, ""))
+    return probs
+
+
+def repetidos(ps, huella=None, parecidas=None):
+    if huella is None or parecidas is None:
+        from trabajador import usa
+        huella, parecidas = huella or usa.huella, parecidas or usa.parecidas
+    hs = [(p, huella(p["fotos"][0]) if p["fotos"] else None) for p in ps]
+    out = []
+    for i, (a, ha) in enumerate(hs):
+        for b, hb in hs[i + 1:]:
+            if parecidas(ha, hb):
+                out.append((a, b))
+    return out
+
+
+def correr(db, gql=None, tok=None, enviar=None, coh=None, huella=None, parecidas=None):
+    from trabajador import semana
+    db.execute(SQL)
+    if gql is None:
+        from trabajador import finanzas
+        gql, tok = finanzas.gql, tok or finanzas.token()
+    if enviar is None:
+        from trabajador import avisar
+        enviar = avisar.enviar
+    ps = productos(gql, tok)
+    vistos, nuevos = set(), []
+    for p in ps:
+        for area, problema, detalle in revisar(p, coh):
+            clave = hashlib.sha1(f"{p['handle']}|{area}|{problema}".encode()).hexdigest()[:20]
+            vistos.add(clave)
+            r = db.execute("INSERT INTO bm.supervision (clave, area, objeto, url, problema, detalle) VALUES (%s,%s,%s,%s,%s,%s) "
+                           "ON CONFLICT (clave) DO UPDATE SET ultima = now(), resuelto = NULL, detalle = EXCLUDED.detalle "
+                           "RETURNING (xmax = 0)", (clave, area, p["titulo"], p["url"], problema, detalle)).fetchone()
+            if r and r[0]:
+                nuevos.append((area, p, problema, detalle))
+    for a, b in repetidos(ps, huella, parecidas):
+        problema = f"parece el mismo producto que «{b['titulo']}» (misma foto principal)"
+        clave = hashlib.sha1(f"{a['handle']}|repetido|{b['handle']}".encode()).hexdigest()[:20]
+        vistos.add(clave)
+        r = db.execute("INSERT INTO bm.supervision (clave, area, objeto, url, problema) VALUES (%s,'repetidos',%s,%s,%s) "
+                       "ON CONFLICT (clave) DO UPDATE SET ultima = now(), resuelto = NULL RETURNING (xmax = 0)",
+                       (clave, a["titulo"], a["url"], problema)).fetchone()
+        if r and r[0]:
+            nuevos.append(("repetidos", a, problema, ""))
+    # lo que ya no aparece quedó resuelto
+    abiertos = db.execute("SELECT clave FROM bm.supervision WHERE resuelto IS NULL AND area IN "
+                          "('fotos','proveedor','promesas','repetidos')").fetchall()
+    for (c,) in abiertos:
+        if c not in vistos:
+            db.execute("UPDATE bm.supervision SET resuelto = now() WHERE clave = %s", (c,))
+    QUE_HACER = {"fotos": "quitar esas fotos del producto en Shopify",
+                 "proveedor": "pasarlo a borrador y buscar el proveedor correcto",
+                 "promesas": "corregir el texto o los precios de la página",
+                 "repetidos": "dejar uno solo y pasar sus videos al que queda"}
+    if nuevos:
+        lineas = [f"• {p['titulo'][:50]}: {problema}" + (f" ({detalle[:120]})" if detalle else "")
+                  + f"\n   → Qué hacer: {QUE_HACER[area]}" for area, p, problema, detalle in nuevos[:15]]
+        enviar("🔎 Supervisor de catálogo — problemas nuevos en la tienda:\n" + "\n".join(lineas)
+               + "\nNo cambié nada: dime y lo corrijo.")
+    return {"productos": len(ps), "nuevos": len(nuevos), "abiertos": len(vistos)}
+
+
+def abiertos(db):
+    try:
+        db.execute(SQL)
+        return [{"area": a, "objeto": o, "url": u, "problema": p, "detalle": d}
+                for a, o, u, p, d in db.execute("SELECT area, objeto, url, problema, detalle FROM bm.supervision "
+                                                "WHERE resuelto IS NULL ORDER BY primera").fetchall()]
+    except Exception:
+        return []
+
+
+def main():
+    from trabajador import cola
+    import ia
+    if "supervisor_solo_gratis" not in ia._SIN_SALDO:  # nunca gasta el saldo de Anthropic
+        ia._SIN_SALDO.append("supervisor_solo_gratis")
+    with cola.conectar() as db:
+        r = correr(db)
+    json.dump(r, open("resultado.json", "w"), ensure_ascii=False)
+
+
+if __name__ == "__main__":
+    main()

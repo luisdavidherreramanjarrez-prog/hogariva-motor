@@ -156,6 +156,16 @@ def aprendizaje(db):
     return True, f"último aprendizaje hace {h:.0f} h", ""
 
 
+def catalogo(db):
+    """21-dic: el supervisor de catálogo corrió en el último día y no hay problemas abiertos en la tienda."""
+    from trabajador import supervisor_catalogo as sc
+    abiertos = sc.abiertos(db)
+    hace = _uno(db, "SELECT extract(epoch FROM now() - max(actualizado)) / 3600 FROM bm.tareas WHERE tipo = 'supervisor_catalogo' "
+                    "AND estado = 'hecha'")
+    det = f"{len(abiertos)} problema(s) abiertos en la tienda" + (f" · revisó hace {hace:.0f} h" if hace is not None else "")
+    return not abiertos, det, ""
+
+
 EQUIPO = [
     ("Buscador de productos", "semana.py · TikTok · productos ganadores", buscador, ["semana_proponer", "semana_preparar", "semana_publicar"]),
     ("Validador", "gestor.py · Instagram · IA de video", validador, ["validar_links"]),
@@ -165,6 +175,7 @@ EQUIPO = [
     ("Atención al cliente", "Vocero CRM · asistente de ventas", atencion, []),
     ("Pedidos y envíos", "AliExpress · CJ · guías", pedidos, ["pedidos_ae", "seguimiento"]),
     ("Aprendizaje", "bitácora · reglas · retro", aprendizaje, ["aprendizaje", "retro", "aprender"]),
+    ("Supervisor de catálogo", "fotos · proveedor · promesas · repetidos", catalogo, ["supervisor_catalogo"]),
 ]
 
 

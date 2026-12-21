@@ -296,7 +296,7 @@ def _aliexpress(p, cn):
             costo = 0.0
         if costo <= 0:
             continue
-        base = {"fuente": "AliExpress", "pid": str(pid), "link": f"https://www.aliexpress.com/item/{pid}.html",
+        base = {"fuente": "AliExpress", "pid": str(pid), "img": img, "link": f"https://www.aliexpress.com/item/{pid}.html",
                 "costo": round(costo, 2)}
         us, _ = aliexpress.envio(pid, "", "US", desde="US", rapido=True)
         if us and us[1] <= 10:
@@ -339,7 +339,7 @@ def _cj(p, tok, cn):
         if stock_us > 0 and not con_us:
             con_us = vs  # el inventario por producto dice que hay en EE. UU.: vale cualquier variante
         r_stock = stock_us
-        r = {"pid": c["pid"], "nombre_cj": c.get("nombre"), "link": f"https://cjdropshipping.com/product/producto-p-{c['pid']}.html",
+        r = {"pid": c["pid"], "nombre_cj": c.get("nombre"), "img": c.get("img"), "link": f"https://cjdropshipping.com/product/producto-p-{c['pid']}.html",
              "stock_us": r_stock}
         if not con_us:
             respaldo = respaldo or {**r, "ok": False, "motivo": "CJ lo tiene, pero sin stock en bodega de EE. UU."}
@@ -375,6 +375,15 @@ def _cj(p, tok, cn):
 
 
 # ---------- 3. videos ----------
+def coherencia_proveedor(p, pv):
+    """¿Lo que vende el proveedor es el producto que vamos a anunciar? (IA gratis; sin respuesta = no se da por bueno)"""
+    from trabajador import coherencia
+    return coherencia.revisar_producto(p.get("titulo") or p.get("nombre"), p.get("titulo") or p.get("nombre"),
+                                       pv.get("nombre_cj") or pv.get("nombre") or "",
+                                       coherencia._imagen(pv["img"]) if pv.get("img") else None,
+                                       coherencia._imagen(p["img"]) if p.get("img") else None)
+
+
 def probar(p, tok=None):
     """22-dic (Luis): PRIMERO el proveedor (lo básico: bodega en EE. UU.; si no, desde China en 7 días o menos). Sin
     proveedor no se gasta nada en videos. Con proveedor (ya sabemos exactamente qué producto es), se buscan sus videos
@@ -390,6 +399,15 @@ def probar(p, tok=None):
     r["proveedor"] = proveedor_cj(p, tok)
     if not r["proveedor"].get("ok"):
         r["motivo"] = "sin proveedor: " + str(r["proveedor"].get("motivo") or "?")
+        r["minutos"] = round((time.time() - t0) / 60, 1)
+        return r
+    # 21-dic (Luis: "el orden era primero proveedor y después videos"): el proveedor tiene que mandar EL MISMO producto
+    # completo (no un repuesto, recambio o accesorio: pasó con el trapeador, cuyo proveedor era un engranaje). Se revisa
+    # AQUÍ, antes de gastar en videos.
+    r["coherencia"] = coherencia_proveedor(p, r["proveedor"])
+    if r["coherencia"]["coherente"] is not True:
+        r["proveedor"] = {**r["proveedor"], "ok": False}
+        r["motivo"] = "el proveedor no manda el mismo producto completo: " + (r["coherencia"]["motivo"] or "sin revisar")
         r["minutos"] = round((time.time() - t0) / 60, 1)
         return r
     vids = vdp.shop_videos(p["url"], REGION)

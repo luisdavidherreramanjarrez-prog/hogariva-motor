@@ -44,7 +44,8 @@ def _vid(i, vistas, titulo="this changed my kitchen"):
             "title": titulo, "cover": f"c{i}", "author": {"unique_id": f"a{i}"}}
 
 
-def _probar_con(monkeypatch, vids, proveedor_ok=True, comentarios=None, numeros=None, seguidores=1000, demo=True):
+def _probar_con(monkeypatch, vids, proveedor_ok=True, comentarios=None, numeros=None, seguidores=1000, demo=True,
+                coherente=True):
     import ia
     import ojos
     from trabajador import nota_video as nv
@@ -67,6 +68,7 @@ def _probar_con(monkeypatch, vids, proveedor_ok=True, comentarios=None, numeros=
     monkeypatch.setattr(simulacro, "_mp4", lambda url: b"mp4")
     monkeypatch.setattr(eu, "proveedor_cj", lambda p, tok=None: {"ok": True, "costo": 5, "envio": 4, "venta": 39.99, "ganancia": 27.79}
                         if proveedor_ok else {"ok": False, "motivo": "CJ no tiene el mismo producto"})
+    monkeypatch.setattr(eu, "coherencia_proveedor", lambda p, pv: {"coherente": coherente, "motivo": "es un engranaje de repuesto"})
     r = eu.probar({"nombre": "Cepillo", "titulo": "Brush", "vendidos": 5000, "url": "u", "img": "ref", "precio": 39.99})
     return r, llamadas
 
@@ -74,6 +76,14 @@ def _probar_con(monkeypatch, vids, proveedor_ok=True, comentarios=None, numeros=
 def test_sin_proveedor_no_se_gastan_videos(monkeypatch):
     r, ll = _probar_con(monkeypatch, [_vid(0, 900_000)], proveedor_ok=False)
     assert ll["videos"] == 0 and not r["valido"] and r["sirven"] == 0 and r["motivo"].startswith("sin proveedor")
+
+
+def test_proveedor_que_manda_otra_cosa_no_gasta_videos(monkeypatch):
+    """21-dic: el trapeador tenía de proveedor un engranaje. Se detecta en el paso del proveedor, antes de los videos."""
+    r, ll = _probar_con(monkeypatch, [_vid(0, 900_000)], coherente=False)
+    assert ll["videos"] == 0 and not r["valido"] and "engranaje" in r["motivo"] and not r["proveedor"]["ok"]
+    r, ll = _probar_con(monkeypatch, [_vid(0, 900_000)], coherente=None)  # la IA no respondió: no se da por bueno
+    assert ll["videos"] == 0 and not r["valido"]
 
 
 def test_producto_valido_con_3_ganadores(monkeypatch):
