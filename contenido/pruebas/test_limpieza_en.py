@@ -117,3 +117,41 @@ def test_de_punta_a_punta(tmp_path, monkeypatch):
         return cv2.Laplacian(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), cv2.CV_64F).var()
     zona = (790, 870, 350, 600)
     assert nitidez(3, *zona) < 0.3 * nitidez(7, *zona)  # difuminado solo mientras sale el precio
+
+
+# ---------- promesas que no cumplimos ----------
+@pytest.mark.parametrize("frase,nivel", [
+    ("it came in two days", "R"), ("they have next day shipping", "R"), ("it has a lifetime warranty", "R"),
+    ("it comes in five different colors", "R"), ("they are selling out fast", "A"), ("this is the number one best seller", "A"),
+    ("a total Dyson dupe", "A"), ("I got it on Black Friday", "A"),
+    ("free shipping and I love it", ""), ("it saved my kitchen in ten minutes", ""), ("I use it two days a week", ""),
+    ("comment SHELF for the link", ""), ("it holds all my pans", "")])
+def test_reglas_fijas_de_promesas(frase, nivel):
+    r, a = le.menciones(ps(frase), (), le.ROJOS), le.menciones(ps(frase), (), le.AMARILLOS)
+    assert (bool(r), bool(a)) == (nivel == "R", nivel == "A")
+
+
+def test_tope_primero_las_rojas():
+    r, a, fuera = le.con_tope([(0, 2, "r1"), (5, 9, "r2")], [(10, 10.9, "a1"), (12, 13, "a2")], 20)  # tope: 3 s
+    assert [x[2] for x in r] == ["r1"] and [x[2] for x in a] == ["a1"] and [x[2] for x in fuera] == ["r2"]
+
+
+def test_juzga_con_los_hechos_y_las_amarillas_no_cortan(monkeypatch):
+    vistos = []
+
+    class J(IA):
+        def texto(self, p, *a, **k):
+            vistos.append(p)
+            return {"comercio": [], "rojas": ["holds three hundred pounds"], "amarillas": ["everyone is buying"], "x": 1}
+    monkeypatch.setattr(le, "pantalla", lambda *a, **k: ([], []))
+    p = ps("this shelf holds three hundred pounds easy", 2) + ps("wow everyone is buying", 28)
+    ed = le.editar("v", {"duracion": 30, "ancho": 9, "alto": 16}, p, True, J(), hechos="max 40 lb")
+    assert "max 40 lb" in vistos[0] and ed["corte"] is None and len(ed["silencios"]) == 2
+    ed = le.editar("v", {"duracion": 30, "ancho": 9, "alto": 16}, p, True, None)
+    assert ed["silencios"] == [] and "reglas fijas" in ed["avisos"][0]
+
+
+def test_video_nuevo_con_demasiadas_promesas():
+    t = "it came in two days and it has a lifetime warranty and it comes in five different colors wow"
+    assert len(le.promesas_de_mas(t, "", 15, None)) >= 1
+    assert le.promesas_de_mas(t, "", 90, None) == [] and le.promesas_de_mas("love it", "", 5, None) == []

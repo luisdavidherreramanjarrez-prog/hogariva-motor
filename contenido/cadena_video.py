@@ -120,7 +120,7 @@ def main():
             f.write_bytes(mp4)
             prod = {"titulo": d.get("producto") or "Producto Hogariva", "url": link_medible(link, carpeta)}
             if d.get("usa"):  # 18-dic: Estados Unidos: en inglés, sin rótulos ni subtítulos en español, sin DM
-                prod.update(idioma="en", leads=False, portada=d.get("portada") or "", escucha=d.get("escucha") or {},
+                prod.update(idioma="en", leads=False, portada=d.get("portada") or "", escucha=d.get("escucha") or {}, hechos=d.get("hechos") or "",
                             palabra=d.get("palabra") or os.environ.get("PALABRA_USA", "LINK"))  # 22-dic: la palabra del producto
                 prod["es_ia"], prod["ia_motivo"] = detectar_ia(video, mp4, d)
                 m = preparar.preparar(f, prod, salida, subtitulos=False)
