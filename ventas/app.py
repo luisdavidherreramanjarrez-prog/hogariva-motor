@@ -42,6 +42,13 @@ def crear_app(ventas=None, verify_token=None, app_secret=None, cerebro=None):
     if social and os.environ.get("DOMINIO"):  # 22-dic: Emma aprende de sus conversaciones reales (una vez al día, IA gratis)
         from ventas import aprender, asistente
         aprender.en_fondo(ventas_z.a, asistente.ia, avisar_luis)
+    guardia = None
+    if social:  # 22-dic (Luis: "ninguno que no pueda solucionarse en 5 minutos y automático")
+        from ventas.guardia import Guardia
+        guardia = Guardia(social, avisar_luis, registrar=lambda: zc.registrar_webhook(
+            f"https://{os.environ.get('DOMINIO', '')}/zernio/webhook", secreto_z))
+        if os.environ.get("DOMINIO") and secreto_z:
+            guardia.en_fondo()
 
     def _fondo(f, *args):
         """Zernio espera máximo 5 s: se le contesta ya y se atiende en segundo plano (queda en el registro)."""
@@ -169,7 +176,10 @@ def crear_app(ventas=None, verify_token=None, app_secret=None, cerebro=None):
 
     @app.get("/salud")
     def salud():
-        return {"ok": True, "leads": ventas.a.contar("leads"), "mensajes": ventas.a.contar("mensajes")}
+        """Lo mira el vigilante del servidor cada 5 minutos: si no responde bien, reinicia a Emma."""
+        ok = guardia is None or guardia.vivo()
+        return Response(json.dumps({"ok": ok, "leads": ventas.a.contar("leads"), "mensajes": ventas.a.contar("mensajes")}),
+                        status_code=200 if ok else 503, media_type="application/json")
 
     return app
 
