@@ -5,6 +5,7 @@ empresa y verificar la página. Aquí se arma esa lista:
   - POR_DIA pines nuevos al día, de productos que se pueden comprar AHORA, con fotos reales de su página;
   - una lista por tablero (cocina, clóset, limpieza y baño, sala y decoración);
   - título como lo buscaría ella ("Small Closet Organizer Ideas") y descripción solo con datos de la página;
+  - solo fotos bonitas: una IA gratis califica cada una y se descartan las que traen textos, flechas o collages;
   - nunca la misma foto con el mismo título; rota: primero el producto con menos pines.
 Las ventas que llegan de Pinterest se cuentan por el origen del pedido en Shopify. Los clics se ven en Pinterest.
 IA: solo gratis. Costo: 0.
@@ -23,12 +24,15 @@ sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(RAIZ / "motor"))
 sys.path.insert(0, str(RAIZ / "contenido"))
 
-POR_DIA = int(os.environ.get("PINES_DIA", "6"))
+POR_DIA = int(os.environ.get("PINES_DIA", "10"))
 MAX_LISTA = 30  # lo que ve Pinterest de una vez: al conectarla no salen cientos de golpe
 SQL = """CREATE TABLE IF NOT EXISTS bm.pines (
   id bigserial PRIMARY KEY, marca text NOT NULL, handle text NOT NULL, foto text NOT NULL, tablero text NOT NULL,
   titulo text NOT NULL, descripcion text NOT NULL, imagen text NOT NULL, link text NOT NULL,
   creado timestamptz NOT NULL DEFAULT now(), UNIQUE (marca, handle, foto, titulo));
+CREATE TABLE IF NOT EXISTS bm.pin_fotos (
+  foto text NOT NULL, handle text NOT NULL, nota int NOT NULL, texto boolean NOT NULL, producto_ok boolean NOT NULL,
+  visto timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (handle, foto));
 CREATE TABLE IF NOT EXISTS bm.pinterest_ventas (
   uno int PRIMARY KEY DEFAULT 1, pedidos int, ingresos numeric, medido timestamptz NOT NULL DEFAULT now());"""
 
@@ -38,21 +42,30 @@ DE_QUE = [("cleaning", r"toilet|scrub|mop|laundry|washing|pet hair|bathroom|show
           ("kitchen", r"kitchen|pantry|paper towel|dish|soap|spice|sink|fridge|food|knife|storage cart|rolling"),
           ("closet", r"closet|dresser|drawer|\bshelf\b|hanger|over-the-door|wardrobe|clothes"),
           ("living", r".")]
-# cómo se busca en Pinterest según el producto; {x} no se usa para prometer nada
-TITULOS = [(r"rolling.*cart|cart", ["Small Kitchen Storage Ideas", "Pantry Organization for Small Spaces", "Narrow Rolling Cart Ideas"]),
-           (r"paper towel", ["Under Cabinet Paper Towel Holder Ideas", "Kitchen Counter Decluttering Ideas"]),
-           (r"soap|dish", ["Kitchen Sink Organization Ideas", "Tidy Kitchen Sink Setup"]),
-           (r"closet|\bshelf\b", ["Small Closet Organization Ideas", "Closet Shelf Ideas for Renters"]),
-           (r"dresser|drawer", ["Small Bedroom Storage Ideas", "Bedroom Organization for Small Spaces"]),
-           (r"bookshelf", ["Narrow Bookshelf Ideas for Small Spaces", "Corner Bookshelf Styling Ideas"]),
-           (r"ottoman|bench", ["Hidden Storage Ideas for Small Living Rooms", "Storage Ottoman Ideas"]),
-           (r"deck box|patio", ["Patio Storage Ideas", "Backyard Organization Ideas"]),
-           (r"olive|artificial|faux", ["Faux Olive Tree Decor Ideas", "Low Maintenance Living Room Greenery"]),
-           (r"over-the-door|basket", ["Over the Door Storage Ideas", "Small Entryway Organization Ideas"]),
-           (r"shoe", ["Washing Sneakers at Home", "Laundry Room Essentials"]),
-           (r"toilet", ["Bathroom Cleaning Essentials", "Toilet Cleaning Tools"]),
-           (r"scrub|mop|floor", ["Bathroom Tile Cleaning Tools", "Floor Cleaning Routine Ideas"]),
-           (r"pet hair", ["Pet Hair Cleaning Ideas", "Pet Owner Cleaning Essentials"])]
+# 22-dic (Luis): "las palabras clave salen de Pinterest Trends". Son búsquedas REALES de Estados Unidos, vistas ese día en
+# trends.pinterest.com (las de mascotas no tienen datos allá). Conviene volver a mirarlas cada 3 meses.
+# (patrón del producto, [títulos del pin], [otras búsquedas para la descripción])
+TITULOS = [
+    (r"cart", ["Pantry Organization Ideas", "Rolling Cart Organization", "Rolling Cart Ideas", "Small Space Storage Ideas"],
+     ["kitchen organization ideas", "small space organization"]),
+    (r"paper towel", ["Kitchen Counter Organization Ideas", "Kitchen Organization Ideas"], ["kitchen counter styling", "kitchen organization"]),
+    (r"soap|dish", ["Kitchen Sink Organization", "Kitchen Sink Ideas", "Kitchen Organization Ideas"], ["kitchen counter decor", "kitchen sink organization"]),
+    (r"closet|\bshelf\b", ["Closet Organization Ideas", "Closet Organization Ideas for a Small Space", "Small Closet Ideas"],
+     ["closet organization", "how to maximize small closet space"]),
+    (r"dresser|drawer", ["Dresser Organization Ideas", "Small Bedroom Ideas", "Small Space Storage Ideas"], ["small bedroom decor ideas", "dresser ideas"]),
+    (r"bookshelf", ["Bookshelf Ideas", "Bookshelf Styling Ideas", "Bookshelf Decor for Small Spaces"], ["bookshelf organization", "bookshelf aesthetic"]),
+    (r"ottoman|bench", ["Storage Ottoman Ideas", "Small Space Living Ideas", "Small Living Room Storage"], ["small space storage ideas", "storage ottoman"]),
+    (r"deck box|patio", ["Outdoor Storage Ideas", "Patio Ideas", "Outdoor Toy Storage Ideas"], ["patio decorating ideas", "outdoor storage"]),
+    (r"olive|artificial|faux", ["Olive Tree Decor", "Indoor Olive Tree Decor", "Olive Tree Living Room Ideas"], ["entryway decor ideas", "olive tree indoor"]),
+    (r"over-the-door|basket", ["Entryway Ideas", "Small Space Organization", "Bathroom Organization Ideas"], ["entryway decor", "small space storage"]),
+    (r"shoe", ["How to Clean White Shoes at Home", "Laundry Room Essentials"], ["laundry room ideas", "how to clean white shoes"]),
+    (r"toilet", ["Bathroom Cleaning Checklist", "Bathroom Cleaning Tips"], ["bathroom cleaning", "cleaning checklist"]),
+    (r"scrub|mop|floor", ["Bathroom Cleaning Hacks", "Cleaning Motivation", "Cleaning Schedule Ideas"], ["bathroom cleaning", "cleaning checklist"]),
+    (r"pet hair", ["Pet Hair Cleaning Ideas", "Cleaning Hacks for Pet Owners"], ["cleaning hacks", "cleaning schedule"])]
+# "closet/kitchen/pantry/bathroom organization" tienen su pico del año en enero (Trends): de fin de diciembre a mediados
+# de febrero salen el doble de pines de esos tableros.
+DE_ENERO = {"kitchen", "closet"}
+
 PROHIBIDO = re.compile(r"\b(best|#1|guarantee\w*|free|sale|discount|% off|cheap\w*|lifetime|waterproof|never|always|miracle|"
                        r"viral|amazon|tiktok|perfect|safe|non.?toxic|instantly|forever|reviews?|customers? love)\b|[$%]", re.I)
 
@@ -79,7 +92,64 @@ def tablero(titulo):
 
 
 def titulos_de(titulo):
-    return next((ts for p, ts in TITULOS if re.search(p, titulo, re.I)), [" ".join(re.split(r"[,(|]", titulo)[0].split()[:7]) + " Ideas"])
+    return next((ts for p, ts, _ in TITULOS if re.search(p, titulo, re.I)), [" ".join(re.split(r"[,(|]", titulo)[0].split()[:7]) + " Ideas"])
+
+
+def busquedas(titulo):
+    return next((k for p, _, k in TITULOS if re.search(p, titulo, re.I)), [])
+
+
+def peso(clave, hoy=None):
+    hoy = hoy or dt.date.today()
+    temporada = (hoy.month, hoy.day) >= (12, 20) or (hoy.month, hoy.day) <= (2, 15)
+    return 2 if temporada and clave in DE_ENERO else 1
+
+
+# ---------- el juez de fotos ----------
+JUEZ = """You choose photos for Pinterest pins aimed at American women who love home decor. The images are numbered in order,
+all of the product "{p}". Score how likely each one is to make her stop, save and click (0-10):
+9-10 = beautiful, bright, realistic home scene with the product clearly visible; 7-8 = good real-life photo of it in use;
+5-6 = clean, sharp product photo on a plain background; 0-4 = collage, split screen, size chart, parts or box, close-up where
+you can't tell what it is, dark, blurry, ugly or crowded.
+"texto": true if there is ANY added text, arrow, icon, badge, logo or watermark on the photo (print on the product doesn't count).
+"producto": true only if the product is clearly visible and matches the name.
+Answer ONLY JSON: {{"fotos": [{{"n": 1, "nota": 8, "texto": false, "producto": true}}]}}"""
+NOTA_MIN = 6
+
+
+def calificar(db, p, bajar, ver=None):
+    """[fotos que sirven, la mejor primero]. Cada foto se mira UNA vez. None si no se pudo mirar: ese producto espera
+    (mejor ningún pin que uno feo)."""
+    ya = {f: (n, x, pr) for f, n, x, pr in db.execute(
+        "SELECT foto, nota, texto, producto_ok FROM bm.pin_fotos WHERE handle=%s", (p["handle"],)).fetchall()}
+    faltan = [f for f in p["fotos"] if base_foto(f) not in ya][:8]
+    if faltan:
+        if ver is None:
+            import ia
+            ver = lambda t, b: ia.ver_json(t, b, max_tokens=700)
+        imgs = [(f, bajar(f)) for f in faltan]
+        imgs = [(f, b) for f, b in imgs if b]
+        try:
+            r = ver(JUEZ.format(p=p["titulo"]), [b for _, b in imgs]) if imgs else None
+            notas = {int(x["n"]): x for x in r["fotos"]}
+        except Exception:
+            notas = {}
+        for i, (f, _b) in enumerate(imgs, 1):
+            x = notas.get(i)
+            if not x:
+                continue
+            try:
+                v = (max(0, min(10, int(float(x.get("nota") or 0)))), x.get("texto") is not False, x.get("producto") is True)
+            except (TypeError, ValueError):
+                continue
+            ya[base_foto(f)] = v
+            db.execute("INSERT INTO bm.pin_fotos (foto, handle, nota, texto, producto_ok) VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                       (base_foto(f), p["handle"], *v))
+        if not ya:
+            return None
+    buenas = [f for f in p["fotos"] if base_foto(f) in ya and ya[base_foto(f)][0] >= NOTA_MIN
+              and not ya[base_foto(f)][1] and ya[base_foto(f)][2]]
+    return sorted(buenas, key=lambda f: -ya[base_foto(f)][0])
 
 
 def productos(gql, tok):
@@ -112,7 +182,8 @@ PROMPT = """Write one Pinterest pin description for American women 30-55 looking
 Pin title: "{t}". Product: "{p}".
 FACTS (use ONLY these, add nothing):
 {b}
-1-2 natural sentences, 120 to 300 characters, American English, include the words people would search. No hashtags, no
+People search for: {k}. Work one or two of those searches in naturally.
+1-2 natural sentences, 120 to 300 characters, American English. No hashtags, no
 emojis, no prices, no superlatives, no promises, no numbers that are not in the facts.
 Answer ONLY JSON: {{"descripcion": "..."}}"""
 
@@ -124,7 +195,7 @@ def describir(p, titulo, escribir=None):
         if escribir is None:
             import ia
             escribir = lambda x: ia.texto(x, json_mode=True)
-        r = escribir(PROMPT.format(t=titulo, p=p["titulo"], b="\n".join("- " + b for b in p["bullets"][:5])))
+        r = escribir(PROMPT.format(t=titulo, p=p["titulo"], k="; ".join([titulo.lower(), *busquedas(p["titulo"])]), b="\n".join("- " + b for b in p["bullets"][:5])))
         if isinstance(r, str):
             import ia
             r = ia.limpiar_json(r)
@@ -144,7 +215,7 @@ def siguiente(ps, hechos):
     for h, f, _t in hechos:
         cuenta[h] = cuenta.get(h, 0) + 1
         veces[(h, f)] = veces.get((h, f), 0) + 1
-    for p in sorted(ps, key=lambda p: (cuenta.get(p["handle"], 0), p["handle"])):
+    for p in sorted(ps, key=lambda p: (cuenta.get(p["handle"], 0) / peso(tablero(p["titulo"])), p["handle"])):
         ts = titulos_de(p["titulo"])
         n = cuenta.get(p["handle"], 0)
         for f in sorted(p["fotos"], key=lambda f: (veces.get((p["handle"], base_foto(f)), 0), p["fotos"].index(f))):
@@ -161,8 +232,10 @@ def base_foto(url):
 
 def lista(db, clave, medios_url=""):
     """RSS 2.0 del tablero: los últimos MAX_LISTA de la marca de ahora."""
-    filas = db.execute("SELECT id, titulo, descripcion, imagen, link, creado FROM bm.pines WHERE tablero=%s AND marca=%s "
-                       "ORDER BY id DESC LIMIT %s", (clave, marca(), MAX_LISTA)).fetchall()
+    filas = db.execute("SELECT id, titulo, descripcion, imagen, link, creado FROM bm.pines p WHERE tablero=%s AND marca=%s "
+                       # 22-dic: los primeros pines salieron con fotos con textos: esos se retiran de la lista
+                       "AND NOT EXISTS (SELECT 1 FROM bm.pin_fotos f WHERE f.handle=p.handle AND f.foto=p.foto "
+                       "AND (f.texto OR NOT f.producto_ok OR f.nota < 6)) ORDER BY id DESC LIMIT %s", (clave, marca(), MAX_LISTA)).fetchall()
     e = lambda x: html.escape(str(x), quote=True)
     items = "".join(
         f"<item><title>{e(t)}</title><link>{e(l)}</link><guid isPermaLink=\"false\">pin-{i}</guid>"
@@ -208,7 +281,7 @@ def resumen(db):
             "listas": [{"nombre": n, "pines": por.get(k, 0), "url": f"{base}/pinterest/{k}.xml"} for k, n in TABLEROS.items()]}
 
 
-def correr(db, gql=None, tok=None, bajar=None, escribir=None, medios=None):
+def correr(db, gql=None, tok=None, bajar=None, escribir=None, medios=None, ver=None):
     db.execute(SQL)
     if gql is None:
         from trabajador import finanzas
@@ -223,7 +296,14 @@ def correr(db, gql=None, tok=None, bajar=None, escribir=None, medios=None):
     r = {"nuevos": 0}
     hoy = db.execute("SELECT count(*) FROM bm.pines WHERE creado::date = now()::date AND marca=%s", (marca(),)).fetchone()[0]
     if hoy < POR_DIA:
-        ps = productos(gql, tok)
+        ps, sin_foto = [], []
+        for p in productos(gql, tok):
+            fs = calificar(db, p, bajar, ver)
+            if fs:
+                ps.append({**p, "fotos": fs})
+            else:
+                sin_foto.append(p["titulo"] + (" (no pude mirar sus fotos)" if fs is None else ""))
+        r["sin_foto_buena"] = sin_foto
         hechos = {tuple(x) for x in db.execute("SELECT handle, foto, titulo FROM bm.pines WHERE marca=%s", (marca(),)).fetchall()}
         malas = set()
         while hoy + r["nuevos"] < POR_DIA:

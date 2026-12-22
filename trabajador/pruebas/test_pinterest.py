@@ -29,7 +29,7 @@ def test_tablero_y_titulo_van_con_el_producto():
              "5-Drawer Fabric Dresser with Wood-Look Top": "closet", "Foldable Storage Ottoman Bench": "living"}
     assert {t: pt.tablero(t) for t in casos} == casos
     assert "Bookshelf" in pt.titulos_de("8-Cube Narrow Bookshelf, 71 in Tall")[0]
-    assert all(not pt.PROHIBIDO.search(x) for _, ts in pt.TITULOS for x in ts)
+    assert all(not pt.PROHIBIDO.search(x) for _, ts, ks in pt.TITULOS for x in ts + ks)
 
 
 def test_descripcion_sin_promesas_ni_numeros_inventados():
@@ -51,7 +51,7 @@ def test_rota_productos_y_fotos_sin_repetir():
         assert (p["handle"], pt.base_foto(f), t) not in hechos
         hechos.add((p["handle"], pt.base_foto(f), t))
         orden.append((p["handle"], pt.base_foto(f)))
-    assert orden[:4] == [("a", "a1.jpg"), ("b", "b1.jpg"), ("a", "a2.jpg"), ("b", "b2.jpg")] and len(orden) == 8
+    assert orden[:4] == [("a", "a1.jpg"), ("b", "b1.jpg"), ("a", "a2.jpg"), ("b", "b2.jpg")] and len(orden) == 12
 
 
 @pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
@@ -59,7 +59,7 @@ def test_ronda_completa(tmp_path, monkeypatch):
     import psycopg
     db = psycopg.connect(host="/tmp/pgt", port=55432, dbname="hogariva", user="hogariva", autocommit=True, options="-c search_path=bm,public")
     db.execute(pt.SQL)
-    db.execute("DELETE FROM bm.pines; DELETE FROM bm.pinterest_ventas")
+    db.execute("DELETE FROM bm.pines; DELETE FROM bm.pin_fotos; DELETE FROM bm.pinterest_ventas")
     monkeypatch.setenv("MEDIOS_URL", "https://srv/medios")
 
     def nodo(h, t, vende=True):
@@ -74,9 +74,21 @@ def test_ronda_completa(tmp_path, monkeypatch):
         return {"products": {"nodes": [nodo("otto", "Storage Ottoman & Bench"), nodo("cart", "Rolling Storage Cart"), nodo("nada", "Mop", False)],
                              "pageInfo": {"hasNextPage": False}}}
     bajar = lambda u: _foto(200) if u.endswith("otto0.jpg") else _foto()  # una foto muy pequeña: se salta
-    r = pt.correr(db, gql, "t", bajar, lambda x: None, tmp_path)
-    assert r == {"nuevos": pt.POR_DIA, "pedidos": 1}
-    assert pt.correr(db, gql, "t", bajar, lambda x: None, tmp_path)["nuevos"] == 0  # el cupo del día
+    miradas = []
+
+    def ver(prompt, fotos):
+        miradas.append(len(fotos))
+        return {"fotos": [{"n": 1, "nota": 9, "texto": False, "producto": True}, {"n": 2, "nota": 9, "texto": True, "producto": True},
+                          {"n": 3, "nota": 7, "texto": False, "producto": True}, {"n": 4, "nota": 8, "texto": False, "producto": True}]}
+    monkeypatch.setattr(pt, "POR_DIA", 6)
+    monkeypatch.setattr(pt, "peso", lambda k, hoy=None: 1)
+    # si la IA no puede mirar las fotos, no sale ningún pin feo
+    assert pt.correr(db, gql, "t", bajar, lambda x: None, tmp_path, ver=lambda p, f: None)["nuevos"] == 0
+    r = pt.correr(db, gql, "t", bajar, lambda x: None, tmp_path, ver=ver)
+    assert r == {"nuevos": 6, "pedidos": 1, "sin_foto_buena": []} and miradas == [4, 4]
+    assert pt.correr(db, gql, "t", bajar, lambda x: None, tmp_path, ver=ver)["nuevos"] == 0 and miradas == [4, 4]  # cupo; no las mira dos veces
+    usadas = [f for (f,) in db.execute("SELECT foto FROM bm.pines WHERE handle='cart' ORDER BY id").fetchall()]
+    assert usadas == ["cart0.jpg", "cart3.jpg", "cart2.jpg"]  # la mejor primero; la 1 trae texto encima
     x = ET.parse(tmp_path / "pinterest" / "living.xml").getroot()
     items = x.findall("channel/item")
     assert x.get("version") == "2.0" and len(items) == 3
@@ -90,6 +102,26 @@ def test_ronda_completa(tmp_path, monkeypatch):
     from herramientas import panel_usa
     h = panel_usa._pinterest(s)
     assert "6 pines" in h and "1 pedidos" in h and "https://srv/medios/pinterest/kitchen.xml" in h and panel_usa._pinterest(None) == ""
+    db.execute("UPDATE bm.pin_fotos SET texto=true WHERE foto='otto3.jpg'")
+    assert pt.lista(db, "living").count("<item>") == 1  # un pin con foto mala se retira de la lista
     # si cambia el nombre de la tienda, los pines viejos no salen con la marca nueva
     monkeypatch.setenv("MARCA_NOMBRE", "Otra")
     assert "<item>" not in pt.lista(db, "living")
+
+
+def test_en_enero_salen_mas_de_organizacion():
+    import datetime as dt
+    assert pt.peso("closet", dt.date(2027, 1, 5)) == 2 and pt.peso("closet", dt.date(2027, 5, 5)) == 1 and pt.peso("living", dt.date(2027, 1, 5)) == 1
+
+
+def test_pin_llena_con_la_foto_y_no_corta_las_de_fondo_blanco():
+    import pin
+    from PIL import Image
+    a = Image.open(io.BytesIO(pin.crear("Closet Organization Ideas", _foto(), "Hogariva", "hogariva.shop")))
+    assert a.size == (1000, 1500) and abs(a.getpixel((3, 800))[0] - 180) < 6  # la foto llega al borde
+    f = io.BytesIO()
+    im = Image.new("RGB", (900, 900), "white")
+    im.paste((10, 10, 10), (0 + 40, 300, 860, 600))
+    im.save(f, "JPEG")
+    b = Image.open(io.BytesIO(pin.crear("Bookshelf Ideas", f.getvalue(), "Hogariva", "hogariva.shop")))
+    assert b.getpixel((5, 800))[0] > 240 and pin.crear("x", _foto(400), "H", "h") is None

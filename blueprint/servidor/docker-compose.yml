@@ -145,7 +145,7 @@ services:
       VENTAS_URL: http://ventas:8100    # 21-dic: lo que escriben nuestras clientas (escucha del mercado)
       MARCA_NOMBRE: ${MARCA_NOMBRE:-Hogariva}   # 22-dic: nombre que sale en los pines de Pinterest
       TIENDA_URL: ${TIENDA_URL:-https://hogariva.shop}
-      PINES_DIA: ${PINES_DIA:-6}
+      PINES_DIA: ${PINES_DIA:-10}
       USA_AUDIO: ${USA_AUDIO:-1}         # 21-dic: canción en tendencia bajita debajo del video (0 = apagado)
       IG_TOKEN: ${IG_TOKEN:-}            # Instagram con inicio de sesión de Instagram: publicar reels e historias
       IG_ID: ${IG_ID:-}
