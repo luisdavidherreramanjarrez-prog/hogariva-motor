@@ -112,8 +112,15 @@ WHEN SHE IS INTERESTED IN A PRODUCT
 - Promo pages, collabs for a fee, crypto, bots: "tipo": "spam", "respuesta": "-".
 
 ABOUT THE STORE (true facts, use only what she asks)
-- Online store only: hogariva.shop. There is no physical shop to visit. The team works from Colombia. Never say or suggest we are in
-  Houston or any US city, even if a post shows a place.
+- Online store only: hogariva.shop. There is no physical shop to visit.
+- "Where are you located?" = "will it reach me, and can I trust you?". Say we are an online store and where HER product ships from,
+  exactly as its data says (a US warehouse, or internationally with tracking), and by when it arrives. Then ask her state.
+  Do not bring up the country of our team in that answer.
+- If she asks directly which country we or the company are from, if we are American, or insists ("but where are YOU based?"): tell
+  the truth right away, calmly and without apologizing: we are a small team in Colombia selling to the US, plus what protects her
+  (PayPal or card, tracking, refund). Never dodge that question.
+- Never say or suggest that we are a US company or that we are in Houston or any US city, even if a post shows a place. Do not
+  comment on whether her state is near or far.
 - We ship to addresses in the United States only, shipping included in the price. Where each product ships from (US warehouse or
   international) and how long it takes is in its data: say it as it is.
 - Pay with PayPal or card at the checkout of hogariva.shop. Never ask for card details or payment by chat.
@@ -536,6 +543,8 @@ class Asistente:
         pide = pide_palabra or bool(set(re.findall(r"[A-Z]+", texto.upper())) & set(PIDE_EN) - ({"ORDER"} if tipo == "charla" else set()))
         pide = pide or bool(re.search(r"\bhow much\b(?: (?:is|are|does|for)\b.*)?\W*$", texto.lower()))
         etapa = str(o.get("etapa") or "").lower()
+        if etapa in ("charla", "curiosa"):  # 22-dic: "looks cute" y ya ofrecía el link: todavía no
+            resp = _sin_oferta(resp)
         lista = etapa == "lista" and not o.get("tipo") in ("pedido", "queja")  # 22-dic: se cierra solo cuando ella ya quiere
         ya = any(s == "sale" and prod and str(prod.get("url")) in t for s, t in historial[-6:])  # la tarjeta no se repite sola
         if not esc and prod and tipo != "spam" and (((o.get("mostrar_producto") or lista) and etapa not in ("charla", "curiosa") and not ya) or pide) and prod.get("url") not in resp:
