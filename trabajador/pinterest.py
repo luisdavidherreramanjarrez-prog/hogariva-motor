@@ -264,6 +264,11 @@ def main():
         ia._SIN_SALDO.append("pinterest_solo_gratis")
     with cola.conectar() as db:
         r = correr(db)
+        try:  # 22-dic: el SEO de la tienda (Google) va con la misma ronda
+            from trabajador import seo_usa
+            r["seo"] = seo_usa.correr(db)
+        except Exception as e:
+            r["seo"] = f"error: {type(e).__name__}: {str(e)[:120]}"
     json.dump(r, open("resultado.json", "w"), ensure_ascii=False)
 
 
