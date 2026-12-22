@@ -67,6 +67,7 @@ class Almacen:
             comentario_id TEXT, media_id TEXT, producto TEXT, link TEXT, texto TEXT, estado TEXT, fecha REAL);
         CREATE TABLE IF NOT EXISTS mensajes(id INTEGER PRIMARY KEY, usuario TEXT, sentido TEXT, texto TEXT, fecha REAL);
         CREATE TABLE IF NOT EXISTS con_persona(usuario TEXT PRIMARY KEY, hasta REAL, motivo TEXT);
+        CREATE TABLE IF NOT EXISTS contactos(usuario TEXT PRIMARY KEY, red TEXT, nombre TEXT, fecha REAL, ultima REAL);
         """)
         try:  # 21-dic: traducción al español de cada mensaje (para el panel de Luis)
             self.db.execute("ALTER TABLE mensajes ADD COLUMN es TEXT")
@@ -116,6 +117,41 @@ class Almacen:
                         "con_persona": bool(pend and pend[0] > time.time()), "motivo": (pend or [None, ""])[1] or "",
                         "mensajes": [{"sentido": a, "texto": b, "es": c, "fecha": d} for a, b, c, d in reversed(ms)]})
         return out
+
+    def contacto(self, usuario, red, nombre=""):
+        """22-dic: quien escribe por privado, con la red por la que llegó (antes no se guardaba)."""
+        t = time.time()
+        self.db.execute("INSERT INTO contactos VALUES (?,?,?,?,?) ON CONFLICT(usuario) DO UPDATE SET ultima=excluded.ultima, "
+                        "nombre=coalesce(nullif(excluded.nombre,''), nombre)", (usuario, red, nombre or "", t, t))
+        self.db.commit()
+
+    def personas(self, n=500):
+        """Una fila por lead (el más reciente primero): quien pidió el link o escribió por privado. Quien solo dejó un
+        comentario en público no cuenta como lead."""
+        def tabla(q):
+            try:
+                return self.db.execute(q).fetchall()
+            except sqlite3.OperationalError:  # las crea el módulo de aprendizaje
+                return []
+        etapas, prueba = {}, {u for (u,) in tabla("SELECT usuario FROM de_prueba")}
+        for u, e in tabla("SELECT usuario, etapa FROM etapas ORDER BY fecha"):
+            etapas.setdefault(u, []).append(e)
+        gente = {}
+        for u, f, nom, red, prod in self.db.execute(
+                "SELECT usuario, fecha, coalesce(nombre,''), coalesce(plataforma,''), coalesce(producto,'') FROM leads "
+                "WHERE coalesce(usuario,'') <> '' ORDER BY fecha").fetchall():
+            x = gente.setdefault(u, {"usuario": u, "nombre": "", "red": "", "producto": "", "fecha": f, "ultima": f})
+            x.update(nombre=nom or x["nombre"], red=red or x["red"], producto=prod or x["producto"], ultima=max(f, x["ultima"]))
+        pidieron = set(gente)
+        for u, red, nom, f0, f1 in self.db.execute("SELECT usuario, red, nombre, fecha, ultima FROM contactos").fetchall():
+            x = gente.setdefault(u, {"usuario": u, "nombre": "", "red": "", "producto": "", "fecha": f0, "ultima": f1})
+            x.update(nombre=x["nombre"] or nom, red=red or x["red"], fecha=min(f0, x["fecha"]), ultima=max(f1, x["ultima"]))
+        for u, x in gente.items():
+            es = etapas.get(u, [])
+            x["prueba"] = u in prueba
+            x["estado"] = ("espera tu respuesta" if self.con_persona(u) else "lista para comprar" if "lista" in es
+                           else "pidió el link" if u in pidieron else "conversando")
+        return sorted(gente.values(), key=lambda x: -x["ultima"])[:n]
 
     def historial(self, usuario, n=10):
         rs = self.db.execute("SELECT sentido, texto FROM mensajes WHERE usuario=? ORDER BY id DESC LIMIT ?", (usuario, n)).fetchall()
@@ -197,6 +233,17 @@ TEXTO_SIN_PRODUCTO = ("¡Hola! 👋 Gracias por tu comentario. Ya te estamos bus
                       "respóndeme por aquí y te lo paso enseguida 💛")
 # 21-dic (Luis: nada de fraude): si el producto del video ya no se vende, se dice la verdad y no se manda un link muerto
 TIENDA = os.environ.get("TIENDA_URL", "https://hogariva.shop")
+def medible(texto, red):
+    """22-dic (Luis: saber de dónde viene cada compra): el link que manda Emma lleva una marca corta. Se pone al enviar:
+    la conversación guardada y la revisión siguen viendo el link limpio."""
+    import re
+    marca = {"instagram": "emma-ig", "facebook": "emma-fb"}.get(str(red or "").lower())
+    if not marca or not texto:
+        return texto
+    return re.sub(r"(https://(?:www\.)?hogariva\.shop(?:/[\w\-/]*)?)(?:\?[\w=&%+.\-]*[\w=&%+\-])?",
+                  lambda m: f"{m.group(1)}?utm_source={marca}", texto)
+
+
 TEXTO_AGOTADO = ("Hi{nombre}! 👋 Thanks for your comment 💛 This one is sold out right now and we only sell what we can "
                  "ship fast. You can see what's available here: {tienda} — reply here and I'll help you 😊")
 TEXTO_PUBLICO = "¡Te escribimos por mensaje privado! 📩"
@@ -299,7 +346,7 @@ class Ventas:
             self.ig.recordar(v)
         estado, publico = "enviado", ""
         try:
-            self.ig.respuesta_privada(cid, mensaje)
+            self.ig.respuesta_privada(cid, medible(mensaje, red))
             if self.publico:
                 try:
                     import random
