@@ -305,13 +305,6 @@ def exportar_reel(origen, destino, info, ass=None, ed=None, musica=None, natural
                   f"crop={ANCHO}:{ALTO},boxblur=24:6[fondo];[b]scale={ANCHO}:{ALTO}:"
                   f"force_original_aspect_ratio=decrease[frente];[fondo][frente]overlay=(W-w)/2:(H-h)/2[v0]")
     entradas, af, ultimo = ["-i", str(origen)], "", "[v0]"
-    if cta and not ed:  # 21-dic: CTA sutil en el último 40 % del video (o los últimos 4 s), entra suave
-        dur = float(info.get("duracion") or 0)
-        ini = max(0.0, min(dur * 0.6, dur - 4.0))
-        entradas += ["-loop", "1", "-t", f"{max(dur, 1):.2f}", "-i", str(cta)]
-        cadena += (f";[1:v]format=rgba,fade=t=in:st={ini:.2f}:d=0.6:alpha=1[cta];"
-                   f"[v0][cta]overlay=0:0:enable='gte(t,{ini:.2f})':shortest=1[v1]")
-        ultimo = "[v1]"
     if ed:
         import edicion
         for png, *_r in ed.get("rotulos") or []:
@@ -319,6 +312,13 @@ def exportar_reel(origen, destino, info, ass=None, ed=None, musica=None, natural
         extra, ultimo, af = edicion.filtro(ed.get("silencios") or [], ed.get("tapas") or [], ed.get("rotulos") or [], ed.get("corte"))
         if extra:
             cadena += ";" + extra
+    if cta and not (ed or {}).get("rotulos"):  # 21-dic: CTA sutil en el último 40 % del video (o los últimos 4 s), entra suave
+        dur = float((ed or {}).get("corte") or info.get("duracion") or 0)
+        ini = max(0.0, min(dur * 0.6, dur - 4.0))
+        entradas += ["-loop", "1", "-t", f"{max(dur, 1):.2f}", "-i", str(cta)]
+        cadena += (f";[1:v]format=rgba,fade=t=in:st={ini:.2f}:d=0.6:alpha=1[cta];"
+                   f"{ultimo}[cta]overlay=0:0:enable='gte(t,{ini:.2f})':shortest=1[v1]")
+        ultimo = "[v1]"
     cadena += f";{ultimo}fps={FPS}" + (f",{color}" if color else "") + ",format=yuv420p"
     if ass:
         esc = str(ass).replace("\\", "/").replace(":", "\\:")
@@ -727,9 +727,24 @@ def preparar(video, producto, salida, subtitulos=True):
         m["pasos"]["color"] = color or "el video ya estaba bien: sin cambios"
     cta = None
     puesta = True
+    ia = None
+    if natural:  # 22-dic (Luis, "blanqueamiento"): precios, tiendas y carritos de otra vendedora se limpian; el video sale
+        try:
+            import limpieza_en
+            try:
+                import ia
+            except Exception:
+                ia = None
+            ed = limpieza_en.editar(original, info, voz_en, llena_pantalla(info["ancho"], info["alto"], True), ia=ia)
+            m["edicion"] = {"limpieza": ed["limpieza"], "avisos": ed["avisos"], "corte": ed["corte"], "palabra": producto.get("palabra")}
+            m["avisos"] += ["Limpieza: " + a for a in ed["avisos"]]
+        except Exception as e:
+            ed = None
+            m["avisos"].append(f"no pude limpiar el video ({str(e)[:100]}): sale como estaba")
+    fin = float((ed or {}).get("corte") or info["duracion"])
     if natural and producto.get("palabra"):  # 22-dic (Luis): si el video ya pide una palabra, manda esa y no se pone otra
         import cta_video
-        ya = cta_video.buscar(original, info["duracion"], voz_en)
+        ya = cta_video.buscar(original, fin, [p for p in voz_en if p["ini"] < fin])  # lo cortado ya no cuenta
         m["cta_del_video"] = ya
         if ya["palabra"]:
             producto = {**producto, "palabra": ya["palabra"]}
@@ -746,8 +761,18 @@ def preparar(video, producto, salida, subtitulos=True):
             m["avisos"].append(f"no pude poner el CTA sutil ({str(e)[:80]})")
     exportar_reel(original, salida / "reel.mp4", {**info, "audio": info["audio"] and not sin_audio}, ass, ed, musica=musica,
                   natural=natural, color=color, cta=cta)
+    if natural and ed and ed["limpieza"]:  # se revisa el resultado; si quedó algo, una segunda pasada
+        try:
+            oido = transcribir_con_idioma(salida / "reel.mp4")[0] if voz_en else []
+            if limpieza_en.segunda_pasada(salida / "reel.mp4", ed, oido, sonda(salida / "reel.mp4"), ia):
+                exportar_reel(original, salida / "reel.mp4", {**info, "audio": info["audio"] and not sin_audio}, ass, ed,
+                              musica=musica, natural=natural, color=color, cta=cta)
+            m["edicion"]["limpieza"] = ed["limpieza"]
+            m["pasos"]["verificacion"] = "limpieza revisada en el video final"
+        except Exception as e:
+            m["avisos"].append(f"no pude revisar la limpieza en el video final ({str(e)[:80]})")
     m["pasos"]["reel"] = sonda(salida / "reel.mp4")
-    if ed and info["audio"] and not m["pasos"].get("audio"):
+    if ed and not natural and info["audio"] and not m["pasos"].get("audio"):
         ok, nota = edicion.verificar(salida / "reel.mp4", transcribir)
         m["pasos"]["verificacion"] = nota
         if ok is False:
@@ -766,7 +791,9 @@ def preparar(video, producto, salida, subtitulos=True):
     m["pasos"]["textos"] = t["origen"]
 
     try:  # sin portada el reel igual sale: la portada nunca tumba el video entero
-        img, seg = elegir_fotograma(original, info["duracion"])
+        # si se tapó algo en pantalla, la portada sale del video ya limpio (antes de que entre el CTA)
+        limpio = natural and bool((ed or {}).get("tapas"))
+        img, seg = elegir_fotograma(salida / "reel.mp4" if limpio else original, fin * (0.8 if limpio else 1))
         (componer_portada_natural if natural else componer_portada)(img, t["portada"], salida / "portada.jpg")
         m["pasos"]["portada"] = {"segundo": seg, "frase": t["portada"]}
     except Exception as e:
