@@ -51,3 +51,12 @@ def test_paquete_pone_primero_la_lista_y_aguanta_fallas():
     assert pv.paquete({"pid": "1", "nombre_cj": "Brush set"}, cj=lambda pid: 1 / 0) == "Brush set"
     a = {"ae_item_base_info_dto": {"subject": "Kit", "detail": "<b>Package includes: plunger</b>"}}
     assert "plunger" in pv.paquete({"fuente": "AliExpress", "pid": "9"}, ae=lambda pid: a)
+
+
+def test_hechos_de_la_tienda():
+    n = {"title": "Shelf", "descriptionHtml": "<li>Holds towels</li><p>🚚 Ships internationally · up to 6 business days.</p>",
+         "metafields": {"nodes": [{"key": "origen_envio", "value": "CN"}, {"key": "cj_pid", "value": "1"}, {"key": "variante", "value": "White"}]}}
+    t = pv.hechos_de_tienda("h", lambda tok, q, v: {"productByIdentifier": n}, "t", lambda p: "iron 30 cm")
+    for x in ("up to 6 business days", "White", "Holds towels", "iron 30 cm", "no chemicals", "14 days"):
+        assert x in t
+    assert pv.hechos_de_tienda("h", lambda *a: 1 / 0, "t") == ""

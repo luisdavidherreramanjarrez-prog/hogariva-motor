@@ -66,6 +66,41 @@ def paquete(pv, cj=None, ae=None):
     return " · ".join(dict.fromkeys(p for p in partes if p))[:1500]
 
 
+def hechos(titulo, pv, paq="", pagina=""):
+    """Lo que SÍ es verdad del producto y de la tienda, para comparar lo que promete un video."""
+    from trabajador import usa
+    t = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", str(pagina or ""))).strip()
+    return (f"Product: {titulo}. One model only"
+            + (f" ({pv['variante']})" if pv.get("variante") else "") + ", no choice of color or size. "
+            + usa.entrega(pv) + " Free shipping in the US. Returns: 14 days if you change your mind, 30 days if it arrives "
+            "damaged. No warranty beyond that. We sell only the physical product: no chemicals, liquids or cleaners included. "
+            + (f"Our page says: {t[:600]} " if t else "") + (f"Supplier data: {paq[:900]}" if paq else "")).strip()
+
+
+PAGINA = """query($h: String!) { productByIdentifier(identifier: {handle: $h}) { title descriptionHtml
+  metafields(first: 40, namespace: "hogariva") { nodes { key value } } } }"""
+
+
+def hechos_de_tienda(handle, gql=None, tok=None, paquete_fn=None):
+    """hechos() con lo que dice hoy la página (ya revisada) y su proveedor actual. '' si Shopify no responde."""
+    try:
+        if gql is None:
+            from trabajador import finanzas
+            gql, tok = finanzas.gql, finanzas.token()
+        d = gql(tok, PAGINA, {"h": handle}) or {}
+        n = (d.get("data", d) or {}).get("productByIdentifier")
+        if not n:
+            return ""
+        mf = {m["key"]: m["value"] for m in (n.get("metafields") or {}).get("nodes") or []}
+        pv = {"fuente": mf.get("proveedor") or "CJ", "pid": mf.get("ae_pid") or mf.get("cj_pid"), "variante": mf.get("variante"),
+              "origen": mf.get("origen_envio") or "US"}
+        m = re.search(r"up to (\d+) business|(\d+) business days or less", n.get("descriptionHtml") or "")
+        pv["dias_max"] = int(m.group(1) or m.group(2)) if m else None
+        return hechos(n["title"], pv, (paquete_fn or paquete)(pv), n.get("descriptionHtml"))
+    except Exception:
+        return ""
+
+
 def capturas(mp4, dur):
     from contenido import cta_video
     with tempfile.NamedTemporaryFile(suffix=".mp4") as f:

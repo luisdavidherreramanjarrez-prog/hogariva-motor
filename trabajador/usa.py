@@ -648,11 +648,14 @@ def publicar(t=None):
     vid_id, video, producto, url, titulo, datos = f
     datos = datos if isinstance(datos, dict) else json.loads(datos or "{}")
     cuentas = "".join(listas)
-    from trabajador import escucha_usa
+    from trabajador import escucha_usa, promesa_video
+    fila = db.execute("SELECT handle FROM bm.usa_productos WHERE producto = %s", (producto,)).fetchone()
     oido = escucha_usa.para_reel(escucha_usa.leer(db).get(producto))  # 21-dic: qué desean, en sus palabras
     cola.encolar(db, "preparar_video", {"video": video, "producto": titulo, "link": url, "usa": True, "cuenta": cuentas,
                                         "palabra": asignar_palabras(db).get(producto) or "",
                                         "portada": oido.get("gancho") or datos.get("cover") or "", "escucha": oido,
+                                        # 22-dic: con esto se limpian las promesas del video que no cumplimos
+                                        "hechos": promesa_video.hechos_de_tienda(fila[0]) if fila and fila[0] else "",
                                         "inmediato": True},
                  clave=f"usa:reel:{vid_id}:{marca}")
     db.execute("UPDATE bm.usa_videos SET estado='en_cola', franja=%s, publicado=now() WHERE id=%s", (marca, vid_id))

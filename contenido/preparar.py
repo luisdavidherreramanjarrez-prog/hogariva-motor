@@ -735,7 +735,8 @@ def preparar(video, producto, salida, subtitulos=True):
                 import ia
             except Exception:
                 ia = None
-            ed = limpieza_en.editar(original, info, voz_en, llena_pantalla(info["ancho"], info["alto"], True), ia=ia)
+            ed = limpieza_en.editar(original, info, voz_en, llena_pantalla(info["ancho"], info["alto"], True), ia=ia,
+                                    hechos=producto.get("hechos") or "")
             m["edicion"] = {"limpieza": ed["limpieza"], "avisos": ed["avisos"], "corte": ed["corte"], "palabra": producto.get("palabra")}
             m["avisos"] += ["Limpieza: " + a for a in ed["avisos"]]
         except Exception as e:

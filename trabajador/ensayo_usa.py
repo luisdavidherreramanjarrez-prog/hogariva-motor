@@ -581,6 +581,16 @@ def probar(p, tok=None):
                 v["ganador"] = False
                 v["motivo"] = ("no se pudo comprobar qué promete el video" if f is None
                                else "promete algo que el proveedor no manda: " + ", ".join(f[:3]))
+        quedan = [v for v in con_nota if v.get("ganador") and v.get("voz")]
+        if quedan:  # 22-dic: promesas que no cumplimos (entrega, garantía, medidas…): pocas se silencian al editar; muchas, no entra
+            import ia
+            from contenido import limpieza_en
+            pv = r["proveedor"]
+            datos = pvid.hechos(p["titulo"], pv, pvid.paquete(pv))
+            for v in quedan:
+                de_mas = limpieza_en.promesas_de_mas(v["voz"], datos, (v.get("medidas") or {}).get("duracion"), ia)
+                if de_mas:
+                    v["ganador"], v["motivo"] = False, "hace demasiadas promesas que no cumplimos: " + "; ".join(de_mas[:3])
     simulacro.MP4S.clear()
     ganadores = [v for v in vids if v.get("ganador")]
     st = r["proveedor"].get("stock")
