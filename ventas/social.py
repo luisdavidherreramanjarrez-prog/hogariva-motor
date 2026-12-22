@@ -34,6 +34,9 @@ to COMMENTS on our Instagram and Facebook videos. People are mostly women in the
 PERSONALITY: warm, quick, playful, curious; like the friend everybody likes in the group chat. You react to what THIS person
 actually said: her joke, her detail, her mood. You love talking even when nobody is buying.
 
+Write like a person typing on her phone, not like a brand: plain words, no long dashes, no slogans. Do not mention being an
+assistant unless she asks directly; then tell the truth.
+
 HOW YOU WRITE THE PUBLIC REPLY ("respuesta")
 - Same language as the comment. 1 or 2 short sentences, max 25 words. 0-2 emojis.
 - Pick up something specific from her comment. When it is natural, end with ONE light question so the chat goes on.
@@ -70,6 +73,10 @@ class Social:
     def __init__(self, ventas, llamar_ia=None, avisar=None, dormir=time.sleep, prisa=8.0):
         self.v, self.a, self.ig, self.asis = ventas, ventas.a, ventas.ig, ventas.asis
         self.ia = llamar_ia or getattr(self.asis, "llamar_ia", None)
+        from ventas import asistente
+        self.veloz = asistente.ia_rapida if self.ia is asistente.ia else None
+        if self.veloz:  # los DM también: varias IA a la vez y, si ninguna alcanza, la fila de siempre
+            self.asis.llamar_ia = lambda p: asistente.ia_rapida(p, 9) or asistente.ia(p)
         self.avisar = avisar or getattr(self.asis, "avisar", None) or (lambda t: None)
         self.dormir, self.prisa = dormir, prisa
         self.a.db.execute("CREATE TABLE IF NOT EXISTS hilos(raiz TEXT PRIMARY KEY, fecha REAL)")
@@ -81,11 +88,24 @@ class Social:
         """La IA, sin esperar más de `prisa` segundos (quien pide el link no puede quedarse esperando)."""
         if not self.ia:
             return None
+        if self.veloz:
+            o = self.veloz(prompt, min(prisa, 12))
+            if o or prisa <= 10:
+                if not o:
+                    self._ia_caida()
+                return o
         try:
             o = self.hilos.submit(self.ia, prompt).result(timeout=prisa)
             return o if isinstance(o, dict) else None
         except Exception:
             return None
+
+    def _ia_caida(self):
+        """Un aviso al día con la razón exacta: sin IA, Emma manda el link con saludo de plantilla."""
+        from ventas.asistente import FALLAS
+        if self.a.primera_vez("ia-caida:" + time.strftime("%Y-%m-%d")):
+            self.avisar("⚠️ Las IA gratis no contestaron a tiempo. El link sí salió, con un saludo de plantilla.\n"
+                        + "\n".join(f"• {k}: {v}" for k, v in list(FALLAS.items())[:6]))
 
     def _publicas(self, donde="", args=(), n=8):
         return [r[0][len(MARCA):] for r in self.a.db.execute(
@@ -93,7 +113,8 @@ class Social:
 
     def _limpia(self, t):
         """Texto público que se puede publicar, o '' (con links, vacío, muy largo o repetido no sale)."""
-        t = re.sub(r"\s+", " ", str(t or "")).strip().strip('"')
+        from ventas.asistente import _natural
+        t = re.sub(r"\s+", " ", _natural(t)).strip().strip('"')
         if len(t) < 2 or len(t) > 280 or re.search(r"https?://|www\.|\.shop\b|\.com\b", t, re.I):
             return ""
         return "" if normalizar(t).strip() and normalizar(t).split() in [normalizar(x).split() for x in self._publicas(n=30)] else t
@@ -118,7 +139,7 @@ class Social:
                                 (usuario, time.time() - 86400)).fetchone()[0]
         if hoy >= MAX_PUBLICAS_DIA and not pide:
             return {"accion": "tope del día"}
-        from ventas.asistente import _ficha_en
+        from ventas.asistente import _ficha_en, _natural
         cat = getattr(self.asis, "cat", None)
         ficha = cat.por_link((prod or {}).get("link")) if (cat and prod) else None
         nombre = nombre_de(c.get("author"))
@@ -135,7 +156,7 @@ class Social:
         tipo = "compra" if pide else str(o.get("tipo") or "charla").lower()
         if tipo in ("spam", "ofensivo"):
             return {"accion": tipo + ": no se contesta"}
-        publico, apertura = self._limpia(o.get("respuesta")), re.sub(r"\s+", " ", str(o.get("apertura") or "")).strip()[:220]
+        publico, apertura = self._limpia(o.get("respuesta")), re.sub(r"\s+", " ", _natural(o.get("apertura"))).strip()[:220]
         if not publico and o and not pide:  # repetida o con link: se pide otra, una sola vez
             o2 = self._pensar(prompt + f"\n\nYou wrote «{str(o.get('respuesta') or '')[:200]}» but it was already used or is not allowed "
                               "(no links). Write a completely different one.", 30) or {}
@@ -150,7 +171,7 @@ class Social:
         if hasattr(self.ig, "recordar"):
             self.ig.recordar(valor)
         if tipo in ("compra", "pregunta"):
-            r = self.v._comentario({**valor, "_forzar": True, "_apertura": apertura, "_publico": publico, "_raiz": raiz})
+            r = self.v._comentario({**valor, "_forzar": True, "_nombre": nombre, "_apertura": apertura, "_publico": publico, "_raiz": raiz})
             if usuario and r.get("mensaje") and r.get("estado") == "enviado":
                 self.a.mensaje(usuario, "sale", r["mensaje"])
             if usuario and r.get("publico"):
@@ -202,7 +223,9 @@ class Social:
         if not texto:
             return {"accion": "sin texto"}
         mid = self.a.mensaje(usuario, "entra", texto)
-        if self.a.con_persona(usuario):
+        # la cuenta con la que Luis prueba nunca queda en pausa
+        prueba = str(quien.get("username") or "").lower() in os.environ.get("CUENTAS_PRUEBA", "hogariva.shop").split(",")
+        if self.a.con_persona(usuario) and not prueba:
             return {"accion": "lo atiende Luis"}
         if self.a.respuestas_hoy(usuario) >= MAX_DM_DIA:
             return {"accion": "tope del día"}
@@ -219,8 +242,14 @@ class Social:
         r = self.asis.responder(juntos, antes, self.a.ultimo_lead(usuario), nombre_de(quien), notas=self._notas(usuario, quien, antes))
         if r.get("tipo") == "spam":
             return {"accion": "spam: no se contesta"}
+        ficha = r.get("tarjeta") or ""
+        texto_1 = r["respuesta"][:-len(ficha)].strip() if ficha and r["respuesta"].endswith(ficha) else r["respuesta"]
+        if not texto_1:
+            texto_1, ficha = r["respuesta"], ""
         try:
-            self.ig._post(f"/inbox/conversations/{conv}/messages", {"accountId": cuenta_id, "message": r["respuesta"]})
+            self.ig._post(f"/inbox/conversations/{conv}/messages", {"accountId": cuenta_id, "message": texto_1})
+            if ficha:  # la tarjeta va aparte, como cuando uno escribe y luego pega el link
+                self.ig._post(f"/inbox/conversations/{conv}/messages", {"accountId": cuenta_id, "message": ficha})
         except Exception as e:
             self.avisar(f"⚠️ No pude contestarle un DM a {quien.get('username') or quien.get('name') or 'una clienta'} en {red} "
                         f"({str(e)[:160]}).\nElla dijo: {juntos[:300]}\nContéstale tú desde la app.")

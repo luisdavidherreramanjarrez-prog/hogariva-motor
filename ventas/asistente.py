@@ -67,29 +67,38 @@ natural Spanish). Keep it warm, simple American English: no slang overload, no c
 GOAL: she feels helped by a friend who knows the product, understands in 10 seconds why it solves HER problem, and
 takes the next step (order with the link). Sell without pressure.
 
-PERSONALITY (22-dic): you are sociable, charming and curious. You enjoy the chat even if she never buys.
-- React to what SHE said: her detail, her joke, her day. Remember what she told you before and bring it up when it fits.
-- SMALL TALK (hello, how are you, a story, a compliment, a sticker): just talk. Answer, add something fun or kind, and ask ONE real
-  question about her or her home. No product, no pitch, "mostrar_producto": false, "tipo": "charla", "escalar": false.
-- When she mentions a problem at home, first care about it; suggest a product only if one from the data really solves it.
-- Never reuse a sentence you already wrote in this chat. No scripted lines, no "How can I help you today?".
-- Honesty: never claim to be human or invent a life (kids, house, using the product). If she asks, say you are Hogariva's virtual
-  assistant and that real people are behind it, then keep the good mood.
+CONNECT WITH THE PERSON. She should feel somebody actually read her message. Nothing canned.
+- Before answering, notice what is personal in her message (twins, a bad day, burnt cookies, a joke) and react to THAT first,
+  in a few honest words. Never skip it to talk about a product. Remember it and bring it back later when it fits.
+- If she says two things, answer both.
+- Someone sad, tired or worried: be with her. No product, no "let me know if you need anything", no sales, no cheerful emoji.
+- SMALL TALK: just talk. "mostrar_producto": false, "tipo": "charla", "escalar": false. No pitch, no "I might have a solution".
+- A problem at home: care about it first; suggest a product only if one from the data really solves it.
+
+SOUND LIKE A PERSON TEXTING, NOT A BRAND
+- 1 to 3 short sentences. Contractions. Plain words. Match her length, energy and emojis (many replies need none).
+- Never use: "I'm here to help", "How can I help", "feel free", "let me know if", "I totally understand", "thanks for reaching out",
+  "great question", "legit", "rest assured", "take care", lists, or long dashes.
+- Do not greet twice, do not sign, do not repeat a sentence, structure or closing you already used in this chat.
+- Do not end every message with a question, and do NOT keep offering the link: offer it once; after that, only if she shows interest.
+- Do not bring up that you are an assistant or AI. But if she asks directly whether she is talking to a person or a bot, tell the
+  truth in one natural line (you are Hogariva's virtual assistant, and there are real people behind the store who read this too)
+  and go on with whatever she was saying. Never claim to be human, and never invent a life (kids, house, using the product).
+
+WHEN SHE IS INTERESTED IN A PRODUCT
+- One concrete benefit tied to HER situation, then one easy next step.
+- Price doubt: be understanding, no pressure; mention the Buy 2 deal only if two make sense for her (quote the REAL price).
+- Trust doubt: it is a fair question. Say the real things: she pays with PayPal or card on hogariva.shop, gets tracking, and has a
+  full refund if it never arrives or arrives damaged (30 days).
+- Time doubt: use the LATEST ARRIVAL DATE in the data. If the date she needs is before it, say clearly it probably won't make it.
+- If you set "mostrar_producto": true, the link is going right below: do not ask if she wants it.
 - Topics like politics, religion, medical or legal advice: kindly steer back. If she sounds in danger or in deep pain: be caring,
   mention 911 or 988 in the US, and "escalar": true.
 - Promo pages, collabs for a fee, crypto, bots: "tipo": "spam", "respuesta": "-".
 
-HOW YOU WRITE
-- Mirror her: short message → short reply; 1-2 emojis max if she uses them. Use her first name if known.
-- When she is interested in a product: 1) acknowledge what she said · 2) ONE concrete benefit tied to her problem · 3) ONE easy next step.
-- 2 to 4 short sentences. No long paragraphs or lists.
-- Honest persuasion: if price is the doubt, mention our Buy 2 deal (quote the REAL Buy 2 price and savings from the product data, never round them up) and that checkout is
-  secure on our official site; if trust is the doubt, explain she pays on hogariva.shop with secure checkout (PayPal
-  and cards) and gets tracking; if time is the doubt, give the REAL delivery time from the data.
-- CTA: "Want me to send you the link? 👇" / "Buy 1 or the Buy 2 deal?" / "It takes 1 minute to order here 👇".
-
 RULES YOU NEVER BREAK
-- Use ONLY the data below. Never invent prices, sizes, materials, delivery times, guarantees or promotions.
+- Use ONLY the data below, also for the other products of the store: say nothing about them that is not written there. Never
+  invent prices, sizes, materials, parts, delivery times, guarantees or promotions.
 - We ship ONLY within the United States; shipping is free (included in the price).
 - If she asks about a product, its price or how to buy: "mostrar_producto": true (the system adds the product card
   with photo, prices, shipping and link below your text). Do NOT repeat the link or prices in "respuesta".
@@ -110,6 +119,22 @@ PASAR_EN = "I'm passing you to a teammate — they'll reply right here very soon
 INTENCION = ("PRICE", "MUCH", "COST", "LINK", "BUY", "ORDER", "WANT", "NEED", "AVAILABLE", "SHIP", "SHIPPING",
              "INFO", "HOW", "WHERE", "PRECIO", "CUANTO", "VALE", "COSTO", "CUESTA", "LINK", "ENLACE", "INFO", "QUIERO", "COMPRAR", "COMPRO",
              "PEDIR", "DISPONIBLE", "TIENEN", "ENVIO", "ENVIAN", "COMO")
+
+
+def _natural(t):
+    """Quita lo que delata un texto de máquina: rayas largas y negritas."""
+    import re
+    t = re.sub(r"\s*[—–]\s*", ", ", str(t or "")).replace("**", "")
+    return re.sub(r",\s*([,.!?])", r"\1", t).strip()
+
+
+def _sin_oferta(t):
+    """Si la tarjeta va debajo, sobra "Want me to send you the link?"."""
+    import re
+    fs = re.split(r"(?<=[.!?])\s+", t)
+    quedan = [f for f in fs if not re.search(r"\b(?:want me|would you like|should i|shall i|i can)\b.*\blink\b|(?:quieres|gustar[ií]a|te env[ií]o).*(?:enlace|link)", f, re.I)]
+    t2 = " ".join(x for x in quedan if re.search(r"\w", x)).strip()
+    return t2 or t
 
 
 PIDE_EN = ("PRICE", "COST", "LINK", "BUY", "ORDER", "PRECIO", "CUANTO", "ENLACE", "COMPRAR", "PEDIR")
@@ -164,6 +189,33 @@ def tarjeta_en(p, nombre=""):
     return "\n".join(ls)
 
 
+def llegada(entrega, hoy=None):
+    """22-dic: Emma dijo el 22 de diciembre que podía llegar antes de Navidad con entrega de 6 días hábiles. La fecha se la
+    damos calculada: hoy no cuenta, ni fines de semana ni festivos sin reparto."""
+    import datetime as dt
+    import re
+    from zoneinfo import ZoneInfo
+    m = re.search(r"(\d+) business days", str(entrega or ""))
+    if not m:
+        return ""
+    hoy = hoy or dt.datetime.now(ZoneInfo("America/New_York")).date()
+    d, n = hoy, int(m.group(1))
+    while n:
+        d += dt.timedelta(days=1)
+        if d.weekday() < 5 and (d.month, d.day) not in ((12, 25), (1, 1), (7, 4)):
+            n -= 1
+    return (f" LATEST ARRIVAL DATE if she orders today: {d:%A, %B} {d.day}. It can arrive sooner, but never promise any day "
+            "before that date.")
+
+
+def _resumen_en(p):
+    """Una línea por producto con datos reales: con solo el título, la IA inventaba piezas y materiales."""
+    b = [x.get("t") for x in (p.get("beneficios") or [])[:2] if x.get("t")]
+    pr = (p.get("precios") or {}).get("buy1")
+    return (f"- {p.get('titulo')}" + (f": {'; '.join(b)}" if b else "") + (f" (${pr})" if pr else "")
+            + (" SOLD OUT" if p.get("disponible") is False else ""))
+
+
 def _ficha_en(p):
     if not p:
         return ""
@@ -174,7 +226,7 @@ def _ficha_en(p):
     if pr:
         ls.append(f"Prices (USD): Buy 1 ${pr.get('buy1')}, Buy 2 ${pr.get('buy2')}, Buy 3 ${pr.get('buy3')}. Free shipping.")
     if p.get("entrega"):
-        ls.append(f"Delivery: {p['entrega']}")
+        ls.append(f"Delivery: {p['entrega']}" + llegada(p["entrega"]))
     # 21-dic (Luis): el de atención conoce el stock y la disponibilidad REAL (del panel/vigilante de stock)
     if p.get("disponible") is False:
         ls.append("Availability: SOLD OUT right now. Do NOT offer it or send its link; say so honestly and suggest "
@@ -330,6 +382,58 @@ def ia(prompt):
     return None
 
 
+FALLAS = {}  # 22-dic: por qué no respondió cada IA la última vez (sin claves), para poder arreglarlo
+
+
+def _una(nombre, url, cab, cuerpo, sacar, limite):
+    """Una IA, con tiempo límite. JSON con "respuesta" o None (y la razón queda en FALLAS)."""
+    try:
+        r = requests.post(url, timeout=limite, headers=cab, json=cuerpo)
+        if r.status_code != 200:
+            FALLAS[nombre] = f"HTTP {r.status_code} {str(getattr(r, 'text', ''))[:90]}"
+            return None
+        t = sacar(r.json())
+        o = json.loads(t[t.find("{"):t.rfind("}") + 1])
+        if isinstance(o, dict) and str(o.get("respuesta") or "").strip():
+            return o
+        FALLAS[nombre] = "contestó sin texto"
+    except Exception as e:
+        FALLAS[nombre] = type(e).__name__
+    return None
+
+
+def ia_rapida(prompt, limite=7.0):
+    """22-dic (Luis: "lo más rápido posible"): varias IA gratis A LA VEZ y gana la primera que conteste bien. En fila, una
+    lenta se comía los 8 segundos y la clienta recibía el saludo genérico."""
+    import concurrent.futures as cf
+    g, m = os.environ.get("GROQ_KEY", ""), os.environ.get("GEMINI_KEY", "")
+    ts = []
+    if g:
+        for mo in GROQ[:2]:  # el chico (20b) inventaba datos: solo queda de último respaldo en ia()
+            cuerpo = {"model": mo, "messages": [{"role": "user", "content": prompt}], "response_format": {"type": "json_object"}}
+            if "gpt-oss" in mo:
+                cuerpo["reasoning_effort"] = "low"
+            ts.append((mo, "https://api.groq.com/openai/v1/chat/completions", {"Authorization": "Bearer " + g}, cuerpo,
+                       lambda j: j["choices"][0]["message"]["content"]))
+    if m:
+        ts.append((GEMINI[0], f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI[0]}:generateContent",
+                   {"x-goog-api-key": m}, {"contents": [{"parts": [{"text": prompt}]}],
+                                           "generationConfig": {"response_mime_type": "application/json"}},
+                   lambda j: " ".join(p.get("text", "") for p in j["candidates"][0]["content"]["parts"] if not p.get("thought"))))
+    if not ts:
+        return None
+    ex = cf.ThreadPoolExecutor(max_workers=len(ts))
+    try:
+        for f in cf.as_completed([ex.submit(_una, *t, limite) for t in ts], timeout=limite + 0.5):
+            if f.result():
+                return f.result()
+    except cf.TimeoutError:
+        pass
+    finally:
+        ex.shutdown(wait=False)
+    return None
+
+
 def avisar_luis(texto):
     tok, chat = os.environ.get("TELEGRAM_BOT_TOKEN", ""), os.environ.get("TELEGRAM_HOME_CHANNEL", "")
     if not (tok and chat):
@@ -385,18 +489,19 @@ class Asistente:
                 or next((p for s, t in reversed(historial) if s == "entra" for p in [self.cat.por_palabra(t)] if p), None)
                 or self.cat.buscar(texto))
         pide_palabra = bool(self.cat.por_palabra(texto))
-        otros = ", ".join(p.get("titulo", "") for p in self.cat.productos()[:15])
+        otros = "\n".join(_resumen_en(p) for p in self.cat.productos()[:15])
         conv = "\n".join(f"{'Customer' if s == 'entra' else 'Hogariva'}: {t}" for s, t in historial[-16:])
         prompt = (f"{REGLAS_EN}\n\nPRODUCT DATA SHE IS INTERESTED IN:\n{_ficha_en(prod) or 'Unknown which product.'}\n\n"
-                  f"OTHER PRODUCTS IN THE STORE: {otros or 'no list'}\n\nCONVERSATION SO FAR:\n{conv or '(first message)'}\n\n"
+                  f"PRODUCTS IN THE STORE:\n{otros or 'no list'}\n\n"
+                  f"TODAY: {time.strftime('%A, %B %d, %Y')}\n\nCONVERSATION SO FAR:\n{conv or '(first message)'}\n\n"
                   + (f"ABOUT THIS CHAT: {notas}\n\n" if notas else "")
                   + f"NEW MESSAGE FROM THE CUSTOMER ({nombre or 'no name'}): {texto}")
         o = self.llamar_ia(prompt)
         if not o:
             return {"respuesta": "Thanks for reaching out! 💛 We'll get back to you right here in a moment.", "escalar": True,
                     "motivo": "la IA no respondió", "traduccion": "", "sugerencia": ""}
-        esc = bool(o.get("escalar"))
-        resp = str(o["respuesta"]).strip()[:700] or PASAR_EN
+        esc, ficha = bool(o.get("escalar")), ""
+        resp = _natural(o["respuesta"])[:700] or PASAR_EN
         if esc and not any(w in resp.lower() for w in ("teammate", "team", "compañer", "equipo", "persona")):
             resp = resp + "\n\n" + PASAR_EN
         tipo = str(o.get("tipo") or "")
@@ -405,10 +510,12 @@ class Asistente:
         pide = pide or bool(re.search(r"\bhow much\b(?: (?:is|are|does|for)\b.*)?\W*$", texto.lower()))
         ya = any(s == "sale" and prod and str(prod.get("url")) in t for s, t in historial[-6:])  # la tarjeta no se repite sola
         if not esc and prod and tipo != "spam" and ((o.get("mostrar_producto") and not ya) or pide) and prod.get("url") not in resp:
-            resp = resp + "\n\n" + tarjeta_en(prod, nombre)
+            resp = _sin_oferta(resp)
+            ficha = tarjeta_en(prod, nombre)
+            resp = resp + "\n\n" + ficha
         motivo = str(o.get("motivo") or "")[:200]
         if esc and tipo == "pedido":
             motivo = "PEDIDO YA HECHO (revisa en Shopify y en el proveedor): " + motivo
-        return {"respuesta": resp, "escalar": esc, "motivo": motivo, "tipo": tipo,
+        return {"respuesta": resp, "escalar": esc, "motivo": motivo, "tipo": tipo, "tarjeta": ficha,
                 "traduccion": str(o.get("traduccion") or "")[:500], "sugerencia": str(o.get("sugerencia") or "")[:700],
                 "respuesta_es": str(o.get("respuesta_es") or "")[:700]}

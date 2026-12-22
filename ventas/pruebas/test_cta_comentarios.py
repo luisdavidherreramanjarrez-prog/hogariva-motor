@@ -148,7 +148,7 @@ def test_estados_unidos_responde_en_ingles_en_facebook_e_instagram(tmp_path, mon
                                             "author": {"id": "u", "username": "kim"}}, red)
         assert r["estado"] == "enviado" and ll[0][0].endswith("/inbox/comments/FB_9/C1/private-reply")
         m = ll[0][1]["message"]
-        assert "Hi kim!" in m and "Buy 1: $76.99" in m and "/products/cart" in m and "Colombia" not in m and "Hola" not in m
+        assert "kim" not in m and "Buy 1: $76.99" in m and "/products/cart" in m and "Colombia" not in m and "Hola" not in m
         assert ("Reply right here" in m) == (red == "instagram") and ll[1][1]["message"] in PUBLICOS_EN
         assert v.a.db.execute("SELECT plataforma FROM leads").fetchone()[0] == red
     assert not any(tiene_palabra(t) for t in PUBLICOS_EN)
