@@ -400,6 +400,8 @@ def publicar_usa(carpeta, letra, sesion=None, prueba=False):
         else:
             try:
                 extra = alcance_usa(red, cid, carpeta.name, sesion) if red == "instagram" else {}
+                if m.get("propio"):  # 22-dic: nuestro video trae su voz y su remate: sin canción encima
+                    extra.pop("audio", None)
                 try:
                     r = zernio.publicar(red, cid, base + "/reel.mp4", leyenda(t), ia=bool(m.get("tiene_ia")),
                                         portada_url=base + "/portada.jpg", sesion=sesion, clave=f"{carpeta.name}:{letra}", **extra)

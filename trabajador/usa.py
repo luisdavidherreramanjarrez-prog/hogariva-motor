@@ -638,6 +638,14 @@ def publicar(t=None):
                           f"Zernio ve ahora: {pub.cuentas_vistas() or 'nada'}.")
     if not listas:
         return {"nota": "sin cuentas configuradas: los videos esperan"}
+    try:  # 22-dic (Luis): nuestros videos tienen su espacio; si no hay uno listo, sale uno normal
+        from trabajador import propios
+        o = propios.publicar(db, marca, "".join(listas), hay_stock, asignar_palabras(db))
+    except Exception as e:
+        print("videos propios:", str(e)[:200], flush=True)
+        o = None
+    if o:
+        return {"nota": f"video propio «{o['titulo']}» → " + " + ".join({"A": "Instagram", "B": "Facebook"}[x] for x in listas)}
     f = siguiente(db)
     for _ in range(5):  # 21-dic (Luis): nunca anunciar algo que no hay → stock en vivo antes de publicar
         if not f or hay_stock(db, f[2]) is not False:

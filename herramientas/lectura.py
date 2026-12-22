@@ -93,6 +93,50 @@ if len(REVISAR) >= 32:
         except Exception as e:
             return _html(f"<p>No pude dibujar esta sección: {html_escape(str(e)[:200])}</p>", 500)
 
+    @lectura.custom_route(f"/revisar/{REVISAR}/propios", methods=["POST"], include_in_schema=False)
+    async def subir_propio(request):
+        """22-dic (Luis): sube un video nuestro. Llega por partes a la base: nunca se carga entero en memoria."""
+        import asyncio
+        from starlette.responses import JSONResponse
+        from trabajador import propios, usa
+        q, db, pid = request.query_params, await asyncio.to_thread(usa.conectar), None
+        try:
+            pid = await asyncio.to_thread(propios.crear, db, q.get("producto", ""), q.get("titulo", ""), q.get("formato", ""),
+                                          q.get("gancho", ""), q.get("texto", ""), float(q.get("duracion") or 0), q.get("ia") != "0")
+            buf, n, total = bytearray(), 0, 0
+            async for parte in request.stream():
+                buf += parte
+                total += len(parte)
+                if total > propios.MAX_MB * 1_000_000:
+                    raise ValueError(f"pesa más de {propios.MAX_MB} MB")
+                if len(buf) >= 2_000_000:
+                    await asyncio.to_thread(propios.guardar_parte, db, pid, n, bytes(buf))
+                    buf, n = bytearray(), n + 1
+            if buf:
+                await asyncio.to_thread(propios.guardar_parte, db, pid, n, bytes(buf))
+            await asyncio.to_thread(propios.terminar, db, pid)
+            return JSONResponse({"ok": True, "id": pid})
+        except Exception as e:
+            if pid:
+                await asyncio.to_thread(db.execute, "DELETE FROM bm.propios WHERE id=%s AND estado='subiendo'", (pid,))
+            print("subir video propio:", repr(e)[:200], flush=True)
+            return JSONResponse({"error": str(e)[:140] if isinstance(e, ValueError) else "algo falló al guardarlo"}, status_code=400)
+        finally:
+            await asyncio.to_thread(db.close)
+
+    @lectura.custom_route(f"/revisar/{REVISAR}/propios/quitar", methods=["POST"], include_in_schema=False)
+    async def quitar_propio(request):
+        import asyncio
+        from starlette.responses import JSONResponse
+        from trabajador import propios, usa
+        pid = request.query_params.get("id", "")
+        if not pid.isdigit():
+            return JSONResponse({"error": "falta el número"}, status_code=400)
+        def quitar():
+            with usa.conectar() as db:
+                return propios.retirar(db, int(pid))
+        return JSONResponse({"ok": await asyncio.to_thread(quitar)})
+
     @lectura.custom_route(f"/revisar/{REVISAR}/colombia/", methods=["GET"], include_in_schema=False)
     async def pagina_colombia(request):
         """El panel viejo (Colombia, sistema de la semana), sin borrar nada."""

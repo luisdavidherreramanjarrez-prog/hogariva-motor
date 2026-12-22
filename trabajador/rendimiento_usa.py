@@ -135,6 +135,12 @@ def main():
             r["productos_con_ventas"] = ventas(db)
         except Exception as e:
             r["ventas"] = f"no pude leer ventas ({type(e).__name__})"
+        try:  # 22-dic: nuestros videos se miden y se comparan aparte
+            from trabajador import propios
+            r["propios"] = propios.medir(db)
+            propios.resumen_semanal(db)
+        except Exception as e:
+            r["propios"] = f"no pude medir ({type(e).__name__})"
     json.dump(r, open("resultado.json", "w"), ensure_ascii=False)
 
 

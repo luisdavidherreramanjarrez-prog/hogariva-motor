@@ -351,7 +351,7 @@ def correr(db, gql=None, tok=None, comentarios=None, escribir=None, enviar=None,
         if not n:
             continue
         titulo = n.get("title") or titulo
-        for (v,) in db.execute("SELECT video FROM bm.usa_videos WHERE producto=%s ORDER BY vende DESC NULLS LAST, orden LIMIT %s",
+        for (v,) in db.execute("SELECT video FROM bm.usa_videos WHERE producto=%s AND video LIKE 'http%%' ORDER BY vende DESC NULLS LAST, orden LIMIT %s",
                                (producto, VIDEOS)).fetchall():
             try:
                 guardar_voces(db, producto, comentarios(v))
