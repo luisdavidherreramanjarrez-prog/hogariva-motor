@@ -658,7 +658,7 @@ def preparar(video, producto, salida, subtitulos=True):
     if info["hdr"]:
         m["avisos"].append("Video HDR: se convierte a SDR (8 bits) para que Instagram lo acepte.")
 
-    transcripcion, ass, palabras, musica = "", None, [], None
+    transcripcion, ass, palabras, musica, voz_en = "", None, [], None, []
     if info["audio"]:
         try:
             palabras, idioma = transcribir_con_idioma(original)
@@ -669,6 +669,7 @@ def preparar(video, producto, salida, subtitulos=True):
                 if otro:
                     musica = elegir_musica(salida.name)
                     m["pasos"]["audio"] = f"el audio estaba en {idioma}: lo quité" + (f" y puse música ({musica.name})" if musica else "")
+                voz_en = [] if otro else palabras  # 22-dic: para saber si la voz ya pide comentar una palabra
                 palabras = []
             elif es_extranjero(palabras, idioma):
                 # 17-dic (Luis): no se descarta: se quita el audio, sin subtítulos, y va música de fondo
@@ -725,7 +726,19 @@ def preparar(video, producto, salida, subtitulos=True):
     if natural:
         m["pasos"]["color"] = color or "el video ya estaba bien: sin cambios"
     cta = None
-    if natural and producto.get("palabra"):
+    puesta = True
+    if natural and producto.get("palabra"):  # 22-dic (Luis): si el video ya pide una palabra, manda esa y no se pone otra
+        import cta_video
+        ya = cta_video.buscar(original, info["duracion"], voz_en)
+        m["cta_del_video"] = ya
+        if ya["palabra"]:
+            producto = {**producto, "palabra": ya["palabra"]}
+            m["pasos"]["cta"] = f"el video ya pide comentar {ya['palabra']} ({ya['donde']}): se deja igual"
+            puesta = False
+        elif not ya["revisado"]:  # no se pudo mirar: mejor solo en el texto que dos palabras distintas en el video
+            m["pasos"]["cta"] = f"solo en el texto (Comment {producto['palabra']}): no pude revisar si el video ya trae una"
+            puesta = False
+    if natural and producto.get("palabra") and puesta:
         try:
             cta = cta_sutil_png(producto["palabra"], salida / "cta.png")
             m["pasos"]["cta"] = f"Comment {producto['palabra']} (sutil, al final)"

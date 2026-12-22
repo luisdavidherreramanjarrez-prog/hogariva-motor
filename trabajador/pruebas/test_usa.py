@@ -281,3 +281,43 @@ def test_repetido_une_y_sus_videos_no_desordenan_el_calendario():
     db.execute("INSERT INTO bm.usa_videos (orden, producto, video) VALUES (5, 'Guante 2', 'https://t/v/5')")
     usa.fusionar(db)
     assert db.execute("SELECT producto FROM bm.usa_videos WHERE orden = 5").fetchone()[0] == "Guante"
+
+
+def test_palabra_unica_por_producto():
+    from trabajador import usa
+    titulos = ["Toilet Brush Set with Disposable Refill Pads", "Rotating Floor Scrub Brush with Squeegee", "Mesh Shoe Washing Bag for Laundry Machines",
+               "Durable Spin Mop & Bucket Set with Wringer", "Wall-Mounted Metal Paper Towel Holder", "Foldable Storage Ottoman Bench",
+               "200 Gallon Metal Deck Box, Lockable & Waterproof (Gray)", "8-Cube Narrow Bookshelf, 71 in Tall",
+               "4-Tier Rolling Storage Cart with Wheels, Khaki", "5-Drawer Fabric Dresser with Wood-Look Top", "Artificial Olive Tree, 5 ft Tall",
+               "Pure Cotton Woven 3-Tier Over-the-Door Basket", "Expandable Closet Shelf, No Drilling (15-23 in)",
+               "Press-Down Dish Soap Dispenser with Sponge Tray", "Pet Hair Remover Glove", "Rolling Cart", "Rolling Cart"]
+    ws = []
+    for t in titulos:
+        ws.append(usa.elegir_palabra(t, ws))
+    print(ws)
+    assert ws[:15] == ["RESTROOM", "GROUT", "SNEAKERS", "MOP", "TOWELS", "OTTOMAN", "BACKYARD", "SHELFIE", "PANTRY", "DRESSER", "FAUX",
+                       "ENTRYWAY", "CLOSET", "SUDS", "FURBABY"]
+    assert len(set(ws)) == len(ws) and not {"LINK", "INFO", "PRICE"} & set(ws)
+
+
+@pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
+def test_la_palabra_no_cambia_aunque_cambie_el_titulo():
+    import psycopg
+    from trabajador import usa
+    db = psycopg.connect(host="/tmp/pgt", port=55432, dbname="hogariva", user="hogariva", autocommit=True, options="-c search_path=bm,public")
+    db.execute(usa.SQL)
+    db.execute("DELETE FROM bm.usa_productos")
+    db.execute("INSERT INTO bm.usa_productos (producto, handle, titulo, datos) VALUES ('a','a','Rolling Cart','{}'), ('b','b','Cart Organizer','{}')")
+    uno = usa.asignar_palabras(db)
+    assert len(set(uno.values())) == 2
+    db.execute("UPDATE bm.usa_productos SET titulo='Kitchen Trolley'")
+    assert usa.asignar_palabras(db) == uno
+    db.execute("DELETE FROM bm.usa_productos")
+
+
+def test_palabras_que_ya_traian_los_videos(tmp_path):
+    from trabajador import usa
+    for i, (w, h) in enumerate([("SHELF", "a"), ("LINK", "a"), ("PANTRY", "a"), ("CUTE", "a"), ("CUTE", "b"), ("BLOOM", "b")]):
+        (tmp_path / str(i)).mkdir()
+        (tmp_path / str(i) / "textos.json").write_text(json.dumps({"palabra": w, "link": f"https://hogariva.shop/products/{h}?utm=1"}))
+    assert usa.palabras_de_videos(tmp_path, {"PANTRY"}) == {"a": ["SHELF"], "b": ["BLOOM"]}

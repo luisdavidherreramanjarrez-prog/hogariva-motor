@@ -64,9 +64,9 @@ def test_comentario_con_precio_recibe_dm_con_tarjeta_y_respuesta_publica(tmp_pat
                                       "author": {"id": "u9", "username": "ana"}}})
     r = v._comentario(valor)
     assert r["accion"] == "respuesta privada" and r["estado"] == "enviado"
-    dm = next(x for x in s.llamadas if x[0].endswith("/inbox/comments/P1/C1/private-reply"))
+    dm = next(x for x in s.llamadas if x[0].endswith("/inbox/comments/1789/C1/private-reply"))
     assert dm[1]["accountId"] == "IGZ" and "💰 Lleva 1" in dm[1]["message"] and "ana" in dm[1]["message"]
-    assert any(x[0].endswith("/inbox/comments/P1") and x[1]["commentId"] == "C1" for x in s.llamadas)
+    assert any(x[0].endswith("/inbox/comments/1789") and x[1]["commentId"] == "C1" for x in s.llamadas)
     assert v._comentario(valor)["accion"] == "repetido"  # el mismo comentario nunca dos veces
 
 
@@ -90,7 +90,7 @@ def test_producto_que_ya_no_se_vende_no_manda_link_muerto(tmp_path):
                           "comment": {"id": "C9", "text": "LINK", "postId": "P9", "platformPostId": "1999",
                                       "author": {"id": "u7", "username": "kim"}}})
     v._comentario(valor)
-    dm = next(x for x in s.llamadas if x[0].endswith("/inbox/comments/P9/C9/private-reply"))
+    dm = next(x for x in s.llamadas if x[0].endswith("/inbox/comments/1999/C9/private-reply"))
     assert "sold out" in dm[1]["message"] and "spin-mop" not in dm[1]["message"] and "https://hogariva.shop" in dm[1]["message"]
 
 
@@ -121,3 +121,95 @@ def test_voces_para_la_escucha_sin_datos_personales(monkeypatch):
     assert c.get("/panel/voces").status_code == 404
     v = c.get("/panel/voces", headers={"x-clave": clave}).json()["productos"]["Cart"]
     assert v[0] == "LINK please" and "does it fit 12 in?" in v[1] and "kim" not in v[1] and "305" not in v[1] and len(v) == 2
+
+
+def _usa(tmp_path, comentario, plataforma="facebook", manifiesto=None):
+    medios = tmp_path / "medios"
+    (medios / "r").mkdir(parents=True, exist_ok=True)
+    (medios / "r" / "manifiesto.json").write_text(json.dumps({"producto": "Cart", "publicaciones": manifiesto or {
+        "historial": [{"id": "viejo"}], "usa_B": {"estado": "publicado", "id": "ZP", "id_red": None}}}))
+    (medios / "r" / "textos.json").write_text(json.dumps({"link": "https://hogariva.shop/products/cart?utm=x"}))
+    f = tmp_path / "c.json"
+    f.write_text(json.dumps({"productos": [{"titulo": "Cart", "handle": "cart", "url": "https://hogariva.shop/products/cart",
+                 "precios": {"buy1": 76.99, "buy2": 108.99}, "entrega": "Ships from a US warehouse", "beneficios": [{"t": "4 tiers"}]}]}))
+    s = Sesion()
+    v = Ventas(Almacen(), Productos(str(medios)), zc.InstagramZernio(llave="k", sesion=s),
+               asistente=Asistente(Catalogo(str(f)), llamar_ia=lambda p: None))
+    r = v._comentario(zc.convertir({"event": "comment.received", "account": {"id": "FB", "platform": plataforma}, "comment": comentario}))
+    return r, s.llamadas, v
+
+
+def test_estados_unidos_responde_en_ingles_en_facebook_e_instagram(tmp_path, monkeypatch):
+    """22-dic: salía en español y prometía envío a Colombia; en Facebook no salía nada."""
+    from ventas.nucleo import PUBLICOS_EN, tiene_palabra
+    monkeypatch.setenv("MERCADO", "US")
+    for i, (red, texto) in enumerate((("facebook", "Link please"), ("instagram", "price?"))):
+        r, ll, v = _usa(tmp_path / str(i), {"id": "C1", "text": texto, "postId": "ZP", "platformPostId": "FB_9",
+                                            "author": {"id": "u", "username": "kim"}}, red)
+        assert r["estado"] == "enviado" and ll[0][0].endswith("/inbox/comments/FB_9/C1/private-reply")
+        m = ll[0][1]["message"]
+        assert "Hi kim!" in m and "Buy 1: $76.99" in m and "/products/cart" in m and "Colombia" not in m and "Hola" not in m
+        assert ("Reply right here" in m) == (red == "instagram") and ll[1][1]["message"] in PUBLICOS_EN
+        assert v.a.db.execute("SELECT plataforma FROM leads").fetchone()[0] == red
+    assert not any(tiene_palabra(t) for t in PUBLICOS_EN)
+
+
+def test_nunca_se_responde_a_la_propia_pagina(tmp_path):
+    base = {"id": "C1", "text": "LINK", "platformPostId": "FB_9", "postId": "ZP"}
+    assert _usa(tmp_path, {**base, "author": {"id": "p", "name": "Hogariva."}})[1] == []
+    assert _usa(tmp_path, {**base, "author": {"id": "p", "name": "X", "isOwnAccount": True}})[1] == []
+
+
+def test_video_desconocido_manda_la_tienda_en_ingles(tmp_path, monkeypatch):
+    monkeypatch.setenv("MERCADO", "US")
+    m = _usa(tmp_path, {"id": "C1", "text": "LINK", "postId": "otro", "platformPostId": "otro", "author": {"id": "u"}})[1][0][1]["message"]
+    assert m.startswith("Hi! 👋") and "https://hogariva.shop" in m
+
+
+def test_el_aviso_se_pide_tambien_para_facebook():
+    puesto = {}
+
+    class S:
+        def get(self, url, **k):
+            d = [{"id": "I", "platform": "instagram"}, {"id": "F", "platform": "facebook"}] if "accounts" in url else []
+            return type("R", (), {"json": lambda s: d})()
+
+        def request(self, met, url, json=None, **k):
+            puesto.update(json)
+            return type("R", (), {"status_code": 200, "content": b"", "json": lambda s: {}})()
+    zc.registrar_webhook("https://x/zernio/webhook", "s", llave="k", sesion=S())
+    assert puesto["accountIds"] == ["I", "F"]
+
+
+def test_usa_cada_producto_con_su_palabra(tmp_path, monkeypatch):
+    """22-dic (Luis): si en todos los videos piden LINK, por mensaje directo no se sabe cuál producto es."""
+    from ventas.vocero import CerebroVocero
+    monkeypatch.setenv("MERCADO", "US")
+    f = tmp_path / "c.json"
+    p = lambda t, w: {"titulo": t, "handle": w.lower(), "palabra": w, "url": f"https://hogariva.shop/products/{w.lower()}",
+                      "precios": {"buy1": 50}, "beneficios": []}
+    f.write_text(json.dumps({"productos": [p("Rolling Storage Cart", "CART"), p("Dish Dispenser", "SOAP")]}))
+    a = Asistente(Catalogo(str(f)), llamar_ia=lambda x: {"respuesta": "Sure!", "escalar": False})
+    assert "/products/soap" in a.responder("Soap", [], None)["respuesta"]
+    assert "/products/soap" in a.responder("soap pls", [], {"link": "https://hogariva.shop/products/cart"})["respuesta"]  # manda lo último
+    assert "/products/cart" in a.responder("how much?", [("entra", "CART"), ("sale", "ok")], None)["respuesta"]
+    assert "/products/" not in a.responder("LINK", [], None)["respuesta"]  # no adivina: pregunta cuál vio
+    assert a.cat.por_palabra("cart or soap") is None
+    # comentó un video y luego escribió: el asistente sabe cuál video fue
+    alm = Almacen()
+    alm.lead(usuario="55", producto="Cart", link="https://hogariva.shop/products/cart")
+    assert CerebroVocero(a, alm)._lead("vocero:ig:55", {"identity": "ig:55"})["producto"] == "Cart"
+    # comentario en un video que no se pudo identificar: la palabra basta
+    s = Sesion()
+    v = Ventas(Almacen(), Productos(str(tmp_path)), zc.InstagramZernio(llave="k", sesion=s), asistente=a)
+    com = lambda i, t: v._comentario(zc.convertir({"event": "comment.received", "account": {"id": "F", "platform": "facebook"},
+                       "comment": {"id": i, "text": t, "platformPostId": "x", "author": {"id": "u", "username": "kim"}}}))
+    com("1", "cart please")
+    assert "/products/cart" in s.llamadas[0][1]["message"]
+    assert com("2", "my old cart broke last week and I cried")["accion"] == "sin palabra clave"
+
+
+def test_escribio_la_palabra_aunque_no_sea_exacta():
+    from ventas.nucleo import escribio
+    assert escribio("Sneaker please", "SNEAKERS") and escribio("fur baby!", "FURBABY") and escribio("shoe rack", "SHOE RACK")
+    assert not escribio("so cute", "SUDS") and not escribio("mops", "MO") and not escribio("", "SUDS")

@@ -768,6 +768,7 @@ def _productos(d):
                    + (f"<span class='badge'>Buy 2 ahorra {ah}%</span>" if ah else "")
                    + f"<span class='or'>{origen}</span></div></a><div class='tx'><h4>{_e(p['titulo'])}</h4>"
                    f"<div class='vtot'><b>{p['fila'] + p['salieron']}</b><span>videos · {p['salieron']} salieron · {p['fila']} en fila</span></div>"
+                   + (f"<div class='vtot'><span>🔑 Palabra: <b>{_e(p['d']['palabra'])}</b></span></div>" if p["d"].get("palabra") else "")
                    + _rend(p.get("rend")) + _escucha(p.get("escucha")) +
                    f"<div class='precios'><div><small>Buy 1</small><b>{_m(b1)}</b></div><div><small>Buy 2</small><b>{_m(b2)}</b></div>"
                    f"<div class='g'><small>Ganas</small><b>{_m(pr.get('ganancia1'))}</b></div></div>"
