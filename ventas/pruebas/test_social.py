@@ -230,3 +230,19 @@ def test_usa_la_cuenta_de_prueba_no_queda_en_pausa(armar):
     s = {"id": "u9", "username": "hogariva.shop"}
     dm(so, "1", "where is my order", sender=s)
     assert dm(so, "2", "hi", sender=s)["estado"] == "ok"
+
+
+def test_usa_cierra_solo_cuando_ella_esta_lista(armar):
+    """22-dic (Luis): a la gente no le gusta que le vendan; "¿dónde están ubicados?" es interés: se responde eso primero."""
+    so = armar({"respuesta": "We're online only.", "etapa": "interesada", "tipo": "venta", "mostrar_producto": False},
+               {"respuesta": "Cute, right?", "etapa": "curiosa", "tipo": "venta", "mostrar_producto": True},
+               {"respuesta": "It takes a minute", "etapa": "lista", "tipo": "venta", "mostrar_producto": False})
+    ms = lambda: [j["message"] for u, j in so.s.ll if u.endswith("/messages")]
+    dm(so, "1", "that cart, where are you located?")
+    assert ms() == ["We're online only."]
+    for x in ("team works from Colombia", "BUYING SIGNALS", "no physical shop"):
+        assert x in so.prompts[0]
+    dm(so, "2", "the cart looks cute")
+    assert len(ms()) == 2  # curiosa: sin tarjeta aunque la IA la pida
+    dm(so, "3", "ok I want the cart")
+    assert len(ms()) == 4 and "/products/cart" in ms()[-1]
