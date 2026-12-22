@@ -232,8 +232,10 @@ def base_foto(url):
 
 def lista(db, clave, medios_url=""):
     """RSS 2.0 del tablero: los últimos MAX_LISTA de la marca de ahora."""
-    filas = db.execute("SELECT id, titulo, descripcion, imagen, link, creado FROM bm.pines WHERE tablero=%s AND marca=%s "
-                       "ORDER BY id DESC LIMIT %s", (clave, marca(), MAX_LISTA)).fetchall()
+    filas = db.execute("SELECT id, titulo, descripcion, imagen, link, creado FROM bm.pines p WHERE tablero=%s AND marca=%s "
+                       # 22-dic: los primeros pines salieron con fotos con textos: esos se retiran de la lista
+                       "AND NOT EXISTS (SELECT 1 FROM bm.pin_fotos f WHERE f.handle=p.handle AND f.foto=p.foto "
+                       "AND (f.texto OR NOT f.producto_ok OR f.nota < 6)) ORDER BY id DESC LIMIT %s", (clave, marca(), MAX_LISTA)).fetchall()
     e = lambda x: html.escape(str(x), quote=True)
     items = "".join(
         f"<item><title>{e(t)}</title><link>{e(l)}</link><guid isPermaLink=\"false\">pin-{i}</guid>"

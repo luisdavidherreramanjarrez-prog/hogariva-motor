@@ -102,6 +102,8 @@ def test_ronda_completa(tmp_path, monkeypatch):
     from herramientas import panel_usa
     h = panel_usa._pinterest(s)
     assert "6 pines" in h and "1 pedidos" in h and "https://srv/medios/pinterest/kitchen.xml" in h and panel_usa._pinterest(None) == ""
+    db.execute("UPDATE bm.pin_fotos SET texto=true WHERE foto='otto3.jpg'")
+    assert pt.lista(db, "living").count("<item>") == 1  # un pin con foto mala se retira de la lista
     # si cambia el nombre de la tienda, los pines viejos no salen con la marca nueva
     monkeypatch.setenv("MARCA_NOMBRE", "Otra")
     assert "<item>" not in pt.lista(db, "living")
