@@ -28,7 +28,10 @@ def fotos_cj(tok, pid):
     for v in d.get("variants") or []:
         add(v.get("variantImage"))
     desc = [u for u in re.findall(r'src=["\'](https?://[^"\']+)', str(d.get("description") or ""))]
-    return {"pid": pid, "nombre": d.get("productNameEn"), "galeria": out, "descripcion": desc}
+    variantes = [{"nombre": v.get("variantNameEn"), "opcion": v.get("variantKey"), "medida": v.get("variantStandard"), "peso": v.get("variantWeight"),
+                  "foto": v.get("variantImage"), "bodegas": [i.get("countryCode") for i in v.get("inventories") or []]} for v in d.get("variants") or []]
+    texto = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", str(d.get("description") or "")))[:1500]
+    return {"pid": pid, "nombre": d.get("productNameEn"), "galeria": out, "descripcion": desc, "variantes": variantes, "texto": texto}
 
 
 if __name__ == "__main__":
