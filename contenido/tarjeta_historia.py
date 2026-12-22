@@ -30,8 +30,11 @@ def _lineas(d, texto, fuente, ancho, maximo=3):
     return out
 
 
-def crear(titulo, foto, buy1, buy2=None, us=True, dias=None):
-    """foto: bytes de la foto principal. Devuelve bytes JPEG."""
+def crear(titulo, foto, buy1, buy2=None, us=True, dias=None, duda=None):
+    """foto: bytes de la foto principal. duda: {"q", "a"} → tarjeta que responde esa duda con un dato de la página.
+    Devuelve bytes JPEG."""
+    if duda:
+        return _crear_duda(titulo, foto, buy1, duda)
     W, H = 1080, 1920
     img = Image.new("RGB", (W, H), CREMA)
     d = ImageDraw.Draw(img)
@@ -66,6 +69,41 @@ def crear(titulo, foto, buy1, buy2=None, us=True, dias=None):
     for ln in _lineas(d, envio, _f(32), W - 160, 2):
         d.text((W // 2, y), ln, font=_f(32), fill=GRIS, anchor="mm")
         y += 44
+    d.rounded_rectangle((140, 1760, W - 140, 1860), 50, fill=AZUL)
+    d.text((W // 2, 1810), "Shop it: link in our bio", font=_f(42), fill=(255, 255, 255), anchor="mm")
+    out = io.BytesIO()
+    img.save(out, "JPEG", quality=90)
+    return out.getvalue()
+
+
+def _crear_duda(titulo, foto, buy1, duda):
+    W, H = 1080, 1920
+    img = Image.new("RGB", (W, H), CREMA)
+    d = ImageDraw.Draw(img)
+    d.text((W // 2, 120), "Hogariva", font=_f(64, True), fill=AZUL, anchor="mm")
+    d.text((W // 2, 185), "GOOD TO KNOW", font=_f(28), fill=CORAL, anchor="mm")
+    y = 300
+    for ln in _lineas(d, duda["q"], _f(66, True), W - 160, 3):
+        d.text((W // 2, y), ln, font=_f(66, True), fill=AZUL, anchor="mm")
+        y += 82
+    resp = _lineas(d, duda["a"], _f(42), W - 260, 5)
+    alto = 58 * len(resp) + 70
+    d.rounded_rectangle((90, y + 10, W - 90, y + 10 + alto), 36, fill=AZUL)
+    y += 75
+    for ln in resp:
+        d.text((W // 2, y), ln, font=_f(42), fill=(255, 255, 255), anchor="mm")
+        y += 58
+    y += 40
+    caja = (90, y, W - 90, 1560)
+    d.rounded_rectangle(caja, 40, fill=(255, 255, 255))
+    try:
+        f = Image.open(io.BytesIO(foto)).convert("RGB")
+        f.thumbnail((caja[2] - caja[0] - 50, caja[3] - caja[1] - 50))
+        img.paste(f, ((W - f.width) // 2, caja[1] + (caja[3] - caja[1] - f.height) // 2))
+    except Exception:
+        pass
+    d.text((W // 2, 1625), _lineas(d, titulo, _f(38), W - 160, 1)[0], font=_f(38), fill=AZUL, anchor="mm")
+    d.text((W // 2, 1690), f"${buy1:.2f} · free shipping in the US", font=_f(36), fill=GRIS, anchor="mm")
     d.rounded_rectangle((140, 1760, W - 140, 1860), 50, fill=AZUL)
     d.text((W // 2, 1810), "Shop it: link in our bio", font=_f(42), fill=(255, 255, 255), anchor="mm")
     out = io.BytesIO()

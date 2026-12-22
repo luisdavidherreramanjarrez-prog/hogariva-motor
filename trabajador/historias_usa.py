@@ -82,7 +82,21 @@ def correr(db, ahora=None, gql=None, tok=None, publicar=None, bajar=None, medios
     if bajar is None:
         import ia
         bajar = ia.bajar_imagen
-    p = elegir(db, candidatos(gql, tok))
+    cands, duda = candidatos(gql, tok), None
+    p = elegir(db, cands)
+    if marca.endswith(":16"):  # 21-dic (Luis): la de la tarde responde la duda más común (escucha del mercado)
+        try:
+            from trabajador import escucha_usa
+            oido = escucha_usa.leer(db)
+            por_handle = {h: escucha_usa.dudas(oido.get(x)) for x, h in
+                          db.execute("SELECT producto, handle FROM bm.usa_productos").fetchall()}
+            q = elegir(db, [c for c in cands if por_handle.get(c["handle"])])
+            if q:
+                n = db.execute("SELECT count(*) FROM bm.historias_usa WHERE handle = %s AND franja LIKE '%%:16'",
+                               (q["handle"],)).fetchone()[0]
+                p, duda = q, por_handle[q["handle"]][n % len(por_handle[q["handle"]])]
+        except Exception:
+            duda = None
     if not p:
         return {"nota": "no hay productos a la venta"}
     foto = bajar(p["foto"])
@@ -91,7 +105,7 @@ def correr(db, ahora=None, gql=None, tok=None, publicar=None, bajar=None, medios
     medios = Path(medios or os.environ.get("MEDIOS_DIR", "/medios"))
     nombre = f"historias/{p['handle'][:60]}-{marca.replace(':', '-')}.jpg"
     (medios / "historias").mkdir(parents=True, exist_ok=True)
-    (medios / nombre).write_bytes(tarjeta_historia.crear(p["titulo"], foto, p["buy1"], p["buy2"], p["us"]))
+    (medios / nombre).write_bytes(tarjeta_historia.crear(p["titulo"], foto, p["buy1"], p["buy2"], p["us"], duda=duda))
     url = (os.environ.get("MEDIOS_URL", "").rstrip("/") + "/" + nombre)
     res = {}
     for letra in (cuentas or ("A", "B")):

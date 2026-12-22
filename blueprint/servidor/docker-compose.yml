@@ -142,6 +142,7 @@ services:
       USA_CUENTA_A: ${USA_CUENTA_A:-}    # 21-dic: Instagram de EE. UU. (instagram:ID de Zernio)
       USA_CUENTA_B: ${USA_CUENTA_B:-}    # 21-dic: página de Facebook de EE. UU. (facebook:ID de Zernio)
       USA_LUGARES: ${USA_LUGARES:-Houston, TX=115963528414384}  # 21-dic: ciudades de EE. UU. para etiquetar los reels (id de lugar de Facebook)
+      VENTAS_URL: http://ventas:8100    # 21-dic: lo que escriben nuestras clientas (escucha del mercado)
       USA_AUDIO: ${USA_AUDIO:-1}         # 21-dic: canción en tendencia bajita debajo del video (0 = apagado)
       IG_TOKEN: ${IG_TOKEN:-}            # Instagram con inicio de sesión de Instagram: publicar reels e historias
       IG_ID: ${IG_ID:-}

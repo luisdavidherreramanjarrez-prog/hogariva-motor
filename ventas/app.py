@@ -110,6 +110,27 @@ def crear_app(ventas=None, verify_token=None, app_secret=None, cerebro=None):
         filas = a.db.execute("SELECT coalesce(producto, ''), count(*), count(DISTINCT usuario) FROM leads GROUP BY 1").fetchall()
         return {"productos": {p: {"leads": n, "personas": u} for p, n, u in filas if p}}
 
+    @app.get("/panel/voces")
+    def panel_voces(request: Request):
+        """21-dic: qué escriben nuestras clientas de cada producto (para la escucha del mercado). Sin nombres ni
+        usuarios, y sin correos, teléfonos ni números de pedido."""
+        import re
+        clave = os.environ.get("REVISAR_CLAVE", "")
+        if len(clave) < 32 or request.headers.get("x-clave") != clave:
+            return Response(status_code=404)
+        a = getattr(ventas, "a", None)
+        if not a:
+            return {"productos": {}}
+        filas = a.db.execute("SELECT producto, texto FROM leads WHERE coalesce(producto,'') <> '' UNION ALL "
+                             "SELECT (SELECT l.producto FROM leads l WHERE l.usuario = m.usuario ORDER BY l.fecha DESC LIMIT 1), "
+                             "m.texto FROM mensajes m WHERE m.sentido = 'entra' LIMIT 3000").fetchall()
+        out = {}
+        for p, t in filas:
+            if p and t:
+                t = re.sub(r"\S+@\S+|#?\+?\d[\d\s().-]{3,}\d", " ", str(t))
+                out.setdefault(p, []).append(t[:300])
+        return {"productos": out}
+
     @app.get("/salud")
     def salud():
         return {"ok": True, "leads": ventas.a.contar("leads"), "mensajes": ventas.a.contar("mensajes")}

@@ -104,3 +104,20 @@ def test_atencion_conoce_stock_y_disponibilidad():
     assert "1200 units" in f and "Buy 1 $76.99" in f and "9 business days" in f and "khaki" in f
     agotado = {**p, "disponible": False}
     assert "SOLD OUT" in _ficha_en(agotado) and "sold out" in tarjeta_en(agotado) and "/products/cart" not in tarjeta_en(agotado)
+
+
+def test_voces_para_la_escucha_sin_datos_personales(monkeypatch):
+    """21-dic: la escucha recibe lo que escriben las clientas, sin usuario, correo, teléfono ni número de pedido."""
+    import types
+    from fastapi.testclient import TestClient
+    import ventas.app as va
+    a = Almacen()
+    a.db.execute("INSERT INTO leads (usuario, producto, texto, fecha) VALUES ('u1','Cart','LINK please',1)")
+    a.mensaje("u1", "entra", "does it fit 12 in? my mail is kim@x.com phone 305 555 1234")
+    a.mensaje("u1", "sale", "Yes!")
+    clave = "k" * 40
+    monkeypatch.setenv("REVISAR_CLAVE", clave)
+    c = TestClient(va.crear_app(types.SimpleNamespace(a=a)))
+    assert c.get("/panel/voces").status_code == 404
+    v = c.get("/panel/voces", headers={"x-clave": clave}).json()["productos"]["Cart"]
+    assert v[0] == "LINK please" and "does it fit 12 in?" in v[1] and "kim" not in v[1] and "305" not in v[1] and len(v) == 2

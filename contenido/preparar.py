@@ -593,6 +593,13 @@ def escribir_textos_en(producto, hoy=None):
     y la línea honesta "Free shipping in the US 🇺🇸" (solo enviamos a EE. UU.). Solo con el nombre del producto."""
     titulo = producto.get("titulo") or "Home find"
     momento, tags_momento = momento_us(hoy)
+    oido = producto.get("escucha") or {}  # 21-dic (Luis): escucha del mercado: por qué lo quieren y cómo lo usan
+    mercado = ""
+    if oido.get("deseos") or oido.get("usos"):
+        mercado = ("\nWhat women like her say about this kind of product: they want it because "
+                   + "; ".join(oido.get("deseos") or ["(no clear reason)"]) + ". They use it for: "
+                   + "; ".join(oido.get("usos") or ["(not said)"]) + ". Speak to that desire in your own words. Do NOT present it "
+                   "as a review, a customer quote, a result or a proven fact.")
     import zlib
     giro = TAGS_US[zlib.crc32(titulo.encode()) % len(TAGS_US)]
     respaldo = {"portada": producto.get("portada") or " ".join(titulo.split()[:5]),
@@ -603,7 +610,7 @@ def escribir_textos_en(producto, hoy=None):
         import ia
         r = ia.texto(f"""You write Instagram/Facebook Reel captions for Hogariva, an online store that ONLY ships within the United
 States. Readers: American women 30-55 who run their home (moms, homeowners, apartment renters).
-Product: "{titulo}". Use ONLY this; do not invent discounts, guarantees, sizes or health claims.
+Product: "{titulo}". Use ONLY this; do not invent discounts, guarantees, sizes or health claims.{mercado}
 Write in casual American English (US spelling, inches not cm, everyday US words like apartment, laundry room, pantry,
 mudroom, Target run, Costco haul, HOA, guest room). It must read like an American woman talking to a friend, not like an ad.
 Right now in the US it is {momento}: mention it naturally ONLY if it fits the product.
