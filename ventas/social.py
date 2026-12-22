@@ -17,6 +17,7 @@ import os
 import re
 import time
 
+from ventas import aprender
 from ventas.nucleo import PALABRAS_EN, normalizar, tiene_palabra
 
 ESPERA = float(os.environ.get("DM_ESPERA", "1.5"))  # si escribe varios mensajes seguidos, se contestan juntos
@@ -44,6 +45,9 @@ HOW YOU WRITE THE PUBLIC REPLY ("respuesta")
 - Never use these stock phrases: "Thanks for your comment", "Thank you for your support", "We appreciate you", "Glad you like it".
 - Do NOT sell, and do NOT mention prices, links or the store, unless she asks about the product.
 - Disagreement or teasing: good humor, never defensive.
+
+PRIVACY: this is public. Never mention anything a person told us in private messages, nor that we have talked in private
+(except saying that you just messaged her when she asked for the link).
 
 FACTS: only use the product data below. If she asks something it doesn't answer, say you'll check. Never invent. Never say or
 imply you own or tried the product, have kids or a house, or are human. If she asks if you are a bot, say honestly that you are
@@ -79,9 +83,47 @@ class Social:
             self.asis.llamar_ia = lambda p: asistente.ia_rapida(p, 9) or asistente.ia(p)
         self.avisar = avisar or getattr(self.asis, "avisar", None) or (lambda t: None)
         self.dormir, self.prisa = dormir, prisa
+        aprender.preparar(self.a)
+        self.a.db.executescript("""CREATE TABLE IF NOT EXISTS atendidos(id TEXT PRIMARY KEY, como TEXT, fecha REAL);
+            CREATE TABLE IF NOT EXISTS casos(id INTEGER PRIMARY KEY, usuario TEXT, conv TEXT, cuenta TEXT, red TEXT, nombre TEXT,
+                texto TEXT, creado REAL, avisos INTEGER DEFAULT 0, cerrado REAL);""")
         self.a.db.execute("CREATE TABLE IF NOT EXISTS hilos(raiz TEXT PRIMARY KEY, fecha REAL)")
         self.a.db.commit()
         self.hilos = concurrent.futures.ThreadPoolExecutor(max_workers=4)
+
+    # ---------- qué ya quedó resuelto (para el repaso de cada 5 minutos) ----------
+    def listo(self, clave, como=""):
+        if clave:
+            self.a.db.execute("INSERT OR REPLACE INTO atendidos VALUES (?,?,?)", (str(clave), str(como)[:80], time.time()))
+            self.a.db.commit()
+
+    def atendido(self, clave):
+        return bool(self.a.db.execute("SELECT 1 FROM atendidos WHERE id=?", (str(clave),)).fetchone())
+
+    def revisar(self, r, ella):
+        """El mensaje pasa por el revisor antes de salir: (texto sin la tarjeta, correcciones, hay que pasarlo a Luis)."""
+        from ventas import revisor
+        ficha = r.get("tarjeta") or ""
+        t = r["respuesta"][:-len(ficha)].strip() if ficha and r["respuesta"].endswith(ficha) else r["respuesta"]
+        cat = getattr(self.asis, "cat", None)
+        t2, que, pasar = revisor.asegurar(t, r.get("producto"), ella, cat.productos() if cat else [],
+                                          (lambda p: self.veloz(p, 6)) if self.veloz else None)
+        if que:
+            print("revisor corrigió:", "; ".join(que)[:300], flush=True)
+        return t2, que, pasar
+
+    def comentario(self, valor, crudo=None, repaso=False):
+        r = self._comentar(valor, crudo, repaso)
+        if not str(r.get("estado") or "").startswith("error") and r["accion"] not in ("sin IA: no se improvisa", "repetido"):
+            self.listo(valor.get("id"), r["accion"])
+        return r
+
+    def mensaje(self, ev, repaso=False):
+        r = self._conversar(ev, repaso)
+        m = ev.get("message") or {}
+        if not str(r.get("estado") or "").startswith("error") and r["accion"] != "repetido":
+            self.listo(m.get("platformMessageId") or m.get("id"), r["accion"])
+        return r
 
     # ---------- comentarios ----------
     def _pensar(self, prompt, prisa):
@@ -104,7 +146,7 @@ class Social:
         """Un aviso al día con la razón exacta: sin IA, Emma manda el link con saludo de plantilla."""
         from ventas.asistente import FALLAS
         if self.a.primera_vez("ia-caida:" + time.strftime("%Y-%m-%d")):
-            self.avisar("⚠️ Las IA gratis no contestaron a tiempo. El link sí salió, con un saludo de plantilla.\n"
+            self.avisar("⚠️ Las IA gratis no contestaron a tiempo. A quien pidió el link le llegó con un saludo de plantilla; lo demás lo reintento solo en 5 minutos.\n"
                         + "\n".join(f"• {k}: {v}" for k, v in list(FALLAS.items())[:6]))
 
     def _publicas(self, donde="", args=(), n=8):
@@ -119,12 +161,12 @@ class Social:
             return ""
         return "" if normalizar(t).strip() and normalizar(t).split() in [normalizar(x).split() for x in self._publicas(n=30)] else t
 
-    def comentario(self, valor, crudo=None):
+    def _comentar(self, valor, crudo=None, repaso=False):
         c = crudo or {}
         cid, texto = valor.get("id"), str(valor.get("text") or "").strip()
         quien = valor.get("from") or {}
         usuario = quien.get("id") or ""
-        if not cid or not self.a.primera_vez("s:" + cid):
+        if not cid or (not self.a.primera_vez("s:" + cid) and not repaso):
             return {"accion": "repetido"}
         if self.v.es_propio(valor):
             return {"accion": "es de la marca"}
@@ -143,9 +185,11 @@ class Social:
         cat = getattr(self.asis, "cat", None)
         ficha = cat.por_link((prod or {}).get("link")) if (cat and prod) else None
         nombre = nombre_de(c.get("author"))
-        previas = "\n".join(f"{'Her' if s == 'entra' else 'You'}: {t}" for s, t in self.a.historial(usuario, 8)) if usuario else ""
+        previas = "\n".join(f"{'Her' if s == 'entra' else 'You'}: {t}" for s, t in self.a.historial(usuario, 40)
+                            if t.startswith(MARCA)) if usuario else ""  # solo lo público: dijo "your twins" en un comentario y eso era de un DM
         prompt = (f"{REGLAS_COMENTARIO}\n\nVIDEO / PRODUCT DATA:\n{_ficha_en(ficha) or (prod or {}).get('titulo') or 'unknown product'}\n\n"
                          f"WHAT YOU TWO SAID BEFORE:\n{previas or '(first time)'}\n\n"
+                         f"{aprender.para_prompt(self.a)}\n\n"
                          "YOUR LAST PUBLIC REPLIES TO OTHER PEOPLE (do not repeat their wording, openings or emojis):\n"
                          + ("\n".join("- " + x for x in self._publicas()) or "(none)")
                          + f"\n\nNEW COMMENT from {nombre or 'someone (username: ' + str(quien.get('username') or '?') + ')'}: {texto}")
@@ -164,6 +208,22 @@ class Social:
             o["respuesta_es"] = o2.get("respuesta_es")
         if re.search(r"https?://", apertura):
             apertura = ""
+        if str(quien.get("username") or "").lower() in os.environ.get("CUENTAS_PRUEBA", "hogariva.shop").split(","):
+            aprender.anotar(self.a, usuario, prueba=True)
+        if publico or apertura:  # precios, fechas y promesas: se revisan antes de publicar
+            from ventas import revisor
+            prods = cat.productos() if cat else []
+            if publico:
+                publico, corregido, pasar = revisor.asegurar(publico, ficha, texto, prods,
+                                                             (lambda p: self.veloz(p, 6)) if self.veloz else None, con_ia=tipo == "pregunta")
+                if corregido:
+                    o["respuesta_es"] = ""
+                    publico = "" if pasar else self._limpia(publico)
+                    if not publico and not pide:
+                        self.avisar(f"🙋 No tengo una respuesta segura para un comentario de {quien.get('username') or 'alguien'}:\n"
+                                    f"«{texto[:300]}»\nContéstale tú desde la app.")
+            if revisor.fijas(apertura, ficha, texto, prods):
+                apertura = ""
         if usuario:
             self.a.mensaje(usuario, "entra", MARCA + texto, str(o.get("traduccion") or "")[:500])
         self.a.db.execute("INSERT OR IGNORE INTO hilos VALUES (?,?)", (raiz, time.time()))
@@ -171,6 +231,11 @@ class Social:
         if hasattr(self.ig, "recordar"):
             self.ig.recordar(valor)
         if tipo in ("compra", "pregunta"):
+            if repaso:  # quedó a medias: se intenta otra vez, salvo que el DM sí haya salido
+                if self.a.db.execute("SELECT 1 FROM leads WHERE comentario_id=? AND estado='enviado'", (cid,)).fetchone():
+                    return {"accion": "ya se le había mandado"}
+                self.a.db.execute("DELETE FROM eventos WHERE id=?", ("c:" + cid,))
+                self.a.db.commit()
             r = self.v._comentario({**valor, "_forzar": True, "_nombre": nombre, "_apertura": apertura, "_publico": publico, "_raiz": raiz})
             if usuario and r.get("mensaje") and r.get("estado") == "enviado":
                 self.a.mensaje(usuario, "sale", r["mensaje"])
@@ -201,7 +266,7 @@ class Social:
         return {"accion": "respuesta pública", "tipo": tipo, "estado": estado}
 
     # ---------- mensajes directos ----------
-    def mensaje(self, ev):
+    def _conversar(self, ev, repaso=False):
         m = ev.get("message") or {}
         red = str(m.get("platform") or "").lower()
         quien = m.get("sender") or {}
@@ -212,7 +277,7 @@ class Social:
             return {"accion": "no es un mensaje de una clienta"}
         if (ev.get("metadata") or {}).get("standby"):
             return {"accion": "lo tiene otra app"}
-        if not self.a.primera_vez("z:" + str(m.get("id") or ev.get("id"))):
+        if not self.a.primera_vez("z:" + str(m.get("platformMessageId") or m.get("id") or ev.get("id"))) and not repaso:
             return {"accion": "repetido"}
         texto = str(m.get("text") or "").strip()
         for x in m.get("attachments") or []:
@@ -222,9 +287,12 @@ class Social:
                      .get(t, "[sent an attachment]")).strip()
         if not texto:
             return {"accion": "sin texto"}
-        mid = self.a.mensaje(usuario, "entra", texto)
+        ult = self.a.db.execute("SELECT id, sentido, texto FROM mensajes WHERE usuario=? ORDER BY id DESC LIMIT 1", (usuario,)).fetchone()
+        # en el repaso el mensaje pudo quedar guardado antes de la caída: no se anota dos veces
+        mid = ult[0] if repaso and ult and ult[1:] == ("entra", texto) else self.a.mensaje(usuario, "entra", texto)
         # la cuenta con la que Luis prueba nunca queda en pausa
         prueba = str(quien.get("username") or "").lower() in os.environ.get("CUENTAS_PRUEBA", "hogariva.shop").split(",")
+        aprender.anotar(self.a, usuario, prueba=prueba)
         if self.a.con_persona(usuario) and not prueba:
             return {"accion": "lo atiende Luis"}
         if self.a.respuestas_hoy(usuario) >= MAX_DM_DIA:
@@ -242,8 +310,16 @@ class Social:
         r = self.asis.responder(juntos, antes, self.a.ultimo_lead(usuario), nombre_de(quien), notas=self._notas(usuario, quien, antes))
         if r.get("tipo") == "spam":
             return {"accion": "spam: no se contesta"}
+        if r.get("motivo") == "la IA no respondió":  # la guardia lo intenta de nuevo en 5 minutos (3 veces) y después avisa
+            self._ia_caida()
+            return {"accion": "respuesta", "estado": "error: la IA no respondió"}
         ficha = r.get("tarjeta") or ""
-        texto_1 = r["respuesta"][:-len(ficha)].strip() if ficha and r["respuesta"].endswith(ficha) else r["respuesta"]
+        texto_1, corregido, pasar = self.revisar(r, juntos)
+        if pasar:
+            r["escalar"], r["motivo"], ficha = True, "no tengo un dato seguro para contestarle (" + "; ".join(corregido)[:120] + ")", ""
+        if corregido:  # la traducción era de lo que NO se envió
+            r["respuesta_es"] = ""
+        r["respuesta"] = texto_1 + ("\n\n" + ficha if ficha else "")
         if not texto_1:
             texto_1, ficha = r["respuesta"], ""
         try:
@@ -256,8 +332,13 @@ class Social:
             return {"accion": "respuesta", "estado": f"error: {e}"}
         self.a.mensaje(usuario, "sale", r["respuesta"], r.get("respuesta_es") or "")
         self.a.traducir(mid, r.get("traduccion") or "")
+        aprender.anotar(self.a, usuario, r.get("etapa") or "")
         if r.get("escalar"):
-            self.a.pasar_a_persona(usuario, r.get("motivo") or "", horas=1 if r.get("motivo") == "la IA no respondió" else 12)
+            self.a.pasar_a_persona(usuario, r.get("motivo") or "", horas=12)
+            if not prueba:
+                self.a.db.execute("INSERT INTO casos(usuario,conv,cuenta,red,nombre,texto,creado) VALUES (?,?,?,?,?,?,?)",
+                                  (usuario, conv, cuenta_id, red, quien.get("username") or quien.get("name") or "", juntos[:500], time.time()))
+                self.a.db.commit()
             self.avisar(f"🙋 {quien.get('username') or quien.get('name') or 'Una clienta'} te necesita en {red} — "
                         f"{r.get('motivo') or 'el asistente no supo'}.\nElla dijo: {juntos[:300]}"
                         + (f"\n🇪🇸 {r['traduccion'][:300]}" if r.get("traduccion") else "")
@@ -275,4 +356,5 @@ class Social:
         elif p.get("isFollower") is False and len(dm_antes) >= 2 and self.a.primera_vez("invitar:" + usuario):
             ns.append("She does not follow us yet: only if it fits, invite her once, lightly, to follow us for home ideas.")
         ns.append(f"Lines starting with '{MARCA.strip()}' were public comments on our videos.")
-        return " ".join(ns)
+        lecciones = aprender.para_prompt(self.a)
+        return " ".join(ns) + ("\n\n" + lecciones if lecciones else "")

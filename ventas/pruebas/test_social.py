@@ -235,14 +235,35 @@ def test_usa_la_cuenta_de_prueba_no_queda_en_pausa(armar):
 def test_usa_cierra_solo_cuando_ella_esta_lista(armar):
     """22-dic (Luis): a la gente no le gusta que le vendan; "¿dónde están ubicados?" es interés: se responde eso primero."""
     so = armar({"respuesta": "We're online only.", "etapa": "interesada", "tipo": "venta", "mostrar_producto": False},
-               {"respuesta": "Cute, right?", "etapa": "curiosa", "tipo": "venta", "mostrar_producto": True},
+               {"respuesta": "Cute, right? Want me to drop the link for it?", "etapa": "curiosa", "tipo": "venta", "mostrar_producto": True},
                {"respuesta": "It takes a minute", "etapa": "lista", "tipo": "venta", "mostrar_producto": False})
     ms = lambda: [j["message"] for u, j in so.s.ll if u.endswith("/messages")]
     dm(so, "1", "that cart, where are you located?")
     assert ms() == ["We're online only."]
-    for x in ("team works from Colombia", "BUYING SIGNALS", "no physical shop"):
+    for x in ("small team in Colombia", "Never dodge that question", "BUYING SIGNALS", "no physical shop"):
         assert x in so.prompts[0]
     dm(so, "2", "the cart looks cute")
-    assert len(ms()) == 2  # curiosa: sin tarjeta aunque la IA la pida
+    assert ms()[1:] == ["Cute, right?"]  # curiosa: sin tarjeta aunque la IA la pida
     dm(so, "3", "ok I want the cart")
     assert len(ms()) == 4 and "/products/cart" in ms()[-1]
+
+
+def test_usa_emma_usa_lo_aprendido_y_marca_las_pruebas(armar):
+    from ventas import aprender
+    so = armar({"respuesta": "Hey", "tipo": "charla", "etapa": "charla"}, {"respuesta": "Ha", "tipo": "charla"})
+    aprender.guardar(so.a, [{"cuando": "she jokes", "hacer": "joke back", "es": "Seguirle el chiste", "conversaciones": [1, 2]}], 2)
+    dm(so, "1", "lol", sender={"id": "u9", "username": "hogariva.shop"})
+    com(so, "2", "haha same")
+    assert all("When she jokes: joke back" in p for p in so.prompts)
+    assert so.a.db.execute("SELECT usuario FROM de_prueba").fetchall() == [("u9",)]
+    assert so.a.db.execute("SELECT etapa FROM etapas").fetchall() == [("charla",)]
+
+
+def test_usa_lo_privado_nunca_sale_en_un_comentario(armar):
+    """22-dic: en la prueba real contestó en público "Do your twins have one?" y lo de los gemelos se lo dijeron por DM."""
+    so = armar({"respuesta": "Oh no", "tipo": "charla"}, {"respuesta": "Ha, same", "tipo": "charla"}, {"respuesta": "Yes", "tipo": "charla"})
+    dm(so, "1", "my dad is in the hospital and I have twins", sender={"id": "u-kim", "username": "kim"})
+    com(so, "2", "love this closet")
+    assert "hospital" not in so.prompts[1] and "twins" not in so.prompts[1]
+    com(so, "3", "me again")
+    assert "love this closet" in so.prompts[2]  # lo público sí lo recuerda

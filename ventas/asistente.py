@@ -112,8 +112,15 @@ WHEN SHE IS INTERESTED IN A PRODUCT
 - Promo pages, collabs for a fee, crypto, bots: "tipo": "spam", "respuesta": "-".
 
 ABOUT THE STORE (true facts, use only what she asks)
-- Online store only: hogariva.shop. There is no physical shop to visit. The team works from Colombia. Never say or suggest we are in
-  Houston or any US city, even if a post shows a place.
+- Online store only: hogariva.shop. There is no physical shop to visit.
+- "Where are you located?" = "will it reach me, and can I trust you?". Say we are an online store and where HER product ships from,
+  exactly as its data says (a US warehouse, or internationally with tracking), and by when it arrives. Then ask her state.
+  Do not bring up the country of our team in that answer.
+- If she asks directly which country we or the company are from, if we are American, or insists ("but where are YOU based?"): tell
+  the truth right away, calmly and without apologizing: we are a small team in Colombia selling to the US, plus what protects her
+  (PayPal or card, tracking, refund). Never dodge that question.
+- Never say or suggest that we are a US company or that we are in Houston or any US city, even if a post shows a place. Do not
+  comment on whether her state is near or far.
 - We ship to addresses in the United States only, shipping included in the price. Where each product ships from (US warehouse or
   international) and how long it takes is in its data: say it as it is.
 - Pay with PayPal or card at the checkout of hogariva.shop. Never ask for card details or payment by chat.
@@ -215,23 +222,27 @@ def tarjeta_en(p, nombre=""):
     return "\n".join(ls)
 
 
-def llegada(entrega, hoy=None):
-    """22-dic: Emma dijo el 22 de diciembre que podía llegar antes de Navidad con entrega de 6 días hábiles. La fecha se la
-    damos calculada: hoy no cuenta, ni fines de semana ni festivos sin reparto."""
+def fecha_limite(entrega, hoy=None):
+    """El último día en que puede llegar si se pide hoy (días hábiles; hoy no cuenta, ni fines de semana ni festivos)."""
     import datetime as dt
     import re
     from zoneinfo import ZoneInfo
     m = re.search(r"(\d+) business days", str(entrega or ""))
     if not m:
-        return ""
-    hoy = hoy or dt.datetime.now(ZoneInfo("America/New_York")).date()
-    d, n = hoy, int(m.group(1))
+        return None
+    d, n = hoy or dt.datetime.now(ZoneInfo("America/New_York")).date(), int(m.group(1))
     while n:
         d += dt.timedelta(days=1)
         if d.weekday() < 5 and (d.month, d.day) not in ((12, 25), (1, 1), (7, 4)):
             n -= 1
-    return (f" LATEST ARRIVAL DATE if she orders today: {d:%A, %B} {d.day}. It can arrive sooner, but never promise any day "
-            "before that date.")
+    return d
+
+
+def llegada(entrega, hoy=None):
+    """22-dic: Emma dijo el 22 de diciembre que podía llegar antes de Navidad con entrega de 6 días hábiles."""
+    d = fecha_limite(entrega, hoy)
+    return "" if not d else (f" LATEST ARRIVAL DATE if she orders today: {d:%A, %B} {d.day}. It can arrive sooner, but never "
+                             "promise any day before that date.")
 
 
 def _resumen_en(p):
@@ -526,7 +537,7 @@ class Asistente:
         o = self.llamar_ia(prompt)
         if not o:
             return {"respuesta": "Thanks for reaching out! 💛 We'll get back to you right here in a moment.", "escalar": True,
-                    "motivo": "la IA no respondió", "traduccion": "", "sugerencia": ""}
+                    "motivo": "la IA no respondió", "traduccion": "", "sugerencia": "", "producto": prod}
         esc, ficha = bool(o.get("escalar")), ""
         resp = _natural(o["respuesta"])[:700] or PASAR_EN
         if esc and not any(w in resp.lower() for w in ("teammate", "team", "compañer", "equipo", "persona")):
@@ -536,6 +547,8 @@ class Asistente:
         pide = pide_palabra or bool(set(re.findall(r"[A-Z]+", texto.upper())) & set(PIDE_EN) - ({"ORDER"} if tipo == "charla" else set()))
         pide = pide or bool(re.search(r"\bhow much\b(?: (?:is|are|does|for)\b.*)?\W*$", texto.lower()))
         etapa = str(o.get("etapa") or "").lower()
+        if etapa in ("charla", "curiosa"):  # 22-dic: "looks cute" y ya ofrecía el link: todavía no
+            resp = _sin_oferta(resp)
         lista = etapa == "lista" and not o.get("tipo") in ("pedido", "queja")  # 22-dic: se cierra solo cuando ella ya quiere
         ya = any(s == "sale" and prod and str(prod.get("url")) in t for s, t in historial[-6:])  # la tarjeta no se repite sola
         if not esc and prod and tipo != "spam" and (((o.get("mostrar_producto") or lista) and etapa not in ("charla", "curiosa") and not ya) or pide) and prod.get("url") not in resp:
@@ -545,6 +558,6 @@ class Asistente:
         motivo = str(o.get("motivo") or "")[:200]
         if esc and tipo == "pedido":
             motivo = "PEDIDO YA HECHO (revisa en Shopify y en el proveedor): " + motivo
-        return {"respuesta": resp, "escalar": esc, "motivo": motivo, "tipo": tipo, "etapa": etapa, "tarjeta": ficha,
+        return {"respuesta": resp, "escalar": esc, "motivo": motivo, "tipo": tipo, "etapa": etapa, "tarjeta": ficha, "producto": prod,
                 "traduccion": str(o.get("traduccion") or "")[:500], "sugerencia": str(o.get("sugerencia") or "")[:700],
                 "respuesta_es": str(o.get("respuesta_es") or "")[:700]}

@@ -3,13 +3,24 @@
 # (incluido el trabajador, que es el que vigila por dentro), lo levanta y avisa por Telegram.
 set -u
 cd /opt/hogariva || exit 1
-esperados="postgres n8n caddy trabajador herramientas memoria lectura hermes"
+esperados="postgres n8n caddy trabajador herramientas memoria lectura hermes ventas"
 corriendo=$(docker compose ps --status running --services 2>/dev/null)
 caidos=""
 for s in $esperados; do
   docker compose config --services 2>/dev/null | grep -qx "$s" || continue
   echo "$corriendo" | grep -qx "$s" || caidos="$caidos $s"
 done
+# 22-dic: Emma (ventas) puede estar encendida pero colgada. Dos revisiones malas seguidas (10 min) = se reinicia
+colgada=/tmp/hogariva-ventas-colgada
+if echo "$corriendo" | grep -qx ventas; then
+  if timeout 25 docker compose exec -T ventas python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8100/salud', timeout=15)" >/dev/null 2>&1; then
+    rm -f "$colgada"
+  elif [ -f "$colgada" ]; then
+    rm -f "$colgada"; docker compose restart ventas >/dev/null 2>&1; caidos="$caidos ventas"
+  else
+    touch "$colgada"
+  fi
+fi
 [ -z "$caidos" ] && exit 0
 docker compose up -d $caidos >/dev/null 2>&1
 sleep 20
