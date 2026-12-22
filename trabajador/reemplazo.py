@@ -98,9 +98,10 @@ DATOS = """query($id: ID!) { product(id: $id) { id handle title descriptionHtml 
   variants(first: 1) { nodes { price } } metafields(first: 30, namespace: "hogariva") { nodes { key value } } } }"""
 
 
-def de_respaldo(d, actual, unidades_fn=None):
+def de_respaldo(d, actual, unidades_fn=None, minimo=0):
     """21-dic (Luis: "si se agota uno, pasa a otro que también tenga"): el primer proveedor de RESPALDO (ya validado al
-    entrar: mismo producto, envío, margen) que hoy tenga stock de sobra. (pv, los demás) o (None, lista)."""
+    entrar: mismo producto, envío, margen) que hoy tenga stock de sobra. (pv, los demás) o (None, lista).
+    22-dic: con varios que sirven gana el de MÁS unidades, y siempre más de `minimo` (nunca cambiar a uno peor)."""
     try:
         lista = json.loads(((d.get("respaldo") or {}).get("value")) or "[]")
     except ValueError:
@@ -109,6 +110,7 @@ def de_respaldo(d, actual, unidades_fn=None):
         from trabajador import ensayo_usa as eu
         unidades_fn = eu.unidades_proveedor
     from trabajador import ensayo_usa as eu
+    mejor = None
     for i, pv in enumerate(lista):
         if not pv.get("pid") or str(pv["pid"]) == str(actual or ""):
             continue
@@ -116,13 +118,19 @@ def de_respaldo(d, actual, unidades_fn=None):
             u = unidades_fn(pv)
         except Exception:
             u = None
-        if u is not None and u >= eu.STOCK_MIN_ENTRADA:
-            return {**pv, "stock": u, "ok": True, "_de_respaldo": True}, lista[:i] + lista[i + 1:]
-    return None, lista
+        if u is not None and u >= max(eu.STOCK_MIN_ENTRADA, minimo) and (mejor is None or u > mejor[1]):
+            mejor = (i, u)
+    if mejor is None:
+        return None, lista
+    i, u = mejor
+    return {**lista[i], "stock": u, "ok": True, "_de_respaldo": True}, lista[:i] + lista[i + 1:]
 
 
-def intentar(db, gql, tok, producto_id, por_que, buscar_fn=None, unidades_fn=None):
-    """Busca y aplica un proveedor nuevo para un producto. (texto para Luis, cambió: bool)."""
+def intentar(db, gql, tok, producto_id, por_que, buscar_fn=None, unidades_fn=None, quedan=None, solo_respaldo=False):
+    """Busca y aplica un proveedor nuevo para un producto. (texto para Luis, cambió: bool).
+    quedan: unidades del actual si el cambio es por STOCK (el nuevo debe tener al menos el doble, y el actual, que es
+    bueno, queda de respaldo). None = el actual no sirve (no manda lo prometido): nunca vuelve a la lista.
+    solo_respaldo: no hace la búsqueda completa (rápido, justo antes de publicar)."""
     d = gql(tok, DATOS, {"id": producto_id}) or {}
     d = (d.get("data", d) or {}).get("product") or {}
     if not d:
@@ -138,21 +146,26 @@ def intentar(db, gql, tok, producto_id, por_que, buscar_fn=None, unidades_fn=Non
     if not img:
         return f"• {d['title'][:50]}: {por_que} y no pude buscar reemplazo (no tiene foto)", False
     actual = mf.get("ae_pid") or mf.get("cj_pid")
-    pv, resto = de_respaldo(d, actual, unidades_fn)  # los respaldos se prueban siempre (no gastan IA)
+    pv, resto = de_respaldo(d, actual, unidades_fn, minimo=2 * (quedan or 0))  # los respaldos se prueban siempre (no gastan IA)
     motivo = ""
+    if not pv and solo_respaldo:
+        return "", False
     if not pv and not toca(db, d["handle"]):  # la búsqueda completa, 1 vez al día por producto
         return "", False
     if not pv:
         pv, motivo = (buscar_fn or buscar)({"titulo": d["title"], "img": img, "precio": precio}, actual_pid=actual)
+        if pv and quedan and (pv.get("stock") or 0) < 2 * quedan:
+            pv, motivo = None, "el que encontré no tiene más stock que el de ahora"
     if not pv:
         return f"• {d['title'][:50]}: {por_que}. Busqué otro proveedor y {motivo} → queda Agotado (nadie paga sin proveedor); mañana lo intento otra vez", False
     err = aplicar(gql, tok, producto_id, pv, d.get("descriptionHtml") or "", viejas=tuple(mf))
-    if not err and pv.get("_de_respaldo"):  # el que se agotó queda al final de la lista (puede reponer)
+    if not err and (pv.get("_de_respaldo") or quedan is not None):  # el que se agotó queda al final (puede reponer)
+        resto = resto if pv.get("_de_respaldo") else pv.get("respaldos") or []
         viejo = {"fuente": mf.get("proveedor"), "pid": actual, "vid": mf.get("cj_vid"), "variante": mf.get("variante"),
                  "link": mf.get("proveedor_link"), "origen": mf.get("origen_envio")}
         gql(tok, "mutation($m: [MetafieldsSetInput!]!) { metafieldsSet(metafields: $m) { userErrors { message } } }",
             {"m": [{"ownerId": producto_id, "namespace": "hogariva", "key": "proveedores_respaldo", "type": "json",
-                    "value": json.dumps(resto + [viejo], ensure_ascii=False)}]})
+                    "value": json.dumps(resto + ([viejo] if quedan is not None and actual else []), ensure_ascii=False)}]})
     if err:
         return f"• {d['title'][:50]}: encontré otro proveedor pero Shopify no dejó guardarlo ({err[:80]})", False
     donde = "bodega EE. UU." if pv.get("origen") == "US" else f"China, {pv.get('dias') or '≤ 7 días'}"

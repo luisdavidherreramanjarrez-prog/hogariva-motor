@@ -45,8 +45,9 @@ def _vid(i, vistas, titulo="this changed my kitchen"):
 
 
 def _probar_con(monkeypatch, vids, proveedor_ok=True, stock=5000, comentarios=None, numeros=None, seguidores=1000, demo=True,
-                coherente=True):
+                coherente=True, promesa=None, respaldos=()):
     import ia
+    from trabajador import promesa_video as pvid
     import ojos
     from trabajador import nota_video as nv
     from trabajador import semana, simulacro
@@ -66,7 +67,12 @@ def _probar_con(monkeypatch, vids, proveedor_ok=True, stock=5000, comentarios=No
     monkeypatch.setattr(nv, "seguidores", lambda a: seguidores)
     monkeypatch.setattr(nv, "demo", lambda mp4, ref, prod: demo)
     monkeypatch.setattr(simulacro, "_mp4", lambda url: b"mp4")
-    monkeypatch.setattr(eu, "proveedor_cj", lambda p, tok=None: {"ok": True, "costo": 5, "envio": 4, "venta": 39.99, "ganancia": 27.79}
+    uno = [{"pieza": "brush", "es": "cepillo", "cantidad": 1, "principal": True}]
+    monkeypatch.setattr(pvid, "promesa", lambda mp4, prod, voz, texto, dur: promesa(texto) if promesa else uno)
+    monkeypatch.setattr(pvid, "paquete", lambda pv: pv.get("trae") or "brush")
+    monkeypatch.setattr(pvid, "falta", lambda prom, paq, foto=None, ver=None: None if prom is None else [
+        x["es"] for x in prom if paq and x["pieza"] not in paq])
+    monkeypatch.setattr(eu, "proveedor_cj", lambda p, tok=None: {"ok": True, "respaldos": list(respaldos), "costo": 5, "envio": 4, "venta": 39.99, "ganancia": 27.79}
                         if proveedor_ok else {"ok": False, "motivo": "CJ no tiene el mismo producto"})
     monkeypatch.setattr(eu, "coherencia_proveedor", lambda p, pv: {"coherente": coherente, "motivo": "es un engranaje de repuesto"})
     monkeypatch.setattr(eu, "unidades_proveedor", lambda pv: stock)
@@ -96,6 +102,24 @@ def test_producto_valido_con_3_ganadores(monkeypatch):
     assert "menos de" in m["4"]["motivo"]
     assert all(m[k]["ganador"] and m[k]["nota"] >= 70 for k in ("0", "3", "5", "6"))
     assert r["valido"] and r["ganadores"] == 4 and r["sirven"] == 4
+
+
+def test_lo_que_dice_el_video_lo_manda_el_proveedor(monkeypatch):
+    """22-dic (Luis): si la del video vende un combo, sale ese video, no el producto; si otro proveedor lo manda, se usa ese."""
+    b = {"pieza": "brush", "es": "cepillo", "cantidad": 1, "principal": True}
+    d = {"pieza": "plunger", "es": "destapador", "cantidad": 1, "principal": False}
+    vids = [_vid(0, 900_000), _vid(3, 400_000), _vid(5, 800_000), _vid(6, 700_000, "my combo deal")]
+    prom = lambda t: [b, d] if "combo" in t else [b]
+    r, _ = _probar_con(monkeypatch, vids, promesa=prom)
+    m = {v["url"].rsplit("/", 1)[1]: v for v in r["videos"]}
+    assert r["valido"] and r["sirven"] == 3 and not m["6"]["ganador"] and "destapador" in m["6"]["motivo"]
+    assert m["6"]["promete"] == ["1 cepillo", "1 destapador"]
+    r, _ = _probar_con(monkeypatch, vids, promesa=prom, respaldos=[{"pid": "B", "trae": "brush plunger"}])
+    assert r["sirven"] == 4 and r["proveedor"]["pid"] == "B"
+    r, _ = _probar_con(monkeypatch, vids, promesa=lambda t: [b, d])  # todos prometen el kit y nadie lo manda
+    assert not r["valido"] and r["sirven"] == 0
+    r, _ = _probar_con(monkeypatch, vids, promesa=lambda t: None)  # la IA no respondió: no se da por bueno
+    assert not r["valido"]
 
 
 def test_con_menos_de_3_ganadores_no_se_valida(monkeypatch):

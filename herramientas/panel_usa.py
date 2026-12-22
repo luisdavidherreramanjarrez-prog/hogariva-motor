@@ -189,6 +189,10 @@ def leer(db=None, medios=None, ahora=None, conversaciones=None):
             "SELECT handle, unidades, estado, actualizado FROM bm.stock_usa").fetchall()}
         for pr in prods.values():
             pr["stock"] = por_handle.get(pr["handle"])
+        from trabajador import respaldos
+        resp = respaldos.por_handle(db)
+        for pr in prods.values():
+            pr["respaldos"] = resp.get(pr["handle"])
     except Exception:
         pass
     from trabajador import escucha_usa
@@ -728,6 +732,15 @@ def _stock(st):
     return f"{u:,} unidades en el proveedor", "ok"
 
 
+def _respaldos(r):
+    """22-dic (Luis: varios proveedores por producto): cuántos hay listos para cambiar solo si se agota el actual."""
+    if not r or (not r[0] and not r[3]):
+        return "🔁 respaldos: buscando"
+    if not r[0]:
+        return "🔁 sin respaldo todavía"
+    return f"🔁 {r[0]} de respaldo" + (f" · {r[1]:,} unidades más" if r[1] else "")
+
+
 def _pinterest(x):
     """22-dic: pines creados, ventas que vinieron de Pinterest y los links que se pegan una sola vez en Pinterest."""
     if not x:
@@ -766,7 +779,8 @@ def _productos(d):
         tabla.append(f"<tr><td><a class='pr' href='{_e(p['url'])}' target='_blank'><div class='im'{_bg(p['imagen'])}></div>"
                      f"<span>{_e(p['titulo'])}</span></a></td><td class='n {'cero' if not tot else ''}'>{tot}</td>"
                      f"<td class='n'>{p['salieron']}</td><td class='n {'cero' if not p['fila'] else ''}'>{p['fila']}</td>"
-                     f"<td class='n'><span class='pill {_stock(p['stock'])[1]}'>{_e(_stock(p['stock'])[0].replace(' en el proveedor', ''))}</span></td>"
+                     f"<td class='n'><span class='pill {_stock(p['stock'])[1]}'>{_e(_stock(p['stock'])[0].replace(' en el proveedor', ''))}</span>"
+                     f"<br><small style='font-weight:500;color:#64748B'>{_e(_respaldos(p.get('respaldos')))}</small></td>"
                      f"<td class='n'>{_k((p.get('rend') or {}).get('vistas'))}</td><td class='n'>{_k((p.get('rend') or {}).get('leads'))}</td>"
                      f"<td class='n'>{_k((p.get('rend') or {}).get('pedidos'))}</td>"
                      f"<td class='col-bar'><div class='bar' style='width:{max(8, 100 * tot / mx):.0f}%'>"

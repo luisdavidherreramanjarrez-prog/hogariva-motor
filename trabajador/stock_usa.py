@@ -4,14 +4,14 @@ Antes NO había ninguno: en Shopify los productos de EE. UU. no llevan inventari
 precios viejo solo miraba el stock de AliExpress (Colombia). Si el proveedor de CJ se quedaba sin unidades, la clienta
 pagaba algo que no se podía mandar.
 
-Cada 2 horas (y justo antes de publicar cada video), por cada producto activo de EE. UU.:
+Cada hora (y justo antes de publicar cada video), por cada producto activo de EE. UU.:
   1. Pregunta al proveedor cuántas unidades quedan. AliExpress (principal): unidades del SKU que se vende (o de todo
      el producto). CJ (respaldo): del MODELO que se vende (cj_vid; si no, del producto) en la bodega de la que sale.
   2. Sin unidades → busca SOLO otro proveedor del mismo producto (trabajador/reemplazo.py) y, si lo hay, lo cambia y la
      venta sigue. Si no hay → las ofertas quedan "Agotado" (nadie paga sin proveedor), los videos se pausan y al día
      siguiente lo vuelve a intentar.
      Si quedan menos de 3 / 2 unidades, se cierran solo los Buy 3 / Buy 2 (no alcanzan).
-  3. Menos de 100 unidades → ya busca otro proveedor (no espera a que se acabe). En 0 → se pausa la venta y sigue buscando.
+  3. Menos de 100 unidades, o menos de 10 días al ritmo de ventas de hoy (viral) → ya busca otro proveedor (no espera a que se acabe). En 0 → se pausa la venta y sigue buscando.
   4. Cuando el proveedor repone → se reabre solo y los videos vuelven.
   5. Si CJ no responde → no toca nada (nunca agota por un error) y avisa si pasa 2 veces seguidas.
 Nunca pasa productos a borrador ni borra nada. No usa IA: costo 0.
@@ -73,6 +73,52 @@ def unidades(resp, origen):
                 ver(v)
     ver(resp.get("data"))
     return total if visto else 0
+
+
+COBERTURA_DIAS = 10  # 22-dic (Luis: "si un video explota en ventas"): stock para al menos 10 días al ritmo de hoy
+
+VENTAS = """query($c: String, $q: String) { orders(first: 100, after: $c, query: $q) {
+  nodes { cancelledAt displayFulfillmentStatus createdAt lineItems(first: 20) { nodes { quantity unfulfilledQuantity
+    variantTitle product { handle } } } }
+  pageInfo { hasNextPage endCursor } } }"""
+
+
+def ritmo(gql, tok, ahora=None):
+    """{handle: (unidades vendidas al día en los últimos 3 días, unidades pagadas que aún no se han despachado)}.
+    Un Buy 2 son 2 unidades del proveedor. {} si Shopify no responde (se usa el mínimo fijo de siempre)."""
+    import datetime as dt
+    ahora = ahora or dt.datetime.now(dt.timezone.utc)
+    q = f"created_at:>='{(ahora - dt.timedelta(days=15)).strftime('%Y-%m-%dT%H:%M:%SZ')}'"
+    out, cur = {}, None
+    try:
+        for _ in range(20):
+            d = gql(tok, VENTAS, {"c": cur, "q": q}) or {}
+            o = (d.get("data", d) or {}).get("orders") or {}
+            for n in o.get("nodes") or []:
+                if n.get("cancelledAt"):
+                    continue
+                creado = dt.datetime.fromisoformat(str(n["createdAt"]).replace("Z", "+00:00"))
+                for li in (n.get("lineItems") or {}).get("nodes") or []:
+                    h = (li.get("product") or {}).get("handle")
+                    if not h:
+                        continue
+                    k = necesita(li.get("variantTitle"))
+                    v, s = out.get(h, (0.0, 0))
+                    if ahora - creado <= dt.timedelta(days=3):
+                        v += k * int(li.get("quantity") or 0) / 3
+                    out[h] = (v, s + k * int(li.get("unfulfilledQuantity") or 0))
+            if not (o.get("pageInfo") or {}).get("hasNextPage"):
+                break
+            cur = o["pageInfo"]["endCursor"]
+    except Exception:
+        return {}
+    return out
+
+
+def minimo(por_dia):
+    """Unidades por debajo de las que ya se busca otro proveedor: 100, o 10 días de ventas si se vende más rápido."""
+    import math
+    return max(POCAS, math.ceil(por_dia * COBERTURA_DIAS))
 
 
 def necesita(titulo_variante):
@@ -182,10 +228,14 @@ def correr(db, gql=None, tok=None, cj_get=None, tok_cj=None, enviar=None, ae_det
         from trabajador import reemplazo
 
         def reemplazar(pid, por_que):
-            return reemplazo.intentar(db, gql, tok, pid, por_que)
+            return reemplazo.intentar(db, gql, tok, pid, por_que, quedan=quedan["u"])
+    quedan = {"u": 0}
+    ventas = ritmo(gql, tok)
     msgs, res = [], {"productos": 0, "agotados": 0, "pocas": 0, "sin_datos": 0, "cambiados": 0}
     intentos = 0
-    for p in productos(gql, tok):
+    ps = productos(gql, tok)
+    ps.sort(key=lambda p: -ventas.get(p["handle"], (0, 0))[0])  # 22-dic: primero lo que más se está vendiendo
+    for p in ps:
         res["productos"] += 1
         fila = db.execute("SELECT unidades, estado, fallos, avisado FROM bm.stock_usa WHERE handle = %s", (p["handle"],)).fetchone()
         antes_estado, fallos, avisado = (fila[1], fila[2], fila[3]) if fila else (None, 0, None)
@@ -200,13 +250,17 @@ def correr(db, gql=None, tok=None, cj_get=None, tok_cj=None, enviar=None, ae_det
                 msgs.append(f"• {p['titulo'][:50]}: CJ no me dice cuántas unidades quedan (2 veces seguidas). "
                             "No toqué nada → revísalo en CJ")
             continue
-        estado = "agotado" if u < CERRAR else "pocas" if u < POCAS else "ok"
+        por_dia, sin_enviar = ventas.get(p["handle"], (0.0, 0))
+        u = max(0, u - sin_enviar)  # lo ya pagado y sin despachar todavía va a salir de ese mismo stock
+        quedan["u"] = u
+        estado = "agotado" if u < CERRAR else "pocas" if u < minimo(por_dia) else "ok"
         txt_r = ""
         if estado != "ok" and intentos < 3:  # 21-dic (Luis): proactivo → con poco stock ya busca otro proveedor
             intentos += 1
             try:
                 txt_r, cambio = reemplazar(p["id"], "el proveedor se quedó sin unidades" if estado == "agotado"
-                                           else f"al proveedor le quedan solo {u} unidades")
+                                           else f"al proveedor le quedan solo {u} unidades"
+                                           + (f" y se venden {por_dia:.0f} al día" if por_dia >= 1 else ""))
             except Exception as e:
                 txt_r, cambio = f"• {p['titulo'][:50]}: sin unidades y la búsqueda de otro proveedor falló ({str(e)[:60]})", False
             if cambio:
@@ -280,6 +334,21 @@ def revisar_producto(db, producto, gql=None, tok=None, cj_get=None, tok_cj=None,
     if u is None:
         return None
     if u >= CERRAR:
+        return True
+    try:  # 22-dic: antes de saltar el video, el proveedor de respaldo (rápido, sin búsqueda ni IA)
+        from trabajador import reemplazo
+        txt, cambio = reemplazo.intentar(db, gql, tok, n["id"], "el proveedor se quedó sin unidades", quedan=0, solo_respaldo=True)
+    except Exception:
+        txt, cambio = "", False
+    if cambio:
+        _, abrir = decidir(vs, 10 ** 6)
+        aplicar(gql, tok, n["id"], [], abrir)
+        marcar_videos(db, n["handle"], False)
+        try:
+            from trabajador import avisar
+            avisar.enviar("📦 Stock EE. UU.:\n" + txt)
+        except Exception:
+            pass
         return True
     cerrar, _ = decidir(vs, 0)
     aplicar(gql, tok, n["id"], cerrar, [])
