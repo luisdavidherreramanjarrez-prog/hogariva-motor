@@ -266,22 +266,25 @@ def parecidas(a, b, max_bits=8):
     return bool(a and b) and bin(int(a, 16) ^ int(b, 16)).count("1") <= max_bits
 
 
+BULLETS = {}  # 21-dic: beneficios como están HOY en la página (el asistente no repite los que ya se corrigieron)
 TITULOS = {}  # 21-dic: título actual en Shopify (si se corrige en la tienda, el panel y los videos usan el nuevo)
 
 
 def activos(tok=None):
     """21-dic: {handle: foto principal} de los productos ACTIVOS en Shopify (si Luis archiva uno, sus videos no salen;
     la foto la usa el panel)."""
-    from trabajador import finanzas
+    import html
+    from trabajador import coherencia, finanzas
     tok = tok or finanzas.token()
     out, cur = {}, None
     for _ in range(20):
-        d = finanzas.gql(tok, "query($c:String){ products(first:100, after:$c, query:\"status:active\"){ nodes{ handle title "
+        d = finanzas.gql(tok, "query($c:String){ products(first:100, after:$c, query:\"status:active\"){ nodes{ handle title descriptionHtml "
                               "featuredImage{ url } } pageInfo{ hasNextPage endCursor } } }", {"c": cur})
         d = d.get("data", d)
         for n in d["products"]["nodes"]:
             out[n["handle"]] = ((n.get("featuredImage") or {}).get("url") or "")
             TITULOS[n["handle"]] = n.get("title") or ""
+            BULLETS[n["handle"]] = [html.unescape(b) for b in coherencia.bullets_de(n.get("descriptionHtml") or "")]
         if not d["products"]["pageInfo"]["hasNextPage"]:
             break
         cur = d["products"]["pageInfo"]["endCursor"]
@@ -351,6 +354,10 @@ def sincronizar(db, tok=None):
             nuevo["archivado_desde"] = dt.date.today().isoformat()
         if fotos.get(handle):
             nuevo["imagen"] = fotos[handle]
+        if BULLETS.get(handle):
+            nuevo["bullets"] = BULLETS[handle]
+        if TITULOS.get(handle) and str(d.get("incluye_en") or "").startswith("1 × ") and "(model:" not in d["incluye_en"]:
+            nuevo["incluye_en"] = f"1 × {TITULOS[handle]}"
         if TITULOS.get(handle):
             db.execute("UPDATE bm.usa_productos SET titulo = %s WHERE producto = %s AND titulo IS DISTINCT FROM %s",
                        (TITULOS[handle], producto, TITULOS[handle]))
@@ -417,6 +424,11 @@ def subir():
                                     "huella": h, "pid": pid, "ref_img": r.get("img") or "",
                                     "incluye_en": f"1 × {a['entrada']['title']}" + (f" (model: {a['textos']['model']})"
                                                                                     if a["textos"].get("model") else "")})))
+            try:  # 21-dic: los comentarios que ya se leyeron quedan para la escucha del mercado
+                from trabajador import escucha_usa
+                escucha_usa.guardar_voces(db, r["producto"], r.get("voces") or [])
+            except Exception:
+                pass
             vistos.append((h, pid))
             duenos.append(r["producto"])
             nuevos.append(f"• {a['entrada']['title']} — Buy 1 ${a['precios']['buy1']} (gana ${a['precios']['ganancia1']}) · "
@@ -435,6 +447,8 @@ def escribir_catalogo(db=None):
     db = db or conectar()
     ps = []
     stock = {}
+    from trabajador import escucha_usa
+    oido = escucha_usa.leer(db)
     try:  # 21-dic (Luis): el de atención sabe el stock y si se puede vender, igual que el panel
         for h, u, e, a in db.execute("SELECT handle, unidades, estado, actualizado FROM bm.stock_usa").fetchall():
             stock[h] = (u, e, a)
@@ -448,6 +462,8 @@ def escribir_catalogo(db=None):
         ps.append({"titulo": titulo, "handle": handle, "url": url, "precios": d.get("precios") or {},
                    "beneficios": [{"t": b} for b in d.get("bullets") or []], "entrega": d.get("entrega") or "",
                    "incluye": d.get("incluye_en") or f"1 × {titulo}",
+                   "dudas": escucha_usa.dudas(oido.get(producto)),
+                   "deseos": [x["en"] for x in (oido.get(producto) or {}).get("deseos") or []][:2],
                    "disponible": not (d.get("agotado") or e == "agotado"), "stock": u,
                    "stock_revisado": a.strftime("%Y-%m-%d %H:%M") if hasattr(a, "strftime") else None})
     carpeta = Path(os.environ.get("MEDIOS_DIR", "/medios"))
@@ -562,8 +578,11 @@ def publicar(t=None):
     vid_id, video, producto, url, titulo, datos = f
     datos = datos if isinstance(datos, dict) else json.loads(datos or "{}")
     cuentas = "".join(listas)
+    from trabajador import escucha_usa
+    oido = escucha_usa.para_reel(escucha_usa.leer(db).get(producto))  # 21-dic: qué desean, en sus palabras
     cola.encolar(db, "preparar_video", {"video": video, "producto": titulo, "link": url, "usa": True, "cuenta": cuentas,
-                                        "portada": datos.get("cover") or "", "inmediato": True},
+                                        "portada": oido.get("gancho") or datos.get("cover") or "", "escucha": oido,
+                                        "inmediato": True},
                  clave=f"usa:reel:{vid_id}:{marca}")
     db.execute("UPDATE bm.usa_videos SET estado='en_cola', franja=%s, publicado=now() WHERE id=%s", (marca, vid_id))
     return {"nota": f"{titulo} → " + " + ".join({"A": "Instagram", "B": "Facebook"}[x] for x in listas)}

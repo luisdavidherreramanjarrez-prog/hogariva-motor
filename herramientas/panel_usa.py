@@ -126,6 +126,37 @@ def _rend(r):
             + "</div>")
 
 
+def _escucha(e):
+    """Ficha del producto: qué dice el mercado (social listening), en español y con cuántos comentarios lo respaldan."""
+    if not e:
+        return "<div class='oido vac'>👂 Escucha del mercado: pendiente</div>"
+    n = e.get("utiles") or 0
+    aviso = f"<p class='al'>⚠️ {_e(e['alerta'])}</p>" if e.get("alerta") else ""
+    if e.get("estado") != "listo":
+        txt = {"pocos": f"solo {n} comentarios útiles (mínimo 30): sin conclusiones", "sin_ia": "la IA gratis no respondió; se reintenta",
+               "sin_temas": f"{n} comentarios, sin un tema claro"}.get(e.get("estado"), "sin datos")
+        return f"<div class='oido vac'>👂 {_e(txt)}</div>{aviso}"
+
+    def temas(t, xs, duda=False):
+        if not xs:
+            return ""
+        filas = "".join(
+            f"<li><b>{_e(x['es'])}</b> <i>{x['n']}</i>"
+            + ((f"<span class='si'>✔ {_e(x['respuesta'])}</span>" if x.get("respuesta") else
+                "<span class='no'>sin dato: por averiguar (no se publica)</span>") if duda else "")
+            + f"<q>{_e(x.get('cita'))}</q></li>" for x in xs)
+        return f"<h5>{t}</h5><ul>{filas}</ul>"
+    c = e.get("compradoras") or {}
+    top = (e.get("deseos") or e.get("usos") or e.get("preguntas") or e.get("objeciones") or e.get("quejas") or [{}])[0].get("es", "")
+    return (f"{aviso}<details class='oido'><summary>👂 <b>Lo que dice el mercado</b><small>{_e(top)} · {n} comentarios</small></summary>"
+            + temas("💛 Por qué lo quieren", e.get("deseos")) + temas("🛑 Qué las frena", e.get("objeciones"), True)
+            + temas("❓ Qué preguntan", e.get("preguntas"), True) + temas("🏠 Cómo lo usan", e.get("usos"))
+            + temas("😕 Quejas", e.get("quejas"))
+            + (f"<p>{c['n']} dicen que ya lo compraron; {c['fallas']} que se dañó o no sirve.</p>" if c.get("n") else "")
+            + (f"<p>Portada que usan los reels: «{_e(e['gancho'])}»</p>" if e.get("gancho") else "")
+            + "<p class='nota'>Comentarios de TikTok sobre este tipo de producto: solo para ti, nunca se muestran como reseñas.</p></details>")
+
+
 def mensajes(url=None, clave=None):
     """Conversaciones del asistente (servicio de ventas, red interna). [] si no se pueden leer."""
     return mensajes_detalle(url, clave)[0]
@@ -160,6 +191,10 @@ def leer(db=None, medios=None, ahora=None, conversaciones=None):
             pr["stock"] = por_handle.get(pr["handle"])
     except Exception:
         pass
+    from trabajador import escucha_usa
+    oido = escucha_usa.leer(db)
+    for clave_p, pr in prods.items():
+        pr["escucha"] = oido.get(clave_p)
     # 21-dic (Luis): rendimiento de cada producto en redes (vistas, likes, comentarios, compartidos, guardados),
     # leads del asistente y ventas de la tienda
     from trabajador import rendimiento_usa
@@ -218,11 +253,9 @@ def leer(db=None, medios=None, ahora=None, conversaciones=None):
     cuentas = {letra: ":" in os.environ.get(f"USA_CUENTA_{letra}", "") for letra in ("A", "B")}
     gasto = None
     try:
-        import sys
-        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "motor"))
-        import ia
-        gasto = ia.gasto_mes()
-        tope = float(getattr(ia, "TOPE_MES_USD", 0) or 0) or None
+        # 21-dic: el panel no trae motor/ia.py (por eso mostraba "—"): se lee directo de la base
+        gasto = float(db.execute("SELECT coalesce(sum(usd), 0) FROM bm.gasto_ia WHERE fecha >= date_trunc('month', now())").fetchone()[0])
+        tope = float(os.environ.get("CLAUDE_TOPE_MES_USD", "10")) or None
     except Exception:
         tope = None
     try:  # 21-dic: problemas abiertos que encontró el supervisor de catálogo
@@ -365,7 +398,7 @@ border-radius:9px;padding:4px 9px;z-index:1;display:flex;gap:5px;align-items:cen
 .mini>div:last-child{min-width:0}.mini .im{width:30px;height:40px;border-radius:8px;background:#E9EDF4 center/cover no-repeat;flex:none}
 .mini .p{overflow-wrap:anywhere}.mini .t{font-size:11.5px;font-weight:800;color:var(--mut)}.mini .p{font-size:12px;line-height:1.3;font-weight:600;margin:2px 0 4px}
 .mini .pill{padding:2px 7px;font-size:10.5px;max-width:100%;white-space:normal}
-.rend{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:8px 0}.rend div{background:#F6F8FC;border-radius:10px;padding:6px 4px;text-align:center}.rend b{display:block;font-size:13px}.rend small{font-size:10px;color:var(--mut);white-space:nowrap}.rend div{min-width:0;overflow:hidden}.mini.vacio{opacity:.6}.mini.vacio .im{background:repeating-linear-gradient(135deg,#F1F3F8 0 6px,#EAEEF4 6px 12px)}
+.rend{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:8px 0}.rend div{background:#F6F8FC;border-radius:10px;padding:6px 4px;text-align:center}.rend b{display:block;font-size:13px}.rend small{font-size:10px;color:var(--mut);white-space:nowrap}.rend div{min-width:0;overflow:hidden}.oido{background:#F6F8FC;border-radius:10px;padding:9px 11px;margin:8px 0;font-size:12.5px}.oido.vac{color:var(--mut)}.oido summary{cursor:pointer;list-style:none}.oido summary small{display:block;color:var(--mut);margin-top:2px}.oido h5{margin:12px 0 4px;font-size:12px}.oido ul{margin:0;padding:0;list-style:none}.oido li{padding:6px 0;border-top:1px solid #E3E8F1}.oido li i{font-style:normal;color:var(--mut);font-size:11px}.oido li i:before{content:\"· \"}.oido li i:after{content:\" coment.\"}.oido q,.oido .si,.oido .no{display:block;margin-top:2px}.oido q{color:var(--mut);font-size:11.5px}.oido .si{color:#16794A}.oido .no{color:#9A6700}.oido p{margin:8px 0 0}.oido .nota{color:var(--mut);font-size:11px}.prod .al{color:#B42318;font-size:12.5px;margin:6px 0}.mini.vacio{opacity:.6}.mini.vacio .im{background:repeating-linear-gradient(135deg,#F1F3F8 0 6px,#EAEEF4 6px 12px)}
 .leg{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--mut)}.leg span{display:flex;gap:6px;align-items:center}
 .leg i{width:10px;height:10px;border-radius:3px;display:inline-block}
 /* productos */
@@ -735,7 +768,7 @@ def _productos(d):
                    + (f"<span class='badge'>Buy 2 ahorra {ah}%</span>" if ah else "")
                    + f"<span class='or'>{origen}</span></div></a><div class='tx'><h4>{_e(p['titulo'])}</h4>"
                    f"<div class='vtot'><b>{p['fila'] + p['salieron']}</b><span>videos · {p['salieron']} salieron · {p['fila']} en fila</span></div>"
-                   + _rend(p.get("rend")) +
+                   + _rend(p.get("rend")) + _escucha(p.get("escucha")) +
                    f"<div class='precios'><div><small>Buy 1</small><b>{_m(b1)}</b></div><div><small>Buy 2</small><b>{_m(b2)}</b></div>"
                    f"<div class='g'><small>Ganas</small><b>{_m(pr.get('ganancia1'))}</b></div></div>"
                    f"<div class='pie'><span class='pill {_stock(p['stock'])[1]}'>📦 {_e(_stock(p['stock'])[0])}</span>"

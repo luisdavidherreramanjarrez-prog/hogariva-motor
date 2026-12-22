@@ -169,6 +169,10 @@ def _ficha_en(p):
                   "Never promise more units than that.")
     if p.get("incluye"):
         ls.append(f"What the customer receives: {p['incluye']}")
+    if p.get("deseos"):  # 21-dic (Luis): escucha del mercado (para entenderla, no para citarlo)
+        ls.append("Why shoppers usually want it (context only, never quote it as a review): " + "; ".join(p["deseos"]))
+    for q in (p.get("dudas") or [])[:4]:
+        ls.append(f"Common doubt: {q.get('q')} → Honest answer: {q.get('a')}")
     return "\n".join(ls)
 
 

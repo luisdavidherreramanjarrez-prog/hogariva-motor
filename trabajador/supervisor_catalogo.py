@@ -242,10 +242,16 @@ def correr(db, gql=None, tok=None, enviar=None, coh=None, huella=None, parecidas
                     arreglos.append(f"• {p['titulo'][:50]}: {problema} → lo SOLUCIONÉ: ahora se llama «{p['_titulo']}»")
                     continue
             if area == "textos" and p.get("_bullets"):
+                from trabajador import escucha_usa  # sus respuestas salían de lo corregido: se rehacen en la próxima escucha
                 r = gql(tok, "mutation($p: ProductUpdateInput!) { productUpdate(product: $p) { userErrors { message } } }",
-                        {"p": {"id": p["id"], "descriptionHtml": coh.cambiar_bullets(p["html"], p["_bullets"])}}) or {}
+                        {"p": {"id": p["id"], "descriptionHtml": escucha_usa.BLOQUE.sub("", coh.cambiar_bullets(p["html"], p["_bullets"]))}}) or {}
                 r = r.get("data", r)
                 if not (r.get("productUpdate") or {}).get("userErrors"):
+                    try:
+                        db.execute("UPDATE bm.escucha_usa e SET actualizado = 'epoch' FROM bm.usa_productos u "
+                                   "WHERE u.producto = e.producto AND u.handle = %s", (p["handle"],))
+                    except Exception:
+                        pass
                     arreglos.append(f"• {p['titulo'][:50]}: {problema} → lo SOLUCIONÉ: descripción corregida")
                     continue
             if area == "proveedor" and intentos < MAX_REEMPLAZOS:

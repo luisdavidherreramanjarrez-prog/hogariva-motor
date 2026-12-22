@@ -514,6 +514,7 @@ def probar(p, tok=None):
     base.revisar_portadas(p, vids)
     ref = ia.bajar_imagen(p["img"])
     ahora = time.time()
+    voces = []
     for v in vids:
         motivo, m = None, {"vistas": v["play_count"],
                            "dias": round((ahora - v["create_time"]) / 86400) if v.get("create_time") else None}
@@ -540,7 +541,9 @@ def probar(p, tok=None):
             elif v["idioma"] is None:
                 motivo = "no se pudo escuchar"
         if not motivo:
-            c = intencion(semana.comentarios(v))
+            textos = semana.comentarios(v)
+            voces.extend(textos)  # 21-dic (Luis): escucha del mercado: ya no se botan, sirven para vender el producto
+            c = intencion(textos)
             v["comentarios"] = c
             m["pide"] = c["pide"] if c["leidos"] >= 5 else None
             v["vende"] = c["leidos"] >= VENDE_LEIDOS and c["pide"] >= VENDE_PIDE
@@ -561,7 +564,13 @@ def probar(p, tok=None):
     # 'sirven' = videos que entran a la fila (usa.subir sube el producto solo si es > 0)
     r["sirven"] = len(ganadores) if r["valido"] else 0
     r["venden"] = sum(1 for v in ganadores if v.get("vende")) if r["valido"] else 0
-    if not r["valido"]:
+    from trabajador import escucha_usa
+    r["voces"] = escucha_usa.limpiar(voces)[:400]
+    malo = escucha_usa.riesgo(voces)
+    if r["valido"] and malo:  # 21-dic: viral pero se daña → no entra (quejas y reembolsos)
+        r["valido"], r["sirven"], r["venden"] = False, 0, 0
+        r["motivo"] = malo
+    elif not r["valido"]:
         r["motivo"] = f"solo {len(ganadores)} video(s) ganador(es); hacen falta {nv.MIN_GANADORES}"
     for v in vids:
         if v.get("motivo"):
