@@ -204,6 +204,13 @@ class Catalogo:
                 mejor, puntos = p, n
         return mejor if puntos >= 1 else None
 
+    def por_palabra(self, texto):
+        """22-dic: el producto cuya palabra clave escribió (CART, SOAP…), en un mensaje corto y si nombra uno solo."""
+        from ventas.nucleo import normalizar
+        w = normalizar(texto).split()
+        ps = [p for p in self.productos() if p.get("palabra") and p["palabra"].upper() in w]
+        return ps[0] if len(ps) == 1 and len(w) <= 6 else None
+
     def por_link(self, link):
         link = str(link or "").split("?")[0].rstrip("/")
         h = link.rsplit("/", 1)[-1] if "/products/" in link else ""
@@ -358,7 +365,11 @@ class Asistente:
         """20-dic: Estados Unidos. Responde en el idioma de la clienta; a Luis le llega TODO en español (traducción
         de lo que ella dijo y una respuesta lista para copiar), así el idioma no es una barrera."""
         import re
-        prod = (self.cat.por_link((lead or {}).get("link")) if lead else None) or self.cat.buscar(texto)
+        # 22-dic: 1) la palabra que acaba de escribir, 2) el video que comentó, 3) la palabra de antes en el chat, 4) el título
+        prod = (self.cat.por_palabra(texto) or (self.cat.por_link((lead or {}).get("link")) if lead else None)
+                or next((p for s, t in reversed(historial) if s == "entra" for p in [self.cat.por_palabra(t)] if p), None)
+                or self.cat.buscar(texto))
+        pide_palabra = bool(self.cat.por_palabra(texto))
         otros = ", ".join(p.get("titulo", "") for p in self.cat.productos()[:15])
         conv = "\n".join(f"{'Customer' if s == 'entra' else 'Hogariva'}: {t}" for s, t in historial[-8:])
         prompt = (f"{REGLAS_EN}\n\nPRODUCT DATA SHE IS INTERESTED IN:\n{_ficha_en(prod) or 'Unknown which product.'}\n\n"
@@ -372,7 +383,7 @@ class Asistente:
         resp = str(o["respuesta"]).strip()[:700] or PASAR_EN
         if esc and not any(w in resp.lower() for w in ("teammate", "team", "compañer", "equipo", "persona")):
             resp = resp + "\n\n" + PASAR_EN
-        pide = bool(set(re.findall(r"[A-Z]+", texto.upper())) & set(INTENCION))
+        pide = pide_palabra or bool(set(re.findall(r"[A-Z]+", texto.upper())) & set(INTENCION))
         if not esc and prod and (o.get("mostrar_producto") or pide) and prod.get("url") not in resp:
             resp = resp + "\n\n" + tarjeta_en(prod, nombre)
         tipo = str(o.get("tipo") or "")

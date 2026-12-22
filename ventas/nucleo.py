@@ -144,7 +144,7 @@ class Productos:
                     t = json.loads((m.parent / "textos.json").read_text(encoding="utf-8"))
                     if t.get("link"):
                         return {"titulo": man.get("producto") or "este producto", "link": t["link"],
-                                "palabra": (man.get("edicion") or {}).get("palabra")}
+                                "palabra": (man.get("edicion") or {}).get("palabra") or t.get("palabra")}
             except Exception:
                 continue
         return None
@@ -233,7 +233,14 @@ class Ventas:
         red = z.get("plataforma") or "instagram"
         prod = self.p.por_media(media) or self.p.por_media(z.get("post"))  # el id de la red puede faltar al publicar
         en = os.environ.get("MERCADO", "US").upper() == "US"
-        if not tiene_palabra(texto, (prod or {}).get("palabra")) and not (en and any(tiene_palabra(texto, p) for p in PALABRAS_EN)):
+        cat = getattr(self.asis, "cat", None) if self.asis else None
+        if en and cat and not prod:  # video sin identificar: la palabra que escribió dice cuál producto es
+            pp = cat.por_palabra(texto)
+            prod = {"titulo": pp["titulo"], "link": pp["url"], "palabra": pp["palabra"]} if pp else None
+        palabra = (prod or {}).get("palabra")
+        if en and len(normalizar(texto).split()) > 5:
+            palabra = None  # "my old cart broke last week…" es una charla, no está pidiendo el link
+        if not tiene_palabra(texto, palabra) and not (en and any(tiene_palabra(texto, p) for p in PALABRAS_EN)):
             return {"accion": "sin palabra clave"}
         mensaje = texto_privado(quien.get("username"), prod) if prod else TEXTO_SIN_PRODUCTO
         ficha = self.asis.cat.por_link(prod.get("link")) if (prod and self.asis and getattr(self.asis, "cat", None)) else None

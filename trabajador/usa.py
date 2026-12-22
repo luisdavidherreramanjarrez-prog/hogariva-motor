@@ -442,6 +442,43 @@ def subir():
     return {"nota": f"{len(nuevos)} productos subidos" + (f" · {len(notas)} con problema" if notas else ""), "problemas": notas}
 
 
+# 22-dic (Luis: "si en todos piden LINK, el de atención no va a saber cuál es"): cada producto tiene SU palabra. Primero
+# las que dicen qué es; se usa la primera que esté en el título y que no tenga ya otro producto.
+SUSTANTIVOS = ("ottoman dresser bookshelf cart mop deck olive glove soap shoe basket toilet towel scrub closet bench rack "
+               "lamp rug pillow blanket curtain mirror vacuum steamer hanger drawer bin jar knife pan sink shower faucet "
+               "table chair stool desk shelf plant tree pet brush box bag holder organizer dispenser").split()
+VACIAS = set("with for and the from set pack tier tall wide size inch gallon cube metal plastic wood fabric mesh self pure "
+             "white black gray grey khaki brown beige blue green pink large small narrow mini new durable portable foldable "
+             "expandable adjustable rotating rolling wall mounted mount over under door drill drilling press down no free "
+             "price info link links cost details home house kitchen storage wheels tray top look style pads refill disposable".split())
+
+
+def elegir_palabra(titulo, usadas):
+    """Una palabra corta en inglés, fácil de escribir y que no tenga otro producto (CART, SOAP, OTTOMAN)."""
+    usadas = {str(u).upper() for u in usadas}
+    ws = re.findall(r"[a-z]+", str(titulo or "").lower())
+    resto = [w for w in reversed(ws) if 3 <= len(w) <= 10 and w not in VACIAS]
+    cand = [w.upper() for w in [s for s in SUSTANTIVOS if s in ws] + resto]
+    for c in cand:
+        if c not in usadas:
+            return c
+    base = (cand or ["HOME"])[0]
+    return next(f"{base}{i}" for i in range(2, 999) if f"{base}{i}" not in usadas)
+
+
+def asignar_palabras(db):
+    """Le pone palabra a los productos que no tienen. La que ya tiene uno NO cambia nunca: está escrita en sus videos."""
+    filas = [(p, t, d if isinstance(d, dict) else json.loads(d or "{}")) for p, t, d in db.execute(
+        "SELECT producto, titulo, datos FROM bm.usa_productos WHERE handle IS NOT NULL ORDER BY creado, producto").fetchall()]
+    puestas = {p: d["palabra"] for p, _, d in filas if d.get("palabra")}
+    for p, t, d in filas:
+        if p not in puestas:
+            puestas[p] = elegir_palabra(t, puestas.values())
+            db.execute("UPDATE bm.usa_productos SET datos = coalesce(datos, '{}'::jsonb) || %s::jsonb WHERE producto = %s",
+                       (json.dumps({"palabra": puestas[p]}), p))
+    return puestas
+
+
 def escribir_catalogo(db=None):
     """/medios/catalogo_usa.json: lo lee el asistente de mensajes (Vocero) para contestar con datos REALES."""
     db = db or conectar()
@@ -449,6 +486,7 @@ def escribir_catalogo(db=None):
     stock = {}
     from trabajador import escucha_usa
     oido = escucha_usa.leer(db)
+    palabras = asignar_palabras(db)
     try:  # 21-dic (Luis): el de atención sabe el stock y si se puede vender, igual que el panel
         for h, u, e, a in db.execute("SELECT handle, unidades, estado, actualizado FROM bm.stock_usa").fetchall():
             stock[h] = (u, e, a)
@@ -459,7 +497,7 @@ def escribir_catalogo(db=None):
             "AND NOT coalesce((datos->>'archivado')::boolean, false) ORDER BY creado").fetchall():
         d = datos if isinstance(datos, dict) else json.loads(datos or "{}")
         u, e, a = stock.get(handle, (None, None, None))
-        ps.append({"titulo": titulo, "handle": handle, "url": url, "precios": d.get("precios") or {},
+        ps.append({"titulo": titulo, "handle": handle, "palabra": palabras.get(producto) or "", "url": url, "precios": d.get("precios") or {},
                    "beneficios": [{"t": b} for b in d.get("bullets") or []], "entrega": d.get("entrega") or "",
                    "incluye": d.get("incluye_en") or f"1 × {titulo}",
                    "dudas": escucha_usa.dudas(oido.get(producto)),
@@ -542,6 +580,7 @@ def publicar(t=None):
                 db = conectar()
                 cargar(db)
                 sincronizar(db)
+                escribir_catalogo(db)  # 22-dic: el de atención ve precio, stock y palabra al día
             except Exception:
                 pass
         return {"nota": "fuera de horario"}
@@ -581,6 +620,7 @@ def publicar(t=None):
     from trabajador import escucha_usa
     oido = escucha_usa.para_reel(escucha_usa.leer(db).get(producto))  # 21-dic: qué desean, en sus palabras
     cola.encolar(db, "preparar_video", {"video": video, "producto": titulo, "link": url, "usa": True, "cuenta": cuentas,
+                                        "palabra": asignar_palabras(db).get(producto) or "",
                                         "portada": oido.get("gancho") or datos.get("cover") or "", "escucha": oido,
                                         "inmediato": True},
                  clave=f"usa:reel:{vid_id}:{marca}")

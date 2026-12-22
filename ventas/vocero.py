@@ -47,6 +47,16 @@ class CerebroVocero:
     def _post(self, ruta, cuerpo):
         return self.s.post(self.url + ruta, json=cuerpo, headers={"X-API-Key": self.llave}, timeout=30)
 
+    def _lead(self, usuario, contacto):
+        """22-dic: el video que comentó. El comentario se guardó con su id de la red ("55") y aquí llega como "ig:55":
+        antes no se encontraban y el asistente no sabía de cuál producto hablaba."""
+        ident = str(contacto.get("identity") or "")
+        for u in (usuario, ident, ident.split(":", 1)[-1]):
+            ld = self.a.ultimo_lead(u) if u else None
+            if ld:
+                return ld
+        return None
+
     def atender(self, d):
         """Contesta un turno. Devuelve lo que hizo (para pruebas y registro)."""
         if d.get("type"):  # eventos que no son un turno (conversation.deleted): nada que contestar
@@ -66,7 +76,7 @@ class CerebroVocero:
             self._post("/api/bot/typing", {"conversationId": cid})
         except Exception:
             pass
-        r = self.asis.responder(texto, self.a.historial(usuario)[:-1], self.a.ultimo_lead(usuario),
+        r = self.asis.responder(texto, self.a.historial(usuario)[:-1], self._lead(usuario, contacto),
                                 contacto.get("displayName") or "")
         self._post("/api/bot/messages", {"conversationId": cid, "text": r["respuesta"], "dispatchId": d.get("dispatchId"),
                                          "dropIfSuperseded": True})

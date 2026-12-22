@@ -179,3 +179,31 @@ def test_el_aviso_se_pide_tambien_para_facebook():
             return type("R", (), {"status_code": 200, "content": b"", "json": lambda s: {}})()
     zc.registrar_webhook("https://x/zernio/webhook", "s", llave="k", sesion=S())
     assert puesto["accountIds"] == ["I", "F"]
+
+
+def test_usa_cada_producto_con_su_palabra(tmp_path, monkeypatch):
+    """22-dic (Luis): si en todos los videos piden LINK, por mensaje directo no se sabe cuál producto es."""
+    from ventas.vocero import CerebroVocero
+    monkeypatch.setenv("MERCADO", "US")
+    f = tmp_path / "c.json"
+    p = lambda t, w: {"titulo": t, "handle": w.lower(), "palabra": w, "url": f"https://hogariva.shop/products/{w.lower()}",
+                      "precios": {"buy1": 50}, "beneficios": []}
+    f.write_text(json.dumps({"productos": [p("Rolling Storage Cart", "CART"), p("Dish Dispenser", "SOAP")]}))
+    a = Asistente(Catalogo(str(f)), llamar_ia=lambda x: {"respuesta": "Sure!", "escalar": False})
+    assert "/products/soap" in a.responder("Soap", [], None)["respuesta"]
+    assert "/products/soap" in a.responder("soap pls", [], {"link": "https://hogariva.shop/products/cart"})["respuesta"]  # manda lo último
+    assert "/products/cart" in a.responder("how much?", [("entra", "CART"), ("sale", "ok")], None)["respuesta"]
+    assert "/products/" not in a.responder("LINK", [], None)["respuesta"]  # no adivina: pregunta cuál vio
+    assert a.cat.por_palabra("cart or soap") is None
+    # comentó un video y luego escribió: el asistente sabe cuál video fue
+    alm = Almacen()
+    alm.lead(usuario="55", producto="Cart", link="https://hogariva.shop/products/cart")
+    assert CerebroVocero(a, alm)._lead("vocero:ig:55", {"identity": "ig:55"})["producto"] == "Cart"
+    # comentario en un video que no se pudo identificar: la palabra basta
+    s = Sesion()
+    v = Ventas(Almacen(), Productos(str(tmp_path)), zc.InstagramZernio(llave="k", sesion=s), asistente=a)
+    com = lambda i, t: v._comentario(zc.convertir({"event": "comment.received", "account": {"id": "F", "platform": "facebook"},
+                       "comment": {"id": i, "text": t, "platformPostId": "x", "author": {"id": "u", "username": "kim"}}}))
+    com("1", "cart please")
+    assert "/products/cart" in s.llamadas[0][1]["message"]
+    assert com("2", "my old cart broke last week and I cried")["accion"] == "sin palabra clave"
