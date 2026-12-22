@@ -43,15 +43,23 @@ def test_descripcion_sin_promesas_ni_numeros_inventados():
     assert pt.describir(p, t, lambda x: 1 / 0) == base and "Padded linen seat" in base
 
 
-def test_rota_productos_y_fotos_sin_repetir():
+def test_reutiliza_fotos_sin_que_se_vean_repetidas():
+    """Simula 60 días con 2 productos de 2 fotos."""
     ps = [{"handle": h, "titulo": "Ottoman Bench", "fotos": [f"https://c/{h}1.jpg?v=1", f"https://c/{h}2.jpg"], "bullets": []} for h in "ab"]
-    hechos, orden = set(), []
-    while (s := pt.siguiente(ps, hechos)):
-        p, f, t = s
-        assert (p["handle"], pt.base_foto(f), t) not in hechos
-        hechos.add((p["handle"], pt.base_foto(f), t))
-        orden.append((p["handle"], pt.base_foto(f)))
-    assert orden[:4] == [("a", "a1.jpg"), ("b", "b1.jpg"), ("a", "a2.jpg"), ("b", "b2.jpg")] and len(orden) == 12
+    hechos, por_dia = [], []
+    for dia in range(60):
+        n = 0
+        while (s := pt.siguiente(ps, [(h, f, t, z, dia - d) for h, f, t, z, d in hechos])):
+            p, f, t, z = s
+            x = (p["handle"], pt.base_foto(f), t, z)
+            assert x not in {y[:4] for y in hechos}
+            antes = [y for y in hechos if y[:2] == x[:2]]
+            assert all(dia - y[4] >= 7 for y in antes) and (not antes or antes[-1][3] != z)  # descansó y cambió de diseño
+            assert not [y for y in hechos if y[0] == x[0] and y[4] == dia]  # uno por producto al día
+            hechos.append((*x, dia))
+            n += 1
+        por_dia.append(n)
+    assert por_dia[0] == 2 and por_dia[1] == 2 and por_dia[2] == 0 and por_dia[7] == 2 and len(hechos) >= 30
 
 
 @pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
@@ -85,13 +93,16 @@ def test_ronda_completa(tmp_path, monkeypatch):
     # si la IA no puede mirar las fotos, no sale ningún pin feo
     assert pt.correr(db, gql, "t", bajar, lambda x: None, tmp_path, ver=lambda p, f: None)["nuevos"] == 0
     r = pt.correr(db, gql, "t", bajar, lambda x: None, tmp_path, ver=ver)
-    assert r == {"nuevos": 6, "pedidos": 1, "sin_foto_buena": []} and miradas == [4, 4]
+    assert r == {"nuevos": 2, "pedidos": 1, "sin_foto_buena": []} and miradas == [4, 4]  # uno por producto al día
     assert pt.correr(db, gql, "t", bajar, lambda x: None, tmp_path, ver=ver)["nuevos"] == 0 and miradas == [4, 4]  # cupo; no las mira dos veces
+    for _ in range(2):  # pasan los días
+        db.execute("UPDATE bm.pines SET creado = creado - interval '1 day'")
+        assert pt.correr(db, gql, "t", bajar, lambda x: None, tmp_path, ver=ver)["nuevos"] >= 1
     usadas = [f for (f,) in db.execute("SELECT foto FROM bm.pines WHERE handle='cart' ORDER BY id").fetchall()]
     assert usadas == ["cart0.jpg", "cart3.jpg", "cart2.jpg"]  # la mejor primero; la 1 trae texto encima
     x = ET.parse(tmp_path / "pinterest" / "living.xml").getroot()
     items = x.findall("channel/item")
-    assert x.get("version") == "2.0" and len(items) == 3
+    assert x.get("version") == "2.0" and len(items) == 2
     for i in items:
         assert i.find("link").text.startswith("https://hogariva.shop/products/otto?utm_source=pinterest&utm_medium=organic")
         assert (tmp_path / "pinterest" / i.find("enclosure").get("url").rsplit("/", 1)[-1]).exists()
@@ -101,7 +112,7 @@ def test_ronda_completa(tmp_path, monkeypatch):
     s = pt.resumen(db)
     from herramientas import panel_usa
     h = panel_usa._pinterest(s)
-    assert "6 pines" in h and "1 pedidos" in h and "https://srv/medios/pinterest/kitchen.xml" in h and panel_usa._pinterest(None) == ""
+    assert "5 pines" in h and "1 pedidos" in h and "https://srv/medios/pinterest/kitchen.xml" in h and panel_usa._pinterest(None) == ""
     db.execute("UPDATE bm.pin_fotos SET texto=true WHERE foto='otto3.jpg'")
     assert pt.lista(db, "living").count("<item>") == 1  # un pin con foto mala se retira de la lista
     # si cambia el nombre de la tienda, los pines viejos no salen con la marca nueva
@@ -112,6 +123,12 @@ def test_ronda_completa(tmp_path, monkeypatch):
 def test_en_enero_salen_mas_de_organizacion():
     import datetime as dt
     assert pt.peso("closet", dt.date(2027, 1, 5)) == 2 and pt.peso("closet", dt.date(2027, 5, 5)) == 1 and pt.peso("living", dt.date(2027, 1, 5)) == 1
+
+
+def test_tres_disenos_distintos():
+    import pin
+    a = [pin.crear("Closet Organization Ideas", _foto(), "Hogariva", "hogariva.shop", 0, z) for z in range(pin.DISENOS)]
+    assert len(set(a)) == 3 and all(a)
 
 
 def test_pin_llena_con_la_foto_y_no_corta_las_de_fondo_blanco():

@@ -6,7 +6,7 @@ empresa y verificar la página. Aquí se arma esa lista:
   - una lista por tablero (cocina, clóset, limpieza y baño, sala y decoración);
   - título como lo buscaría ella ("Small Closet Organizer Ideas") y descripción solo con datos de la página;
   - solo fotos bonitas: una IA gratis califica cada una y se descartan las que traen textos, flechas o collages;
-  - nunca la misma foto con el mismo título; rota: primero el producto con menos pines.
+  - un pin por producto al día; una foto descansa 7 días y vuelve con otro título y otro diseño; rota: primero el producto con menos pines.
 Las ventas que llegan de Pinterest se cuentan por el origen del pedido en Shopify. Los clics se ven en Pinterest.
 IA: solo gratis. Costo: 0.
 """
@@ -24,12 +24,15 @@ sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(RAIZ / "motor"))
 sys.path.insert(0, str(RAIZ / "contenido"))
 
-POR_DIA = int(os.environ.get("PINES_DIA", "10"))
+POR_DIA = int(os.environ.get("PINES_DIA", "5"))
 MAX_LISTA = 30  # lo que ve Pinterest de una vez: al conectarla no salen cientos de golpe
 SQL = """CREATE TABLE IF NOT EXISTS bm.pines (
   id bigserial PRIMARY KEY, marca text NOT NULL, handle text NOT NULL, foto text NOT NULL, tablero text NOT NULL,
   titulo text NOT NULL, descripcion text NOT NULL, imagen text NOT NULL, link text NOT NULL,
   creado timestamptz NOT NULL DEFAULT now(), UNIQUE (marca, handle, foto, titulo));
+ALTER TABLE bm.pines ADD COLUMN IF NOT EXISTS diseno int NOT NULL DEFAULT 0;
+ALTER TABLE bm.pines DROP CONSTRAINT IF EXISTS pines_marca_handle_foto_titulo_key;
+CREATE UNIQUE INDEX IF NOT EXISTS pines_sin_repetir ON bm.pines (marca, handle, foto, titulo, diseno);
 CREATE TABLE IF NOT EXISTS bm.pin_fotos (
   foto text NOT NULL, handle text NOT NULL, nota int NOT NULL, texto boolean NOT NULL, producto_ok boolean NOT NULL,
   visto timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (handle, foto));
@@ -208,21 +211,35 @@ def describir(p, titulo, escribir=None):
     return t[:480] if 60 <= len(t) <= 480 and not nuevos and not malas else base
 
 
+DESCANSO = 7  # días antes de volver a usar una foto (con otro título y otro diseño)
+
+
 def siguiente(ps, hechos):
-    """(producto, foto, título) que falta. hechos = {(handle, foto, título)}. Primero el que tiene menos pines; dentro del
-    producto, primero fotos que no han salido."""
-    cuenta, veces = {}, {}
-    for h, f, _t in hechos:
+    """(producto, foto, título, diseño) que toca, o None. hechos = [(handle, foto, título, diseño, hace cuántos días)].
+    22-dic (Luis: "no tenemos esa cantidad de fotos"): un pin por producto al día y cada foto descansa 7 días; cuando
+    vuelve, cambia el título Y el diseño. Si no hay nada que se vea nuevo, no sale nada (repetir baja el alcance)."""
+    import pin
+    cuenta, veces, ultima, usados = {}, {}, {}, set()
+    for h, f, t, z, dias in hechos:
         cuenta[h] = cuenta.get(h, 0) + 1
         veces[(h, f)] = veces.get((h, f), 0) + 1
+        ultima[(h, f)] = min(dias, ultima.get((h, f), 10 ** 6))
+        ultima[h] = min(dias, ultima.get(h, 10 ** 6))
+        usados.add((h, f, t, z))
     for p in sorted(ps, key=lambda p: (cuenta.get(p["handle"], 0) / peso(tablero(p["titulo"])), p["handle"])):
-        ts = titulos_de(p["titulo"])
-        n = cuenta.get(p["handle"], 0)
-        for f in sorted(p["fotos"], key=lambda f: (veces.get((p["handle"], base_foto(f)), 0), p["fotos"].index(f))):
-            for k in range(len(ts)):
-                t = ts[(n + k) % len(ts)]
-                if (p["handle"], base_foto(f), t) not in hechos:
-                    return p, f, t
+        h = p["handle"]
+        if ultima.get(h, 99) < 1:
+            continue
+        ts, n = titulos_de(p["titulo"]), cuenta.get(h, 0)
+        for f in sorted(p["fotos"], key=lambda f: (veces.get((h, base_foto(f)), 0), p["fotos"].index(f))):
+            b = base_foto(f)
+            if ultima.get((h, b), 99) < DESCANSO:
+                continue
+            v = veces.get((h, b), 0)
+            for k in range(len(ts) * pin.DISENOS):
+                t, z = ts[(n + k) % len(ts)], (v + k // len(ts)) % pin.DISENOS
+                if (h, b, t, z) not in usados:
+                    return p, f, t, z
     return None
 
 
@@ -304,15 +321,16 @@ def correr(db, gql=None, tok=None, bajar=None, escribir=None, medios=None, ver=N
             else:
                 sin_foto.append(p["titulo"] + (" (no pude mirar sus fotos)" if fs is None else ""))
         r["sin_foto_buena"] = sin_foto
-        hechos = {tuple(x) for x in db.execute("SELECT handle, foto, titulo FROM bm.pines WHERE marca=%s", (marca(),)).fetchall()}
+        hechos = [tuple(x) for x in db.execute("SELECT handle, foto, titulo, diseno, now()::date - creado::date FROM bm.pines WHERE marca=%s",
+                                               (marca(),)).fetchall()]
         malas = set()
         while hoy + r["nuevos"] < POR_DIA:
             s = siguiente([{**p, "fotos": [f for f in p["fotos"] if f not in malas]} for p in ps], hechos)
             if not s:
                 break
-            p, foto, titulo = s
+            p, foto, titulo, diseno = s
             b = bajar(foto)
-            jpg = pin.crear(titulo, b, marca(), tienda().split("//")[-1], len(hechos)) if b else None
+            jpg = pin.crear(titulo, b, marca(), tienda().split("//")[-1], len(hechos), diseno) if b else None
             if not jpg:
                 malas.add(foto)
                 continue
@@ -320,11 +338,11 @@ def correr(db, gql=None, tok=None, bajar=None, escribir=None, medios=None, ver=N
             (carpeta / nombre).write_bytes(jpg)
             pid = db.execute("SELECT nextval(pg_get_serial_sequence('bm.pines','id'))").fetchone()[0]
             link = f"{tienda()}/products/{p['handle']}?utm_source=pinterest&utm_medium=organic&utm_campaign=pin{pid}"
-            db.execute("INSERT INTO bm.pines (id, marca, handle, foto, tablero, titulo, descripcion, imagen, link) "
-                       "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+            db.execute("INSERT INTO bm.pines (id, marca, handle, foto, tablero, titulo, descripcion, imagen, link, diseno) "
+                       "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
                        (pid, marca(), p["handle"], base_foto(foto), tablero(p["titulo"]), titulo, describir(p, titulo, escribir),
-                        f"{base}/{nombre}", link))
-            hechos.add((p["handle"], base_foto(foto), titulo))
+                        f"{base}/{nombre}", link, diseno))
+            hechos.append((p["handle"], base_foto(foto), titulo, diseno, 0))
             r["nuevos"] += 1
     for k in TABLEROS:
         tmp = carpeta / f"{k}.tmp"
