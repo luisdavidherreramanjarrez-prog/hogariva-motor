@@ -46,6 +46,9 @@ HOW YOU WRITE THE PUBLIC REPLY ("respuesta")
 - Do NOT sell, and do NOT mention prices, links or the store, unless she asks about the product.
 - Disagreement or teasing: good humor, never defensive.
 
+PRIVACY: this is public. Never mention anything a person told us in private messages, nor that we have talked in private
+(except saying that you just messaged her when she asked for the link).
+
 FACTS: only use the product data below. If she asks something it doesn't answer, say you'll check. Never invent. Never say or
 imply you own or tried the product, have kids or a house, or are human. If she asks if you are a bot, say honestly that you are
 Hogariva's virtual assistant and that real people are behind it.
@@ -145,7 +148,8 @@ class Social:
         cat = getattr(self.asis, "cat", None)
         ficha = cat.por_link((prod or {}).get("link")) if (cat and prod) else None
         nombre = nombre_de(c.get("author"))
-        previas = "\n".join(f"{'Her' if s == 'entra' else 'You'}: {t}" for s, t in self.a.historial(usuario, 8)) if usuario else ""
+        previas = "\n".join(f"{'Her' if s == 'entra' else 'You'}: {t}" for s, t in self.a.historial(usuario, 40)
+                            if t.startswith(MARCA)) if usuario else ""  # solo lo público: dijo "your twins" en un comentario y eso era de un DM
         prompt = (f"{REGLAS_COMENTARIO}\n\nVIDEO / PRODUCT DATA:\n{_ficha_en(ficha) or (prod or {}).get('titulo') or 'unknown product'}\n\n"
                          f"WHAT YOU TWO SAID BEFORE:\n{previas or '(first time)'}\n\n"
                          f"{aprender.para_prompt(self.a)}\n\n"

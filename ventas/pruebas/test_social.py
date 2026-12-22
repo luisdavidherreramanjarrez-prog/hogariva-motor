@@ -257,3 +257,13 @@ def test_usa_emma_usa_lo_aprendido_y_marca_las_pruebas(armar):
     assert all("When she jokes: joke back" in p for p in so.prompts)
     assert so.a.db.execute("SELECT usuario FROM de_prueba").fetchall() == [("u9",)]
     assert so.a.db.execute("SELECT etapa FROM etapas").fetchall() == [("charla",)]
+
+
+def test_usa_lo_privado_nunca_sale_en_un_comentario(armar):
+    """22-dic: en la prueba real contestó en público "Do your twins have one?" y lo de los gemelos se lo dijeron por DM."""
+    so = armar({"respuesta": "Oh no", "tipo": "charla"}, {"respuesta": "Ha, same", "tipo": "charla"}, {"respuesta": "Yes", "tipo": "charla"})
+    dm(so, "1", "my dad is in the hospital and I have twins", sender={"id": "u-kim", "username": "kim"})
+    com(so, "2", "love this closet")
+    assert "hospital" not in so.prompts[1] and "twins" not in so.prompts[1]
+    com(so, "3", "me again")
+    assert "love this closet" in so.prompts[2]  # lo público sí lo recuerda
