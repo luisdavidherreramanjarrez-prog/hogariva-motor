@@ -295,8 +295,8 @@ def test_palabra_unica_por_producto():
     for t in titulos:
         ws.append(usa.elegir_palabra(t, ws))
     print(ws)
-    assert ws[:15] == ["TOILET", "SCRUB", "SHOE", "MOP", "TOWEL", "OTTOMAN", "DECK", "BOOKSHELF", "CART", "DRESSER", "OLIVE",
-                       "BASKET", "CLOSET", "SOAP", "GLOVE"]
+    assert ws[:15] == ["RESTROOM", "GROUT", "SNEAKERS", "MOP", "TOWELS", "OTTOMAN", "BACKYARD", "SHELFIE", "PANTRY", "DRESSER", "FAUX",
+                       "ENTRYWAY", "CLOSET", "SUDS", "FURBABY"]
     assert len(set(ws)) == len(ws) and not {"LINK", "INFO", "PRICE"} & set(ws)
 
 
@@ -313,3 +313,11 @@ def test_la_palabra_no_cambia_aunque_cambie_el_titulo():
     db.execute("UPDATE bm.usa_productos SET titulo='Kitchen Trolley'")
     assert usa.asignar_palabras(db) == uno
     db.execute("DELETE FROM bm.usa_productos")
+
+
+def test_palabras_que_ya_traian_los_videos(tmp_path):
+    from trabajador import usa
+    for i, (w, h) in enumerate([("SHELF", "a"), ("LINK", "a"), ("PANTRY", "a"), ("CUTE", "a"), ("CUTE", "b"), ("BLOOM", "b")]):
+        (tmp_path / str(i)).mkdir()
+        (tmp_path / str(i) / "textos.json").write_text(json.dumps({"palabra": w, "link": f"https://hogariva.shop/products/{h}?utm=1"}))
+    assert usa.palabras_de_videos(tmp_path, {"PANTRY"}) == {"a": ["SHELF"], "b": ["BLOOM"]}

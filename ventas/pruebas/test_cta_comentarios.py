@@ -207,3 +207,9 @@ def test_usa_cada_producto_con_su_palabra(tmp_path, monkeypatch):
     com("1", "cart please")
     assert "/products/cart" in s.llamadas[0][1]["message"]
     assert com("2", "my old cart broke last week and I cried")["accion"] == "sin palabra clave"
+
+
+def test_escribio_la_palabra_aunque_no_sea_exacta():
+    from ventas.nucleo import escribio
+    assert escribio("Sneaker please", "SNEAKERS") and escribio("fur baby!", "FURBABY") and escribio("shoe rack", "SHOE RACK")
+    assert not escribio("so cute", "SUDS") and not escribio("mops", "MO") and not escribio("", "SUDS")

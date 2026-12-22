@@ -206,9 +206,9 @@ class Catalogo:
 
     def por_palabra(self, texto):
         """22-dic: el producto cuya palabra clave escribió (CART, SOAP…), en un mensaje corto y si nombra uno solo."""
-        from ventas.nucleo import normalizar
+        from ventas.nucleo import escribio, normalizar
         w = normalizar(texto).split()
-        ps = [p for p in self.productos() if p.get("palabra") and p["palabra"].upper() in w]
+        ps = [p for p in self.productos() if any(escribio(texto, x) for x in [p.get("palabra"), *(p.get("palabras_video") or [])] if x)]
         return ps[0] if len(ps) == 1 and len(w) <= 6 else None
 
     def por_link(self, link):

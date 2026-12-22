@@ -453,12 +453,22 @@ VACIAS = set("with for and the from set pack tier tall wide size inch gallon cub
              "price info link links cost details home house kitchen storage wheels tray top look style pads refill disposable".split())
 
 
+# 22-dic (Luis: "que represente el producto y que las gringas la entiendan"): cómo lo diría una mujer de allá
+DE_ALLA = [("bookshelf", "SHELFIE"), ("ottoman", "OTTOMAN"), ("dresser", "DRESSER"), ("deck", "BACKYARD"), ("patio", "BACKYARD"),
+           ("shoe", "SNEAKERS"), ("cart", "PANTRY"), ("pantry", "PANTRY"), ("grout", "GROUT"), ("scrub", "GROUT"), ("toilet", "RESTROOM"),
+           ("pet hair", "FURBABY"), ("artificial", "FAUX"), ("faux", "FAUX"), ("soap", "SUDS"), ("paper towel", "TOWELS"),
+           ("over-the-door", "ENTRYWAY"), ("closet", "CLOSET"), ("laundry", "LAUNDRY"), ("trash", "TRASHCAN"), ("garage", "GARAGE"),
+           ("blanket", "COZY"), ("throw", "COZY"), ("fridge", "FRIDGE"), ("freezer", "FRIDGE"), ("spice", "SPICES"),
+           ("vacuum", "VACUUM"), ("christmas", "HOLIDAY"), ("porch", "PORCH"), ("sink", "SINK")]
+
+
 def elegir_palabra(titulo, usadas):
-    """Una palabra corta en inglés, fácil de escribir y que no tenga otro producto (CART, SOAP, OTTOMAN)."""
+    """Una palabra en inglés de EE. UU., fácil de escribir y que no tenga otro producto (PANTRY, SUDS, OTTOMAN)."""
     usadas = {str(u).upper() for u in usadas}
     ws = re.findall(r"[a-z]+", str(titulo or "").lower())
     resto = [w for w in reversed(ws) if 3 <= len(w) <= 10 and w not in VACIAS]
-    cand = [w.upper() for w in [s for s in SUSTANTIVOS if s in ws] + resto]
+    tl = str(titulo or "").lower()
+    cand = [w for k, w in DE_ALLA if re.search(r"\b" + re.escape(k) + r"\b", tl)] + [w.upper() for w in [s for s in SUSTANTIVOS if s in ws] + resto]
     for c in cand:
         if c not in usadas:
             return c
@@ -479,6 +489,25 @@ def asignar_palabras(db):
     return puestas
 
 
+def palabras_de_videos(carpeta, principales):
+    """{handle: [palabras]} que ya traían los videos ("Comment SHELF"): también sirven por mensaje directo. Fuera las que
+    no dicen cuál producto es (LINK, INFO…) y las que son de otro producto."""
+    de = {}
+    for f in Path(carpeta).glob("*/textos.json"):
+        try:
+            t = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        w, link = str(t.get("palabra") or "").upper(), str(t.get("link") or "").split("?")[0].rstrip("/")
+        if w and "/products/" in link:
+            de.setdefault(w, set()).add(link.rsplit("/", 1)[-1])
+    out = {}
+    for w, hs in de.items():
+        if len(hs) == 1 and w not in principales and w.lower() not in VACIAS and w not in ("ME", "YES", "SEND", "WANT", "NEED", "SHOP"):
+            out.setdefault(next(iter(hs)), []).append(w)
+    return out
+
+
 def escribir_catalogo(db=None):
     """/medios/catalogo_usa.json: lo lee el asistente de mensajes (Vocero) para contestar con datos REALES."""
     db = db or conectar()
@@ -487,6 +516,7 @@ def escribir_catalogo(db=None):
     from trabajador import escucha_usa
     oido = escucha_usa.leer(db)
     palabras = asignar_palabras(db)
+    de_videos = palabras_de_videos(os.environ.get("MEDIOS_DIR", "/medios"), set(palabras.values()))
     try:  # 21-dic (Luis): el de atención sabe el stock y si se puede vender, igual que el panel
         for h, u, e, a in db.execute("SELECT handle, unidades, estado, actualizado FROM bm.stock_usa").fetchall():
             stock[h] = (u, e, a)
@@ -497,7 +527,8 @@ def escribir_catalogo(db=None):
             "AND NOT coalesce((datos->>'archivado')::boolean, false) ORDER BY creado").fetchall():
         d = datos if isinstance(datos, dict) else json.loads(datos or "{}")
         u, e, a = stock.get(handle, (None, None, None))
-        ps.append({"titulo": titulo, "handle": handle, "palabra": palabras.get(producto) or "", "url": url, "precios": d.get("precios") or {},
+        ps.append({"titulo": titulo, "handle": handle, "palabra": palabras.get(producto) or "",
+                   "palabras_video": sorted(de_videos.get(handle) or []), "url": url, "precios": d.get("precios") or {},
                    "beneficios": [{"t": b} for b in d.get("bullets") or []], "entrega": d.get("entrega") or "",
                    "incluye": d.get("incluye_en") or f"1 × {titulo}",
                    "dudas": escucha_usa.dudas(oido.get(producto)),

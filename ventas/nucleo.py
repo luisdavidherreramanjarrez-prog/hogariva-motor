@@ -34,7 +34,18 @@ def normalizar(t):
 def tiene_palabra(texto, extra=None):
     """PRECIO, INFO, LINK... o la palabra propia del video (la del "Comenta ___" del caption)."""
     palabras = set(normalizar(texto).split())
-    return any(normalizar(p).strip() in palabras for p in [*PALABRAS, *([extra] if extra else [])])
+    return any(normalizar(p).strip() in palabras for p in PALABRAS) or bool(extra and escribio(texto, extra))
+
+
+def escribio(texto, palabra):
+    """22-dic: ¿escribió la palabra del producto? Acepta singular o plural ("sneaker") y separada ("fur baby")."""
+    ws, p = normalizar(texto).split(), normalizar(palabra).split()
+    if not p:
+        return False
+    if any(ws[i:i + len(p)] == p for i in range(len(ws))):
+        return True
+    junta = "".join(p).rstrip("S")
+    return len(junta) >= 4 and any("".join(ws[i:i + n]).rstrip("S") == junta for n in (1, 2, 3) for i in range(len(ws) - n + 1))
 
 
 def firma_valida(cuerpo: bytes, cabecera: str, secreto: str) -> bool:
