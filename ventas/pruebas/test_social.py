@@ -175,3 +175,74 @@ def test_usa_webhook_contesta_rapido_en_segundo_plano(monkeypatch, tmp_path):
     assert manda({"event": "message.received", "message": {"text": "yo"}})["hecho"] == "atendiendo mensaje"
     time.sleep(0.5)
     assert sorted(vistos) == [("c", "hi"), ("m", "yo")]
+
+
+def test_usa_ia_rapida_gana_la_primera_que_contesta(monkeypatch):
+    from ventas import asistente as an
+    monkeypatch.setenv("GROQ_KEY", "g")
+    monkeypatch.setenv("GEMINI_KEY", "m")
+
+    def post(url, timeout=None, headers=None, json=None):
+        if "groq" in url:
+            if json["model"] == an.GROQ[0]:
+                time.sleep(1)
+            return type("R", (), {"status_code": 429, "text": "rate limit", "json": lambda s: {}})()
+        return type("R", (), {"status_code": 200, "json": lambda s: {"candidates": [{"content": {"parts": [{"text": '{"respuesta": "hey"}'}]}}]}})()
+    monkeypatch.setattr(an.requests, "post", post)
+    t = time.time()
+    assert an.ia_rapida("x")["respuesta"] == "hey" and time.time() - t < 0.8
+    monkeypatch.setenv("GEMINI_KEY", "")
+    assert an.ia_rapida("x") is None and "429" in an.FALLAS[an.GROQ[1]]
+
+
+def test_usa_sin_ia_saluda_variado_sin_usuario_y_avisa_una_vez(armar):
+    so = armar()
+    so.veloz = lambda p, l: None
+    com(so, "1", "LINK", "hogariva.shop")
+    com(so, "2", "LINK", "otra")
+    m = so.s.ll[0][1]["message"]
+    assert "Hi hogariva.shop" not in m and "Hey hogariva.shop" not in m and "/products/cart" in m
+    assert len([a for a in so.avisos if "IA gratis" in a]) == 1
+
+
+def test_usa_fecha_real_de_llegada():
+    """22-dic: dijo que llegaba antes de Navidad con 6 días hábiles."""
+    import datetime as dt
+    from ventas.asistente import llegada
+    t = llegada("Ships from a US warehouse · Estimated delivery: 6 business days or less.", dt.date(2026, 12, 22))
+    assert "Thursday, December 31" in t and llegada("soon") == ""
+
+
+def test_usa_suena_natural_y_no_ofrece_lo_que_ya_manda(armar):
+    from ventas.asistente import _natural, _sin_oferta
+    assert _natural("Totally get it—trust matters.") == "Totally get it, trust matters."
+    assert _sin_oferta("Buy 2 saves the most. Want me to drop the product link so you can order? 👇") == "Buy 2 saves the most."
+    assert _sin_oferta("¿Te gustaría que te envíe el enlace?") == "¿Te gustaría que te envíe el enlace?"  # nunca queda vacío
+    so = armar({"respuesta": "Twins, wow! It fits a corner.", "mostrar_producto": True, "tipo": "venta"})
+    dm(so, "1", "I have twins, the cart?")
+    ms = [j["message"] for u, j in so.s.ll if u.endswith("/messages")]
+    assert ms[0] == "Twins, wow! It fits a corner." and "/products/cart" in ms[1] and len(ms) == 2
+    assert "- Rolling Cart: 4 tiers ($76.99)" in so.prompts[0] and "TODAY:" in so.prompts[0]
+
+
+def test_usa_la_cuenta_de_prueba_no_queda_en_pausa(armar):
+    so = armar({"respuesta": "Your order number?", "tipo": "pedido", "escalar": True}, {"respuesta": "hey", "tipo": "charla"})
+    s = {"id": "u9", "username": "hogariva.shop"}
+    dm(so, "1", "where is my order", sender=s)
+    assert dm(so, "2", "hi", sender=s)["estado"] == "ok"
+
+
+def test_usa_cierra_solo_cuando_ella_esta_lista(armar):
+    """22-dic (Luis): a la gente no le gusta que le vendan; "¿dónde están ubicados?" es interés: se responde eso primero."""
+    so = armar({"respuesta": "We're online only.", "etapa": "interesada", "tipo": "venta", "mostrar_producto": False},
+               {"respuesta": "Cute, right?", "etapa": "curiosa", "tipo": "venta", "mostrar_producto": True},
+               {"respuesta": "It takes a minute", "etapa": "lista", "tipo": "venta", "mostrar_producto": False})
+    ms = lambda: [j["message"] for u, j in so.s.ll if u.endswith("/messages")]
+    dm(so, "1", "that cart, where are you located?")
+    assert ms() == ["We're online only."]
+    for x in ("team works from Colombia", "BUYING SIGNALS", "no physical shop"):
+        assert x in so.prompts[0]
+    dm(so, "2", "the cart looks cute")
+    assert len(ms()) == 2  # curiosa: sin tarjeta aunque la IA la pida
+    dm(so, "3", "ok I want the cart")
+    assert len(ms()) == 4 and "/products/cart" in ms()[-1]

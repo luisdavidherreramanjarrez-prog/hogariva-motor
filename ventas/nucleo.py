@@ -206,6 +206,9 @@ PUBLICOS = ["¡Te escribimos por mensaje privado! 📩", "¡Listo! Revisa tu DM 
 # 22-dic: Estados Unidos. Sin las palabras clave (LINK, INFO…): así nuestra propia respuesta nunca se contesta sola
 PUBLICOS_EN = ["Just sent you a message! 📩", "Done! Check your DMs 💌", "Sent! Take a look at your messages 😊",
                "It's in your inbox 💛", "Check your messages, it's there! ✨"]
+ENTRADAS_EN = ["Hi{nombre}! 👋 So glad this one caught your eye. Here's everything:", "Hey{nombre}! Good pick 💛 Here are the details:",
+               "Hi{nombre}! You asked, here it is 👇", "Hey{nombre}! 👋 Here's the one from the video:",
+               "Hi{nombre}! 😊 All the info, plus the link:"]
 PALABRAS_EN = ("PRICE", "LINKS", "COST", "DETAILS")
 SIN_PRODUCTO_EN = "Hi{nombre}! 👋 Thanks for your comment 💛 You can see all our products here: {tienda}"
 MAX_RESPUESTAS_DIA = 25  # por persona: evita conversaciones infinitas con otro bot
@@ -280,12 +283,13 @@ class Ventas:
             mensaje = (f"¡Hola{' ' + nombre if nombre else ''}! 👋 Gracias por comentar 💛 Aquí tienes toda la info:\n\n"
                        + tarjeta(ficha) + "\n\n¿Te ayudo con el color o con algo más? Escríbeme por aquí 😊")
         if en and not (ficha or {}).get("paises"):  # 22-dic: antes salía en español y prometía "Envío GRATIS a toda Colombia"
-            nombre = " " + quien["username"] if quien.get("username") else ""
+            nombre = " " + v["_nombre"] if v.get("_nombre") else ""  # 22-dic: "Hi hogariva.shop!" no es un nombre
             if not prod:
                 mensaje = SIN_PRODUCTO_EN.format(nombre=nombre, tienda=TIENDA)
             elif not prod.get("agotado"):
                 from ventas.asistente import tarjeta_en
-                mensaje = (f"Hi{nombre}! 👋 Thanks for your comment 💛 Here it is:\n\n"
+                import random
+                mensaje = (random.choice(ENTRADAS_EN).format(nombre=nombre) + "\n\n"
                            + (tarjeta_en(ficha) if ficha else f"✨ {prod['titulo']}\n👉 {prod['link']}"))
                 if red == "instagram":
                     mensaje += "\n\nAny questions? Reply right here 😊"
