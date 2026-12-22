@@ -38,7 +38,7 @@ def test_convertir_aviso_de_zernio():
           "comment": {"id": "C1", "text": "PRECIO", "postId": "P1", "platformPostId": "1789", "author": {"id": "u9", "username": "ana"}}}
     v = zc.convertir(ev)
     assert v["id"] == "C1" and v["text"] == "PRECIO" and v["from"]["username"] == "ana" and v["media"]["id"] == "1789"
-    assert v["_zernio"] == {"post": "P1", "post_red": "1789", "cuenta": "IGZ", "plataforma": "instagram"}
+    assert v["_zernio"] == {"post": "P1", "post_red": "1789", "cuenta": "IGZ", "usuario": "", "plataforma": "instagram"}
 
 
 class Sesion:

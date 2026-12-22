@@ -17,6 +17,7 @@ from ventas.asistente import Asistente, Catalogo, avisar_luis
 from ventas.nucleo import Almacen, Instagram, Productos, Ventas, firma_valida
 from ventas.vocero import CerebroVocero
 from ventas import zernio_comentarios as zc
+from ventas.social import Social
 
 
 def crear_app(ventas=None, verify_token=None, app_secret=None, cerebro=None):
@@ -36,6 +37,21 @@ def crear_app(ventas=None, verify_token=None, app_secret=None, cerebro=None):
     ventas_z = Ventas(ventas.a, ventas.p, zc.InstagramZernio(), asistente=getattr(ventas, "asis", None)) \
         if os.environ.get("ZERNIO_KEY") and hasattr(ventas, "a") else None
 
+    es_usa = os.environ.get("MERCADO", "US").upper() == "US"
+    social = Social(ventas_z) if ventas_z and es_usa and getattr(ventas_z, "asis", None) else None
+
+    def _fondo(f, *args):
+        """Zernio espera máximo 5 s: se le contesta ya y se atiende en segundo plano (queda en el registro)."""
+        import threading
+
+        def correr():
+            try:
+                print("social:", json.dumps(f(*args), ensure_ascii=False)[:400], flush=True)
+            except Exception as e:
+                print("social falló:", repr(e)[:300], flush=True)
+                avisar_luis(f"⚠️ Emma falló contestando en redes ({str(e)[:160]}). Revisa los comentarios y mensajes tú.")
+        threading.Thread(target=correr, daemon=True).start()
+
     @app.post("/zernio/webhook")
     async def zernio(request: Request):
         """Comentarios de Instagram y Facebook por Zernio: respuesta privada con la tarjeta del producto + respuesta pública."""
@@ -46,11 +62,20 @@ def crear_app(ventas=None, verify_token=None, app_secret=None, cerebro=None):
             ev = json.loads(cuerpo)
         except ValueError:
             return Response("json inválido", status_code=400)
+        if ev.get("test") is True:
+            return {"ok": True, "hecho": "prueba"}
+        if ev.get("event") == "message.received" and social:  # 22-dic: los DM de las cuentas nuevas (antes, Vocero)
+            _fondo(social.mensaje, ev)
+            return {"ok": True, "hecho": "atendiendo mensaje"}
         if ev.get("event") != "comment.received" or ventas_z is None:
             return {"ok": True, "hecho": "ignorado"}
         valor = zc.convertir(ev)
         if valor["_zernio"]["plataforma"] not in ("instagram", "facebook") or not valor["id"]:  # 22-dic: también Facebook
             return {"ok": True, "hecho": "no es un comentario de Instagram ni de Facebook"}
+        if social:
+            data = ev.get("data") if isinstance(ev.get("data"), dict) else ev
+            _fondo(social.comentario, valor, data.get("comment") if isinstance(data.get("comment"), dict) else {})
+            return {"ok": True, "hecho": "atendiendo comentario"}
         return {"ok": True, "hecho": ventas_z._comentario(valor)}
 
     @app.on_event("startup")
@@ -68,7 +93,15 @@ def crear_app(ventas=None, verify_token=None, app_secret=None, cerebro=None):
     @app.post("/vocero/dispatch")
     async def vocero(request: Request):
         """Vocero CRM le pasa cada turno de una clienta (Instagram, TikTok, WhatsApp) a nuestro asistente."""
-        codigo, cuerpo = cerebro.recibir(await request.body(), request.headers.get("X-Vocero-Signature", ""))
+        crudo = await request.body()
+        if social:  # 22-dic: Instagram y Facebook ya los contesta Emma por Zernio: nunca dos respuestas
+            try:
+                canal = str((json.loads(crudo).get("conversation") or {}).get("channel") or "").lower()
+            except (ValueError, AttributeError):
+                canal = ""
+            if canal in ("instagram", "facebook", "messenger", "ig", "fb"):
+                return {"ok": True}
+        codigo, cuerpo = cerebro.recibir(crudo, request.headers.get("X-Vocero-Signature", ""))
         return Response(json.dumps(cuerpo), status_code=codigo, media_type="application/json")
 
     @app.get("/meta/webhook")

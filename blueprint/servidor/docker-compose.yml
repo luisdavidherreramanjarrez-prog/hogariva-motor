@@ -92,7 +92,7 @@ services:
       OPENROUTER_KEY: ${OPENROUTER_KEY:-}   # 22-dic: IA gratis de respaldo (solo modelos ':free')
       GEMINI_KEY: ${GEMINI_KEY:-}
       ANTHROPIC_KEY: ${ANTHROPIC_KEY:-}  # 16-dic: Vale responde con Claude Haiku (mejor trato y persuasión; centavos)
-      MARCA_USUARIOS: ${MARCA_USUARIOS:-hogariva.shop,hogariva}  # cuentas propias: no se les responde
+      MARCA_USUARIOS: ${MARCA_USUARIOS:-hogariva}  # cuentas propias: no se les responde
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}   # para pasarle a Luis lo que el asistente no sabe
       TELEGRAM_HOME_CHANNEL: ${TELEGRAM_HOME_CHANNEL:-}
       BOT_API_KEY: ${VOCERO_BOT_KEY:-}    # 14-dic: Vocero CRM le pasa cada turno al asistente (firma) y él contesta
