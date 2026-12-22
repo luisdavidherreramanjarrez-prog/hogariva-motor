@@ -39,6 +39,9 @@ def crear_app(ventas=None, verify_token=None, app_secret=None, cerebro=None):
 
     es_usa = os.environ.get("MERCADO", "US").upper() == "US"
     social = Social(ventas_z) if ventas_z and es_usa and getattr(ventas_z, "asis", None) else None
+    if social and os.environ.get("DOMINIO"):  # 22-dic: Emma aprende de sus conversaciones reales (una vez al día, IA gratis)
+        from ventas import aprender, asistente
+        aprender.en_fondo(ventas_z.a, asistente.ia, avisar_luis)
 
     def _fondo(f, *args):
         """Zernio espera máximo 5 s: se le contesta ya y se atiende en segundo plano (queda en el registro)."""

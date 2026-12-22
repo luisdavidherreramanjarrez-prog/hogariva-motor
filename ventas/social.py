@@ -17,6 +17,7 @@ import os
 import re
 import time
 
+from ventas import aprender
 from ventas.nucleo import PALABRAS_EN, normalizar, tiene_palabra
 
 ESPERA = float(os.environ.get("DM_ESPERA", "1.5"))  # si escribe varios mensajes seguidos, se contestan juntos
@@ -79,6 +80,7 @@ class Social:
             self.asis.llamar_ia = lambda p: asistente.ia_rapida(p, 9) or asistente.ia(p)
         self.avisar = avisar or getattr(self.asis, "avisar", None) or (lambda t: None)
         self.dormir, self.prisa = dormir, prisa
+        aprender.preparar(self.a)
         self.a.db.execute("CREATE TABLE IF NOT EXISTS hilos(raiz TEXT PRIMARY KEY, fecha REAL)")
         self.a.db.commit()
         self.hilos = concurrent.futures.ThreadPoolExecutor(max_workers=4)
@@ -146,6 +148,7 @@ class Social:
         previas = "\n".join(f"{'Her' if s == 'entra' else 'You'}: {t}" for s, t in self.a.historial(usuario, 8)) if usuario else ""
         prompt = (f"{REGLAS_COMENTARIO}\n\nVIDEO / PRODUCT DATA:\n{_ficha_en(ficha) or (prod or {}).get('titulo') or 'unknown product'}\n\n"
                          f"WHAT YOU TWO SAID BEFORE:\n{previas or '(first time)'}\n\n"
+                         f"{aprender.para_prompt(self.a)}\n\n"
                          "YOUR LAST PUBLIC REPLIES TO OTHER PEOPLE (do not repeat their wording, openings or emojis):\n"
                          + ("\n".join("- " + x for x in self._publicas()) or "(none)")
                          + f"\n\nNEW COMMENT from {nombre or 'someone (username: ' + str(quien.get('username') or '?') + ')'}: {texto}")
@@ -164,6 +167,8 @@ class Social:
             o["respuesta_es"] = o2.get("respuesta_es")
         if re.search(r"https?://", apertura):
             apertura = ""
+        if str(quien.get("username") or "").lower() in os.environ.get("CUENTAS_PRUEBA", "hogariva.shop").split(","):
+            aprender.anotar(self.a, usuario, prueba=True)
         if usuario:
             self.a.mensaje(usuario, "entra", MARCA + texto, str(o.get("traduccion") or "")[:500])
         self.a.db.execute("INSERT OR IGNORE INTO hilos VALUES (?,?)", (raiz, time.time()))
@@ -225,6 +230,7 @@ class Social:
         mid = self.a.mensaje(usuario, "entra", texto)
         # la cuenta con la que Luis prueba nunca queda en pausa
         prueba = str(quien.get("username") or "").lower() in os.environ.get("CUENTAS_PRUEBA", "hogariva.shop").split(",")
+        aprender.anotar(self.a, usuario, prueba=prueba)
         if self.a.con_persona(usuario) and not prueba:
             return {"accion": "lo atiende Luis"}
         if self.a.respuestas_hoy(usuario) >= MAX_DM_DIA:
@@ -256,6 +262,7 @@ class Social:
             return {"accion": "respuesta", "estado": f"error: {e}"}
         self.a.mensaje(usuario, "sale", r["respuesta"], r.get("respuesta_es") or "")
         self.a.traducir(mid, r.get("traduccion") or "")
+        aprender.anotar(self.a, usuario, r.get("etapa") or "")
         if r.get("escalar"):
             self.a.pasar_a_persona(usuario, r.get("motivo") or "", horas=1 if r.get("motivo") == "la IA no respondió" else 12)
             self.avisar(f"🙋 {quien.get('username') or quien.get('name') or 'Una clienta'} te necesita en {red} — "
@@ -275,4 +282,5 @@ class Social:
         elif p.get("isFollower") is False and len(dm_antes) >= 2 and self.a.primera_vez("invitar:" + usuario):
             ns.append("She does not follow us yet: only if it fits, invite her once, lightly, to follow us for home ideas.")
         ns.append(f"Lines starting with '{MARCA.strip()}' were public comments on our videos.")
-        return " ".join(ns)
+        lecciones = aprender.para_prompt(self.a)
+        return " ".join(ns) + ("\n\n" + lecciones if lecciones else "")

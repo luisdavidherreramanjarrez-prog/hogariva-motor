@@ -246,3 +246,14 @@ def test_usa_cierra_solo_cuando_ella_esta_lista(armar):
     assert ms()[1:] == ["Cute, right?"]  # curiosa: sin tarjeta aunque la IA la pida
     dm(so, "3", "ok I want the cart")
     assert len(ms()) == 4 and "/products/cart" in ms()[-1]
+
+
+def test_usa_emma_usa_lo_aprendido_y_marca_las_pruebas(armar):
+    from ventas import aprender
+    so = armar({"respuesta": "Hey", "tipo": "charla", "etapa": "charla"}, {"respuesta": "Ha", "tipo": "charla"})
+    aprender.guardar(so.a, [{"cuando": "she jokes", "hacer": "joke back", "es": "Seguirle el chiste", "conversaciones": [1, 2]}], 2)
+    dm(so, "1", "lol", sender={"id": "u9", "username": "hogariva.shop"})
+    com(so, "2", "haha same")
+    assert all("When she jokes: joke back" in p for p in so.prompts)
+    assert so.a.db.execute("SELECT usuario FROM de_prueba").fetchall() == [("u9",)]
+    assert so.a.db.execute("SELECT etapa FROM etapas").fetchall() == [("charla",)]
