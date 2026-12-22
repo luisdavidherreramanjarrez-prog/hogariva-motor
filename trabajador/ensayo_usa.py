@@ -172,6 +172,7 @@ def idioma_audio(v):
         palabras = preparar.transcribir_groq(f.name, detectar=True)
     if palabras is None:
         return None
+    v["voz"] = " ".join(str(p.get("t") or "") for p in palabras if isinstance(p, dict))[:2000]
     if len(palabras) < 5:
         return "sin_voz"
     return "ingles" if preparar.IDIOMA["ultimo"] in ("english", "en") else "otro"
@@ -566,8 +567,27 @@ def probar(p, tok=None):
             if not v["ganador"]:
                 motivo = f"nota {m['nota']} (ganador desde {nv.GANADOR})"
         v["motivo"], v["medidas"] = motivo, m
+    # 22-dic (Luis): lo que el video dice que trae, el proveedor lo tiene que mandar (kits, combos, regalos, cantidades)
+    from trabajador import promesa_video as pvid
+    con_nota = [v for v in vids if v.get("ganador")]
+    if len(con_nota) >= nv.MIN_GANADORES:  # si no alcanza a validar, no se gasta IA
+        promesas = {v["url"]: pvid.promesa(simulacro._mp4(v["url"]), p.get("en") or p["nombre"], v.get("voz"), v.get("title"),
+                                           (v.get("medidas") or {}).get("duracion")) for v in con_nota}
+        r["proveedor"], faltas = pvid.escoger(r["proveedor"], promesas)
+        for v in con_nota:
+            v["promete"] = [f"{x['cantidad']} {x['es']}" for x in promesas[v["url"]] or []]
+            f = faltas.get(v["url"])
+            if f != []:
+                v["ganador"] = False
+                v["motivo"] = ("no se pudo comprobar qué promete el video" if f is None
+                               else "promete algo que el proveedor no manda: " + ", ".join(f[:3]))
     simulacro.MP4S.clear()
     ganadores = [v for v in vids if v.get("ganador")]
+    st = r["proveedor"].get("stock")
+    if ganadores and not r["proveedor"].get("respaldos") and st is not None and st < STOCK_SIN_RESPALDO:
+        for v in ganadores:  # los otros proveedores no mandan lo que dicen los videos: vuelve a contar como uno solo
+            v["ganador"], v["motivo"] = False, "un solo proveedor manda lo que dice el video, y con poco stock"
+        ganadores = []
     r["ganadores"] = len(ganadores)
     r["valido"] = len(ganadores) >= nv.MIN_GANADORES
     # 'sirven' = videos que entran a la fila (usa.subir sube el producto solo si es > 0)
@@ -583,14 +603,14 @@ def probar(p, tok=None):
         r["motivo"] = f"solo {len(ganadores)} video(s) ganador(es); hacen falta {nv.MIN_GANADORES}"
     for v in vids:
         if v.get("motivo"):
-            k = re.sub(r"\(.*?\)|\d+", "", v["motivo"]).strip()
+            k = re.sub(r"\(.*?\)|\d+", "", v["motivo"].split(":")[0]).strip()
             r["motivos"][k] = r["motivos"].get(k, 0) + 1
     r["videos"] = [{"url": v["url"], "vistas": v["play_count"], "autor": (v.get("author") or {}).get("unique_id"),
                     "fecha": dt.datetime.fromtimestamp(v["create_time"], dt.timezone.utc).strftime("%Y-%m-%d") if v.get("create_time") else "",
                     "texto": str(v.get("title") or "")[:100], "idioma": v.get("idioma"), "motivo": v.get("motivo"),
                     "pide": (v.get("comentarios") or {}).get("pide"), "leidos": (v.get("comentarios") or {}).get("leidos"),
                     "vende": v.get("vende"), "ganador": bool(v.get("ganador")), "nota": (v.get("medidas") or {}).get("nota"),
-                    "medidas": v.get("medidas"),
+                    "medidas": v.get("medidas"), "promete": v.get("promete"),
                     "porque": nv.porque(v["medidas"]) if (v.get("medidas") or {}).get("nota") is not None else None}
                    for v in vids]
     r["minutos"] = round((time.time() - t0) / 60, 1)

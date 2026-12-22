@@ -35,9 +35,9 @@ What the supplier actually ships (supplier data): "{proveedor}".
 {foto_txt}
 Is the supplier shipping the SAME COMPLETE product the page promises? It is NOT the same if the supplier ships a spare
 part, replacement piece, refill, accessory, a single piece of a set the page sells as complete, or a different item.
-KITS: list every separate piece the title names or image B clearly shows as part of the product (e.g. brush, plunger,
-holder), ignoring props and decoration. In "faltan" put each of those pieces the supplier does NOT ship. If any piece
-is missing (a brush + plunger kit whose supplier ships only the brush), it is NOT the same.
+KITS: look at every separate piece the TITLE names (e.g. "brush and plunger set"). In "faltan" put each of those pieces
+the supplier does NOT ship; then it is NOT the same. Extra items seen only in image B may be another seller's bundle:
+never put them in "faltan" and do not reject because of them.
 Answer ONLY JSON: {{"coherente": true/false, "faltan": ["missing piece in Spanish"], "motivo": "short reason in Spanish (max 20 words)"}}"""
 
 
