@@ -151,7 +151,9 @@ def crear_app(ventas=None, verify_token=None, app_secret=None, cerebro=None):
         if not a:
             return {"productos": {}}
         filas = a.db.execute("SELECT coalesce(producto, ''), count(*), count(DISTINCT usuario) FROM leads GROUP BY 1").fetchall()
-        return {"productos": {p: {"leads": n, "personas": u} for p, n, u in filas if p}}
+        # 22-dic: personas que pidieron el link en cada publicación (para calificar nuestros videos)
+        vids = a.db.execute("SELECT media_id, count(DISTINCT usuario) FROM leads WHERE coalesce(media_id,'') <> '' GROUP BY 1").fetchall()
+        return {"productos": {p: {"leads": n, "personas": u} for p, n, u in filas if p}, "videos": {str(m): n for m, n in vids}}
 
     @app.get("/panel/voces")
     def panel_voces(request: Request):

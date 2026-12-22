@@ -16,7 +16,7 @@ CO = "America/Bogota"
 RED = {"A": "Instagram", "B": "Facebook"}
 DIAS = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
 SECCIONES = [("inicio", "🏠", "Inicio"), ("calendario", "📅", "Calendario"), ("productos", "🛍️", "Productos"),
-             ("videos", "🎬", "Videos"), ("mensajes", "💬", "Mensajes")]
+             ("videos", "🎬", "Videos"), ("nuestros", "✨", "Nuestros"), ("mensajes", "💬", "Mensajes")]
 
 
 def _e(x):
@@ -234,6 +234,18 @@ def leer(db=None, medios=None, ahora=None, conversaciones=None):
     horas = list(usa.HORAS_ET)
     por_franja = {c["franja"][:13]: c for c in enviados if c["franja"]}  # también la franja vieja "…:08:A"
     futuros = proximos(ahora, horas, n=7 * len(horas))
+    mios, mis_horas = [], []
+    try:  # 22-dic: nuestros videos ocupan su espacio en el calendario
+        from trabajador import propios
+        mios, mis_horas = propios.lista(db), propios.horas()
+        for v in mios:
+            if v["carpeta"] and url_medios:
+                v["portada"] = f"{url_medios}/{v['carpeta']}/portada.jpg"
+    except Exception:
+        pass
+    mi_fila = [{"id": v["id"], "producto": f"✨ {v['titulo']} · {v['nombre']}", "url": "", "imagen": v["imagen"], "video": "", "estado": "programado",
+                "clase": "fila", "franja": "", "reel": "", "redes": {}} for v in mios
+               if v["estado"] == "en fila" and not (prods.get(v["producto"]) or {"archivado": True})["archivado"]]
     semana, hoy, i_fila = [], ahora.date(), 0
     for k in range(7):
         dia = hoy + dt.timedelta(days=k)
@@ -244,8 +256,11 @@ def leer(db=None, medios=None, ahora=None, conversaciones=None):
             if marca in por_franja:
                 slots.append({"t": t, "v": por_franja[marca], "pasado": True})
             elif t in futuros:
-                v = fila[i_fila] if i_fila < len(fila) else None
-                i_fila += 1
+                if h in mis_horas and mi_fila:
+                    v = mi_fila.pop(0)
+                else:
+                    v = fila[i_fila] if i_fila < len(fila) else None
+                    i_fila += 1
                 slots.append({"t": t, "v": v, "pasado": False})
             else:
                 slots.append({"t": t, "v": None, "pasado": True, "perdido": True})
@@ -280,7 +295,7 @@ def leer(db=None, medios=None, ahora=None, conversaciones=None):
         pass
     return {"cuentas": cuentas, "productos": prods, "calendario": cal, "fila": fila, "enviados": enviados,
             "semana": semana, "barras": barras, "proximos": proximos(ahora, horas, n=4), "gasto": gasto, "tope": tope, "pines": pines, "horas": horas,
-            "conversaciones": convs, "problema_mensajes": problema, "ahora": ahora, "supervision": supervision}
+            "conversaciones": convs, "propios": mios, "problema_mensajes": problema, "ahora": ahora, "supervision": supervision}
 
 
 
@@ -295,6 +310,7 @@ ICON = {
     "productos": '<path d="M5 7.5h14l-1.2 12.1a1.5 1.5 0 0 1-1.5 1.4H7.7a1.5 1.5 0 0 1-1.5-1.4z"/><path d="M9 7.5V7a3 3 0 0 1 6 0v.5"/>',
     "videos": '<rect x="2.5" y="5" width="14" height="14" rx="2.5"/><path d="m16.5 10 5-3v10l-5-3"/>',
     "mensajes": '<path d="M21 11.5a8.5 8.5 0 0 1-12.3 7.6L3 21l1.9-5.4A8.5 8.5 0 1 1 21 11.5z"/>',
+    "nuestros": '<path d="M12 3l2.2 5.3L20 10l-4.6 3.6L17 20l-5-3.3L7 20l1.6-6.4L4 10l5.8-1.7z"/>',
     "check": '<path d="M20 6 9 17l-5-5"/>',
     "alerta": '<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>',
     "reloj": '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
@@ -305,7 +321,7 @@ ICON = {
     "persona": '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
     "volver": '<path d="M15 18l-6-6 6-6"/>',
 }
-NOMBRE_SEC = {"inicio": "Inicio", "calendario": "Calendario", "productos": "Productos", "videos": "Videos",
+NOMBRE_SEC = {"nuestros": "Nuestros videos", "inicio": "Inicio", "calendario": "Calendario", "productos": "Productos", "videos": "Videos",
               "mensajes": "Mensajes"}
 
 
@@ -464,7 +480,7 @@ background:#EEF1F6 center/cover no-repeat;flex:none}.tabla .pr span{font-weight:
  .top{padding:16px 16px 4px}.top h1{font-size:22px}main{padding:10px 16px 24px}
  .g-kpi{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.kpi b{font-size:25px}.kpi .spark{display:none}
  .card{padding:15px}
- .abajo-m{display:grid;grid-template-columns:repeat(5,1fr);position:fixed;left:0;right:0;bottom:0;background:#fff;
+ .abajo-m{display:grid;grid-template-columns:repeat(6,1fr);position:fixed;left:0;right:0;bottom:0;background:#fff;
  border-top:1px solid var(--line);padding:6px 4px calc(6px + env(safe-area-inset-bottom));z-index:30;box-shadow:0 -4px 18px rgba(11,31,56,.06)}
  .abajo-m a{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11px;font-weight:700;color:#7D8AA0;padding:6px 0;position:relative}
  .abajo-m a.on{color:var(--navy)}.abajo-m a.on .ico{stroke-width:2.3}
@@ -505,9 +521,9 @@ def _cabecera(d, base, t):
         pills += (f"<span class='pill' data-t='{int(prox.timestamp())}'>{_i('reloj')}Próxima: {_co(prox)} "
                   f"<em class='falta' style='font-style:normal;color:var(--mut)'></em></span>")
     titulo = {"inicio": "Resumen del sistema", "calendario": "Calendario de publicaciones", "productos": "Productos de la tienda",
-              "videos": "Videos", "mensajes": "Conversaciones con clientas"}[t]
+              "videos": "Videos", "nuestros": "Nuestros videos", "mensajes": "Conversaciones con clientas"}[t]
     sub = {"inicio": "Estados Unidos · todo en hora de Colombia", "calendario": "Cada video sale en Instagram y Facebook a la vez",
-           "productos": "Precios, oferta Buy 2 y videos de cada producto", "videos": "Lo que ya salió y lo que sigue en la fila",
+           "productos": "Precios, oferta Buy 2 y videos de cada producto", "videos": "Lo que ya salió y lo que sigue en la fila", "nuestros": "Los que creamos nosotros: se suben aquí y se comparan solo entre ellos",
            "mensajes": "Lo que escriben en inglés, con la traducción al español"}[t]
     return ("<!doctype html><html lang='es'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1,viewport-fit=cover'>"
             f"<title>{NOMBRE_SEC[t]} · Hogariva</title><style>{CSS}</style>"
@@ -890,10 +906,68 @@ def _mensajes(d, base="", sel=None):
     return "".join(out)
 
 
+def _nuestros(d, base=""):
+    """22-dic (Luis): subir nuestros videos, ver la fila y qué va funcionando, solo entre ellos."""
+    from trabajador import propios
+    vs, a = d.get("propios") or [], propios.aprendido(d.get("propios") or [])
+    ops = lambda x: "".join(f"<option value='{_e(k)}'>{_e(v)}</option>" for k, v in x.items())
+    prods = {k: p["titulo"] for k, p in d["productos"].items() if not p["archivado"]}
+    horas = " y ".join(_co(dt.datetime.combine(d["ahora"].date(), dt.time(h), tzinfo=d["ahora"].tzinfo)) for h in propios.horas())
+    out = [f"""<style>.fp{{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}}.fp label{{font-size:13px;font-weight:700;display:block}}
+.fp input,.fp select,.fp textarea{{width:100%;margin-top:5px;padding:11px;border:1px solid var(--line);border-radius:10px;font:inherit;font-size:16px;background:#fff;color:var(--ink);box-sizing:border-box}}
+.fp .todo{{grid-column:1/-1}}.fp button,.qp{{background:var(--navy);color:#fff;border:0;border-radius:11px;padding:13px 18px;font:inherit;font-weight:800;cursor:pointer}}
+.qp{{background:var(--rojo2);color:var(--rojo);padding:7px 11px;font-size:12.5px}}#fp-e{{font-weight:700;margin:4px 0 0}}.fp video{{max-width:150px;border-radius:12px;display:none}}
+@media(max-width:700px){{.fp{{grid-template-columns:1fr}}}}</style>
+<section class='card'><div class='cab'><div><h2>Subir un video nuestro</h2><p class='sub'>Sale en el próximo espacio de las {_e(horas)} (hora de Colombia),
+en Instagram y Facebook. Si no hay uno nuestro, sale uno normal.</p></div></div>
+<form class='fp' id='fp'><label class='todo'>Video MP4<input type='file' name='video' accept='video/mp4' required></label>
+<video id='fp-v' muted playsinline controls></video>
+<label class='todo'>Nombre para reconocerlo<input name='titulo' maxlength='80' placeholder='La silla de la ropa' required></label>
+<label class='todo'>Producto<select name='producto' required><option value=''>Escoge…</option>{ops(prods)}</select></label>
+<label>Formato<select name='formato'>{ops(propios.FORMATOS)}</select></label><label>Gancho<select name='gancho'>{ops(propios.GANCHOS)}</select></label>
+<label class='todo'>Texto de la publicación en inglés (opcional)<textarea name='texto' rows='2' maxlength='600' placeholder='Si lo dejas vacío, lo escribe el sistema'></textarea></label>
+<label class='todo' style='display:flex;gap:9px;align-items:center'><input type='checkbox' name='ia' checked style='width:20px;height:20px;margin:0'>Está hecho con IA (lleva la etiqueta)</label>
+<div class='todo'><button>Subir y poner en la fila</button><p id='fp-e' role='status'></p></div></form></section>
+<script>(function(){{var f=document.getElementById('fp'),e=document.getElementById('fp-e'),v=document.getElementById('fp-v'),dur=0;
+f.video.onchange=function(){{var a=f.video.files[0];if(!a)return;dur=0;v.style.display='block';v.src=URL.createObjectURL(a);v.onloadedmetadata=function(){{dur=v.duration;
+e.textContent=v.videoWidth<v.videoHeight?Math.round(dur)+' segundos, vertical. Listo para subir.':'Ojo: este video no es vertical.'}}}};
+f.onsubmit=function(x){{x.preventDefault();var a=f.video.files[0];if(!a||!dur){{e.textContent='Espera a que cargue el video.';return}}
+var b=f.querySelector('button');b.disabled=true;var q=new URLSearchParams({{producto:f.producto.value,titulo:f.titulo.value,formato:f.formato.value,gancho:f.gancho.value,
+texto:f.texto.value,ia:f.ia.checked?'1':'0',duracion:dur.toFixed(1)}});var r=new XMLHttpRequest();r.open('POST','{_e(base)}propios?'+q);r.setRequestHeader('Content-Type','video/mp4');
+r.upload.onprogress=function(p){{e.textContent='Subiendo '+Math.round(100*p.loaded/p.total)+' %'}};
+r.onload=function(){{var j={{}};try{{j=JSON.parse(r.responseText)}}catch(_){{}}if(r.status==200){{e.textContent='✅ Quedó en la fila.';location.reload()}}else{{b.disabled=false;e.textContent='No se subió: '+(j.error||'intenta otra vez')}}}};
+r.onerror=function(){{b.disabled=false;e.textContent='Se cortó la conexión. Intenta otra vez.'}};r.send(a)}};
+document.addEventListener('click',function(x){{var i=x.target.dataset&&x.target.dataset.quitar;if(!i)return;x.target.disabled=true;
+fetch('{_e(base)}propios/quitar?id='+i,{{method:'POST'}}).then(function(){{location.reload()}})}})}})();</script>"""]
+    out.append(f"<section class='card' style='margin-top:16px'><div class='cab'><div><h2>Qué va funcionando</h2><p class='sub'>{a['n']} videos nuestros · "
+               f"{a['medidos']} medidos. Nota: compartidos + guardados + gente que pide el link, por cada 1.000 personas.</p></div></div>"
+               f"<p><b>El siguiente:</b> {_e(a['sigue'])}</p>")
+    if not a["medidos"]:
+        out.append("<p class='vacio-g'>La primera medición sale 48 horas después de publicar.</p>")
+    for tema, tx in (("formato", "Formato"), ("gancho", "Gancho"), ("duracion", "Duración")):
+        if a["grupos"][tema]:
+            out.append(f"<h3 style='margin:14px 0 4px;font-size:14px'>{tx}</h3>" + "".join(
+                f"<p style='margin:3px 0'>{_e(k)}: <b>{m:g}</b> <span class='pill {'ok' if ok else 'fila'}'>{n} · {'confiable' if ok else 'solo una pista'}</span></p>"
+                for k, m, n, ok in a["grupos"][tema]))
+    out.append("</section><section class='card' style='margin-top:16px'><div class='cab'><div><h2>Todos</h2></div></div><div class='vids'>")
+    clase = {"en fila": "fila", "publicado": "ok", "con problema": "mal", "retirado": "no"}
+    for v in reversed(vs):
+        res = ("" if v["hito"] is None else f"<p style='font-size:12.5px;margin:6px 0 0'>Nota <b>{'—' if v['nota'] is None else format(float(v['nota']), 'g')}</b> · "
+               f"{_k(v['vistas'] or 0)} vistas · {v['compartidos']} compartidos · {v['piden']} pidieron link</p>")
+        out.append(f"<div class='slot'><div class='img'{_bg(v.get('portada') or v['imagen'])}></div><div class='tx'><b>{_e(v['titulo'])}</b>"
+                   f"<span class='pill {clase.get(v['estado'], 'fila')}'>{_e(v['estado'])}</span><p style='font-size:12.5px;margin:6px 0 0'>{_e(v['nombre'])}<br>"
+                   f"{_e(propios.FORMATOS.get(v['formato'], ''))} · {float(v['duracion'] or 0):.0f} s</p>{res}"
+                   + (f"<button class='qp' data-quitar='{v['id']}' style='margin-top:8px'>Quitar de la fila</button>" if v["estado"] == "en fila" else "")
+                   + "</div></div>")
+    return "".join(out) + ("" if vs else "<p class='vacio-g'>Todavía no has subido ninguno.</p>") + "</div></section>"
+
+
 def pagina(d, base="", t="inicio", c=None):
     t = t if t in {k for k, _, _ in SECCIONES} else "inicio"
     if t == "mensajes":
         cuerpo = _mensajes(d, base, c)
+    elif t == "nuestros":
+        cuerpo = _nuestros(d, base)
     else:
         cuerpo = {"inicio": _inicio, "calendario": _calendario, "productos": _productos, "videos": _videos}[t](d)
     return _cabecera(d, base, t) + cuerpo + _pie(d, base, t)
