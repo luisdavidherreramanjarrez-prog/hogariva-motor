@@ -139,7 +139,8 @@ class Productos:
             try:
                 man = json.loads(m.read_text(encoding="utf-8"))
                 pubs = man.get("publicaciones") or {}
-                if any(str(media_id) in (str((p or {}).get("id")), str((p or {}).get("id_red"))) for p in pubs.values()):
+                if any(str(media_id) in (str((p or {}).get("id")), str((p or {}).get("id_red"))) for p in pubs.values()
+                       if isinstance(p, dict)):  # "historial" es una lista
                     t = json.loads((m.parent / "textos.json").read_text(encoding="utf-8"))
                     if t.get("link"):
                         return {"titulo": man.get("producto") or "este producto", "link": t["link"],
@@ -191,6 +192,11 @@ TEXTO_PUBLICO = "¡Te escribimos por mensaje privado! 📩"
 # Varias respuestas públicas: la misma frase repetida cientos de veces parece spam para Instagram
 PUBLICOS = ["¡Te escribimos por mensaje privado! 📩", "¡Listo! Revisa tu DM 💌", "Te mandé la info por privado 😊",
             "¡Ya te escribí! Mira tus mensajes 📩", "Te llegó el link por mensaje privado 💛", "¡Revisa tu bandeja de mensajes! ✨"]
+# 22-dic: Estados Unidos. Sin las palabras clave (LINK, INFO…): así nuestra propia respuesta nunca se contesta sola
+PUBLICOS_EN = ["Just sent you a message! 📩", "Done! Check your DMs 💌", "Sent! Take a look at your messages 😊",
+               "It's in your inbox 💛", "Check your messages, it's there! ✨"]
+PALABRAS_EN = ("PRICE", "LINKS", "COST", "DETAILS")
+SIN_PRODUCTO_EN = "Hi{nombre}! 👋 Thanks for your comment 💛 You can see all our products here: {tienda}"
 MAX_RESPUESTAS_DIA = 25  # por persona: evita conversaciones infinitas con otro bot
 
 
@@ -216,13 +222,18 @@ class Ventas:
             return {"accion": "repetido"}
         if quien.get("id") and quien.get("id") == getattr(self.ig, "ig_id", None):
             return {"accion": "es de la marca"}
+        if v.get("propio"):
+            return {"accion": "es de la marca"}
         # 16-dic: por Zernio no hay ig_id: la cuenta propia se reconoce por el usuario (comentó y se escribió a sí misma)
         propios = {u.strip().lower().lstrip("@") for u in os.environ.get("MARCA_USUARIOS", "hogariva.shop,hogariva").split(",") if u.strip()}
-        if str(quien.get("username") or "").lower().lstrip("@") in propios:
+        if str(quien.get("username") or "").lower().strip("@. ") in propios:  # la página de Facebook es "Hogariva."
             return {"accion": "es de la marca"}
         media = (v.get("media") or {}).get("id")
-        prod = self.p.por_media(media)
-        if not tiene_palabra(texto, (prod or {}).get("palabra")):
+        z = v.get("_zernio") or {}
+        red = z.get("plataforma") or "instagram"
+        prod = self.p.por_media(media) or self.p.por_media(z.get("post"))  # el id de la red puede faltar al publicar
+        en = os.environ.get("MERCADO", "US").upper() == "US"
+        if not tiene_palabra(texto, (prod or {}).get("palabra")) and not (en and any(tiene_palabra(texto, p) for p in PALABRAS_EN)):
             return {"accion": "sin palabra clave"}
         mensaje = texto_privado(quien.get("username"), prod) if prod else TEXTO_SIN_PRODUCTO
         ficha = self.asis.cat.por_link(prod.get("link")) if (prod and self.asis and getattr(self.asis, "cat", None)) else None
@@ -235,6 +246,16 @@ class Ventas:
             nombre = quien.get("username")
             mensaje = (f"¡Hola{' ' + nombre if nombre else ''}! 👋 Gracias por comentar 💛 Aquí tienes toda la info:\n\n"
                        + tarjeta(ficha) + "\n\n¿Te ayudo con el color o con algo más? Escríbeme por aquí 😊")
+        if en and not (ficha or {}).get("paises"):  # 22-dic: antes salía en español y prometía "Envío GRATIS a toda Colombia"
+            nombre = " " + quien["username"] if quien.get("username") else ""
+            if not prod:
+                mensaje = SIN_PRODUCTO_EN.format(nombre=nombre, tienda=TIENDA)
+            elif not prod.get("agotado"):
+                from ventas.asistente import tarjeta_en
+                mensaje = (f"Hi{nombre}! 👋 Thanks for your comment 💛 Here it is:\n\n"
+                           + (tarjeta_en(ficha) if ficha else f"✨ {prod['titulo']}\n👉 {prod['link']}"))
+                if red == "instagram":
+                    mensaje += "\n\nAny questions? Reply right here 😊"
         if hasattr(self.ig, "recordar"):
             self.ig.recordar(v)
         estado = "enviado"
@@ -243,12 +264,12 @@ class Ventas:
             if self.publico:
                 try:
                     import random
-                    self.ig.responder_comentario(cid, random.choice(PUBLICOS))
+                    self.ig.responder_comentario(cid, random.choice(PUBLICOS_EN if en else PUBLICOS))
                 except Exception:
                     pass  # la respuesta pública es un extra; si falla, no importa
         except Exception as e:
             estado = f"error: {e}"
-        self.a.lead(usuario=quien.get("id"), nombre=quien.get("username"), plataforma="instagram",
+        self.a.lead(usuario=quien.get("id"), nombre=quien.get("username"), plataforma=red,
                     comentario_id=cid, media_id=media, producto=(prod or {}).get("titulo"),
                     link=(prod or {}).get("link"), texto=texto, estado=estado)
         return {"accion": "respuesta privada", "estado": estado, "producto": (prod or {}).get("titulo")}
@@ -274,7 +295,7 @@ class Ventas:
                        and lead["link"] != TIENDA and (self.asis.cat.por_link(lead["link"]) or {}).get("disponible", True) is not False
                        and self.asis.cat.por_link(lead["link"]))
         if lead and lead.get("link") and (pide_link or (not self.asis and tiene_palabra(texto))):
-            respuesta = (f"Claro 😊 Aquí está otra vez: {lead['link']}" if vigente else
+            respuesta = (f"Of course 😊 Here it is again: {lead['link']}" if vigente else
                          f"That one is sold out right now 😔 Here's everything available: {TIENDA}")
         elif self.asis:
             r = self.asis.responder(texto, self.a.historial(usuario)[:-1], lead)

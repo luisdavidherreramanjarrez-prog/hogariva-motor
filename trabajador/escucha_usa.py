@@ -25,6 +25,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(RAIZ / "motor"))
 
+VERSION = 2             # 22-dic: respuestas revisadas dos veces; lo escuchado antes no se usa y se vuelve a escuchar
 MIN_UTILES = 30
 MAX_IA = 110            # comentarios que lee la IA por producto (cabe en los modelos gratis)
 VIDEOS = 5              # videos por producto
@@ -99,7 +100,7 @@ theme without comments. Ignore jokes, spam and comments about the creator.
 Answer ONLY JSON:
 {{"deseos": [{{"en": "why they want it, max 10 words, in their own everyday words", "es": "lo mismo en español", "ids": [1, 2]}}],
 "objeciones": [{{"en": "short question a shopper would ask, max 12 words", "es": "la duda en español", "ids": [3],
-  "respuesta": "honest 1-sentence answer using ONLY one fact, or empty if no fact answers it",
+  "respuesta": "1-sentence answer to THAT exact question using ONLY one fact. If no fact answers it directly, leave it empty: an empty answer is much better than one that changes the subject",
   "dato": "that fact copied EXACTLY from FACTS, or empty"}}],
 "preguntas": [same shape as objeciones],
 "usos": [{{"en": "where or how they use it, max 8 words", "es": "en español", "ids": [4]}}],
@@ -127,6 +128,37 @@ def respaldada(respuesta, dato, hechos):
     return all(p in d for p in re.findall(delicadas, r.lower()))
 
 
+JUEZ = """You check a store's Q&A before customers see it. For each item decide if the ANSWER directly and truthfully answers
+the QUESTION, using only the FACT. Say NO when it changes the subject, dodges, talks about support instead of answering,
+or leaves the shopper still not knowing (question about weight, answer about folding = NO; question "will it fall off?",
+answer "adhesive or screws included" = NO). When in doubt, NO.
+
+{lista}
+
+Answer ONLY JSON: {{"ok": [numbers of the items that DO answer the question]}}"""
+
+
+def contestan(e, escribir):
+    """22-dic: el dato podía ser real y aun así no contestar ("¿aguanta peso?" → "es liviano"). Una segunda lectura revisa
+    cada respuesta; lo que no contesta queda "por averiguar". Si la IA no responde, no se publica ninguna."""
+    xs = [x for k in ("objeciones", "preguntas") for x in e.get(k) or [] if x.get("respuesta")]
+    if not xs:
+        return e
+    try:
+        o = escribir(JUEZ.format(lista="\n".join(f"{i}. QUESTION: {x['en']}\n   ANSWER: {x['respuesta']}\n   FACT: {x['dato']}"
+                                                 for i, x in enumerate(xs, 1))))
+        if isinstance(o, str):
+            import ia
+            o = ia.limpiar_json(o)
+        ok = {int(i) for i in o.get("ok") or [] if str(i).isdigit()}
+    except Exception:
+        ok = set()
+    for i, x in enumerate(xs, 1):
+        if i not in ok:
+            x["respuesta"] = ""
+    return e
+
+
 def comprobar(o, textos, hechos, n_beneficios=0):
     """Quita todo lo que no tenga comentarios reales detrás; cuenta y cita desde los comentarios, no desde la IA."""
     def temas(clave, maximo, responde=False):
@@ -142,6 +174,7 @@ def comprobar(o, textos, hechos, n_beneficios=0):
             if responde:
                 ok = respaldada(x.get("respuesta"), x.get("dato"), hechos)
                 t["respuesta"] = str(x["respuesta"]).strip()[:220] if ok else ""
+                t["dato"] = str(x["dato"]).strip()[:220] if ok else ""
             out.append(t)
         return sorted(out, key=lambda t: -t["n"])[:maximo]
     r = {"deseos": temas("deseos", 3), "objeciones": temas("objeciones", 4, True), "preguntas": temas("preguntas", 4, True),
@@ -157,7 +190,7 @@ def comprobar(o, textos, hechos, n_beneficios=0):
 def analizar(titulo, textos, hechos, beneficios=(), escribir=None):
     """El resumen de la escucha. Con pocos comentarios o sin IA lo dice y no inventa nada."""
     utiles = limpiar(textos)
-    base = {"utiles": len(utiles), "leidos": len(textos or []), "compradoras": compradores(utiles)}
+    base = {"v": VERSION, "utiles": len(utiles), "leidos": len(textos or []), "compradoras": compradores(utiles)}
     if len(utiles) < MIN_UTILES:
         return {**base, "estado": "pocos"}
     # primero lo que más enseña: quien compró, quien pregunta y lo más largo
@@ -177,7 +210,7 @@ def analizar(titulo, textos, hechos, beneficios=(), escribir=None):
         o = None
     if not isinstance(o, dict):
         return {**base, "estado": "sin_ia"}
-    r = comprobar(o, lista, hechos, len(beneficios))
+    r = contestan(comprobar(o, lista, hechos, len(beneficios)), escribir)
     return {**base, "estado": "listo" if any(r[k] for k in ("deseos", "objeciones", "preguntas", "usos", "quejas")) else "sin_temas",
             "analizados": len(lista), **r}
 
@@ -215,6 +248,8 @@ ENVIO = re.compile(r"\b(ship\w*|deliver\w*|arriv\w*|warehouse|tracking|business 
 def dudas(e, maximo=4):
     """[{'q','a'}] dudas y objeciones que SÍ se pueden responder con datos reales, la más repetida primero. Sin las de
     envío: eso cambia con el proveedor y ya sale, al día, en la página y en los datos del asistente."""
+    if (e or {}).get("v") != VERSION:
+        return []
     xs = [x for x in (e or {}).get("objeciones", []) + (e or {}).get("preguntas", [])
           if x.get("respuesta") and not ENVIO.search(x["en"] + " " + x["respuesta"])]
     out, vistas = [], set()
@@ -263,7 +298,7 @@ def hechos_de(titulo, html, incluye=""):
               for p in re.split(r"</(?:p|li|h\d)>", t)]
     import html as _h
     return [x for x in [str(titulo)] + ([f"The customer receives: {incluye}"] if incluye else [])
-            + [_h.unescape(p) for p in partes] if len(x) > 6]
+            + [_h.unescape(p) for p in partes if not p.startswith(("🚚", "🔁"))] if len(x) > 6]
 
 
 UNO = """query($h: String!) { productByIdentifier(identifier: {handle: $h}) { id title status descriptionHtml } }"""
@@ -290,7 +325,7 @@ def tocan(db, n=POR_CORRIDA):
         "SELECT p.producto, p.handle, p.titulo, p.datos FROM bm.usa_productos p LEFT JOIN bm.escucha_usa e USING (producto) "
         "WHERE p.handle IS NOT NULL AND NOT coalesce((p.datos->>'archivado')::boolean, false) AND (e.producto IS NULL "
         "OR e.actualizado < now() - make_interval(days => %s) "
-        "OR (e.datos->>'estado' = 'sin_ia' AND e.actualizado < now() - interval '1 day')) "
+        "OR coalesce(e.datos->>'v', '1') <> '2' OR (e.datos->>'estado' = 'sin_ia' AND e.actualizado < now() - interval '1 day')) "
         "ORDER BY e.actualizado NULLS FIRST, p.creado LIMIT %s", (DIAS, n)).fetchall()
 
 

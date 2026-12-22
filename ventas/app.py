@@ -38,7 +38,7 @@ def crear_app(ventas=None, verify_token=None, app_secret=None, cerebro=None):
 
     @app.post("/zernio/webhook")
     async def zernio(request: Request):
-        """Comentarios de Instagram por Zernio: respuesta privada con la tarjeta del producto + respuesta pública."""
+        """Comentarios de Instagram y Facebook por Zernio: respuesta privada con la tarjeta del producto + respuesta pública."""
         cuerpo = await request.body()
         if not zc.firma_ok(cuerpo, request.headers.get("x-zernio-signature", ""), secreto_z):
             return Response("firma inválida", status_code=401)
@@ -49,8 +49,8 @@ def crear_app(ventas=None, verify_token=None, app_secret=None, cerebro=None):
         if ev.get("event") != "comment.received" or ventas_z is None:
             return {"ok": True, "hecho": "ignorado"}
         valor = zc.convertir(ev)
-        if valor["_zernio"]["plataforma"] != "instagram" or not valor["id"]:
-            return {"ok": True, "hecho": "no es un comentario de Instagram"}
+        if valor["_zernio"]["plataforma"] not in ("instagram", "facebook") or not valor["id"]:  # 22-dic: también Facebook
+            return {"ok": True, "hecho": "no es un comentario de Instagram ni de Facebook"}
         return {"ok": True, "hecho": ventas_z._comentario(valor)}
 
     @app.on_event("startup")

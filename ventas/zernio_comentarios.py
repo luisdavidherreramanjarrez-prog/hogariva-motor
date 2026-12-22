@@ -1,4 +1,4 @@
-"""Comentarios de Instagram por Zernio (Luis, 14-dic: "¿a los que comentan también se les envía mensaje?").
+"""Comentarios de Instagram y Facebook por Zernio (Luis, 14-dic: "¿a los que comentan también se les envía mensaje?").
 
 Sí: cuando alguien comenta un reel (PRECIO, INFO, LINK, QUIERO... o la palabra del video), Zernio nos avisa
 (evento comment.received), y se le manda:
@@ -49,11 +49,12 @@ def convertir(evento):
     return {
         "id": str(cid) if cid else None,
         "text": _primero(c, "text", "message", "content") or "",
+        "propio": autor.get("isOwnAccount") is True if isinstance(autor, dict) else False,
         "from": {"id": str(_primero(autor, "id", "platformUserId") or ""), "username": _primero(autor, "username", "name") or ""},
         "media": {"id": str(post_red or post_id or "")},
         "_zernio": {"post": str(post_id or post_red or ""), "post_red": str(post_red or ""),
                     "cuenta": str(_primero(cuenta, "id", "_id") or _primero(c, "accountId") or _primero(data, "accountId") or ""),
-                    "plataforma": str(_primero(cuenta, "platform") or _primero(data, "platform") or "instagram").lower()},
+                    "plataforma": str(_primero(cuenta, "platform") or _primero(c, "platform") or _primero(data, "platform") or "instagram").lower()},
     }
 
 
@@ -68,7 +69,7 @@ class InstagramZernio:
 
     def recordar(self, valor):
         z = valor.get("_zernio") or {}
-        self._donde[valor.get("id")] = (z.get("post"), z.get("cuenta"))
+        self._donde[valor.get("id")] = (z.get("post_red") or z.get("post"), z.get("cuenta"))  # Zernio pide el id de la red
 
     def _post(self, ruta, cuerpo):
         r = self.s.post(API + ruta, json=cuerpo, headers={"Authorization": f"Bearer {self.llave}"}, timeout=30)
@@ -101,7 +102,7 @@ def registrar_webhook(url, secreto, llave=None, sesion=None):
     try:
         d = s.get(API + "/accounts", headers=h, timeout=30).json()
         lista = d if isinstance(d, list) else d.get("accounts") or d.get("data") or []
-        cuentas = [str(x.get("_id") or x.get("id")) for x in lista if str(x.get("platform") or "").lower() in ("instagram", "tiktok")]
+        cuentas = [str(x.get("_id") or x.get("id")) for x in lista if str(x.get("platform") or "").lower() in ("instagram", "facebook", "tiktok")]
     except Exception:
         pass
     try:
