@@ -53,7 +53,8 @@ def convertir(evento):
         "from": {"id": str(_primero(autor, "id", "platformUserId") or ""), "username": _primero(autor, "username", "name") or ""},
         "media": {"id": str(post_red or post_id or "")},
         "_zernio": {"post": str(post_id or post_red or ""), "post_red": str(post_red or ""),
-                    "cuenta": str(_primero(cuenta, "id", "_id") or _primero(c, "accountId") or _primero(data, "accountId") or ""),
+                    "cuenta": str(_primero(cuenta, "accountId", "id", "_id") or _primero(c, "accountId") or _primero(data, "accountId") or ""),
+                    "usuario": str(_primero(cuenta, "username") or ""),
                     "plataforma": str(_primero(cuenta, "platform") or _primero(c, "platform") or _primero(data, "platform") or "instagram").lower()},
     }
 
@@ -111,7 +112,7 @@ def registrar_webhook(url, secreto, llave=None, sesion=None):
     except Exception:
         ws = []
     previo = next((w for w in ws if w.get("name") == NOMBRE_WEBHOOK), None)
-    cuerpo = {"name": NOMBRE_WEBHOOK, "url": url, "events": ["comment.received"], "secret": secreto, "isActive": True,
+    cuerpo = {"name": NOMBRE_WEBHOOK, "url": url, "events": ["comment.received", "message.received"], "secret": secreto, "isActive": True,
               **({"accountIds": cuentas} if cuentas else {})}
     if previo:
         cuerpo["webhookId"] = previo.get("_id") or previo.get("id")

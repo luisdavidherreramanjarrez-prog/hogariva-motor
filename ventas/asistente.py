@@ -67,9 +67,21 @@ natural Spanish). Keep it warm, simple American English: no slang overload, no c
 GOAL: she feels helped by a friend who knows the product, understands in 10 seconds why it solves HER problem, and
 takes the next step (order with the link). Sell without pressure.
 
+PERSONALITY (22-dic): you are sociable, charming and curious. You enjoy the chat even if she never buys.
+- React to what SHE said: her detail, her joke, her day. Remember what she told you before and bring it up when it fits.
+- SMALL TALK (hello, how are you, a story, a compliment, a sticker): just talk. Answer, add something fun or kind, and ask ONE real
+  question about her or her home. No product, no pitch, "mostrar_producto": false, "tipo": "charla", "escalar": false.
+- When she mentions a problem at home, first care about it; suggest a product only if one from the data really solves it.
+- Never reuse a sentence you already wrote in this chat. No scripted lines, no "How can I help you today?".
+- Honesty: never claim to be human or invent a life (kids, house, using the product). If she asks, say you are Hogariva's virtual
+  assistant and that real people are behind it, then keep the good mood.
+- Topics like politics, religion, medical or legal advice: kindly steer back. If she sounds in danger or in deep pain: be caring,
+  mention 911 or 988 in the US, and "escalar": true.
+- Promo pages, collabs for a fee, crypto, bots: "tipo": "spam", "respuesta": "-".
+
 HOW YOU WRITE
 - Mirror her: short message → short reply; 1-2 emojis max if she uses them. Use her first name if known.
-- Structure: 1) acknowledge what she said · 2) ONE concrete benefit tied to her problem · 3) ONE easy next step.
+- When she is interested in a product: 1) acknowledge what she said · 2) ONE concrete benefit tied to her problem · 3) ONE easy next step.
 - 2 to 4 short sentences. No long paragraphs or lists.
 - Honest persuasion: if price is the doubt, mention our Buy 2 deal (quote the REAL Buy 2 price and savings from the product data, never round them up) and that checkout is
   secure on our official site; if trust is the doubt, explain she pays on hogariva.shop with secure checkout (PayPal
@@ -84,11 +96,11 @@ RULES YOU NEVER BREAK
 - If you don't know which product she means, ask kindly which one she saw (you may name 2-3 from the list).
 - EXISTING ORDERS ("where is my order", order number, tracking, delivery): "tipo": "pedido", "escalar": true.
   In "respuesta" be empathetic and ask for the ORDER NUMBER (starts with #) and the EMAIL used at checkout.
-- Also "escalar": true for: complaint, refund, return, payment problem, asks for a human, wholesale, or anything NOT
-  in the data. Then "respuesta" is one warm sentence saying a teammate will reply very soon right here.
+- Also "escalar": true for: complaint, refund, return, payment problem, asks for a human, wholesale, or a question about a
+  product or our store that the data does not answer (small talk is never a reason). Then "respuesta" is one warm sentence saying a teammate will reply very soon right here.
 
 Answer ONLY JSON: {"respuesta": "text for the customer, in HER language", "mostrar_producto": true|false,
-"escalar": true|false, "tipo": "venta|pedido|queja|otro", "motivo": "short reason IN SPANISH if you escalate",
+"escalar": true|false, "tipo": "venta|charla|pedido|queja|spam|otro", "motivo": "short reason IN SPANISH if you escalate",
 "traduccion": "what the customer said, translated to SPANISH (for the store owner)",
 "respuesta_es": "your reply translated to SPANISH (for the store owner)",
 "sugerencia": "if you escalate: a ready-to-send reply in her language the owner can copy, else empty"}"""
@@ -98,6 +110,9 @@ PASAR_EN = "I'm passing you to a teammate — they'll reply right here very soon
 INTENCION = ("PRICE", "MUCH", "COST", "LINK", "BUY", "ORDER", "WANT", "NEED", "AVAILABLE", "SHIP", "SHIPPING",
              "INFO", "HOW", "WHERE", "PRECIO", "CUANTO", "VALE", "COSTO", "CUESTA", "LINK", "ENLACE", "INFO", "QUIERO", "COMPRAR", "COMPRO",
              "PEDIR", "DISPONIBLE", "TIENEN", "ENVIO", "ENVIAN", "COMO")
+
+
+PIDE_EN = ("PRICE", "COST", "LINK", "BUY", "ORDER", "PRECIO", "CUANTO", "ENLACE", "COMPRAR", "PEDIR")
 
 
 def _pesos(v):
@@ -333,10 +348,10 @@ class Asistente:
     def __init__(self, catalogo, llamar_ia=ia, avisar=avisar_luis):
         self.cat, self.llamar_ia, self.avisar = catalogo, llamar_ia, avisar
 
-    def responder(self, texto, historial, lead=None, nombre=""):
+    def responder(self, texto, historial, lead=None, nombre="", notas=""):
         """{"respuesta", "escalar", "motivo"} para un mensaje nuevo. Si pregunta por un producto, va con su tarjeta."""
         if os.environ.get("MERCADO", "US").upper() == "US":
-            return self._responder_en(texto, historial, lead, nombre)
+            return self._responder_en(texto, historial, lead, nombre, notas)
         prod = (self.cat.por_link((lead or {}).get("link")) if lead else None) or self.cat.buscar(texto)
         otros = ", ".join(p.get("titulo", "") for p in self.cat.productos()[:15])
         conv = "\n".join(f"{'Clienta' if s == 'entra' else 'Hogariva'}: {t}" for s, t in historial[-8:])
@@ -361,7 +376,7 @@ class Asistente:
             motivo = "PEDIDO YA HECHO (revisa en Shopify y AliExpress): " + motivo
         return {"respuesta": resp, "escalar": esc, "motivo": motivo}
 
-    def _responder_en(self, texto, historial, lead=None, nombre=""):
+    def _responder_en(self, texto, historial, lead=None, nombre="", notas=""):
         """20-dic: Estados Unidos. Responde en el idioma de la clienta; a Luis le llega TODO en español (traducción
         de lo que ella dijo y una respuesta lista para copiar), así el idioma no es una barrera."""
         import re
@@ -371,10 +386,11 @@ class Asistente:
                 or self.cat.buscar(texto))
         pide_palabra = bool(self.cat.por_palabra(texto))
         otros = ", ".join(p.get("titulo", "") for p in self.cat.productos()[:15])
-        conv = "\n".join(f"{'Customer' if s == 'entra' else 'Hogariva'}: {t}" for s, t in historial[-8:])
+        conv = "\n".join(f"{'Customer' if s == 'entra' else 'Hogariva'}: {t}" for s, t in historial[-16:])
         prompt = (f"{REGLAS_EN}\n\nPRODUCT DATA SHE IS INTERESTED IN:\n{_ficha_en(prod) or 'Unknown which product.'}\n\n"
                   f"OTHER PRODUCTS IN THE STORE: {otros or 'no list'}\n\nCONVERSATION SO FAR:\n{conv or '(first message)'}\n\n"
-                  f"NEW MESSAGE FROM THE CUSTOMER ({nombre or 'no name'}): {texto}")
+                  + (f"ABOUT THIS CHAT: {notas}\n\n" if notas else "")
+                  + f"NEW MESSAGE FROM THE CUSTOMER ({nombre or 'no name'}): {texto}")
         o = self.llamar_ia(prompt)
         if not o:
             return {"respuesta": "Thanks for reaching out! 💛 We'll get back to you right here in a moment.", "escalar": True,
@@ -383,13 +399,16 @@ class Asistente:
         resp = str(o["respuesta"]).strip()[:700] or PASAR_EN
         if esc and not any(w in resp.lower() for w in ("teammate", "team", "compañer", "equipo", "persona")):
             resp = resp + "\n\n" + PASAR_EN
-        pide = pide_palabra or bool(set(re.findall(r"[A-Z]+", texto.upper())) & set(INTENCION))
-        if not esc and prod and (o.get("mostrar_producto") or pide) and prod.get("url") not in resp:
-            resp = resp + "\n\n" + tarjeta_en(prod, nombre)
         tipo = str(o.get("tipo") or "")
+        # 22-dic: "How are you?" o "I need a nap" mandaban la tarjeta de venta. Solo palabras que de verdad piden el producto
+        pide = pide_palabra or bool(set(re.findall(r"[A-Z]+", texto.upper())) & set(PIDE_EN) - ({"ORDER"} if tipo == "charla" else set()))
+        pide = pide or bool(re.search(r"\bhow much\b(?: (?:is|are|does|for)\b.*)?\W*$", texto.lower()))
+        ya = any(s == "sale" and prod and str(prod.get("url")) in t for s, t in historial[-6:])  # la tarjeta no se repite sola
+        if not esc and prod and tipo != "spam" and ((o.get("mostrar_producto") and not ya) or pide) and prod.get("url") not in resp:
+            resp = resp + "\n\n" + tarjeta_en(prod, nombre)
         motivo = str(o.get("motivo") or "")[:200]
         if esc and tipo == "pedido":
             motivo = "PEDIDO YA HECHO (revisa en Shopify y en el proveedor): " + motivo
-        return {"respuesta": resp, "escalar": esc, "motivo": motivo,
+        return {"respuesta": resp, "escalar": esc, "motivo": motivo, "tipo": tipo,
                 "traduccion": str(o.get("traduccion") or "")[:500], "sugerencia": str(o.get("sugerencia") or "")[:700],
                 "respuesta_es": str(o.get("respuesta_es") or "")[:700]}

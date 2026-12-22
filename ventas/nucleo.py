@@ -226,32 +226,47 @@ class Ventas:
                 hechos.append(self._mensaje(m))
         return hechos
 
+    def es_propio(self, v):
+        """¿Lo escribió la misma cuenta que publicó? 22-dic: solo ella. Luis probó desde @hogariva.shop (su cuenta vieja) y
+        no le llegó nada porque estaba en una lista fija de "cuentas propias"."""
+        quien = v.get("from") or {}
+        if v.get("propio") or (quien.get("id") and quien.get("id") == getattr(self.ig, "ig_id", None)):
+            return True
+        limpio = lambda u: str(u or "").lower().strip("@. ")
+        cuenta = limpio((v.get("_zernio") or {}).get("usuario"))
+        propios = {cuenta} if cuenta else {limpio(u) for u in os.environ.get("MARCA_USUARIOS", "hogariva").split(",") if u.strip()}
+        return bool(quien.get("username")) and limpio(quien["username"]) in propios
+
+    def producto_de(self, v):
+        """El producto del video comentado; si no se reconoce, el de la palabra clave que escribió (EE. UU.)."""
+        z = v.get("_zernio") or {}
+        prod = self.p.por_media((v.get("media") or {}).get("id")) or self.p.por_media(z.get("post"))  # el id de la red puede faltar
+        cat = getattr(self.asis, "cat", None) if self.asis else None
+        if os.environ.get("MERCADO", "US").upper() == "US" and cat and not prod:
+            pp = cat.por_palabra(v.get("text", ""))
+            prod = {"titulo": pp["titulo"], "link": pp["url"], "palabra": pp["palabra"]} if pp else None
+        return prod
+
+    def pide_link(self, texto, prod):
+        en = os.environ.get("MERCADO", "US").upper() == "US"
+        palabra = (prod or {}).get("palabra")
+        if en and len(normalizar(texto).split()) > 5:
+            palabra = None  # "my old cart broke last week…" es una charla, no está pidiendo el link
+        return tiene_palabra(texto, palabra) or (en and any(tiene_palabra(texto, p) for p in PALABRAS_EN))
+
     def _comentario(self, v):
         cid, texto = v.get("id"), v.get("text", "")
         quien = (v.get("from") or {})
         if not cid or not self.a.primera_vez("c:" + cid):
             return {"accion": "repetido"}
-        if quien.get("id") and quien.get("id") == getattr(self.ig, "ig_id", None):
-            return {"accion": "es de la marca"}
-        if v.get("propio"):
-            return {"accion": "es de la marca"}
-        # 16-dic: por Zernio no hay ig_id: la cuenta propia se reconoce por el usuario (comentó y se escribió a sí misma)
-        propios = {u.strip().lower().lstrip("@") for u in os.environ.get("MARCA_USUARIOS", "hogariva.shop,hogariva").split(",") if u.strip()}
-        if str(quien.get("username") or "").lower().strip("@. ") in propios:  # la página de Facebook es "Hogariva."
+        if self.es_propio(v):
             return {"accion": "es de la marca"}
         media = (v.get("media") or {}).get("id")
         z = v.get("_zernio") or {}
         red = z.get("plataforma") or "instagram"
-        prod = self.p.por_media(media) or self.p.por_media(z.get("post"))  # el id de la red puede faltar al publicar
+        prod = self.producto_de(v)
         en = os.environ.get("MERCADO", "US").upper() == "US"
-        cat = getattr(self.asis, "cat", None) if self.asis else None
-        if en and cat and not prod:  # video sin identificar: la palabra que escribió dice cuál producto es
-            pp = cat.por_palabra(texto)
-            prod = {"titulo": pp["titulo"], "link": pp["url"], "palabra": pp["palabra"]} if pp else None
-        palabra = (prod or {}).get("palabra")
-        if en and len(normalizar(texto).split()) > 5:
-            palabra = None  # "my old cart broke last week…" es una charla, no está pidiendo el link
-        if not tiene_palabra(texto, palabra) and not (en and any(tiene_palabra(texto, p) for p in PALABRAS_EN)):
+        if not v.get("_forzar") and not self.pide_link(texto, prod):
             return {"accion": "sin palabra clave"}
         mensaje = texto_privado(quien.get("username"), prod) if prod else TEXTO_SIN_PRODUCTO
         ficha = self.asis.cat.por_link(prod.get("link")) if (prod and self.asis and getattr(self.asis, "cat", None)) else None
@@ -274,15 +289,19 @@ class Ventas:
                            + (tarjeta_en(ficha) if ficha else f"✨ {prod['titulo']}\n👉 {prod['link']}"))
                 if red == "instagram":
                     mensaje += "\n\nAny questions? Reply right here 😊"
+                if v.get("_apertura"):  # 22-dic: la entrada escrita para ella, no la misma para todas
+                    mensaje = v["_apertura"] + "\n\n" + (tarjeta_en(ficha) if ficha else f"✨ {prod['titulo']}\n👉 {prod['link']}")
         if hasattr(self.ig, "recordar"):
             self.ig.recordar(v)
-        estado = "enviado"
+        estado, publico = "enviado", ""
         try:
             self.ig.respuesta_privada(cid, mensaje)
             if self.publico:
                 try:
                     import random
-                    self.ig.responder_comentario(cid, random.choice(PUBLICOS_EN if en else PUBLICOS))
+                    t_pub = v.get("_publico") or random.choice(PUBLICOS_EN if en else PUBLICOS)
+                    self.ig.responder_comentario(v.get("_raiz") or cid, t_pub)
+                    publico = t_pub
                 except Exception:
                     pass  # la respuesta pública es un extra; si falla, no importa
         except Exception as e:
@@ -290,7 +309,7 @@ class Ventas:
         self.a.lead(usuario=quien.get("id"), nombre=quien.get("username"), plataforma=red,
                     comentario_id=cid, media_id=media, producto=(prod or {}).get("titulo"),
                     link=(prod or {}).get("link"), texto=texto, estado=estado)
-        return {"accion": "respuesta privada", "estado": estado, "producto": (prod or {}).get("titulo")}
+        return {"accion": "respuesta privada", "estado": estado, "producto": (prod or {}).get("titulo"), "mensaje": mensaje, "publico": publico}
 
     def _mensaje(self, m):
         msg = m.get("message") or {}
