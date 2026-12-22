@@ -455,6 +455,10 @@ def coherencia_proveedor(p, pv):
 STOCK_MIN_ENTRADA = int(os.environ.get("USA_STOCK_MIN", "50"))
 
 
+# 22-dic (Luis: "que tenga varios proveedores"): con un solo proveedor y sin respaldo, tiene que tener stock de sobra
+STOCK_SIN_RESPALDO = int(os.environ.get("USA_STOCK_SIN_RESPALDO", "300"))
+
+
 def unidades_proveedor(pv):
     """Unidades del proveedor elegido (mismo cálculo que el vigilante de stock). None si no se sabe."""
     from trabajador import stock_usa
@@ -505,6 +509,11 @@ def probar(p, tok=None):
         r["proveedor"] = {**r["proveedor"], "ok": False}
         r["motivo"] = ("no pude confirmar el stock del proveedor" if u is None
                        else f"el proveedor tiene solo {u} unidades (mínimo {STOCK_MIN_ENTRADA})")
+        r["minutos"] = round((time.time() - t0) / 60, 1)
+        return r
+    if not r["proveedor"].get("respaldos") and u < STOCK_SIN_RESPALDO:
+        r["proveedor"] = {**r["proveedor"], "ok": False}
+        r["motivo"] = f"un solo proveedor, sin respaldo, y con {u} unidades (sin respaldo pedimos {STOCK_SIN_RESPALDO})"
         r["minutos"] = round((time.time() - t0) / 60, 1)
         return r
     vids = vdp.shop_videos(p["url"], REGION)

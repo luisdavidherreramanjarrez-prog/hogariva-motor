@@ -35,7 +35,10 @@ What the supplier actually ships (supplier data): "{proveedor}".
 {foto_txt}
 Is the supplier shipping the SAME COMPLETE product the page promises? It is NOT the same if the supplier ships a spare
 part, replacement piece, refill, accessory, a single piece of a set the page sells as complete, or a different item.
-Answer ONLY JSON: {{"coherente": true/false, "motivo": "short reason in Spanish (max 20 words)"}}"""
+KITS: list every separate piece the title names or image B clearly shows as part of the product (e.g. brush, plunger,
+holder), ignoring props and decoration. In "faltan" put each of those pieces the supplier does NOT ship. If any piece
+is missing (a brush + plunger kit whose supplier ships only the brush), it is NOT the same.
+Answer ONLY JSON: {{"coherente": true/false, "faltan": ["missing piece in Spanish"], "motivo": "short reason in Spanish (max 20 words)"}}"""
 
 
 def _imagen(url):
@@ -98,7 +101,7 @@ def revisar_producto(titulo, promesa, proveedor, foto_proveedor=None, foto_ref=N
             if ver is None:
                 import ojos
                 ver = ojos.ver
-            o = ver(p, ["Image A:", foto_proveedor, "Image B:", foto_ref], max_tokens=200)
+            o = ver(p, ["Image A:", foto_proveedor, "Image B:", foto_ref], max_tokens=300)
         else:
             if texto is None:
                 import ia
@@ -108,6 +111,9 @@ def revisar_producto(titulo, promesa, proveedor, foto_proveedor=None, foto_ref=N
         o = None
     if not isinstance(o, dict) or "coherente" not in o:
         return {"coherente": None, "motivo": "la IA no pudo revisarlo"}
+    faltan = [str(x).strip() for x in (o.get("faltan") if isinstance(o.get("faltan"), list) else []) if str(x).strip()]
+    if faltan:  # 22-dic (Luis: "que no vuelva a pasar"): el kit de baño mostraba destapador y el proveedor no lo manda
+        return {"coherente": False, "motivo": ("el proveedor no manda: " + ", ".join(faltan[:4]))[:160]}
     return {"coherente": bool(o.get("coherente")), "motivo": str(o.get("motivo") or "")[:160]}
 
 
