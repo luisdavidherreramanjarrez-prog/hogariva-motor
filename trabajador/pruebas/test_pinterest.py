@@ -1,0 +1,95 @@
+"""22-dic: pines automáticos por lista RSS."""
+import io
+import os
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import pytest
+
+RAIZ = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(RAIZ), str(RAIZ / "motor"), str(RAIZ / "contenido")]
+from trabajador import pinterest as pt  # noqa: E402
+
+HTML = "<p>x</p><ul><li>Hidden compartment stores blankets</li><li>Padded linen seat</li></ul>"
+
+
+def _foto(lado=900):
+    from PIL import Image
+    f = io.BytesIO()
+    Image.new("RGB", (lado, lado), (180, 160, 130)).save(f, "JPEG")
+    return f.getvalue()
+
+
+def test_tablero_y_titulo_van_con_el_producto():
+    casos = {"4-Tier Rolling Storage Cart with Wheels, Khaki": "kitchen", "8-Cube Narrow Bookshelf, 71 in Tall": "living",
+             "Expandable Closet Shelf, No Drilling (15-23 in)": "closet", "Toilet Brush Set with Disposable Refill Pads": "cleaning",
+             "Artificial Olive Tree, 5 ft Tall": "living", "Mesh Shoe Washing Bag for Laundry Machines": "cleaning",
+             "Wall-Mounted Metal Paper Towel Holder": "kitchen", "Pet Hair Remover Glove": "cleaning",
+             "5-Drawer Fabric Dresser with Wood-Look Top": "closet", "Foldable Storage Ottoman Bench": "living"}
+    assert {t: pt.tablero(t) for t in casos} == casos
+    assert "Bookshelf" in pt.titulos_de("8-Cube Narrow Bookshelf, 71 in Tall")[0]
+    assert all(not pt.PROHIBIDO.search(x) for _, ts in pt.TITULOS for x in ts)
+
+
+def test_descripcion_sin_promesas_ni_numeros_inventados():
+    p = {"titulo": "Storage Ottoman", "bullets": ["Hidden compartment stores blankets", "Padded linen seat"]}
+    t = "Hidden Storage Ideas"
+    d = lambda s: pt.describir(p, t, lambda x: {"descripcion": s})
+    bueno = "Looking for hidden storage ideas for a small living room? This ottoman keeps blankets out of sight and has a padded linen seat."
+    assert d(bueno) == bueno
+    base = pt.respaldo(p, t)
+    assert d(bueno + " The best one, free shipping.") == base and d(bueno + " Holds 300 lbs.") == base
+    assert pt.describir(p, t, lambda x: 1 / 0) == base and "Padded linen seat" in base
+
+
+def test_rota_productos_y_fotos_sin_repetir():
+    ps = [{"handle": h, "titulo": "Ottoman Bench", "fotos": [f"https://c/{h}1.jpg?v=1", f"https://c/{h}2.jpg"], "bullets": []} for h in "ab"]
+    hechos, orden = set(), []
+    while (s := pt.siguiente(ps, hechos)):
+        p, f, t = s
+        assert (p["handle"], pt.base_foto(f), t) not in hechos
+        hechos.add((p["handle"], pt.base_foto(f), t))
+        orden.append((p["handle"], pt.base_foto(f)))
+    assert orden[:4] == [("a", "a1.jpg"), ("b", "b1.jpg"), ("a", "a2.jpg"), ("b", "b2.jpg")] and len(orden) == 8
+
+
+@pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
+def test_ronda_completa(tmp_path, monkeypatch):
+    import psycopg
+    db = psycopg.connect(host="/tmp/pgt", port=55432, dbname="hogariva", user="hogariva", autocommit=True, options="-c search_path=bm,public")
+    db.execute(pt.SQL)
+    db.execute("DELETE FROM bm.pines; DELETE FROM bm.pinterest_ventas")
+    monkeypatch.setenv("MEDIOS_URL", "https://srv/medios")
+
+    def nodo(h, t, vende=True):
+        return {"handle": h, "title": t, "descriptionHtml": HTML, "media": {"nodes": [{"image": {"url": f"https://c/{h}{i}.jpg"}} for i in range(4)] + [{}]},
+                "variants": {"nodes": [{"availableForSale": vende}]}, "metafields": {"nodes": [{"key": "mercado", "value": "US"}]}}
+
+    def gql(tok, q, v):
+        if "orders(" in q:
+            return {"orders": {"nodes": [{"totalPriceSet": {"shopMoney": {"amount": "91.99"}}, "customerJourneySummary": {
+                "firstVisit": {"source": "x", "utmParameters": {"source": "pinterest"}}, "lastVisit": None}},
+                {"totalPriceSet": {"shopMoney": {"amount": "10"}}, "customerJourneySummary": None}], "pageInfo": {"hasNextPage": False}}}
+        return {"products": {"nodes": [nodo("otto", "Storage Ottoman & Bench"), nodo("cart", "Rolling Storage Cart"), nodo("nada", "Mop", False)],
+                             "pageInfo": {"hasNextPage": False}}}
+    bajar = lambda u: _foto(200) if u.endswith("otto0.jpg") else _foto()  # una foto muy pequeña: se salta
+    r = pt.correr(db, gql, "t", bajar, lambda x: None, tmp_path)
+    assert r == {"nuevos": pt.POR_DIA, "pedidos": 1}
+    assert pt.correr(db, gql, "t", bajar, lambda x: None, tmp_path)["nuevos"] == 0  # el cupo del día
+    x = ET.parse(tmp_path / "pinterest" / "living.xml").getroot()
+    items = x.findall("channel/item")
+    assert x.get("version") == "2.0" and len(items) == 3
+    for i in items:
+        assert i.find("link").text.startswith("https://hogariva.shop/products/otto?utm_source=pinterest&utm_medium=organic")
+        assert (tmp_path / "pinterest" / i.find("enclosure").get("url").rsplit("/", 1)[-1]).exists()
+    assert ET.parse(tmp_path / "pinterest" / "closet.xml").getroot().findall("channel/item") == []
+    handles = {h for (h,) in db.execute("SELECT handle FROM bm.pines").fetchall()}
+    assert handles == {"otto", "cart"} and not db.execute("SELECT 1 FROM bm.pines WHERE foto='otto0.jpg'").fetchone()
+    s = pt.resumen(db)
+    from herramientas import panel_usa
+    h = panel_usa._pinterest(s)
+    assert "6 pines" in h and "1 pedidos" in h and "https://srv/medios/pinterest/kitchen.xml" in h and panel_usa._pinterest(None) == ""
+    # si cambia el nombre de la tienda, los pines viejos no salen con la marca nueva
+    monkeypatch.setenv("MARCA_NOMBRE", "Otra")
+    assert "<item>" not in pt.lista(db, "living")

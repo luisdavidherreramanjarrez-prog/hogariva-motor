@@ -251,6 +251,8 @@ def leer(db=None, medios=None, ahora=None, conversaciones=None):
         dia = hoy - dt.timedelta(days=k)
         barras.append((dia, sum(1 for c in enviados if c["franja"].startswith(f"{dia:%Y-%m-%d}"))))
     cuentas = {letra: ":" in os.environ.get(f"USA_CUENTA_{letra}", "") for letra in ("A", "B")}
+    from trabajador import pinterest
+    pines = pinterest.resumen(db)
     gasto = None
     try:
         # 21-dic: el panel no trae motor/ia.py (por eso mostraba "—"): se lee directo de la base
@@ -273,7 +275,7 @@ def leer(db=None, medios=None, ahora=None, conversaciones=None):
     except Exception:
         pass
     return {"cuentas": cuentas, "productos": prods, "calendario": cal, "fila": fila, "enviados": enviados,
-            "semana": semana, "barras": barras, "proximos": proximos(ahora, horas, n=4), "gasto": gasto, "tope": tope, "horas": horas,
+            "semana": semana, "barras": barras, "proximos": proximos(ahora, horas, n=4), "gasto": gasto, "tope": tope, "pines": pines, "horas": horas,
             "conversaciones": convs, "problema_mensajes": problema, "ahora": ahora, "supervision": supervision}
 
 
@@ -680,6 +682,7 @@ def _inicio(d):
                f"<section class='card'><div class='cab'><div><h2>Necesita tu atención</h2><p class='sub'>{len(aten)} pendientes</p></div></div>{lista}</section>"
                "<section class='card'><div class='cab'><div><h2>Productos con más videos</h2><p class='sub'>En fila + ya enviados</p></div></div>"
                f"<div class='hb'>{barras_p}</div></section></div>")
+    out.append(_pinterest(d.get("pines")))
     return "".join(out)
 
 
@@ -723,6 +726,22 @@ def _stock(st):
     if e == "pocas":
         return f"quedan solo {u:,} unidades", "va"
     return f"{u:,} unidades en el proveedor", "ok"
+
+
+def _pinterest(x):
+    """22-dic: pines creados, ventas que vinieron de Pinterest y los links que se pegan una sola vez en Pinterest."""
+    if not x:
+        return ""
+    fotos = "".join(f"<a href='{_e(p['link'])}' target='_blank'><img src='{_e(p['imagen'])}' alt='{_e(p['titulo'])}' loading='lazy' "
+                    "style='width:92px;border-radius:10px;display:block'></a>" for p in x["ultimos"])
+    listas = "".join(f"<div class='it'><div><b>{_e(l['nombre'])}</b> · {l['pines']} pines<br><code style='font-size:11px;word-break:break-all'>"
+                     f"{_e(l['url'])}</code></div></div>" for l in x["listas"])
+    v = "todavía sin medir" if x["pedidos"] is None else f"{x['pedidos']} pedidos · ${x['ingresos']:.2f}"
+    return ("<section class='card' style='margin-top:16px'><div class='cab'><div><h2>Pinterest</h2>"
+            f"<p class='sub'>{x['total']} pines listos · ventas de los últimos 60 días: {_e(v)}</p></div></div>"
+            f"<div style='display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px'>{fotos}</div>"
+            "<details><summary>Links para conectar en Pinterest (se pegan una sola vez)</summary>"
+            f"<div class='lista'>{listas}</div></details></section>")
 
 
 def _productos(d):
