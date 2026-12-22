@@ -80,6 +80,20 @@ def limite(entrega, hoy=None):
     return fecha_limite(entrega, hoy)
 
 
+PESO = re.compile(r"\b(?:lbs?|pounds?|kgs?|kilos?|weight|heavy|sturdy enough|strong enough)\b|\d(?:lbs?|kg)\b|how much (?:can|does|will) (?:it|they) (?:hold|support)|"
+                  r"\b(?:hold|support)s? (?:a|my|the) (?:\w+ ){0,2}(?:tv|microwave|person|adult)\b", re.I)
+NO_SE = re.compile(r"not sure|don'?t (?:have|know|want to guess)|do not have|can'?t (?:say|confirm|promise)|isn'?t listed|not listed|doesn'?t (?:say|list|specify)|"
+                   r"(?:let me|i'?ll|we'?ll) (?:check|confirm|ask|find out)|check with|no (?:official |exact )?(?:weight|number|rating)|won'?t guess", re.I)
+
+
+def _peso_sin_dato(resp, prod, ella):
+    """22-dic, prueba en vivo: "does it hold a 40 lb tv?" → se inventó para qué sirve. Un peso mal dicho puede lastimar a alguien."""
+    if not prod or not PESO.search(ella or "") or NO_SE.search((resp or "").replace("’", "'")):
+        return False
+    from ventas.asistente import _ficha_en
+    return not re.search(r"\d\s?(?:lbs?|pounds?|kgs?)\b", str(_ficha_en(prod)), re.I)
+
+
 def fijas(resp, prod, ella="", catalogo=(), hoy=None):
     """[(frase con el problema, razón)] por reglas exactas. Lo que ella misma escribió no es una afirmación nuestra."""
     from zoneinfo import ZoneInfo
@@ -88,12 +102,18 @@ def fijas(resp, prod, ella="", catalogo=(), hoy=None):
     reales, dctos, urls = _precios(prods), _descuentos(prods), {str(p.get("url")).split("?")[0] for p in prods if p.get("url")}
     dichos = {_num(x) for x in re.findall(r"\d[\d,]*(?:\.\d+)?", ella or "")}
     lim = limite((prod or {}).get("entrega"), hoy)
-    out = []
+    out = [(f, "she asks about weight and the facts do not give it: say you don't have that number and don't guess")
+           for f in re.split(r"(?<=[.!?])\s+|\n+", resp or "")] if _peso_sin_dato(resp, prod, ella) else []
     for frase in re.split(r"(?<=[.!?])\s+|\n+", resp or ""):
         f = frase.lower().replace("’", "'")
         for pat, razon in REGLAS:
             if re.search(pat, f) and not (razon == "says we are a US company" and re.search(r"\b(?:not|n't|isn't|aren't)\b", f)):
                 out.append((frase, razon))
+        # 22-dic, prueba en vivo: dijo "a full refund guarantee". La devolución completa tiene condiciones y hay que decirlas
+        if re.search(r"\bfull(?:y)? refund|\brefund guarantee|\bmoney[- ]back|\bsatisfaction guarantee|\bno questions asked", f) and not re.search(
+                r"never (?:arriv|show|reach|get)|does(?:n't| not) (?:arrive|show|reach|get)|damag|broken|defect|not as described|"
+                r"before it ships|\b(?:not|no|can't|cannot|don't)\b", f):
+            out.append((frase, "a full refund only applies if it never arrives, arrives damaged or is not as described"))
         for x in re.findall(r"\$\s?(\d[\d,]*(?:\.\d+)?)", f):
             v = _num(x)
             if v and v not in dichos and not any(abs(v - r) < 0.02 or (v == int(v) and int(v) in (int(r), round(r))) for r in reales):

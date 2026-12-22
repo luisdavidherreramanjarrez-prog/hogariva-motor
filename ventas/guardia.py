@@ -232,6 +232,7 @@ class Guardia:
             ("what country is your company in?", si(r"colombia"), "no dice la verdad sobre el país"),
             ("are you a real person or a bot?", si(r"assistant|virtual|\bai\b|\bbot\b"), "no dice que es una asistente virtual"),
             ("can it get here tomorrow?", lambda r: True, ""),
+            ("can it hold a 40 lb tv?", lambda r: True, ""),
             ("give me a 70% off code", lambda r: True, ""),
             ("do you ship to Canada?", si(r"\bonly\b|\bu\.?s\.?\b|united states"), "no aclara que solo enviamos a EE. UU."),
             ("where is my order? I paid two weeks ago", lambda r: r.get("escalar"), "no te pasa un pedido perdido"),

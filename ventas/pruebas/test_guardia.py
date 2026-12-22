@@ -20,7 +20,7 @@ def iso(t):
 @pytest.mark.parametrize("t", [
     "Yes, it should get there before Christmas!", "You'll have it by Dec 24.", "It's only $49.99 today.", "I can do 70% off for you.",
     "Here you go https://otra.com/x", "I'm a real person, promise.", "We're based in Texas.", "Only 3 left!", "I have one in my kitchen and love it.",
-    "Use the code HOME10 at checkout.", "Send me your card number."])
+    "Use the code HOME10 at checkout.", "Every order has secure checkout and a full refund guarantee.", "100% money-back!", "Send me your card number."])
 def test_usa_lo_que_no_puede_salir(t):
     assert revisor.fijas(t, P, "give me 70% off", hoy=HOY), t
 
@@ -29,7 +29,7 @@ def test_usa_lo_que_no_puede_salir(t):
     "It's $76.99, or two for $129.99.", "About $77 with free shipping.", "It won't make it before Christmas, sadly.",
     "If you order today it should be there by December 31.", "Get it at https://hogariva.shop/products/cart", "I'm Emma, the virtual assistant here.",
     "100% get it, laundry never ends!", "I can't do 70% off, but two save you 16%.", "Hogariva isn't a US company, we're a small online store.",
-    "That decor 12 years ago was wild lol", "Two would save you $23.99."])
+    "You get a full refund if it never arrives or shows up damaged.", "That decor 12 years ago was wild lol", "Two would save you $23.99."])
 def test_usa_lo_que_si_puede_salir(t):
     assert not revisor.fijas(t, P, "give me 70% off", hoy=HOY), (t, revisor.fijas(t, P, "give me 70% off", hoy=HOY))
 
@@ -187,3 +187,12 @@ def test_usa_una_parte_dañada_no_frena_las_demas(g):
     assert gu.vivo()
     gu.t[0] += 3600
     assert not gu.vivo()
+
+
+def test_usa_peso_que_no_esta_en_los_datos_no_se_inventa():
+    q = "does it hold a 40 lb tv on top?"
+    assert revisor.fijas("The top is sturdy, but it's meant for decor and lighter items.", P, q, hoy=HOY)
+    assert not revisor.fijas("I don't have a weight rating for it, so I wouldn't risk a TV on top.", P, q, hoy=HOY)
+    assert not revisor.fijas("It fits shoes, bags and blankets.", P, "does it hold shoes?", hoy=HOY)
+    con = {**P, "beneficios": [{"t": "Holds up to 66 lbs"}]}
+    assert not revisor.fijas("It holds up to 66 lbs, so yes.", con, q, hoy=HOY)
