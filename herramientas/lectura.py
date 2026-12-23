@@ -194,7 +194,12 @@ if len(REVISAR) >= 32:
             datos = await asyncio.to_thread(ensayo_usa.leer)
         except Exception as e:
             return _html(f"<p>No pude leer el ensayo: {html_escape(str(e)[:200])}</p>", 500)
-        return _html(ensayo_usa.pagina(datos))
+        try:  # 23-dic: la búsqueda nueva, con la foto del proveedor al lado de cada video
+            from trabajador import busqueda_exacta
+            nueva = await asyncio.to_thread(lambda: busqueda_exacta.pagina(ensayo_usa.conectar()))
+        except Exception:
+            nueva = ""
+        return _html(ensayo_usa.pagina(datos).replace("<h2>", nueva + "<h2>", 1) if nueva else ensayo_usa.pagina(datos))
 
     @lectura.custom_route(f"/revisar/{REVISAR}/colombia/accion", methods=["GET"], include_in_schema=False)
     @lectura.custom_route(f"/revisar/{REVISAR}/accion", methods=["GET"], include_in_schema=False)

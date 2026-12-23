@@ -65,6 +65,7 @@ TIPOS = {
     "medidas":            ("trabajador/medidas.py", 15, {}),  # 22-dic: medidas y qué trae la caja, comprobado con el proveedor
     "costos_usa":         ("trabajador/costos_usa.py", 15, {}),  # 23-dic: costo total, impuestos y ganancia de cada oferta
     "video_igual":        ("trabajador/video_igual.py", 40, {}),  # 23-dic: el video muestra exactamente lo que vendemos, o no sale
+    "busqueda_exacta":    ("trabajador/busqueda_exacta.py", 5, {}),  # 23-dic: LA búsqueda: producto, video y proveedor son lo mismo
     "videos_exactos":     ("trabajador/videos_exactos.py", 5, {}),  # 23-dic: videos ganadores del producto exacto que ya vendemos
     "tres_d":             ("trabajador/tres_d.py", 20, {}),  # 22-dic: el mueble en 3D, si entra en un molde y pasa el examen
     "vias":               ("trabajador/vias.py", 10, {}),  # 22-dic: de dónde llegan visitas, leads y compras
@@ -93,7 +94,7 @@ PROGRAMADAS = [("vigilante", 11, 7), ("aprender", 10, 30), ("retro", 10, 45),
                ]
 PRIMERA = {("vigilante", 11), ("aprender", 10), ("retro", 10)}
 # Trabajos cada N minutos
-PERIODICAS = [("semana_preparar", 30), ("medir_videos", 360), ("memoria_visual", 360), ("finanzas", 60), ("pedidos_ae", 15), ("vigilancia", 5), ("avisar_fichas", 3), ("publicar_tienda", 5), ("ficha_producto", 60), ("panel_tienda", 180), ("ensayo_usa", 30), ("usa_subir", 60), ("usa_publicar", 5), ("renovar_token_ig", 10080), ("subnichos", 60), ("seguimiento", 60), ("especialistas", 15), ("supervisor_catalogo", 360), ("stock_usa", 60), ("rescate", 1440), ("rendimiento_usa", 180), ("historias_usa", 10), ("escucha_usa", 60), ("pinterest", 240), ("respaldos", 180), ("vias", 180), ("medidas", 30), ("tres_d", 60), ("costos_usa", 60), ("video_igual", 10), ("videos_exactos", 120)]
+PERIODICAS = [("semana_preparar", 30), ("medir_videos", 360), ("memoria_visual", 360), ("finanzas", 60), ("pedidos_ae", 15), ("vigilancia", 5), ("avisar_fichas", 3), ("publicar_tienda", 5), ("ficha_producto", 60), ("panel_tienda", 180), ("busqueda_exacta", 30), ("usa_subir", 60), ("usa_publicar", 5), ("renovar_token_ig", 10080), ("subnichos", 60), ("seguimiento", 60), ("especialistas", 15), ("supervisor_catalogo", 360), ("stock_usa", 60), ("rescate", 1440), ("rendimiento_usa", 180), ("historias_usa", 10), ("escucha_usa", 60), ("pinterest", 240), ("respaldos", 180), ("vias", 180), ("medidas", 30), ("tres_d", 60), ("costos_usa", 60), ("video_igual", 10)]
 
 
 def conectar():
