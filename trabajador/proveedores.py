@@ -349,8 +349,8 @@ def catalogo(consultas, tok, ya=frozenset(), por_consulta=5, cj_get=None, buscar
                 n += 1
                 out.setdefault(f"ae:{c['pid']}", {"consulta": q, "titulo": c["nombre"], "img": c["img"], "fijo": {**c, "fuente": "AliExpress", "resenas": 0,
                                "tiendas": int(ae_colombia._num(aliexpress._primero(x, "orders")) or 0)}})
-        for pais, tope, cuantos in (("CN", 30, por_consulta + 7), ("US", 60, por_consulta)) if tok else ():
-            # 60 puntos traen 40 productos con precio y stock. CJ desde China llega en 7 días (29 de 48 pasaron el 23-dic): es la puerta que más da
+        for pais, tope, cuantos in (("US", 70, por_consulta + 7), ("CN", 30, por_consulta + 3)) if tok else ():
+            # 60 puntos traen 40 productos con precio y stock. CJ en EE. UU. va primero: los de nuestra tienda llegan en 3 a 7 días con envío en 0. CJ desde China llega en 7 días (29 de 48 pasaron el 23-dic): es la puerta que más da
             d = cj_get(tok, "/product/listV2", page=1, size=40, keyWord=q, countryCode=pais, orderBy=1, startWarehouseInventory=50) or {}
             n = 0
             for c in [x for g in (d.get("data") or {}).get("content") or [] for x in g.get("productList") or []]:
