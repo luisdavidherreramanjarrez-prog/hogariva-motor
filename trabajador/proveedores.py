@@ -19,7 +19,7 @@ sys.path.insert(0, str(RAIZ / "motor"))
 SALE_DE = 200007763      # propiedad "Ships From" de AliExpress
 MAX_DIAS_US = 14         # la API da el plazo MÁXIMO (ej. USPS 6 a 13 días) y ese es el que se promete en la página
 MIRAR = 12               # vendedores del mismo producto a los que se les piden detalle y envío
-RESPALDOS = 2             # Orden 5 (23-dic): cada producto entra con 2 proveedores más del mismo producto exacto
+RESPALDOS = 1             # 23-dic, 14:57 (Luis: "hay que validar con facilidad"): 1 proveedor de respaldo del mismo producto exacto (antes 2)
 CARO = 25.0              # puesto en casa de la clienta (producto + envío + impuestos) por encima de esto, se consulta también a CJ
 
 
