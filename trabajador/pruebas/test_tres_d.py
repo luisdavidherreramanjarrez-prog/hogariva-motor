@@ -75,6 +75,36 @@ def test_examen_dos_veces():
     assert d.examen("x", b"a", b"b", _ver(si, None))[0] is None and d.examen("x", b"a", b"b", _ver({"igual": "true"}, si))[0] is False
 
 
+q_ = lambda x0, x1, y0, y1, z0, z1, forma="caja", eje="y", y=.5: {"nombre": "p", "forma": forma, "eje": eje, "x0": x0, "x1": x1, "y0": y0, "y1": y1, "z0": z0, "z1": z1, "foto": 1,
+                                                                 "x": .5, "y": y, "material": "plastico"}
+CARRO = [q_(a, a + .06, .08, 1, b, b + .08) for a in (0, .94) for b in (0, .92)] + [q_(0, 1, y, y + .02, 0, 1) for y in (.1, .4, .7)] + \
+    [q_(a, a + .06, 0, .08, b, b + .08, "cilindro", "x", .1) for a in (0, .94) for b in (0, .92)]
+
+
+def test_pieza_por_pieza():
+    t, f, si, no = {"w": 13, "d": 10.6, "h": 39}, [_foto()], {"igual": True}, {"igual": False, "diferencias": ["the wheels are missing"]}
+    x, nota = d.leer_piezas({"posible": True, "piezas": CARRO}, t, f)
+    o = d.armar(t, x)
+    assert not nota and len(x["piezas"]) == 11 and np.allclose(o.medidas(), [13, 39, 10.6], atol=.1) and d.glb(o)[:4] == b"glTF"
+    for p, nn, u, tr, m, l in o.mallas:  # los cilindros también miran hacia afuera
+        c = np.cross(p[tr[:, 1]] - p[tr[:, 0]], p[tr[:, 2]] - p[tr[:, 0]])
+        b = np.linalg.norm(c, axis=1) > 1e-10
+        assert ((c * nn[tr[:, 0]]).sum(1)[b] > 0).mean() > .97
+    mal = lambda ps, **k: d.leer_piezas({"posible": True, "piezas": ps, **k}, t, f)
+    assert mal(CARRO, posible=False)[0] == {} and mal([])[0] == {} and "whole height" in mal(CARRO[4:])[1] and "outside" in mal(CARRO + [q_(0, 1.5, 0, 1, 0, 1)])[1]
+    assert "floating" in mal([q_(0, 1, 0, .1, 0, 1), q_(0, 1, .9, 1, 0, 1)])[1] and "spot" in mal(CARRO + [q_(0, 1, 0, 1, 0, 1, y=.2)])[1] and "incomplete" in mal(CARRO + [{}])[1]
+    P2, bien, pedido = {"titulo": "Cart", "mf": {}}, {"posible": True, "piezas": CARRO}, []
+
+    def ver(*rs):
+        c = iter(rs)
+        return lambda pr, bl, max_tokens=0: pedido.append(pr) or next(c)
+    assert d.libre(P2, t, f, ver(bien, si, si))[0] is not None
+    pedido.clear()  # el examen lo rechaza: se corrige con lo que dijo
+    assert d.libre(P2, t, f, ver(bien, no, bien, si, si))[0] is not None and "the wheels are missing" in pedido[2]
+    assert d.libre(P2, t, f, ver(bien, no, bien, no, bien, no))[0] is None and d.libre(P2, t, f, ver({"posible": False}))[0] is None
+    assert d.libre(P2, t, f, ver(None)) is None and d.libre(P2, t, f, ver(bien, None)) is None
+
+
 def _gql(ps, ll):
     def f(tok, q, v):
         if "metafieldsSet" in q:
@@ -88,14 +118,19 @@ def _gql(ps, ll):
 
 def test_corre_completo():
     T, si = json.dumps(COMODA[0]), {"igual": True, "diferencias": []}
-    ps = [("guante", {}), ("ancho-solo", {"talla": '{"w": 13}'}), ("ya", {"talla": T, "tres_d": "x"}), ("visto", {"talla": T, "tres_d_rev": "9"}), ("nuevo", {"talla": T})]
+    ps = [("guante", {}), ("ancho-solo", {"talla": '{"w": 13}'}), ("ya", {"talla": T, "tres_d": "x"}), ("visto", {"talla": T, "tres_d_rev": "9|2"}), ("nuevo", {"talla": T})]
     ll, av, sub = [], [], []
     sf = lambda gql, tok, pid, nom, tit, datos: sub.append((pid, nom, datos[:4])) or "gid://m/1"
     c = lambda ver, s=sf: d.correr(None, _gql(ps, ll), "t", av.append, ver, lambda u: _foto(), s)
-    assert c(_ver(IA, IA, si, si)) == {"revisados": 1, "puestos": 1} and ll == [{"tres_d_rev": "9", "tres_d": "gid://m/1"}]
+    assert c(_ver(IA, IA, si, si)) == {"revisados": 1, "puestos": 1} and ll == [{"tres_d_rev": "9|2", "tres_d": "gid://m/1"}]
     assert sub == [("nuevo", "hogariva-nuevo-3d.glb", b"glTF")] and "3D" in av[0]
     ll.clear()
-    assert c(_ver(IA, IA, {"igual": False}))["puestos"] == 0 and ll == [{"tres_d_rev": "9"}]  # no pasó el examen: no se publica ni se repite
+    no = {"igual": False, "diferencias": ["x"]}
+    assert c(_ver(IA, IA, no, {"posible": False}))["puestos"] == 0 and ll == [{"tres_d_rev": "9|2"}]  # no quedó igual: no se publica ni se repite
+    assert "sin 3D" in av.pop()
+    ll.clear()  # no entra en un molde: pieza por pieza
+    assert c(_ver({"molde": "otro"}, {"posible": True, "piezas": CARRO}, si, si))["puestos"] == 1 and ll == [{"tres_d_rev": "9|2", "tres_d": "gid://m/1"}]
+    sub.pop(), av.pop()
     ll.clear()
 
     def falla(*a):
