@@ -492,6 +492,10 @@ def pendiente(db):
     from trabajador import usa
     db.execute(usa.SQL)
     v = _version(db)
+    if v and v < REVISION and not terminada(db, v):
+        db.execute("INSERT INTO bm.ensayo_shop (version, clave, orden, datos) VALUES (%s,'__fin__',9999,%s) ON CONFLICT DO NOTHING",
+                   (v, json.dumps({"validos": 0, "vistos": 0, "usados": 0, "por_que": f"{CAMBIO}: esa lista se armó con el método anterior", "alto": False})))
+        v = None
     if v and not terminada(db, v):
         return v, None
     n = videos_por_delante(db)
@@ -515,7 +519,7 @@ def pendiente(db):
 
 
 INTENTOS, ESPERA_REINTENTO_MIN = 3, 20
-REVISION = "x20261223200000b"    # lo que se cayó en el proveedor ANTES de esta corrección se vuelve a mirar (AliExpress no contestaba)
+REVISION = "x20261223193300b"    # lo que se cayó en el proveedor ANTES se vuelve a mirar: ahora se encuentran 3 veces más vendedores. Una lista a medias de antes, se cierra
 
 
 def de_antes(db):
@@ -559,18 +563,24 @@ PRECIO_COMODO = 25.0
 
 
 def giro(db):
-    """¿La corrida anterior terminó en cambio de rumbo?"""
-    f = db.execute("SELECT datos->>'por_que' FROM bm.ensayo_shop WHERE version LIKE 'x20%%b' AND clave='__fin__' ORDER BY creado DESC LIMIT 1").fetchone()
-    return bool(f and str(f[0]).startswith(CAMBIO))
+    """¿Hubo cambio de rumbo hoy y desde entonces nada ha validado?"""
+    for pq, validos in db.execute("SELECT datos->>'por_que', coalesce(datos->>'validos', '0') FROM bm.ensayo_shop WHERE version LIKE 'x20%%b' AND clave='__fin__' "
+                                  "AND creado > now() - interval '24 hours' ORDER BY creado DESC").fetchall():
+        if validos != "0":
+            return False
+        if str(pq).startswith(CAMBIO):
+            return True
+    return False
 
 
 def de_la_tienda(db):
     """Tercera puerta: los productos que la tienda ya tuvo. Sus videos ya ganaron una vez; falta comprobar, con las reglas de hoy, que
     haya un proveedor con exactamente ese producto. Pasan por las mismas pruebas que cualquiera y se miran una sola vez."""
     out = {}
-    for (d,) in db.execute("SELECT datos FROM bm.ensayo_shop WHERE version LIKE 'u20%%' AND left(clave, 2) <> '__' AND datos->>'valido' = 'true' ORDER BY version DESC").fetchall():
+    for (d,) in db.execute("SELECT datos FROM bm.ensayo_shop WHERE version LIKE 'u%%' AND version NOT LIKE 'ux%%' AND left(clave, 2) <> '__' "
+                           "AND (datos->>'valido' = 'true' OR coalesce(datos->>'sirven', '0') <> '0') ORDER BY creado DESC").fetchall():
         x = d if isinstance(d, dict) else json.loads(d)
-        i = (re.findall(r"\d{12,}", str(x.get("url") or "")) or [""])[-1]
+        i = (re.findall(r"\d{12,}", str(x.get("url") or "")) or [str(x.get("url") or "")])[-1]
         if i and x.get("img") and x.get("titulo") and i not in out:
             out[i] = {"id": i, "nombre": x.get("producto") or x["titulo"][:50], "titulo": x["titulo"], "en": x.get("en") or x.get("consulta") or x["titulo"][:40], "url": x["url"], "img": x["img"],
                       "precio": float(x.get("precio") or 0), "vendidos": x.get("vendidos") or 0, "consulta": x.get("consulta")}
@@ -578,7 +588,8 @@ def de_la_tienda(db):
 
 
 def armar_lista(db, qs, buscar, buscar_catalogo, precio_min):
-    """Las dos puertas juntas: de lo más vendido al proveedor, y del proveedor a lo más vendido. Primero, lo que quedó pendiente."""
+    """Las dos puertas juntas: de lo más vendido al proveedor, y del proveedor a lo más vendido. Lo que quedó pendiente va al final: ya se
+    miró una vez, y lo nuevo tiene más probabilidad."""
     import radar
     ya, sin_cj = ya_vistos(db), radar.cj_sin_cupo()
     antes = [p for p in de_antes(db) if not (sin_cj and p.get("falta_cj"))]   # lo que solo espera a CJ vuelve cuando CJ tenga cupo
@@ -591,7 +602,7 @@ def armar_lista(db, qs, buscar, buscar_catalogo, precio_min):
         mezcla = cat + ps
     else:
         mezcla = [x for par in __import__("itertools").zip_longest(ps, cat) for x in par if x]
-    for p in casa + (mezcla + antes if giro(db) else antes + mezcla):
+    for p in casa + mezcla + antes:
         while p["nombre"].lower() in nombres:
             p = {**p, "nombre": p["nombre"] + " bis"}
         nombres.add(p["nombre"].lower())
