@@ -29,6 +29,9 @@ SESIONES = ("FROM sessions SHOW sessions, sessions_with_cart_additions, sessions
 ENTRADAS = ("FROM sessions SHOW sessions, sessions_with_cart_additions, sessions_that_reached_checkout "
             "WHERE landing_page_path CONTAINS '/products/' {w}GROUP BY landing_page_path, referrer_source, referrer_name, utm_source, utm_medium "
             "SINCE -{d}d UNTIL today ORDER BY sessions DESC LIMIT 1000")
+# 22-dic (Luis): quien no comenta y toca el link del perfil entra por la página "As seen in our videos"
+PERFIL = ("FROM sessions SHOW sessions, sessions_with_cart_additions, sessions_that_reached_checkout "
+          "WHERE landing_page_path CONTAINS '/pages/videos' {w}GROUP BY utm_source SINCE -{d}d UNTIL today ORDER BY sessions DESC LIMIT 100")
 PROD0 = {"visitas": 0, "usa": 0, "carrito": 0, "pago": 0, "compras": 0, "unidades": 0, "ingresos": 0.0}
 # 22-dic (Luis): qué hace cada persona en la tienda con el link que le mandó Emma
 PERSONAS = ("FROM sessions SHOW sessions, sessions_with_cart_additions, sessions_that_reached_checkout WHERE utm_source IN ('emma-ig', 'emma-fb') "
@@ -205,6 +208,15 @@ def medir(dias, gql, tok, emma=None, ahora=None):
                 x["pago"] += int(float(r.get("sessions_that_reached_checkout") or 0))
     except Exception as e:
         faltan.append(f"entradas por producto ({type(e).__name__})")
+    perfil = {"visitas": 0, "usa": 0, "carrito": 0, "pago": 0}
+    try:
+        for r in _filas(gql, tok, PERFIL.format(w="", d=dias - 1)):
+            for k, c in (("visitas", "sessions"), ("carrito", "sessions_with_cart_additions"), ("pago", "sessions_that_reached_checkout")):
+                perfil[k] += int(float(r.get(c) or 0))
+        for r in _filas(gql, tok, PERFIL.format(w="AND session_country = 'United States' ", d=dias - 1)):
+            perfil["usa"] += int(float(r.get("sessions") or 0))
+    except Exception as e:
+        faltan.append(f"página de los videos ({type(e).__name__})")
     try:
         for o in _todos(gql, tok, PEDIDOS, "orders", q=f"created_at:>='{desde:%Y-%m-%dT%H:%M:%SZ}'"):
             if o.get("test") or o.get("cancelledAt") or o.get("displayFinancialStatus") not in ("PAID", "PARTIALLY_REFUNDED"):
@@ -251,7 +263,7 @@ def medir(dias, gql, tok, emma=None, ahora=None):
     for p in emma or []:
         if not p.get("prueba") and float(p.get("fecha") or 0) >= desde.timestamp():
             de({"instagram": "emma_ig", "facebook": "emma_fb"}.get(p.get("red"), "nada"))["leads"] += 1
-    return {"vias": vs, "recompras": recompras, "correos": correos, "productos": productos, "marcas": marcas, "faltan": faltan}
+    return {"vias": vs, "recompras": recompras, "correos": correos, "productos": productos, "marcas": marcas, "perfil": perfil, "faltan": faltan}
 
 
 def leer(db):

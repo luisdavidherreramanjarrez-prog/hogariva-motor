@@ -1053,6 +1053,18 @@ def _via_tarjeta(k, v):
             + (f"<ol>{''.join(f'<li>{_e(p)}</li>' for p in pasos)}</ol>" if pasos else "") + "</article>")
 
 
+def _perfil(p):
+    """La página del link del perfil: las que vieron un video y no comentaron. Sus visitas ya están contadas en su vía."""
+    p = {"visitas": 0, "usa": 0, "carrito": 0, "pago": 0, **(p or {})}
+    filas = [("Entraron", p["visitas"]), ("De EE. UU.", p["usa"]), ("Al carrito", p["carrito"]), ("Al pago", p["pago"])]
+    mx = max(1, p["visitas"])
+    return (f"<article class='vc {'' if p['visitas'] else 'cero'}' style='--c:#DE7176'><header><i></i><h3>Link del perfil: tus videos</h3></header>"
+            + ("".join(f"<div class='f'><span>{t}</span><u><i style='width:{min(100, max(4, 100 * n / mx)) if n else 0:.0f}%'></i></u><b>{n}</b></div>" for t, n in filas)
+               if p["visitas"] else "<p class='sub' style='margin:0'>Todavía nadie ha entrado por aquí.</p>")
+            + "<ol><li>Vio el video y no comentó</li><li>Toca el link del perfil</li><li>Ve primero el producto del video más nuevo</li></ol>"
+            "<p class='sub' style='margin:8px 0 0'>Ya están contadas dentro de Instagram o Facebook.</p></article>")
+
+
 def _persona(p):
     """Una persona y hasta dónde llegó, en palabras."""
     from zoneinfo import ZoneInfo
@@ -1117,7 +1129,7 @@ def _vias(d):
                    + (f"<div class='aviso'>{_i('alerta')}No pude leer: {_e(', '.join(x['faltan']))}.</div>" if x.get("faltan") else "")
                    + f"<div class='vk'><div><b>{t['visitas']}</b><span>visitas</span></div><div><b>{t['usa']}</b><span>de Estados Unidos</span></div>"
                    f"<div><b>{t['leads']}</b><span>leads</span></div><div><b>{t['compras']}</b><span>compras · ${t['ingresos']:,.2f}</span></div></div>"
-                   f"<div class='vg'>{''.join(_via_tarjeta(k, vs[k]) for k in ver)}</div></div>")
+                   f"<div class='vg'>{_perfil(x.get('perfil'))}{''.join(_via_tarjeta(k, vs[k]) for k in ver)}</div></div>")
     x = todo[dias[-1]]
     out.append("</section>" + (_tipos(d["personas"], x.get("marcas")) if d.get("personas") is not None else ""))
     out.append(f"<section class='card'><div class='cab'><div><h2>Qué pasó con cada persona</h2><p class='sub'>Las que le escribieron a Emma. "

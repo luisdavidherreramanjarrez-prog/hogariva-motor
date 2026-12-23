@@ -614,6 +614,10 @@ def publicar(t=None):
                 escribir_catalogo(db)  # 22-dic: el de atención ve precio, stock y palabra al día
             except Exception:
                 pass
+            try:
+                fechas_en_tienda(conectar())
+            except Exception as e:
+                print("fechas de videos en la tienda:", str(e)[:200], flush=True)
         return {"nota": "fuera de horario"}
     db = conectar()
     cargar(db)
@@ -668,6 +672,36 @@ def publicar(t=None):
                  clave=f"usa:reel:{vid_id}:{marca}")
     db.execute("UPDATE bm.usa_videos SET estado='en_cola', franja=%s, publicado=now() WHERE id=%s", (marca, vid_id))
     return {"nota": f"{titulo} → " + " + ".join({"A": "Instagram", "B": "Facebook"}[x] for x in listas)}
+
+
+def fechas_en_tienda(db, gql=None, tok=None):
+    """22-dic (Luis): la página "As seen in our videos" (link del perfil) muestra primero el producto del video más nuevo.
+    Escribe en cada producto (metacampo hogariva.ultimo_video) cuándo salió su último video. Solo escribe lo que cambió y
+    espera 30 minutos, para que el video ya esté en las redes. Devuelve cuántos actualizó."""
+    db.execute("CREATE TABLE IF NOT EXISTS bm.usa_video_tienda (handle text PRIMARY KEY, fecha text NOT NULL)")
+    filas = db.execute("SELECT p.handle, to_char(max(v.publicado) AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') FROM bm.usa_videos v "
+                       "JOIN bm.usa_productos p ON p.producto = v.producto LEFT JOIN bm.usa_video_tienda t ON t.handle = p.handle "
+                       "WHERE p.handle IS NOT NULL AND v.franja IS NOT NULL AND v.publicado < now() - interval '30 minutes' "
+                       "AND coalesce((p.datos->>'archivado')::boolean, false) = false GROUP BY p.handle, t.fecha "
+                       "HAVING t.fecha IS DISTINCT FROM to_char(max(v.publicado) AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI')").fetchall()
+    if not filas:
+        return 0
+    if gql is None:
+        from trabajador import finanzas
+        gql, tok = finanzas.gql, tok or finanzas.token()
+    n = 0
+    for handle, fecha in filas:
+        d = gql(tok, "query($h: String!) { productByIdentifier(identifier: {handle: $h}) { id } }", {"h": handle}) or {}
+        pid = ((d.get("data", d) or {}).get("productByIdentifier") or {}).get("id")
+        if not pid:
+            continue
+        r = gql(tok, "mutation($m: [MetafieldsSetInput!]!) { metafieldsSet(metafields: $m) { userErrors { message } } }",
+                {"m": [{"ownerId": pid, "namespace": "hogariva", "key": "ultimo_video", "type": "single_line_text_field", "value": fecha}]}) or {}
+        if ((r.get("data", r) or {}).get("metafieldsSet") or {"userErrors": [1]}).get("userErrors"):
+            continue
+        db.execute("INSERT INTO bm.usa_video_tienda (handle, fecha) VALUES (%s,%s) ON CONFLICT (handle) DO UPDATE SET fecha = EXCLUDED.fecha", (handle, fecha))
+        n += 1
+    return n
 
 
 def main():
