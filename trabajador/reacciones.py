@@ -33,7 +33,7 @@ REGLAS = {
     "sin_ia": ("Se acabó el cupo gratis de la IA", "Para y sigue sola cuando Google renueva el cupo, a las 3 a. m. de Colombia"),
     "proveedores_caidos": ("AliExpress y CJ no responden", "Para y reintenta en 30 minutos"),
     "medicion_danada": ("No se pueden leer los números de los videos", "Para antes de descartar productos buenos, reintenta en 3 horas y avisa"),
-    "falta_proveedor": ("Casi todo se cae en el proveedor", "La siguiente corrida busca productos de más precio y fáciles de enviar"),
+    "falta_proveedor": ("Casi todo se cae en el proveedor", "La siguiente corrida busca otros tipos de producto, plegables, planos o livianos"),
     "falta_video": ("Hay proveedor, pero casi todo se cae en los videos", "La siguiente corrida empieza por los productos más vendidos de las búsquedas que sí dieron ganadores"),
     "se_repite": ("La misma falla paró la búsqueda 3 veces en un día", "Avisa a Luis con el dato exacto para mostrárselo a Claude"),
 }
@@ -85,7 +85,7 @@ def repetida(db, motivo, enviar, veces=3):
 def ajustes(resumenes):
     """Qué cambiar en la próxima corrida según dónde se cayeron los productos de la última. Solo mueve lo AJUSTABLE.
     resumenes: [{paso: cuántos}] de las últimas corridas, la más reciente primero."""
-    out = {"precio_min": 11.0, "primero": "", "regla": ""}
+    out = {"precio_min": 35.0, "primero": "", "regla": ""}
     if not resumenes:
         return out
     r = resumenes[0]
@@ -98,7 +98,7 @@ def ajustes(resumenes):
             if x.get("proveedor", 0) + x.get("cuentas", 0) < 0.6 * max(1, sum(x.values())):
                 break
             seguidas += 1
-        return {**out, "precio_min": min(25.0, 11.0 + 5 * seguidas), "regla": "falta_proveedor"}
+        return {**out, "precio_min": 35.0, "regla": "falta_proveedor"}
     if r.get("videos", 0) >= 0.5 * total:
         return {**out, "primero": "videos", "regla": "falta_video"}
     return out

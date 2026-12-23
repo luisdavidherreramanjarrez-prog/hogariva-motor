@@ -19,7 +19,8 @@ sys.path.insert(0, str(RAIZ / "motor"))
 SALE_DE = 200007763      # propiedad "Ships From" de AliExpress
 MAX_DIAS_US = 14         # la API da el plazo MÁXIMO (ej. USPS 6 a 13 días) y ese es el que se promete en la página
 MIRAR = 12               # vendedores del mismo producto a los que se les piden detalle y envío
-PRECIO_MAX = 2.5         # si para ganar 20 USD hay que vender a más de 2,5 veces lo que cobra TikTok Shop, nadie lo compra
+RESPALDOS = 2             # Orden 5 (23-dic): cada producto entra con 2 proveedores más del mismo producto exacto
+CARO = 25.0              # puesto en casa de la clienta (producto + envío + impuestos) por encima de esto, se consulta también a CJ
 
 
 NO_CONTESTA = "no contestó"
@@ -53,8 +54,8 @@ def cuentas(base, p):
     pr = usa.precios3(pv, tk)
     pv.update(venta=pr["buy1"], ganancia=pr["g1"], ok=True, coherente_ok=True)
     pv.pop("precio_minimo", None)
-    if tk and pr["buy1"] > PRECIO_MAX * tk:
-        return None, f"para ganar 20 USD habría que venderlo a ${pr['buy1']:.2f} y en TikTok Shop vale ${tk:.2f}"
+    # Orden 5 (Luis, 23-dic: "no competimos con nadie"): el precio de otras tiendas no descarta; la ganancia sale de la fórmula
+    pv["puesto"] = round(pv["costo"] + pv["envio"] + float(pv.get("arancel") or 0), 2)
     pv["nota"] = eu.calificar(pv)
     return pv, ""
 
@@ -160,11 +161,17 @@ def candidatos_ae(p, ref, textos=None, mismos=None, bajar=None):
     else:
         cands = list(vistos.values())[:40]
     m = (mismos or vdp.mismos)(ref, [bajar(c["img"]) for c in cands], "fotos de vendedores de AliExpress") if cands else {}
+    for i, t in m.items():
+        cands[i]["igual"] = t == "igual"
     return [cands[i] for i, _ in sorted(m.items(), key=lambda x: (x[1] != "igual", not cands[x[0]]["us"], -cands[x[0]]["tiendas"]))]
+
+
+AE_CN_MINIMO = 13         # AliExpress desde China promete 8 a 16 días (a veces 18)
 
 
 def de_aliexpress(p, ref, candidatos=None, detalle=None, envio=None, desde=0, cuantos=MIRAR):
     import aliexpress
+    from trabajador import ensayo_usa as eu
     out, porque = [], []
     for c in (candidatos or candidatos_ae)(p, ref)[desde:desde + cuantos]:
         det = (detalle or (lambda pid: aliexpress.detalle(pid, "US")))(c["pid"])
@@ -176,6 +183,9 @@ def de_aliexpress(p, ref, candidatos=None, detalle=None, envio=None, desde=0, cu
             if not vs:
                 porque.append("sin stock suficiente")
                 continue
+            if origen == "CN" and eu.MAX_DIAS_CN < AE_CN_MINIMO:  # medido el 23-dic: 0 de 38 llegan en 12 días o menos; no se gasta ni la consulta
+                porque.append(f"el envío desde China tarda más de {eu.MAX_DIAS_CN} días")
+                continue
             con = max(vs, key=lambda v: v["stock"] or 0)
             e, sale = (envio or _envio_ae)(c["pid"], con["vid"], "CN" if origen == "?" else origen)
             if not e:
@@ -183,13 +193,15 @@ def de_aliexpress(p, ref, candidatos=None, detalle=None, envio=None, desde=0, cu
                 continue
             origen = ("US" if sale == "US" else "CN") if origen == "?" else origen
             base = {"fuente": "AliExpress", "pid": c["pid"], "origen": origen, "img": c["img"], "nombre": c["nombre"], "nombre_cj": c["nombre"],
-                    "link": f"https://www.aliexpress.com/item/{c['pid']}.html", "pedidos": c["tiendas"], "resenas": c["resenas"], **e}
+                    "link": f"https://www.aliexpress.com/item/{c['pid']}.html", "pedidos": c["tiendas"], "resenas": c["resenas"], "igual": c.get("igual", True), **e}
             buenas = []
             for v in vs:
                 pv, m = cuentas({**base, "costo": v["variantSellPrice"], "stock": v["stock"]}, p)
                 porque.append(m) if m else buenas.append(v)
             if buenas:
-                out.append({**base, "vs": buenas[:30], "nota": cuentas({**base, "costo": buenas[0]["variantSellPrice"], "stock": buenas[0]["stock"]}, p)[0]["nota"]})
+                v0 = min(buenas, key=lambda v: v["variantSellPrice"])
+                c0 = cuentas({**base, "costo": v0["variantSellPrice"], "stock": v0["stock"]}, p)[0]
+                out.append({**base, "vs": buenas[:30], "nota": c0["nota"], "puesto": c0["puesto"], "stock": con["stock"]})
     return out, porque
 
 
@@ -228,12 +240,24 @@ def de_cj(p, tok, en_cj, cj_get, cj_post):
                 pv, m = cuentas({**base, "costo": costos_usa._n(v["variantSellPrice"]), "stock": u}, p)
                 porque.append(m) if m else buenas.append(v)
             if buenas:
-                out.append({**base, "vs": buenas, "nota": 0})
+                c0 = cuentas({**base, "costo": costos_usa._n(v0["variantSellPrice"]), "stock": u}, p)[0]
+                out.append({**base, "vs": buenas, "nota": c0["nota"] if c0 else 0, "puesto": c0["puesto"] if c0 else None, "stock": u, "igual": c.get("igual", True)})
     return out, porque
 
 
 def orden(o):
-    return (o["origen"] != "US", o["fuente"] != "AliExpress", -(o.get("nota") or 0))
+    """Ruta de la Orden 5: EE. UU. a buen costo total; si sale caro, el que llega de China en el plazo; y de último, EE. UU. caro."""
+    us, caro = o["origen"] == "US", (o.get("puesto") or 0) > CARO
+    return (0 if us and not caro else 1 if not us else 2, o["fuente"] != "AliExpress", -(o.get("nota") or 0))
+
+
+def barato(out):
+    return any(o["origen"] == "US" and (o.get("puesto") or 0) <= CARO for o in out)
+
+
+def distintos(ops):
+    """Vendedores distintos con el mismo producto exacto: el principal y sus respaldos."""
+    return len({(o["fuente"], o["pid"]) for o in ops if o.get("igual", True)})
 
 
 def opciones(p, tok, en_cj, cj_get, cj_post, bajar=None, ae=None, anotar=None):
@@ -269,9 +293,13 @@ def opciones(p, tok, en_cj, cj_get, cj_post, bajar=None, ae=None, anotar=None):
     if p.get("fijo"):  # segunda puerta: el proveedor ya se conoce, solo se le hacen las cuentas
         c = p["fijo"]
         sumar((lambda: de_aliexpress(p, ref, lambda *a: [c])) if c["fuente"] == "AliExpress" else (lambda: de_cj(p, tok, lambda *a: [c], cj_get, cj_post)))
+        if out:  # el producto sirve: ahora sus respaldos (otros vendedores de lo mismo)
+            sumar(lambda: de_aliexpress(p, ref, lambda *a: [x for x in cands(p, ref) if x["pid"] != c["pid"]]))
+            if distintos(out) <= RESPALDOS or not barato(out):
+                sumar(lambda: ([o for o in de_cj(p, tok, en_cj, cj_get, cj_post)[0] if o["pid"] != c["pid"]], []))
         return sorted(out, key=orden), motivo()
     sumar(lambda: ae(p, ref) if ae else de_aliexpress(p, ref, cands))
-    if not any(o["origen"] == "US" for o in out):  # CJ es el auxiliar y su cupo es limitado: solo si AliExpress no lo tiene en EE. UU.
+    if not barato(out) or distintos(out) <= RESPALDOS:  # CJ es el auxiliar y su cupo es limitado: solo si en EE. UU. no hay, sale caro o faltan respaldos
         sumar(lambda: de_cj(p, tok, en_cj, cj_get, cj_post))
     if not out and not ae:
         hay = vistos.get("*") or []
@@ -317,17 +345,17 @@ def catalogo(consultas, tok, ya=frozenset(), por_consulta=5, cj_get=None, buscar
         n = 0
         for x in sorted(xs, key=lambda x: -int(ae_colombia._num(aliexpress._primero(x, "orders")) or 0)):
             c = ae_colombia._normal(x)
-            if c and 1.5 <= (c["precio"] or 0) <= 35 and f"ae:{c['pid']}" not in ya and n < por_consulta:
+            if c and 5 <= (c["precio"] or 0) <= 60 and f"ae:{c['pid']}" not in ya and n < por_consulta:
                 n += 1
                 out.setdefault(f"ae:{c['pid']}", {"consulta": q, "titulo": c["nombre"], "img": c["img"], "fijo": {**c, "fuente": "AliExpress", "resenas": 0,
                                "tiendas": int(ae_colombia._num(aliexpress._primero(x, "orders")) or 0)}})
-        for pais, tope, cuantos in (("US", 45, por_consulta), ("CN", 16, por_consulta + 2)) if tok else ():
-            # 60 puntos traen 40 productos con precio y stock. China: hasta 16 USD, que puesto en EE. UU. con impuestos y envío queda bajo 32
+        for pais, tope, cuantos in (("CN", 30, por_consulta + 7), ("US", 60, por_consulta)) if tok else ():
+            # 60 puntos traen 40 productos con precio y stock. CJ desde China llega en 7 días (29 de 48 pasaron el 23-dic): es la puerta que más da
             d = cj_get(tok, "/product/listV2", page=1, size=40, keyWord=q, countryCode=pais, orderBy=1, startWarehouseInventory=50) or {}
             n = 0
             for c in [x for g in (d.get("data") or {}).get("content") or [] for x in g.get("productList") or []]:
                 precio = float(str(c.get("sellPrice") or "0").split("-")[0].strip() or 0)
-                if c.get("bigImage") and 1.0 <= precio <= tope and f"cj:{c['id']}" not in ya and f"cj:{c['id']}" not in out and n < cuantos:
+                if c.get("bigImage") and 5.0 <= precio <= tope and f"cj:{c['id']}" not in ya and f"cj:{c['id']}" not in out and n < cuantos:
                     n += 1
                     out[f"cj:{c['id']}"] = {"consulta": q, "titulo": c.get("nameEn") or "", "img": c["bigImage"], "fijo": {
                         "fuente": "CJ", "pid": str(c["id"]), "img": c["bigImage"], "nombre": c.get("nameEn"), "tiendas": int(c.get("listedNum") or 0)}}
