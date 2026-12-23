@@ -395,7 +395,7 @@ def _ops(n, **k):
 
 
 def test_fase1_solo_proveedor_y_su_respaldo(monkeypatch):
-    f1 = lambda ops, por="", p=None, mas=(): be.fase1(p or {**P, "precio": 49.0}, "t", f={"opciones": lambda q: (ops, por), "mas": lambda q: list(mas), "frase": lambda q: [], "frases": lambda q: ([], "")})
+    f1 = lambda ops, por="", p=None, mas=(): be.fase1(p or {**P, "precio": 49.0}, "t", f={"opciones": lambda q: (ops, por), "mas": lambda q, qs=None: list(mas), "frase": lambda q: [], "frases": lambda q: ([], "")})
     r = f1(_ops(3))
     assert r["paso"] == "con_proveedor" and len(r["ops"]) == 3 and r["resumen1"]["respaldos"] == 2 and not r["valido"]
     assert f1(_ops(2))["paso"] == "con_proveedor" and f1(_ops(1))["paso"] == "con_proveedor"  # el respaldo se busca, no se exige

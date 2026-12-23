@@ -193,19 +193,22 @@ def frases_de_la_foto(p, ver=None, bajar=None):
         return [], ""
 
 
-def mas_publicaciones(p, buscar=None, mismos=None, bajar=None, maximo=5):
+def mas_publicaciones(p, buscar=None, mismos=None, bajar=None, maximo=5, frases=None):
     """Otras publicaciones de TikTok Shop del MISMO producto (otra tienda, mismas fotos): 1 crédito por búsqueda, con el nombre corto y con el título."""
     import ia
     from trabajador import video_del_producto as vdp
     bajar = bajar or ia.bajar_imagen
     xs = {}
-    for q in dict.fromkeys((p.get("frases") or [p.get("en") or p["titulo"][:50], p["titulo"][:50]])[:2]):
+    for q in frases or dict.fromkeys((p.get("frases") or [p.get("en") or p["titulo"][:50], p["titulo"][:50]])[:2]):
         for x in [x for x in (buscar or vdp.shop_buscar)(q, "US") if x["id"] != str(p.get("id"))][:16]:
             xs.setdefault(x["id"], x)
     xs = list(xs.values())
     m = (mismos or vdp.mismos)(bajar(p["img"]), [bajar(x["img"]) for x in xs], "fotos de productos de TikTok Shop") if xs else {}
     p["parecidos"] = [xs[i] for i, t in m.items() if t != "igual"][:5]
     return sorted([xs[i] for i, t in m.items() if t == "igual"], key=lambda x: -(x.get("vendidos") or 0))[:maximo]
+
+
+YA_PEDIDO = {}
 
 
 def videos_por_frase(p, pedir=None, mismos=None, bajar=None, rapido=False):
@@ -219,7 +222,14 @@ def videos_por_frase(p, pedir=None, mismos=None, bajar=None, rapido=False):
     fs = (p.get("frases") or []) + [en, en, p["titulo"][:50]][len(p.get("frases") or []):]
     for q, orden, desde in ((fs[0], "most-liked", "last-6-months"), (fs[1], "relevance", "last-6-months"), (fs[2], "most-liked", "all-time"))[:1 if rapido else 3]:
         try:
-            d = (pedir or vdp._pedir)("/v1/tiktok/search/keyword", query=q, region="US", sort_by=orden, date_posted=desde, trim="true") or {}
+            if pedir is None and (q, orden, desde) in YA_PEDIDO:  # la misma búsqueda no se paga dos veces
+                d = YA_PEDIDO[(q, orden, desde)]
+            else:
+                d = (pedir or vdp._pedir)("/v1/tiktok/search/keyword", query=q, region="US", sort_by=orden, date_posted=desde, trim="true") or {}
+                if pedir is None and d:
+                    while len(YA_PEDIDO) > 4:
+                        YA_PEDIDO.pop(next(iter(YA_PEDIDO)))
+                    YA_PEDIDO[(q, orden, desde)] = d
         except Exception as e:
             print("videos por frase:", str(e)[:120], flush=True)
             continue
@@ -268,7 +278,7 @@ def fase1(p, tok, version="x", f=None, anotar=None):
     import radar
     from trabajador import proveedores, video_del_producto as vdp
     from trabajador import nota_video as nv
-    f = {"opciones": None, "mas": mas_publicaciones, "frase": lambda p: videos_por_frase(p, rapido=True), "frases": frases_de_la_foto, **(f or {})}
+    f = {"opciones": None, "mas": lambda p, qs=None: mas_publicaciones(p, frases=qs), "frase": lambda p: videos_por_frase(p, rapido=True), "frases": frases_de_la_foto, **(f or {})}
     anotar = anotar or (lambda *a: None)
     ops_de = f["opciones"] or (lambda p: proveedores.opciones(p, tok, en_cj, radar.cj_get, radar.cj_post, anotar=anotar))
     t0, gastados = time.time(), vdp.DETALLE.get("créditos usados", 0)
@@ -289,8 +299,14 @@ def fase1(p, tok, version="x", f=None, anotar=None):
         if fs:
             p = {**p, "frases": fs, "en": fs[0]}
             r["pasos"].append("buscado en TikTok como: " + " / ".join(fs))
-        hermanos = f["mas"](p)
-        if not hermanos and len(f["frase"](p)) < nv.MIN_GANADORES:
+        # por etapas (Luis: "optimiza los gastos sin perder potencia"): 1 crédito; si no basta, otro; y el tercero solo si algo se pareció
+        qs = list(dict.fromkeys((fs or [p.get("en") or p["titulo"][:50]]) + [p["titulo"][:50]]))[:2]
+        hermanos, videos = f["mas"](p, qs[:1]), 0
+        if not hermanos:
+            videos = len(f["frase"](p))
+            if videos < nv.MIN_GANADORES and (videos or p.get("parecidos")) and qs[1:]:
+                hermanos = f["mas"](p, qs[1:])
+        if not hermanos and videos < nv.MIN_GANADORES:
             return fin("no hay videos de este producto en TikTok", "videos")
         ref = hermanos or p.get("parecidos") or []
         precios = sorted(float(x["precio"]) for x in ref if x.get("precio"))
@@ -629,6 +645,8 @@ def pendiente(db):
     db.execute("CREATE TABLE IF NOT EXISTS bm.semana_marcas (clave text PRIMARY KEY, creada timestamptz DEFAULT now())")
     from trabajador import usa
     db.execute(usa.SQL)
+    if dt.datetime.now(dt.timezone.utc) < NO_ANTES:
+        return None, "programada para las 4:00 a. m. (Colombia) del 24 de diciembre"
     v = _version(db)
     if v and v < REVISION and not terminada(db, v):
         db.execute("INSERT INTO bm.ensayo_shop (version, clave, orden, datos) VALUES (%s,'__fin__',9999,%s) ON CONFLICT DO NOTHING",
@@ -657,6 +675,7 @@ def pendiente(db):
 
 
 INTENTOS, ESPERA_REINTENTO_MIN = 3, 20
+NO_ANTES = dt.datetime(2026, 12, 24, 9, 0, tzinfo=dt.timezone.utc)   # Luis, 23-dic: "que la haga a las 4 a. m.", con la IA (3 a. m.) y CJ (7 p. m.) renovados
 REVISION = "x20261223205500b"    # lo que se cayó en el proveedor ANTES se vuelve a mirar: ahora se encuentran 3 veces más vendedores. Una lista a medias de antes, se cierra
 
 

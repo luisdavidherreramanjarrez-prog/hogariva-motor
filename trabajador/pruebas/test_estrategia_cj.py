@@ -32,7 +32,7 @@ OP = {"fuente": "CJ", "pid": "9", "origen": "US", "img": "i", "envio": 0.0, "dia
 
 def test_primero_se_mira_si_tiene_videos():
     vistos = []
-    f = lambda frase, mas=(): be.fase1({**FIJO}, "t", f={"opciones": lambda p: vistos.append(1) or ([OP], ""), "mas": lambda p: list(mas), "frase": lambda p: list(range(frase)), "frases": lambda p: (["rolling cart"], "")})
+    f = lambda frase, mas=(): be.fase1({**FIJO}, "t", f={"opciones": lambda p: vistos.append(1) or ([OP], ""), "mas": lambda p, qs=None: list(mas), "frase": lambda p: list(range(frase)), "frases": lambda p: (["rolling cart"], "")})
     r = f(1)
     assert r["paso"] == "videos" and not vistos  # sin videos no se gasta el cupo de CJ en el detalle
     r = f(2)
@@ -51,7 +51,7 @@ def test_busca_en_tiktok_con_lo_que_se_ve_en_la_foto():
     be.videos_por_frase({**p, "frases": fs}, pedir=lambda ruta, **k: q.append(k["query"]) or {}, mismos=lambda *a: {}, bajar=lambda u: b"x")
     be.mas_publicaciones({**p, "frases": fs}, buscar=lambda t, r: tienda.append(t) or [], mismos=lambda *a: {}, bajar=lambda u: b"x")
     assert q[:2] == fs[:2] and tienda == fs[:2] and p["titulo"][:50] not in tienda
-    con = be.fase1({**FIJO}, "t", f={"opciones": lambda p: 1 / 0, "mas": lambda p: 1 / 0, "frases": lambda p: (["a b"], "Sopami")})
+    con = be.fase1({**FIJO}, "t", f={"opciones": lambda p: 1 / 0, "mas": lambda p, qs=None: 1 / 0, "frases": lambda p: (["a b"], "Sopami")})
     assert con["paso"] == "riesgo" and "Sopami" in con["motivo"] and con["creditos"] == 0  # con marca ajena ni se busca
 
 
