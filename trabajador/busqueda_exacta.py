@@ -46,7 +46,7 @@ CREDITOS_MIN = int(os.environ.get("BUSQUEDA_CREDITOS_MIN", "1500"))   # reserva 
 CANDADO = 771225
 OLVIDO_DIAS = 21          # un producto ya revisado se puede volver a mirar después (aparecen proveedores y videos nuevos)
 PRECIO_MIN = 35.0         # Orden 2 (Luis, 23-dic): solo ticket medio y alto, medido con el precio del mismo producto en otras tiendas
-FASE1 = int(os.environ.get("BUSQUEDA_FASE1", "20"))   # Orden 5: primero 20 productos con proveedor y 2 respaldos; solo entonces, los videos
+FASE1 = int(os.environ.get("BUSQUEDA_FASE1", "3"))   # Orden 5, en tandas: 3 con proveedor y enseguida sus videos (Luis, 23-dic: "ver los resultados ahora"; antes 20)
 
 
 # ---------- 1. ¿el proveedor lo tiene? ----------
@@ -858,7 +858,7 @@ def correr(db, version, buscar=None, tok=None, probar_fn=None, enviar=None, pens
             return {"nota": "ScrapeCreators no devolvió productos"}
         eu.guardar(db, "__consultas__", -2, qs)
         eu.guardar(db, "__productos__", -1, ps)
-        enviar(f"🎬 Fase 2: ya hay {len(ps)} productos con proveedor y {2} respaldos. Ahora les busco los videos ganadores, comparados contra las fotos de su proveedor." if fase2 else
+        enviar(f"🎬 Fase 2: ya hay {len(ps)} productos con proveedor y respaldo. Ahora les busco los videos ganadores, comparados contra las fotos de su proveedor." if fase2 else
                f"🔎 Fase 1 ({len(listos)} de {FASE1} con proveedor). Empecé una búsqueda{'' if activa(db) else ' (nada entra a la tienda sin tu aprobación)'}: {len(ps)} productos, {OBREROS} a la vez.\n"
                f"Solo proveedor: stock, envío y respaldos. Los videos se buscan cuando haya {FASE1}.")
     if probar_fn or OBREROS <= 1:
@@ -929,7 +929,7 @@ def activar(db, version, producto):
     return True, nombre
 
 
-PASOS = {"respaldos": "sin 2 proveedores de respaldo", "ticket": "ticket bajo (menos de 35 USD en otras tiendas)", "con_proveedor": "con proveedor, esperando sus videos", "proveedor": "sin proveedor que cumpla (gratis, sin gastar créditos)", "videos": "sin 3 videos ganadores", "variante": "ningún proveedor tiene el mismo modelo o color", "cuentas": "no dan las cuentas (stock, envío o precio)",
+PASOS = {"respaldos": "sin proveedor de respaldo", "ticket": "ticket bajo (menos de 35 USD en otras tiendas)", "con_proveedor": "con proveedor, esperando sus videos", "proveedor": "sin proveedor que cumpla (gratis, sin gastar créditos)", "videos": "sin 3 videos ganadores", "variante": "ningún proveedor tiene el mismo modelo o color", "cuentas": "no dan las cuentas (stock, envío o precio)",
          "riesgo": "las compradoras dicen que se daña", "final": "no quedaron 3 videos exactos", "error": "error"}
 
 
@@ -937,7 +937,7 @@ def resumen(datos, fin, automatica=False):
     vs = [x for x in datos.values() if x.get("valido")]
     if fin.get("fase") == 1:  # Orden 4: por qué se cae cada uno
         hoy = [x for x in datos.values() if x.get("paso") == "con_proveedor"]
-        l = [f"📦 Fase 1: {fin.get('con_proveedor', 0)} de {FASE1} productos con proveedor y respaldos. En esta corrida entraron {len(hoy)} de {fin['vistos']}."]
+        l = [f"📦 Fase 1: {fin.get('con_proveedor', 0)} de {FASE1} productos con proveedor y respaldo. En esta corrida entraron {len(hoy)} de {fin['vistos']}."]
         l += [f"✅ {x['titulo'][:50]} · {x['resumen1']['fuente']} {'🇺🇸' if x['resumen1']['origen'] == 'US' else '🇨🇳'} · {x['resumen1']['dias']} días · puesto ${x['resumen1']['puesto']} · {x['resumen1']['respaldos']} respaldos"
               for x in hoy[:12]]
         c = {}
