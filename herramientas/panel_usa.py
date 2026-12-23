@@ -1003,6 +1003,8 @@ VIA_INFO = {
     "directo": ("#5B6B82", ("automático", "ok"), ["Escribe la dirección o llega sin rastro", "8 % por su correo"]),
     "tiktok": ("#111111", ("sin cuenta de EE. UU.", "no"), []), "otra": ("#8FA1BC", ("", ""), []), "nada": ("#B6C0CF", ("", ""), []),
 }
+TEMA_ES = {k: f"<br><small>{t}</small>" for k, t in {"ready": "🟢 Ya lo quería: sin dudas", "ship": "❓ Preguntó por la entrega", "size": "❓ Preguntó por la medida",
+           "trust": "❓ Quería saber si es confiable", "returns": "❓ Preguntó por devoluciones", "price": "❓ Preguntó por el precio"}.items()}
 VIAS_CSS = """<style>
 .vtab{position:absolute;opacity:0;pointer-events:none}.vtabs{display:inline-flex;background:#E9EDF4;border-radius:12px;padding:4px;margin-bottom:14px}
 .vtabs label{padding:9px 18px;border-radius:9px;font-weight:700;font-size:14px;cursor:pointer;color:var(--mut)}
@@ -1064,7 +1066,7 @@ def _persona(p):
     return (f"<article class='vq' data-p='{paso}' style='--c:{VIA_INFO[k][0]}'><div class='n'><div class='av'>{_e(nom[:1].upper())}</div><div><b>{_e(nom)}</b>"
             f"<small>{_e(vias.NOMBRES[k])}</small></div><small>{dt.datetime.fromtimestamp(float(p.get('ultima') or 0), ZoneInfo(CO)):%d/%m}</small></div>"
             f"<div class='vs' role='img' aria-label='Paso {paso + 1} de 6: {vias.PASOS[paso]}'>" + "".join(f"<i class='{'si' if n <= paso else ''}'></i>" for n in range(6)) + "</div>"
-            f"<p><b>{vias.PASOS[paso]}.</b> {txt}</p><small>{_e(p.get('producto') or 'Sin producto todavía')}</small>{'<br>' + chip if chip else ''}</article>")
+            f"<p><b>{vias.PASOS[paso]}.</b> {txt}</p><small>{_e(p.get('producto') or 'Sin producto todavía')}</small>{TEMA_ES.get(p.get('tema'), '')}{'<br>' + chip if chip else ''}</article>")
 
 
 def _vias(d):

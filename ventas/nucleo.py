@@ -70,6 +70,10 @@ class Almacen:
         CREATE TABLE IF NOT EXISTS contactos(usuario TEXT PRIMARY KEY, red TEXT, nombre TEXT, fecha REAL, ultima REAL);
         CREATE TABLE IF NOT EXISTS marcas(usuario TEXT PRIMARY KEY, marca TEXT UNIQUE, enviado REAL);
         """)
+        try:  # 22-dic: por qué duda vino
+            self.db.execute("ALTER TABLE marcas ADD COLUMN tema TEXT")
+        except sqlite3.OperationalError:
+            pass
         try:  # 21-dic: traducción al español de cada mensaje (para el panel de Luis)
             self.db.execute("ALTER TABLE mensajes ADD COLUMN es TEXT")
         except sqlite3.OperationalError:
@@ -137,8 +141,10 @@ class Almacen:
         self.db.commit()
         return self.db.execute("SELECT marca FROM marcas WHERE usuario=?", (usuario,)).fetchone()[0]
 
-    def link_enviado(self, usuario, texto):
+    def link_enviado(self, usuario, texto, tema=""):
         if usuario and "hogariva.shop" in str(texto):
+            if tema:
+                self.db.execute("UPDATE marcas SET tema=? WHERE usuario=?", (tema, usuario))
             self.db.execute("UPDATE marcas SET enviado=coalesce(enviado, ?) WHERE usuario=?", (time.time(), usuario))
             self.db.commit()
 
@@ -166,10 +172,10 @@ class Almacen:
         for u, x in gente.items():
             es = etapas.get(u, [])
             x["prueba"] = u in prueba
-            x["marcas"], x["enviado"] = [], None
-            r = self.db.execute("SELECT marca, enviado FROM marcas WHERE usuario=?", (u,)).fetchone()
+            x["marcas"], x["enviado"], x["tema"] = [], None, ""
+            r = self.db.execute("SELECT marca, enviado, coalesce(tema,'') FROM marcas WHERE usuario=?", (u,)).fetchone()
             if r:
-                x["marcas"], x["enviado"] = [r[0]], r[1]
+                x["marcas"], x["enviado"], x["tema"] = [r[0]], r[1], r[2]
             elif u in pidieron and self.db.execute("SELECT 1 FROM leads WHERE usuario=? AND estado='enviado'", (u,)).fetchone():
                 x["enviado"] = x["ultima"]  # antes de las marcas: el link salió, pero no se puede seguir en la tienda
             ult = self.db.execute("SELECT estado FROM leads WHERE usuario=? ORDER BY fecha DESC LIMIT 1", (u,)).fetchone()
@@ -183,6 +189,7 @@ class Almacen:
             y = juntas.setdefault(k, x)
             if y is not x:
                 y["marcas"] += x["marcas"]
+                y["tema"] = next((t for t in (x["tema"], y["tema"]) if t not in ("", "ready")), x["tema"] or y["tema"])
                 y.update(fecha=min(y["fecha"], x["fecha"]), producto=(x if x["ultima"] > y["ultima"] and x["producto"] else y)["producto"] or x["producto"],
                          ultima=max(y["ultima"], x["ultima"]), enviado=y["enviado"] or x["enviado"], prueba=y["prueba"] or x["prueba"],
                          estado=max(y["estado"], x["estado"], key=orden.get))
@@ -269,7 +276,28 @@ TEXTO_SIN_PRODUCTO = ("¡Hola! 👋 Gracias por tu comentario. Ya te estamos bus
                       "respóndeme por aquí y te lo paso enseguida 💛")
 # 21-dic (Luis: nada de fraude): si el producto del video ya no se vende, se dice la verdad y no se manda un link muerto
 TIENDA = os.environ.get("TIENDA_URL", "https://hogariva.shop")
-def medible(texto, red, persona=""):
+# 22-dic (Luis): Emma atiende dos tipos de persona: la que ya quiere comprar y la que tiene una duda. El link le dice a la
+# página cuál es, para que lo primero que vea sea la respuesta a lo que la frena.
+TEMAS = [
+    ("trust", r"\b(?:legit\w*|scam\w*|trust\w*|fake|fraud|where are (?:you|u|y'?all)|located|based in|estafa|confiable|son reales)\b|\breal (?:site|store|company|business|website)\b|\bis (?:this|it) (?:for )?real\b(?!\s+[a-z])"),
+    ("returns", r"\b(?:returns?|returned|returning|refund\w*|money back|exchange|devol\w+|reembols\w+)\b"),
+    ("size", r"\b(?:sizes?|dimensions?|measure\w*|fits?|inches|height|width|medidas?|tamaño|cabe)\b|\bhow (?:big|tall|wide|deep|high|large)\b|\bhow long is (?:it|the|this)\b(?!.*(?:ship|deliver|arriv|take))"),
+    ("ship", r"\b(?:ship\w*|deliver\w*|arriv\w*|tracking|get here|env[ií]\w*|llega\w*)\b|\bhow long\b"),
+    ("price", r"\b(?:expensive|pricey|cheaper|discount|coupon|prices?|cost|caro|cara|precio|descuento)\b|\bhow much\b|\btoo much\b"),
+]
+
+
+def tema_de(mensajes, lista=False):
+    """El último tema por el que preguntó (textos de ella, del más viejo al más nuevo). "ready" = ya lo quiere, sin dudas."""
+    import re
+    for t in reversed(list(mensajes)):
+        for tema, patron in TEMAS:
+            if re.search(patron, str(t or ""), re.I):
+                return tema
+    return "ready" if lista else ""
+
+
+def medible(texto, red, persona="", tema=""):
     """22-dic (Luis: saber de dónde viene cada compra): el link que manda Emma lleva una marca corta. Se pone al enviar:
     la conversación guardada y la revisión siguen viendo el link limpio."""
     import re
@@ -277,7 +305,7 @@ def medible(texto, red, persona=""):
     if not marca or not texto:
         return texto
     return re.sub(r"(https://(?:www\.)?hogariva\.shop(?:/[\w\-/]*)?)(?:\?[\w=&%+.\-]*[\w=&%+\-])?",
-                  lambda m: f"{m.group(1)}?utm_source={marca}" + (f"&utm_campaign={persona}" if persona else ""), texto)
+                  lambda m: f"{m.group(1)}?utm_source={marca}" + (f"&utm_campaign={persona}" if persona else "") + (f"&utm_content={tema}" if tema else ""), texto)
 
 
 TEXTO_AGOTADO = ("Hi{nombre}! 👋 Thanks for your comment 💛 This one is sold out right now and we only sell what we can "
@@ -382,8 +410,9 @@ class Ventas:
             self.ig.recordar(v)
         estado, publico = "enviado", ""
         try:
-            self.ig.respuesta_privada(cid, medible(mensaje, red, self.a.marca(str(quien.get("id") or ""))))
-            self.a.link_enviado(str(quien.get("id") or ""), mensaje)
+            tema = tema_de([texto], lista=True)
+            self.ig.respuesta_privada(cid, medible(mensaje, red, self.a.marca(str(quien.get("id") or "")), tema))
+            self.a.link_enviado(str(quien.get("id") or ""), mensaje, tema)
             if self.publico:
                 try:
                     import random

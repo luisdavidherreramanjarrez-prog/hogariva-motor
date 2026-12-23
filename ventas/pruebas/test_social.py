@@ -295,3 +295,24 @@ def test_usa_links_con_marca_y_leads_con_su_via(armar):
     assert mal.a.personas()[0]["fallo"] and not mal.a.personas()[0]["enviado"]
     so.a.pasar_a_persona("u9", "queja")
     assert next(p for p in so.a.personas() if p["usuario"] == "u9")["estado"] == "espera tu respuesta"
+
+
+def test_usa_dos_tipos_de_persona_la_lista_y_la_que_duda():
+    """22-dic (Luis): el link le dice a la página qué la frena."""
+    from ventas.nucleo import medible, tema_de
+    casos = {"is this legit?": "trust", "where are you located?": "trust", "can I return it if I hate it": "returns", "will it fit a 12 inch gap?": "size",
+             "how long is it?": "size", "how long does it take to get here": "ship", "do you ship to Texas?": "ship", "how much is it": "price", "too expensive": "price",
+             "is it real wood?": "", "love this!": ""}
+    assert {t: tema_de([t]) for t in casos} == casos
+    assert tema_de(["do you ship to Texas?", "ok I want it"], lista=True) == "ship" and tema_de(["I want it"], lista=True) == "ready"
+    assert medible("https://hogariva.shop/products/cart", "instagram", "p1", "size").endswith("?utm_source=emma-ig&utm_campaign=p1&utm_content=size")
+
+
+def test_usa_el_tema_llega_en_el_link_y_al_panel(armar):
+    so = armar()
+    com(so, "1", "LINK")
+    assert "&utm_content=ready" in so.s.ll[0][1]["message"] and so.a.personas()[0]["tema"] == "ready"
+    so = armar({"respuesta": "Yes, we ship to Texas", "etapa": "interesada", "mostrar_producto": True, "tipo": "venta"})
+    dm(so, "1", "CART do you ship to Texas?")
+    links = [c["message"] for _, c in so.s.ll if "/products/cart?" in str(c.get("message"))]
+    assert links and "&utm_content=ship" in links[0] and so.a.personas()[0]["tema"] == "ship"

@@ -18,7 +18,7 @@ import re
 import time
 
 from ventas import aprender
-from ventas.nucleo import PALABRAS_EN, medible, normalizar, tiene_palabra
+from ventas.nucleo import PALABRAS_EN, medible, normalizar, tema_de, tiene_palabra
 
 ESPERA = float(os.environ.get("DM_ESPERA", "1.5"))  # si escribe varios mensajes seguidos, se contestan juntos
 MAX_PUBLICAS_DIA = 4
@@ -324,14 +324,15 @@ class Social:
         if not texto_1:
             texto_1, ficha = r["respuesta"], ""
         try:
-            self.ig._post(f"/inbox/conversations/{conv}/messages", {"accountId": cuenta_id, "message": medible(texto_1, red, self.a.marca(usuario))})
+            tema = tema_de([t for _, s, t in filas if s == "entra"], lista=r.get("etapa") == "lista" or bool(ficha))
+            self.ig._post(f"/inbox/conversations/{conv}/messages", {"accountId": cuenta_id, "message": medible(texto_1, red, self.a.marca(usuario), tema)})
             if ficha:  # la tarjeta va aparte, como cuando uno escribe y luego pega el link
-                self.ig._post(f"/inbox/conversations/{conv}/messages", {"accountId": cuenta_id, "message": medible(ficha, red, self.a.marca(usuario))})
+                self.ig._post(f"/inbox/conversations/{conv}/messages", {"accountId": cuenta_id, "message": medible(ficha, red, self.a.marca(usuario), tema)})
         except Exception as e:
             self.avisar(f"⚠️ No pude contestarle un DM a {quien.get('username') or quien.get('name') or 'una clienta'} en {red} "
                         f"({str(e)[:160]}).\nElla dijo: {juntos[:300]}\nContéstale tú desde la app.")
             return {"accion": "respuesta", "estado": f"error: {e}"}
-        self.a.link_enviado(usuario, r["respuesta"])
+        self.a.link_enviado(usuario, r["respuesta"], tema)
         self.a.mensaje(usuario, "sale", r["respuesta"], r.get("respuesta_es") or "")
         self.a.traducir(mid, r.get("traduccion") or "")
         aprender.anotar(self.a, usuario, r.get("etapa") or "")
