@@ -101,6 +101,13 @@ class NoContesta(RuntimeError):
     pass
 
 
+class SinCupo(NoContesta):
+    """CJ (el auxiliar) gastó sus consultas del día. No es una falla: AliExpress, el principal, sigue decidiendo."""
+
+
+FALTA_CJ = "falta mirar en CJ (sin cupo de CJ hoy)"
+
+
 def candidatos_ae(p, ref, textos=None):
     """Vendedores de AliExpress cuya foto muestra el mismo producto, los iguales primero. textos: frases a buscar solo en EE. UU."""
     import ae_colombia
@@ -159,7 +166,7 @@ def de_cj(p, tok, en_cj, cj_get, cj_post):
     import radar
     out, porque = [], []
     if radar.cj_sin_cupo():
-        raise NoContesta("CJ " + NO_CONTESTA + ": se acabó el cupo de CJ de hoy")
+        raise SinCupo(FALTA_CJ)
     for c in en_cj(p, tok):
         d = cj_get(tok, "/product/query", pid=c["pid"]).get("data") or {}
         vs = [{**v, "variantKey": str(v.get("variantKey") or v.get("variantNameEn") or ""), "stock": None} for v in d.get("variants") or []
@@ -204,7 +211,7 @@ def opciones(p, tok, en_cj, cj_get, cj_post, bajar=None, ae=None, anotar=None):
     if not ref:
         return [], "no se pudo ver la foto del producto"
     anotar = anotar or (lambda *a: None)
-    vistos = {}
+    vistos, sin_cj = {}, []
 
     def cands(p, ref, textos=None):
         k = "|".join(textos or ["*"])
@@ -217,14 +224,19 @@ def opciones(p, tok, en_cj, cj_get, cj_post, bajar=None, ae=None, anotar=None):
             a, b = f()
             out.extend(a)
             porque.extend(b)
+        except SinCupo:
+            sin_cj.append(1)
         except Exception as e:  # si uno de los dos está caído, el otro sigue
             print("proveedores:", type(e).__name__, str(e)[:160], flush=True)
             porque.append(str(e) if isinstance(e, NoContesta) else "un proveedor " + NO_CONTESTA)
     out, porque = [], []
+
+    def motivo():
+        return "" if out else " · ".join(([motivo_corto(porque)] if porque or not sin_cj else []) + [FALTA_CJ] * bool(sin_cj))
     if p.get("fijo"):  # segunda puerta: el proveedor ya se conoce, solo se le hacen las cuentas
         c = p["fijo"]
         sumar((lambda: de_aliexpress(p, ref, lambda *a: [c])) if c["fuente"] == "AliExpress" else (lambda: de_cj(p, tok, lambda *a: [c], cj_get, cj_post)))
-        return sorted(out, key=orden), "" if out else motivo_corto(porque)
+        return sorted(out, key=orden), motivo()
     sumar(lambda: ae(p, ref) if ae else de_aliexpress(p, ref, cands))
     if not any(o["origen"] == "US" for o in out):  # CJ es el auxiliar y su cupo es limitado: solo si AliExpress no lo tiene en EE. UU.
         sumar(lambda: de_cj(p, tok, en_cj, cj_get, cj_post))
@@ -236,7 +248,7 @@ def opciones(p, tok, en_cj, cj_get, cj_post, bajar=None, ae=None, anotar=None):
         if not out and len(hay) > MIRAR:
             sumar(lambda: de_aliexpress(p, ref, lambda *a: sorted(hay[MIRAR:], key=lambda c: c.get("precio") or 999), cuantos=12))
             anotar("pocos_vendedores", p["titulo"][:80], bool(out))
-    return sorted(out, key=orden), "" if out else motivo_corto(porque)
+    return sorted(out, key=orden), motivo()
 
 
 def desde_foto(p, foto, ya=()):
