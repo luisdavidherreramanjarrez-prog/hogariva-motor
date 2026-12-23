@@ -31,3 +31,20 @@ def leer(nombre, horas):
         return open(r).read().strip() if time.time() - os.path.getmtime(r) < horas * 3600 else ""
     except OSError:
         return ""
+
+
+def tomar(nombre, seg):
+    """True solo para el primero que lo pide en los últimos `seg` segundos."""
+    try:
+        import fcntl
+        with open(f"/tmp/.turno_{nombre}", "a+") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            f.seek(0)
+            if time.time() - float(f.read() or 0) < seg:
+                return False
+            f.seek(0)
+            f.truncate()
+            f.write(str(time.time()))
+            return True
+    except Exception:
+        return True

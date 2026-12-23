@@ -86,28 +86,66 @@ def cj_token():
     return tok
 
 
-def cj_get(tok, ruta, **params):
+# 23-dic: CJ cobra puntos por consulta (lista 60, detalle 20, envío 20, inventario 10-20) y da 50.000 al día. Al acabarse, todo
+# parecía "sin stock". Ahora: lo que no cambia en el día no se pregunta dos veces, y la búsqueda deja una reserva para la tienda.
+GUARDAR_H = {"/product/query": 20, "/product/listV2": 12, "/logistic/freightCalculate": 12}
+RESERVA = [0]            # la búsqueda la pone en CUPO_TIENDA; la tienda (stock, ventas) trabaja sin reserva
+CUPO_TIENDA = 10_000
+CARPETA_CJ = os.environ.get("CJ_GUARDADO", "/tmp/cj_guardado")
+
+
+def cj_quedan():
+    """Puntos que quedan hoy según la última respuesta (None si no se sabe o el dato tiene más de media hora)."""
+    t = turnos.leer("cj_puntos", 0.5)
+    return int(t) if t.isdigit() else None
+
+
+def cj_sin_cupo():
+    q = cj_quedan()
+    return q is not None and q < max(60, RESERVA[0])
+
+
+def _cj(metodo, tok, ruta, datos):
+    clave = None
+    if ruta in GUARDAR_H:
+        import hashlib
+        clave = os.path.join(CARPETA_CJ, hashlib.sha1((ruta + json.dumps(datos, sort_keys=True, default=str)).encode()).hexdigest() + ".json")
+        try:
+            if time.time() - os.path.getmtime(clave) < GUARDAR_H[ruta] * 3600:
+                return json.load(open(clave))
+        except (OSError, ValueError):
+            pass
+    if cj_sin_cupo():
+        return {"sin_cupo": True}
     for _ in range(3):
         turnos.esperar("cj")
         try:
-            r = requests.get(CJ + ruta, params=params, headers={"CJ-Access-Token": tok}, timeout=30)
+            r = requests.request(metodo, CJ + ruta, headers={"CJ-Access-Token": tok}, timeout=30, **({"params": datos} if metodo == "GET" else {"json": datos}))
             if r.status_code == 200:
-                return r.json()
+                j = r.json()
+                q = ((j.get("pointsInfo") or {}) if isinstance(j, dict) else {}).get("remaining")
+                if q is not None:
+                    turnos.guardar("cj_puntos", str(int(q)))
+                if clave and isinstance(j, dict) and j.get("data"):
+                    try:
+                        os.makedirs(CARPETA_CJ, exist_ok=True)
+                        with open(clave + ".tmp", "w") as f:
+                            json.dump(j, f)
+                        os.replace(clave + ".tmp", clave)
+                    except OSError:
+                        pass
+                return j
         except Exception:
             time.sleep(2)
     return {}
+
+
+def cj_get(tok, ruta, **params):
+    return _cj("GET", tok, ruta, params)
 
 
 def cj_post(tok, ruta, body):
-    for _ in range(3):
-        turnos.esperar("cj")
-        try:
-            r = requests.post(CJ + ruta, json=body, headers={"CJ-Access-Token": tok}, timeout=30)
-            if r.status_code == 200:
-                return r.json()
-        except Exception:
-            time.sleep(2)
-    return {}
+    return _cj("POST", tok, ruta, body)
 
 
 def dias_prom(s):

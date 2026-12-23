@@ -26,7 +26,7 @@ def _op(fuente="AliExpress", origen="US", pid="P", vs=VS, **k):
             "nombre": "Cart", "nombre_cj": "Cart", "link": "l", "pedidos": 9, **k}
 
 
-def _probar(monkeypatch, vids, ops=None, juez=None, p=P, promesas=None, falla=None, mas=(), mas_vids=(), frase=()):
+def _probar(monkeypatch, vids, ops=None, juez=None, p=P, promesas=None, falla=None, mas=(), mas_vids=(), frase=(), del_video=()):
     from trabajador import proveedores
     por_url = {v["url"]: v["muestra"] for v in list(vids) + list(mas_vids) + list(frase)}
     monkeypatch.setattr(be, "variante_del_video", lambda mp4, variantes, imgs, ver=None: next(
@@ -50,7 +50,8 @@ def _probar(monkeypatch, vids, ops=None, juez=None, p=P, promesas=None, falla=No
         return list(mas)
     r = be.probar(p, "t", f={
         "opciones": lambda p: ([_op()], "") if ops is None else (list(ops), "sin stock suficiente"), "medir": medir, "bajar": _jpg, "mp4": lambda u: por_url[u],
-        "cerrar": cerrar, "mas": otras, "frase": lambda p: list(frase), "videos_de": lambda u, reg: [dict(v) for v in mas_vids], "promesas": promesas or (lambda p, r, v: None),
+        "cerrar": cerrar, "mas": otras, "frase": lambda p: list(frase),
+        "recorte": lambda mp4, n: _jpg(), "desde_foto": lambda p, foto, ya: [o for o in del_video if o["pid"] not in ya], "videos_de": lambda u, reg: [dict(v) for v in mas_vids], "promesas": promesas or (lambda p, r, v: None),
         "prueba": lambda *a: "busqueda/x.jpg",
         "juzgar": juez or (lambda mp4, fotos, t, va, ver, miradas: ("si", "es el mismo") if mp4 == "w5" else ("no", "otro color"))})
     return r, llamadas
@@ -267,3 +268,45 @@ def test_aprobar_un_producto_lo_pasa_a_la_tienda(monkeypatch):
     assert especialistas.buscador(db)[0] is False  # parada a mitad: avisa
     assert "Aprobado" in be.pagina(db, "https://m", "/a") and "Aprobar:" not in be.pagina(db, "https://m", "/a")
     limpiar()
+
+
+def test_los_videos_mandan_si_ningun_proveedor_coincide(monkeypatch):
+    """Los ganadores muestran el blanco de 5 y los proveedores tienen el caqui: se recorta del video y se busca ese."""
+    vids = [_vid(i, "w5") for i in range(4)]
+    r, _ = _probar(monkeypatch, vids, ops=[_op(pid="A", vs=VS[:1])])
+    assert not r["valido"] and r["paso"] == "variante"
+    r, _ = _probar(monkeypatch, vids, ops=[_op(pid="A", vs=VS[:1])], del_video=[_op(pid="Z", vs=VS[1:])])
+    assert r["valido"] and r["proveedor"]["pid"] == "Z" and r["sirven"] == 4
+
+
+def test_segunda_puerta_del_proveedor_al_video(monkeypatch):
+    fijo = {**P, "id": "cj:9", "precio": 0.0, "fijo": {"fuente": "CJ", "pid": "9"}}
+    vids = [_vid(i, "w5") for i in range(4)]
+    r, _ = _probar(monkeypatch, [], p=fijo, mas=[{"url": "s1", "id": "1", "precio": 39.99, "vendidos": 800}], mas_vids=vids)
+    assert r["valido"] and r["precio"] == 39.99 and r["url"] == "s1" and r["proveedor"]["ganancia"] >= 20
+    r, ll = _probar(monkeypatch, [], p=fijo)
+    assert r["paso"] == "videos" and "nadie vende" in r["motivo"] and ll["medir"] == 0
+    r, ll = _probar(monkeypatch, [], p=fijo, mas=[{"url": "s1", "id": "1", "precio": 6.0}], mas_vids=vids)
+    assert r["paso"] == "cuentas" and ll["medir"] == 0  # a ese precio no se gana: ni se piden los videos
+
+
+def test_no_poder_mirar_no_es_descartar(monkeypatch):
+    sin = [{**_vid(i, "w5", ganador=False), "motivo": "calidad visual sin revisar: la IA no pudo mirarlo"} for i in range(3)]
+    r, _ = _probar(monkeypatch, sin)
+    assert not r["valido"] and "no se pudieron revisar" in r["reintentar"] and not r["casi"]
+    r, _ = _probar(monkeypatch, [_vid(0, "w5"), _vid(1, "w5")])
+    assert r["casi"] and not r.get("reintentar")
+    r, _ = _probar(monkeypatch, [_vid(i, "w5", ganador=False) for i in range(5)])
+    assert not r["casi"] and not r.get("reintentar")  # se vieron y no sirven
+
+
+def test_lo_pendiente_vuelve_primero(monkeypatch):
+    p = lambda i, **k: {**P, "id": str(i), "nombre": f"n{i}", **k}
+    v0, v1 = "x20261220000000b", "x29990101000000b"
+    filas = [(v0, "__productos__", [p(1), p(2), p(3), p(4), p(5, intento=3)]), (v0, "n1", {"paso": "proveedor", "motivo": "sin stock"}), (v0, "n2", {"paso": "videos", "reintentar": "x"}),
+             (v0, "n3", {"valido": True}), (v0, "n4", {"paso": "videos"}), (v0, "n5", {"reintentar": "x"}), (v1, "__productos__", [p(6)]), (v1, "n6", {"paso": "proveedor"})]
+    monkeypatch.setattr(be, "resultados", lambda db: filas)
+    assert [(x["id"], x["intento"]) for x in be.de_antes(None)] == [("2", 2)]  # el 5 ya gastó sus 3 intentos
+    assert be.ya_vistos(None) == {"2", "3", "4", "5", "6"}  # el 1 se cayó antes de la corrección: se vuelve a mirar
+    xs = be.armar_lista(None, [], lambda ya, qs: [p(7, precio=30), p(8, precio=9)], lambda ya, qs: [p(9), {**p(10), "nombre": "n7"}], 11)
+    assert [x["id"] for x in xs] == ["2", "7", "9", "10"] and xs[3]["nombre"] == "n7 bis"

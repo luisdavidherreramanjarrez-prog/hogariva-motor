@@ -69,9 +69,11 @@ def mismo(img_a, img_b):
 
 
 def cj_por_imagen(tok, url_img):
+    if radar.cj_sin_cupo():
+        return []
+    radar.turnos.esperar("cj")
     r = requests.post(radar.CJ + "/product/queryProductsByImage", json={"imageUrl": url_img},
                       headers={"CJ-Access-Token": tok}, timeout=60)
-    time.sleep(1.1)
     if r.status_code == 401:
         return None  # la cuenta no tiene nivel 3: no hay búsqueda por imagen
     try:
