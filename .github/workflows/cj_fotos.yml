@@ -8,13 +8,13 @@ on:
 jobs:
   fotos:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install requests pillow && sudo apt-get install -yq ffmpeg >/dev/null
+      - run: pip install -q requests pillow static-ffmpeg && static_ffmpeg_paths | grep -oE "/.*ffmpeg" | head -1 | xargs dirname >> $GITHUB_PATH
       - env:
           GEMINI_KEY: ${{ secrets.GEMINI_KEY }}
           GROQ_KEY: ${{ secrets.GROQ_KEY }}
