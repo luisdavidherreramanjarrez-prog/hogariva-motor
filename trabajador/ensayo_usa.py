@@ -476,48 +476,13 @@ def unidades_proveedor(pv):
         return None
 
 
-def probar(p, tok=None):
-    """22-dic (Luis): PRIMERO el proveedor (lo básico: bodega en EE. UU.; si no, desde China en 7 días o menos). Sin
-    proveedor no se gasta nada en videos. Con proveedor (ya sabemos exactamente qué producto es), se buscan sus videos
-    y cada uno saca su nota (trabajador/nota_video.py). El producto queda VALIDADO con al menos 3 videos ganadores."""
+def medir_videos(p, r, vids=None):
+    """Los videos de afiliadas de p["url"], cada uno con su motivo de descarte o su nota. (videos, comentarios leídos)."""
     import ia
     from trabajador import nota_video as nv
     from trabajador import semana, simulacro
     from trabajador import video_del_producto as vdp
-    t0 = time.time()
-    r = {"producto": p["nombre"], "titulo": p["titulo"], "region": REGION, "vendidos": p["vendidos"], "url": p["url"],
-         "img": p["img"], "precio": p.get("precio"), "videos_total": 0, "sirven": 0, "venden": 0, "ganadores": 0,
-         "valido": False, "videos": [], "motivos": {}}
-    r["proveedor"] = proveedor_cj(p, tok)
-    if not r["proveedor"].get("ok"):
-        r["motivo"] = "sin proveedor: " + str(r["proveedor"].get("motivo") or "?")
-        r["minutos"] = round((time.time() - t0) / 60, 1)
-        return r
-    # 21-dic (Luis: "el orden era primero proveedor y después videos"): el proveedor tiene que mandar EL MISMO producto
-    # completo (no un repuesto, recambio o accesorio: pasó con el trapeador, cuyo proveedor era un engranaje). Se revisa
-    # AQUÍ, antes de gastar en videos.
-    r["coherencia"] = ({"coherente": True, "motivo": ""} if r["proveedor"].get("coherente_ok")
-                       else coherencia_proveedor(p, r["proveedor"]))
-    if r["coherencia"]["coherente"] is not True:
-        r["proveedor"] = {**r["proveedor"], "ok": False}
-        r["motivo"] = "el proveedor no manda el mismo producto completo: " + (r["coherencia"]["motivo"] or "sin revisar")
-        r["minutos"] = round((time.time() - t0) / 60, 1)
-        return r
-    # 21-dic (Luis: "no podemos tener stock tan bajo"): sin stock de sobra el producto no entra (no se gasta en videos)
-    u = unidades_proveedor(r["proveedor"])
-    r["proveedor"]["stock"] = u
-    if u is None or u < STOCK_MIN_ENTRADA:
-        r["proveedor"] = {**r["proveedor"], "ok": False}
-        r["motivo"] = ("no pude confirmar el stock del proveedor" if u is None
-                       else f"el proveedor tiene solo {u} unidades (mínimo {STOCK_MIN_ENTRADA})")
-        r["minutos"] = round((time.time() - t0) / 60, 1)
-        return r
-    if not r["proveedor"].get("respaldos") and u < STOCK_SIN_RESPALDO:
-        r["proveedor"] = {**r["proveedor"], "ok": False}
-        r["motivo"] = f"un solo proveedor, sin respaldo, y con {u} unidades (sin respaldo pedimos {STOCK_SIN_RESPALDO})"
-        r["minutos"] = round((time.time() - t0) / 60, 1)
-        return r
-    vids = vdp.shop_videos(p["url"], REGION)
+    vids = vdp.shop_videos(p["url"], REGION) if vids is None else vids
     r["videos_total"] = len(vids)
     vids = sorted(vids, key=lambda v: -v["play_count"])[:MAX_VIDEOS]
     r["con_numeros"] = sum(1 for v in vids if v["play_count"] >= MIN_VISTAS)
@@ -567,6 +532,13 @@ def probar(p, tok=None):
             if not v["ganador"]:
                 motivo = f"nota {m['nota']} (ganador desde {nv.GANADOR})"
         v["motivo"], v["medidas"] = motivo, m
+    return vids, voces
+
+
+def revisar_promesas(p, r, vids):
+    """Quita los videos que prometen algo que el proveedor no manda. Puede cambiar r["proveedor"] por un respaldo que sí."""
+    from trabajador import nota_video as nv
+    from trabajador import simulacro
     # 22-dic (Luis): lo que el video dice que trae, el proveedor lo tiene que mandar (kits, combos, regalos, cantidades)
     from trabajador import promesa_video as pvid
     con_nota = [v for v in vids if v.get("ganador")]
@@ -591,10 +563,67 @@ def probar(p, tok=None):
                 de_mas = limpieza_en.promesas_de_mas(v["voz"], datos, (v.get("medidas") or {}).get("duracion"), ia)
                 if de_mas:
                     v["ganador"], v["motivo"] = False, "hace demasiadas promesas que no cumplimos: " + "; ".join(de_mas[:3])
+
+
+def probar(p, tok=None, proveedor=None):
+    """proveedor: el ya comprobado de un producto que está a la venta (ver videos_exactos): no se busca otro.
+    22-dic (Luis): PRIMERO el proveedor (lo básico: bodega en EE. UU.; si no, desde China en 7 días o menos). Sin
+    proveedor no se gasta nada en videos. Con proveedor (ya sabemos exactamente qué producto es), se buscan sus videos
+    y cada uno saca su nota (trabajador/nota_video.py). El producto queda VALIDADO con al menos 3 videos ganadores."""
+    import ia
+    from trabajador import nota_video as nv
+    from trabajador import simulacro
+    t0 = time.time()
+    r = {"producto": p["nombre"], "titulo": p["titulo"], "region": REGION, "vendidos": p["vendidos"], "url": p["url"],
+         "img": p["img"], "precio": p.get("precio"), "videos_total": 0, "sirven": 0, "venden": 0, "ganadores": 0,
+         "valido": False, "videos": [], "motivos": {}}
+    r["proveedor"] = proveedor or proveedor_cj(p, tok)
+    if not r["proveedor"].get("ok"):
+        r["motivo"] = "sin proveedor: " + str(r["proveedor"].get("motivo") or "?")
+        r["minutos"] = round((time.time() - t0) / 60, 1)
+        return r
+    # 21-dic (Luis: "el orden era primero proveedor y después videos"): el proveedor tiene que mandar EL MISMO producto
+    # completo (no un repuesto, recambio o accesorio: pasó con el trapeador, cuyo proveedor era un engranaje). Se revisa
+    # AQUÍ, antes de gastar en videos.
+    r["coherencia"] = ({"coherente": True, "motivo": ""} if r["proveedor"].get("coherente_ok")
+                       else coherencia_proveedor(p, r["proveedor"]))
+    if r["coherencia"]["coherente"] is not True:
+        r["proveedor"] = {**r["proveedor"], "ok": False}
+        r["motivo"] = "el proveedor no manda el mismo producto completo: " + (r["coherencia"]["motivo"] or "sin revisar")
+        r["minutos"] = round((time.time() - t0) / 60, 1)
+        return r
+    # 21-dic (Luis: "no podemos tener stock tan bajo"): sin stock de sobra el producto no entra (no se gasta en videos)
+    u = unidades_proveedor(r["proveedor"])
+    r["proveedor"]["stock"] = u
+    if u is None or u < STOCK_MIN_ENTRADA:
+        r["proveedor"] = {**r["proveedor"], "ok": False}
+        r["motivo"] = ("no pude confirmar el stock del proveedor" if u is None
+                       else f"el proveedor tiene solo {u} unidades (mínimo {STOCK_MIN_ENTRADA})")
+        r["minutos"] = round((time.time() - t0) / 60, 1)
+        return r
+    if not proveedor and not r["proveedor"].get("respaldos") and u < STOCK_SIN_RESPALDO:
+        r["proveedor"] = {**r["proveedor"], "ok": False}
+        r["motivo"] = f"un solo proveedor, sin respaldo, y con {u} unidades (sin respaldo pedimos {STOCK_SIN_RESPALDO})"
+        r["minutos"] = round((time.time() - t0) / 60, 1)
+        return r
+    vids, voces = medir_videos(p, r)
+    revisar_promesas(p, r, vids)
+    # 23-dic (Luis: "en automático, antes de validar, para no arreglar sobre el camino"): el video tiene que mostrar
+    # EXACTAMENTE lo que manda el proveedor (el definitivo: arriba pudo cambiar). Sin 3 videos así, no se valida.
+    con_nota = [v for v in vids if v.get("ganador")]
+    if len(con_nota) >= nv.MIN_GANADORES:
+        from trabajador import video_igual
+        pv = r["proveedor"]
+        suyas = [b for b in (ia.bajar_imagen(u) for u in dict.fromkeys([pv.get("variante_img") or pv.get("img")]) if u) if b]
+        for v in con_nota:
+            v["igual"], por_que = video_igual.juzgar(simulacro._mp4(v["url"]), suyas, p.get("en") or p["nombre"], pv.get("variante") or "")
+            if v["igual"] != "si":
+                v["ganador"] = False
+                v["motivo"] = ("no es exactamente lo que manda el proveedor: " if v["igual"] else "no se pudo comprobar que sea el mismo: ") + por_que
     simulacro.MP4S.clear()
     ganadores = [v for v in vids if v.get("ganador")]
     st = r["proveedor"].get("stock")
-    if ganadores and not r["proveedor"].get("respaldos") and st is not None and st < STOCK_SIN_RESPALDO:
+    if ganadores and not proveedor and not r["proveedor"].get("respaldos") and st is not None and st < STOCK_SIN_RESPALDO:
         for v in ganadores:  # los otros proveedores no mandan lo que dicen los videos: vuelve a contar como uno solo
             v["ganador"], v["motivo"] = False, "un solo proveedor manda lo que dice el video, y con poco stock"
         ganadores = []
@@ -753,7 +782,7 @@ def dias_en_fila(db):
     """Días de publicaciones que quedan: videos pendientes (de productos no archivados) + los ganadores de corridas
     terminadas que todavía no entraron a la fila, a 4 por día."""
     pend = db.execute("SELECT count(*) FROM bm.usa_videos v LEFT JOIN bm.usa_productos p ON p.producto = v.producto "
-                      "WHERE v.estado = 'pendiente' AND NOT coalesce((p.datos->>'archivado')::boolean, false) "
+                      "WHERE v.estado = 'pendiente' AND v.igual IS DISTINCT FROM 'no' AND NOT coalesce((p.datos->>'archivado')::boolean, false) "
                       "AND NOT coalesce((p.datos->>'agotado')::boolean, false)").fetchone()[0]
     # lo que ya encontró una búsqueda terminada y todavía no pasó a la fila (usa.cargar corre cada 5 min)
     cargados = {u for (u,) in db.execute("SELECT video FROM bm.usa_videos").fetchall()}
