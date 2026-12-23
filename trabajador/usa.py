@@ -42,6 +42,10 @@ CREATE TABLE IF NOT EXISTS bm.usa_productos (
 CREATE TABLE IF NOT EXISTS bm.usa_videos (
   id serial PRIMARY KEY, orden int, cuenta text, producto text, video text UNIQUE, vende boolean,
   estado text DEFAULT 'pendiente', franja text UNIQUE, publicado timestamptz, creado timestamptz DEFAULT now());
+ALTER TABLE bm.usa_videos ADD COLUMN IF NOT EXISTS igual text;
+ALTER TABLE bm.usa_videos ADD COLUMN IF NOT EXISTS igual_firma text;
+ALTER TABLE bm.usa_videos ADD COLUMN IF NOT EXISTS igual_motivo text;
+ALTER TABLE bm.usa_videos ADD COLUMN IF NOT EXISTS igual_visto timestamptz;
 CREATE TABLE IF NOT EXISTS bm.usa_alias (
   producto text PRIMARY KEY, destino text NOT NULL, motivo text, creado timestamptz DEFAULT now());
 """
@@ -589,7 +593,8 @@ def siguiente(db, cuenta=None):
                       "JOIN bm.usa_productos p ON p.producto = v.producto AND p.handle IS NOT NULL "
                       "AND NOT coalesce((p.datos->>'archivado')::boolean, false) "
                       "AND NOT coalesce((p.datos->>'agotado')::boolean, false) "  # 21-dic: sin stock no se anuncia
-                      "WHERE v.estado = 'pendiente' " + ("AND v.cuenta = %s " if cuenta else "") +
+                      "WHERE v.estado = 'pendiente' AND v.igual = 'si' " + (  # 23-dic: solo los que muestran lo que vendemos
+                      "AND v.cuenta = %s " if cuenta else "") +
                       "ORDER BY v.orden, v.id LIMIT 1", ((cuenta,) if cuenta else ())).fetchone()
 
 
@@ -655,11 +660,19 @@ def publicar(t=None):
         return {"nota": f"video propio «{o['titulo']}» → " + " + ".join({"A": "Instagram", "B": "Facebook"}[x] for x in listas)}
     f = siguiente(db)
     for _ in range(5):  # 21-dic (Luis): nunca anunciar algo que no hay → stock en vivo antes de publicar
-        if not f or hay_stock(db, f[2]) is not False:
+        if not f:
+            break
+        from trabajador import video_igual  # 23-dic: última comprobación, contra la tienda de este momento
+        if video_igual.vigente(db, "usa_videos", f[0]) and hay_stock(db, f[2]) is not False:
             break
         f = siguiente(db)
-    if not f:
-        return {"nota": "no hay videos con producto en la tienda"}
+    else:
+        f = None  # ninguno pasó las dos comprobaciones
+    if not f:  # 23-dic (Luis): mejor un horario vacío que un video de otro producto
+        from trabajador import semana
+        if semana.marcar(db, f"usa_sin_video_igual:{marca}"):
+            avisar.enviar(f"⏸ A las {marca[-2:]}:00 no salió video: no hay ninguno comprobado del producto exacto. La búsqueda sigue.")
+        return {"nota": "no hay videos comprobados del producto exacto"}
     vid_id, video, producto, url, titulo, datos = f
     datos = datos if isinstance(datos, dict) else json.loads(datos or "{}")
     cuentas = "".join(listas)

@@ -163,6 +163,15 @@ def _costos(c):
             f"<p class='nota'>{_e(nota)} No incluye publicidad ni devoluciones.</p></details>")
 
 
+def _mismo(x):
+    """Ficha: el proveedor manda exactamente lo de la página (si no, sus videos no salen)."""
+    if not x or x[0] is None:
+        return "<div class='oido vac'>🔎 Proveedor contra tienda: por comprobar (sus videos esperan)</div>"
+    if x[0] == "no":
+        return f"<p class='al'>🚨 El proveedor manda otra cosa: {_e(x[1])}. Sus videos no salen.</p>"
+    return "<div class='oido'>✅ El proveedor manda exactamente lo que muestra la página</div>"
+
+
 def _escucha(e):
     """Ficha del producto: qué dice el mercado (social listening), en español y con cuántos comentarios lo respaldan."""
     if not e:
@@ -232,6 +241,12 @@ def leer(db=None, medios=None, ahora=None, conversaciones=None):
             pr["respaldos"] = resp.get(pr["handle"])
     except Exception:
         pass
+    try:  # 23-dic: ¿el proveedor manda lo que muestra la página?
+        mismo = {h: (i, m) for h, i, m in db.execute("SELECT handle, igual, motivo FROM bm.proveedor_igual").fetchall()}
+    except Exception:
+        mismo = {}
+    for pr in prods.values():
+        pr["mismo"] = mismo.get(pr["handle"])
     from trabajador import costos_usa
     costos = costos_usa.leer(db)
     for pr in prods.values():
@@ -260,13 +275,19 @@ def leer(db=None, medios=None, ahora=None, conversaciones=None):
             pr["rend"].update(pedidos=pr["tienda"]["compras"], unidades=pr["tienda"]["unidades"], ingresos=pr["tienda"]["ingresos"])
     titulo_a_prod = {}
     cal = []
-    for vid, orden, producto, video, estado, franja, publicado in db.execute(
-            "SELECT id, orden, producto, video, estado, franja, publicado FROM bm.usa_videos ORDER BY orden, id").fetchall():
+    try:
+        from trabajador import video_igual
+        db.execute(video_igual.SQL)
+    except Exception:  # sin permiso para cambiar la tabla: el servicio del sistema ya puso las columnas
+        pass
+    for vid, orden, producto, video, estado, franja, publicado, igual, por_que in db.execute(
+            "SELECT id, orden, producto, video, estado, franja, publicado, igual, igual_motivo FROM bm.usa_videos ORDER BY orden, id").fetchall():
         p = prods.get(producto)
         m = man.get(_vid(video)[-6:]) if estado != "pendiente" else None
         txt, clase = estado_video(estado, m)
         if p:
-            p["fila" if estado == "pendiente" else "salieron"] += 1
+            if estado != "pendiente" or igual != "no":  # 23-dic: los apartados no cuentan como fila
+                p["fila" if estado == "pendiente" else "salieron"] += 1
             if m:
                 for k, v in (redes_carpeta.get(m["carpeta"]) or {}).items():
                     p["rend"][k] += v
@@ -277,10 +298,11 @@ def leer(db=None, medios=None, ahora=None, conversaciones=None):
         cal.append({"id": vid, "producto": (p or {}).get("titulo") or producto, "url": (p or {}).get("url") or "",
                     "imagen": portada or (p or {}).get("imagen") or "", "video": video, "estado": txt, "clase": clase,
                     "archivado": bool(p and p["archivado"]), "sin_tienda": p is None, "franja": franja or "",
-                    "publicado": publicado, "reel": reel,
+                    "publicado": publicado, "reel": reel, "igual": igual, "por_que": por_que or "",
                     "redes": {k[4:]: v for k, v in (((m or {}).get("m") or {}).get("publicaciones") or {}).items()
                               if k.startswith("usa_")}})
-    fila = [c for c in cal if c["clase"] == "fila" and not c["archivado"] and not c["sin_tienda"]]
+    en_espera = [c for c in cal if c["clase"] == "fila" and not c["archivado"] and not c["sin_tienda"]]
+    fila = [c for c in en_espera if c["igual"] == "si"]  # 23-dic (Luis): solo sale lo que muestra exactamente lo que vendemos
     enviados = [c for c in cal if c["clase"] != "fila"]
     horas = list(usa.HORAS_ET)
     por_franja = {c["franja"][:13]: c for c in enviados if c["franja"]}  # también la franja vieja "…:08:A"
@@ -296,7 +318,7 @@ def leer(db=None, medios=None, ahora=None, conversaciones=None):
         pass
     mi_fila = [{"id": v["id"], "producto": f"✨ {v['titulo']} · {v['nombre']}", "url": "", "imagen": v["imagen"], "video": "", "estado": "programado",
                 "clase": "fila", "franja": "", "reel": "", "redes": {}} for v in mios
-               if v["estado"] == "en fila" and not (prods.get(v["producto"]) or {"archivado": True})["archivado"]]
+               if v["estado"] == "en fila" and v.get("igual") == "si" and not (prods.get(v["producto"]) or {"archivado": True})["archivado"]]
     semana, hoy, i_fila = [], ahora.date(), 0
     for k in range(7):
         dia = hoy + dt.timedelta(days=k)
@@ -344,7 +366,8 @@ def leer(db=None, medios=None, ahora=None, conversaciones=None):
                 pr["rend"]["personas"] += x.get("personas") or 0
     except Exception:
         pass
-    return {"cuentas": cuentas, "productos": prods, "calendario": cal, "fila": fila, "enviados": enviados,
+    return {"cuentas": cuentas, "productos": prods, "calendario": cal, "fila": fila, "apartados": [c for c in en_espera if c["igual"] == "no"],
+            "por_comprobar": sum(1 for c in en_espera if c["igual"] is None), "enviados": enviados,
             "semana": semana, "barras": barras, "proximos": proximos(ahora, horas, n=4), "gasto": gasto, "tope": tope, "pines": pines, "horas": horas,
             "conversaciones": convs, "propios": mios, "vias": med_vias,
             "personas": vias.leads_emma() if conversaciones is None else [], "toques": vias.toques() if conversaciones is None else {},
@@ -474,7 +497,7 @@ border-radius:9px;padding:4px 9px;z-index:1;display:flex;gap:5px;align-items:cen
 .mini>div:last-child{min-width:0}.mini .im{width:30px;height:40px;border-radius:8px;background:#E9EDF4 center/cover no-repeat;flex:none}
 .mini .p{overflow-wrap:anywhere}.mini .t{font-size:11.5px;font-weight:800;color:var(--mut)}.mini .p{font-size:12px;line-height:1.3;font-weight:600;margin:2px 0 4px}
 .mini .pill{padding:2px 7px;font-size:10.5px;max-width:100%;white-space:normal}
-.rend{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:8px 0}.rend div{background:#F6F8FC;border-radius:10px;padding:6px 4px;text-align:center}.rend b{display:block;font-size:13px}.rend small{font-size:10px;color:var(--mut);white-space:nowrap}.rend div{min-width:0;overflow:hidden}.oido{background:#F6F8FC;border-radius:10px;padding:9px 11px;margin:8px 0;font-size:12.5px}.oido.vac{color:var(--mut)}.oido summary{cursor:pointer;list-style:none}.oido summary small{display:block;color:var(--mut);margin-top:2px}.oido h5{margin:12px 0 4px;font-size:12px}.oido ul{margin:0;padding:0;list-style:none}.oido li{padding:6px 0;border-top:1px solid #E3E8F1}.oido li i{font-style:normal;color:var(--mut);font-size:11px}.oido li i:before{content:\"· \"}.oido li i:after{content:\" coment.\"}.oido q,.oido .si,.oido .no{display:block;margin-top:2px}.oido q{color:var(--mut);font-size:11.5px}.oido .si{color:#16794A}.oido .no{color:#9A6700}.oido p{margin:8px 0 0}.oido .nota{color:var(--mut);font-size:11px}.costos table{width:100%;border-collapse:collapse;margin-top:8px;font-size:12px}.costos th,.costos td{padding:5px 3px;text-align:right;border-top:1px solid #E3E8F1;font-variant-numeric:tabular-nums}.costos th{border:0;color:var(--mut);font-weight:600}.costos td:first-child{text-align:left}.costos .total td,.costos .ganancia td{font-weight:700}.costos .ganancia td{color:#16794A}.prod .al{color:#B42318;font-size:12.5px;margin:6px 0}.mini.vacio{opacity:.6}.mini.vacio .im{background:repeating-linear-gradient(135deg,#F1F3F8 0 6px,#EAEEF4 6px 12px)}
+.rend{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:8px 0}.rend div{background:#F6F8FC;border-radius:10px;padding:6px 4px;text-align:center}.rend b{display:block;font-size:13px}.rend small{font-size:10px;color:var(--mut);white-space:nowrap}.rend div{min-width:0;overflow:hidden}.oido{background:#F6F8FC;border-radius:10px;padding:9px 11px;margin:8px 0;font-size:12.5px}.oido.vac{color:var(--mut)}.oido summary{cursor:pointer;list-style:none}.oido summary small{display:block;color:var(--mut);margin-top:2px}.oido h5{margin:12px 0 4px;font-size:12px}.oido ul{margin:0;padding:0;list-style:none}.oido li{padding:6px 0;border-top:1px solid #E3E8F1}.oido li i{font-style:normal;color:var(--mut);font-size:11px}.oido li i:before{content:\"· \"}.oido li i:after{content:\" coment.\"}.oido q,.oido .si,.oido .no{display:block;margin-top:2px}.oido q{color:var(--mut);font-size:11.5px}.oido .si{color:#16794A}.oido .no{color:#9A6700}.oido p{margin:8px 0 0}.oido .nota{color:var(--mut);font-size:11px}.costos table{width:100%;border-collapse:collapse;margin-top:8px;font-size:12px}.costos th,.costos td{padding:5px 3px;text-align:right;border-top:1px solid #E3E8F1;font-variant-numeric:tabular-nums}.costos th{border:0;color:var(--mut);font-weight:600}.costos td:first-child{text-align:left}.costos .total td,.costos .ganancia td{font-weight:700}.costos .ganancia td{color:#16794A}.slot .al{color:#B42318;font-size:12.5px;margin:6px 0}.prod .al{color:#B42318;font-size:12.5px;margin:6px 0}.mini.vacio{opacity:.6}.mini.vacio .im{background:repeating-linear-gradient(135deg,#F1F3F8 0 6px,#EAEEF4 6px 12px)}
 .leg{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--mut)}.leg span{display:flex;gap:6px;align-items:center}
 .leg i{width:10px;height:10px;border-radius:3px;display:inline-block}
 /* productos */
@@ -879,7 +902,7 @@ def _productos(d):
                    + (f"<div class='vtot'><span>🔑 Palabra: <b>{_e(p['d']['palabra'])}</b></span></div>" if p["d"].get("palabra") else "")
                    + _rend(p.get("rend")) + _tienda(p.get("tienda")) + _escucha(p.get("escucha")) +
                    f"<div class='precios'><div><small>Buy 1</small><b>{_m(b1)}</b></div><div><small>Buy 2</small><b>{_m(b2)}</b></div>"
-                   f"<div class='g'><small>Ganas</small><b>{_m(pr.get('ganancia1'))}</b></div></div>" + (_costos(p.get("costos")) if not p["archivado"] else "") +
+                   f"<div class='g'><small>Ganas</small><b>{_m(pr.get('ganancia1'))}</b></div></div>" + (_costos(p.get("costos")) + _mismo(p.get("mismo")) if not p["archivado"] else "") +
                    f""
                    f"<div class='pie'><span class='pill {_stock(p['stock'])[1]}'>📦 {_e(_stock(p['stock'])[0])}</span>"
                    + ("<span class='pill va'>en pausa · buscando proveedor</span>" if p.get("agotado") else
@@ -902,11 +925,18 @@ def _videos(d):
             + f"</div><div class='tx'><b>{_e(v['producto'])}</b><span class='pill {v['clase']}'>{_e(v['estado'])}</span>{_enlaces(v)}</div></div>"
             for v in env) + "</div>")
     out.append("</section><section class='card' style='margin-top:16px'><div class='cab'><div><h2>Siguientes en la fila</h2>"
-               f"<p class='sub'>{len(d['fila'])} videos esperando su horario</p></div></div><div class='vids'>")
+               f"<p class='sub'>{len(d['fila'])} videos comprobados: muestran exactamente lo que vendemos"
+               + (f" · {d['por_comprobar']} sin revisar todavía (no salen hasta comprobarlos)" if d.get("por_comprobar") else "") + "</p></div></div><div class='vids'>")
     out.append("".join(f"<div class='slot'><div class='img'{_bg(v['imagen'])}><span class='h'>#{i}</span></div><div class='tx'>"
                        f"<b>{_e(v['producto'])}</b><div class='links'><a href='{_e(v['video'])}' target='_blank'>Video original ↗</a></div>"
-                       "</div></div>" for i, v in enumerate(d["fila"][:12], 1)) or "<p class='vacio-g'>La fila está vacía.</p>")
+                       "</div></div>" for i, v in enumerate(d["fila"][:12], 1)) or "<p class='vacio-g'>Ningún video comprobado todavía.</p>")
     out.append("</div></section>")
+    if d.get("apartados"):
+        out.append("<section class='card' style='margin-top:16px'><div class='cab'><div><h2>Apartados: no son el mismo producto</h2>"
+                   f"<p class='sub'>{len(d['apartados'])} videos que no salen. No se borran.</p></div></div><div class='vids'>"
+                   + "".join(f"<div class='slot'><div class='img'{_bg(v['imagen'])}><span class='h'>lo que vendemos</span></div><div class='tx'>"
+                             f"<b>{_e(v['producto'])}</b><p class='al'>{_e(v['por_que'])}</p><div class='links'><a href='{_e(v['video'])}' target='_blank'>Ver el video ↗</a>"
+                             "</div></div></div>" for v in d["apartados"]) + "</div></section>")
     return "".join(out)
 
 
@@ -1031,6 +1061,8 @@ fetch('{_e(base)}propios/quitar?id='+i,{{method:'POST'}}).then(function(){{locat
         out.append(f"<div class='slot'><div class='img'{_bg(v.get('portada') or v['imagen'])}></div><div class='tx'><b>{_e(v['titulo'])}</b>"
                    f"<span class='pill {clase.get(v['estado'], 'fila')}'>{_e(v['estado'])}</span><p style='font-size:12.5px;margin:6px 0 0'>{_e(v['nombre'])}<br>"
                    f"{_e(propios.FORMATOS.get(v['formato'], ''))} · {float(v['duracion'] or 0):.0f} s</p>{res}"
+                   + ("" if v["estado"] != "en fila" else "<p style='font-size:12.5px;margin:6px 0 0'>" + ("✅ Muestra lo que vendemos" if v.get("igual") == "si" else
+                      f"<span class='al'>⛔ No sale: {_e(v.get('igual_motivo'))}</span>" if v.get("igual") == "no" else "⏳ Se comprueba en unos minutos") + "</p>")
                    + (f"<button class='qp' data-quitar='{v['id']}' style='margin-top:8px'>Quitar de la fila</button>" if v["estado"] == "en fila" else "")
                    + "</div></div>")
     return "".join(out) + ("" if vs else "<p class='vacio-g'>Todavía no has subido ninguno.</p>") + "</div></section>"
