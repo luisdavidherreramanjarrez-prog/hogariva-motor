@@ -20,6 +20,7 @@ SALE_DE = 200007763      # propiedad "Ships From" de AliExpress
 MAX_DIAS_US = 14         # la API da el plazo MÁXIMO (ej. USPS 6 a 13 días) y ese es el que se promete en la página
 MIRAR = 12               # vendedores del mismo producto a los que se les piden detalle y envío
 RESPALDOS = 1             # 23-dic, 14:57 (Luis: "hay que validar con facilidad"): 1 proveedor de respaldo del mismo producto exacto (antes 2)
+RESPALDO_OBLIGATORIO = 0   # punto de equilibrio (Luis, 23-dic 15:04): se busca respaldo, pero no tenerlo no descarta. Si se agota, stock_usa ya pausa el producto y sus videos
 CARO = 25.0              # puesto en casa de la clienta (producto + envío + impuestos) por encima de esto, se consulta también a CJ
 
 
