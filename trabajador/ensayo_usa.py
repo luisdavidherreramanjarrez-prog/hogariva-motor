@@ -336,47 +336,24 @@ def _dias_max(txt):
 
 
 def _aliexpress(p, cn):
-    """AliExpress por foto: si algún vendedor envía desde EE. UU., lo devuelve; los de China van a cn (opciones)."""
-    import aliexpress
+    """Vendedores de AliExpress del mismo producto (respaldos y reemplazos). 23-dic: usa la búsqueda corregida; la de antes mandaba la
+    foto mal y preguntaba el envío sin variante, así que nunca encontró ninguno."""
     import ia
+    from trabajador import proveedores
     ref = ia.bajar_imagen(p["img"])
+    if not ref:
+        return
     try:
-        lista, _ = aliexpress.buscar_imagen(p["img"], pais="US", n=10)
-    except Exception:
-        return None
-    precio = float(p.get("precio") or 0)
-    revisados = 0
-    for x in lista:
-        if revisados >= 8:
-            break
-        pid = aliexpress._primero(x, "product_id", "productId", "itemId")
-        img = aliexpress._primero(x, "product_main_image_url", "image_url", "imageUrl", "pic")
-        if not pid or not img:
-            continue
-        b = ia.bajar_imagen(img)
-        revisados += 1
-        if not (ref and b) or ia.comparar_fotos(b, ref).get("mismo") != "igual":
-            continue
-        try:
-            costo = float(aliexpress._primero(x, "target_sale_price", "sale_price", "app_sale_price", "salePrice") or 0)
-        except (TypeError, ValueError):
-            costo = 0.0
-        if costo <= 0:
-            continue
-        base = {"fuente": "AliExpress", "pid": str(pid), "img": img, "link": f"https://www.aliexpress.com/item/{pid}.html",
-                "costo": round(costo, 2), "nombre": aliexpress._primero(x, "product_title", "subject", "title") or "",
-                "pedidos": _num(aliexpress._primero(x, "lastest_volume", "orders", "volume")),
-                "resenas": _num(str(aliexpress._primero(x, "evaluate_rate", "evaluateRate") or "").replace("%", ""))}
-        us, _ = aliexpress.envio(pid, "", "US", desde="US", rapido=True)
-        if us and us[1] <= 10:  # 21-dic (Luis): se juntan TODOS los proveedores del mismo producto y se califican
-            r = {**base, "origen": "US", "envio": us[0], "dias": f"hasta {us[1]}", "dias_max": us[1]}
-            cn.append(_ganancia(r, precio, costo, us[0], False))
-            continue
-        chn, _ = aliexpress.envio(pid, "", "US", desde="CN", rapido=True)
-        if chn:
-            r = {**base, "origen": "CN", "envio": chn[0], "dias": f"hasta {chn[1]}", "dias_max": chn[1]}
-            cn.append(_ganancia(r, precio, costo, chn[0], True))
-    return None
+        ops, _ = proveedores.de_aliexpress(p, ref)
+    except Exception as e:
+        print("AliExpress:", str(e)[:120], flush=True)
+        return
+    for o in ops:
+        v = max(o["vs"], key=lambda v: v["stock"] or 0)
+        pv, _ = proveedores.cuentas({**{k: x for k, x in o.items() if k not in ("vs", "nota")}, "vid": v["vid"], "variante": v["variantKey"], "variante_img": v["variantImage"],
+                                     "img": v["variantImage"] or o["img"], "costo": v["variantSellPrice"], "stock": v["stock"]}, p)
+        if pv:
+            cn.append(pv)
 
 
 def _variante(v):

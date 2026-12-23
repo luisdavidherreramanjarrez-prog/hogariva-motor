@@ -10,6 +10,7 @@ inicio del video (¿se ve el producto funcionando en los primeros 2 segundos?) c
 | guardados por cada 1.000 vistas          | 10   | 3 o más                                |
 | duración                                 | 5    | 7 a 30 s (31-60 s: 3)                  |
 | calidad y frescura                       | 5    | HD (2) y de menos de 90 días (3)       |
+| extra: alcance ya probado                | +10  | 5 millones de vistas o más             |
 
 Lo que no se pudo medir cuenta la MITAD de su peso (ni premia ni castiga del todo).
 Video GANADOR: nota >= GANADOR (70). Un producto se valida con al menos MIN_GANADORES (3).
@@ -26,8 +27,8 @@ MIN_GANADORES = int(os.environ.get("USA_MIN_GANADORES", "3"))
 # 23-dic: la vara de compartidos (5) y guardados (10 por mil) era de videos de entretenimiento. Medidos 11 videos de afiliadas con
 # 0,3 a 17 millones de vistas, comparten 0,3-1,5 y guardan 0,4-4,8 por mil: con la vara vieja ni uno podía llegar a 70.
 COMPARTIDOS_LLENO, GUARDADOS_LLENO = 2, 3
-PESOS = {"viral": 25, "compartidos": 20, "intencion": 20, "demo": 15, "guardados": 10, "duracion": 5, "calidad": 5}
-NOMBRES = {"viral": "vistas ÷ seguidores", "compartidos": "compartidos", "intencion": "piden comprarlo",
+PESOS = {"alcance": 10, "viral": 25, "compartidos": 20, "intencion": 20, "demo": 15, "guardados": 10, "duracion": 5, "calidad": 5}
+NOMBRES = {"alcance": "alcance probado", "viral": "vistas ÷ seguidores", "compartidos": "compartidos", "intencion": "piden comprarlo",
            "demo": "demostración al inicio", "guardados": "guardados", "duracion": "duración", "calidad": "calidad"}
 
 
@@ -56,11 +57,14 @@ def puntos(m):
     edad = m.get("dias")
     p["calidad"] = (2 if m.get("hd") else 0 if m.get("hd") is False else 1) + \
                    (3 if edad is not None and edad <= 90 else 1.5 if edad is None else 0)
+    # 23-dic: alcance ya probado (extra, hasta 10): 100 mil = 0 · 1 millón = 6 · 5 millones = 10. Mientras más gente lo ve, menor es el
+    # porcentaje que comparte: sin esto un video de 17 millones de vistas sacaba 58.
+    p["alcance"] = max(0.0, min(10.0, 10 * math.log10(max(vistas, 1) / 100_000) / math.log10(50)))
     return {k: round(v, 1) for k, v in p.items()}
 
 
 def nota(m):
-    return round(sum(puntos(m).values()))
+    return min(100, round(sum(puntos(m).values())))
 
 
 def techo(m):
