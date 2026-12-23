@@ -4,10 +4,10 @@ inicio del video (¿se ve el producto funcionando en los primeros 2 segundos?) c
 
 | parámetro                               | peso | lleno cuando…                         |
 | vistas ÷ seguidores del creador          | 25   | 10 veces o más (el video se hizo viral solo) |
-| compartidos por cada 1.000 vistas        | 20   | 5 o más (lo que más empuja el alcance en IG) |
+| compartidos por cada 1.000 vistas        | 20   | 2 o más (lo que más empuja el alcance en IG) |
 | % de comentarios que piden comprarlo     | 20   | 10 % o más                             |
 | demostración en los primeros 2 segundos  | 15   | sí                                     |
-| guardados por cada 1.000 vistas          | 10   | 10 o más                               |
+| guardados por cada 1.000 vistas          | 10   | 3 o más                                |
 | duración                                 | 5    | 7 a 30 s (31-60 s: 3)                  |
 | calidad y frescura                       | 5    | HD (2) y de menos de 90 días (3)       |
 
@@ -23,6 +23,9 @@ import time
 
 GANADOR = int(os.environ.get("USA_NOTA_GANADOR", "70"))
 MIN_GANADORES = int(os.environ.get("USA_MIN_GANADORES", "3"))
+# 23-dic: la vara de compartidos (5) y guardados (10 por mil) era de videos de entretenimiento. Medidos 11 videos de afiliadas con
+# 0,3 a 17 millones de vistas, comparten 0,3-1,5 y guardan 0,4-4,8 por mil: con la vara vieja ni uno podía llegar a 70.
+COMPARTIDOS_LLENO, GUARDADOS_LLENO = 2, 3
 PESOS = {"viral": 25, "compartidos": 20, "intencion": 20, "demo": 15, "guardados": 10, "duracion": 5, "calidad": 5}
 NOMBRES = {"viral": "vistas ÷ seguidores", "compartidos": "compartidos", "intencion": "piden comprarlo",
            "demo": "demostración al inicio", "guardados": "guardados", "duracion": "duración", "calidad": "calidad"}
@@ -41,7 +44,7 @@ def puntos(m):
         p["viral"] = PESOS["viral"] / 2
     else:  # 1 vez = 0 · 10 veces o más = lleno (escala logarítmica)
         p["viral"] = PESOS["viral"] * max(0.0, min(1.0, math.log10(max(vistas / max(seg, 100), 1))))
-    for k, campo, lleno in (("compartidos", "compartidos", 5), ("guardados", "guardados", 10)):
+    for k, campo, lleno in (("compartidos", "compartidos", COMPARTIDOS_LLENO), ("guardados", "guardados", GUARDADOS_LLENO)):
         n = m.get(campo)
         p[k] = PESOS[k] / 2 if n is None or not vistas else PESOS[k] * _lin(n * 1000 / vistas, lleno)
     pide = m.get("pide")
@@ -85,21 +88,38 @@ def porque(m):
 
 # ---------- medir (gratis) ----------
 
+_SEG = {}
+
+
 def seguidores(autor):
-    """Seguidores del creador (tikwm, gratis). None si no se pudo."""
+    """Seguidores del creador: su página pública de TikTok (gratis); si no responde, ScrapeCreators (1 crédito). None si nada.
+    23-dic: antes salía de tikwm, que puso una verificación: devolvía None siempre y cada video perdía 12 puntos sin merecerlo."""
+    import requests
     if not autor:
         return None
-    try:
-        import requests
-        r = requests.get("https://www.tikwm.com/api/user/info", params={"unique_id": autor}, timeout=30)
-        d = (r.json() or {}).get("data") or {}
-        st = d.get("stats") or {}
-        n = st.get("followerCount", st.get("follower_count"))
-        return int(n) if n is not None else None
-    except Exception:
-        return None
-    finally:
-        time.sleep(1.1)  # tikwm gratis: 1 consulta por segundo
+    if autor in _SEG:
+        return _SEG[autor]
+    n = None
+    for u in (f"https://www.tiktok.com/embed/@{autor}", f"https://www.tiktok.com/@{autor}"):
+        try:
+            r = requests.get(u, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"}, timeout=30)
+            m = re.search(r'"followerCount":\s*(\d+)', r.text)
+            if m:
+                n = int(m.group(1))
+                break
+        except Exception:
+            pass
+    if n is None:
+        try:
+            from trabajador import video_del_producto as vdp
+            d = vdp._pedir("/v1/tiktok/profile", handle=autor) or {}
+            x = (d.get("stats") or (d.get("userInfo") or {}).get("stats") or {}).get("followerCount")
+            n = int(x) if x is not None else None
+        except Exception:
+            n = None
+    if n is not None:
+        _SEG[autor] = n
+    return n
 
 
 def numeros(url):
