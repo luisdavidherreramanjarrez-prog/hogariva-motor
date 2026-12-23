@@ -28,6 +28,9 @@ def _gql(tok, q, v):
     if "GROUP BY utm_campaign" in q:
         f = lambda m, v, c, p: {"utm_campaign": m, "sessions": v, "sessions_with_cart_additions": c, "sessions_that_reached_checkout": p}
         return {"shopifyqlQuery": {"parseErrors": [], "tableData": {"rows": [f("pkim", "3", "1", "0"), f("pana", "1", "0", "0"), f(None, "9", "0", "0")]}}}
+    if "/pages/videos" in q:
+        f = lambda n, u: {"utm_source": u, "sessions": str(n), "sessions_with_cart_additions": "1", "sessions_that_reached_checkout": "0"}
+        return {"shopifyqlQuery": {"parseErrors": [], "tableData": {"rows": [f(2, "instagram")] if "United States" in q else [f(5, "instagram"), f(3, "facebook")]}}}
     if "landing_page_path" in q:
         f = lambda h, n, u: {"landing_page_path": h, "sessions": str(n), "utm_source": u, "sessions_with_cart_additions": "1", "sessions_that_reached_checkout": "0"}
         return {"shopifyqlQuery": {"parseErrors": [], "tableData": {"rows": [f("/products/cart", 2, "pinterest")] if "United States" in q
@@ -56,6 +59,7 @@ EMMA = [{"red": "instagram", "fecha": AHORA.timestamp() - 90, "prueba": False}, 
 def test_medir_solo_cuenta_lo_real():
     x = vias.medir(7, _gql, "t", EMMA, AHORA)
     p, e = x["vias"]["pinterest"], x["vias"]["emma_ig"]
+    assert x["perfil"] == {"visitas": 8, "usa": 2, "carrito": 2, "pago": 0}
     assert (p["visitas"], p["usa"], p["leads"], p["compras"], p["ingresos"]) == (10, 4, 1, 1, 50.1)
     assert (e["visitas"], e["usa"], e["leads"], e["compras"], e["ingresos"]) == (6, 0, 1, 1, 20.0)
     assert x["vias"]["nada"]["leads"] == 1 and "emma_fb" not in x["vias"] and x["recompras"] == 1
@@ -82,7 +86,7 @@ def test_si_algo_falla_se_dice_y_no_se_concluye():
     def roto(tok, q, v):
         raise RuntimeError("403")
     x = vias.medir(7, roto, "t", None, AHORA)
-    assert len(x["faltan"]) == 6 and x["vias"] == {} and "Faltan datos" in vias.conclusion(x)
+    assert len(x["faltan"]) == 7 and x["vias"] == {} and "Faltan datos" in vias.conclusion(x)
 
 
 @pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
