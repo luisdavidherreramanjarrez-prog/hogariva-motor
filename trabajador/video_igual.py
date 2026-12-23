@@ -107,8 +107,8 @@ def juzgar(mp4, fotos, titulo, variante="", ver=None):
     return "si", "es el mismo"
 
 
-def juzgar_proveedor(fotos_prov, fotos, titulo, ver=None):
-    """¿Lo que manda el proveedor es lo que muestra la página?"""
+def juzgar_proveedor(fotos_prov, fotos, titulo, ver=None, confirmado=()):
+    """¿Lo que manda el proveedor es lo que muestra la página? confirmado: partes que el proveedor ya confirmó por escrito."""
     fotos_prov, fotos = [f for f in fotos_prov or [] if f][:3], [f for f in fotos if f][:3]
     if not fotos_prov or not fotos:
         return None, "no pude ver la foto del proveedor" if not fotos_prov else "no pude ver las fotos de la tienda"
@@ -118,7 +118,9 @@ def juzgar_proveedor(fotos_prov, fotos, titulo, ver=None):
          "Would she receive EXACTLY the item she saw?", "A customer buys what our store page shows. The supplier ships the item in the VIDEO images "
          "(they are photos, not a video). Would she receive EXACTLY the item she saw on the page?")
          + "\nAn inner detail (liner, divider, screws) that simply isn't visible in the supplier photo is not a difference. A bottle, base or part "
-           "that the page shows as part of the product and the supplier photo clearly lacks IS a difference.")
+           "that the page shows as part of the product and the supplier photo clearly lacks IS a difference."
+         + (f"\nThe supplier's written data already confirms the package includes: {'; '.join(confirmado)[:400]}. Never count those as missing."
+            if confirmado else ""))
     try:
         o = ver(p, [x for i, f in enumerate(fotos, 1) for x in (f"STORE image {i}:", f)]
                 + [x for i, f in enumerate(fotos_prov, 1) for x in (f"VIDEO image {i} (what the supplier ships):", f)])
@@ -134,12 +136,31 @@ def _ver(p, b):
     return ia.ver_json(p, b, max_tokens=900, gemini=list(dict.fromkeys(ia.GEMINI_CONFIRMA + ia.GEMINI_VISION)))
 
 
-PROMPT_VARIANTE = """Our store page sells ONE unit of: "{titulo}"{medidas}. The STORE images show exactly what the customer will receive.
+PROMPT_VARIANTE = """Our store page sells ONE unit of: "{titulo}". The STORE images show exactly what the customer will receive.
+What the page promises (it must be true: quantities, sizes, colors):
+{promesa}
 The supplier offers these variants of the product (each image has its number and name above):
 {lista}
 Which ONE variant must we order so the customer gets exactly what the page shows? Same color, same number of tiers/parts, same size, same style,
-and ONE unit (never a 2PCS/3PCS pack unless the page sells a set). If the page states a size, the variant must match it.
+and ONE unit (never a 2PCS/3PCS pack unless the page sells a set). If the page states a size or a quantity (inches ≈ cm / 2.54, "40 pads"), the variant must match it: a variant with fewer pieces is wrong.
 Answer ONLY JSON: {{"n": number or null, "motivo": "short reason in Spanish, max 12 words"}}. Use null if none clearly matches."""
+
+
+def caja_si(p):
+    try:
+        return [str(x) for x in json.loads(p["mf"].get("caja") or "{}").get("si") or []]
+    except (ValueError, AttributeError):
+        return []
+
+
+def promesa(p):
+    """Lo que la página dice que recibe: beneficios, medidas y qué trae la caja."""
+    try:
+        caja = json.loads(p["mf"].get("caja") or "{}")
+    except ValueError:
+        caja = {}
+    xs = list(p.get("bullets") or []) + ([p["mf"]["medidas"]] if p["mf"].get("medidas") else []) + [f"In the box: {x}" for x in caja.get("si") or []]
+    return "\n".join(f"- {x}" for x in xs)[:1500] or "- (nothing else)"
 
 
 def elegir_variante(p, variantes, bajar_foto, ver=None):
@@ -155,8 +176,7 @@ def elegir_variante(p, variantes, bajar_foto, ver=None):
     lista = "\n".join(f"{i}. {str(v.get('variantKey') or '')[:90]}" for i, v, _ in imgs)
     b = [x for i, f in enumerate(fotos, 1) for x in (f"STORE image {i}:", f)]
     b += [x for i, v, im in imgs if im for x in (f"Variant {i}: {str(v.get('variantKey') or '')[:90]}", ojos._jpg(ojos._img(im), 380, 80))]
-    med = p["mf"].get("medidas") or ""
-    q = PROMPT_VARIANTE.format(titulo=str(p["titulo"])[:120], medidas=f" ({med})" if med else "", lista=lista)
+    q = PROMPT_VARIANTE.format(titulo=str(p["titulo"])[:120], lista=lista, promesa=promesa(p))
     votos = []
     for _ in range(2):
         try:
@@ -181,9 +201,8 @@ def fotos_del_proveedor(p, cj, bajar_foto, ver=None, guardar=None):
     vs = d.get("variants") or []
     if not vs:
         return [], "el proveedor no respondió"
-    if len(vs) == 1:  # una sola: sus demás fotos también son de ella
-        otras = d.get("productImageSet") or []
-        return list(dict.fromkeys([u for u in [vs[0].get("variantImage"), *(otras if isinstance(otras, list) else [])] if u]))[:3], ""
+    if len(vs) == 1:  # solo la foto de la variante: el resto del álbum a veces muestra otros modelos
+        return [u for u in [vs[0].get("variantImage") or d.get("bigImage")] if u], ""
     from trabajador.costos_usa import variante_cj
     v, segura = variante_cj(vs, mf)
     if not segura:
@@ -206,9 +225,11 @@ def _firma(p):
 
 def tienda(gql, tok):
     """{handle: {titulo, fotos, variante, firma}} de lo que está hoy a la venta."""
+    import html
+    from trabajador import coherencia
     out, cur = {}, None
     for _ in range(10):
-        d = gql(tok, "query($c: String) { products(first: 50, after: $c, query: \"status:active\") { nodes { id handle title "
+        d = gql(tok, "query($c: String) { products(first: 50, after: $c, query: \"status:active\") { nodes { id handle title descriptionHtml "
                      "media(first: 3) { nodes { ... on MediaImage { image { url } } } } "
                      "metafields(first: 50, namespace: \"hogariva\") { nodes { key value } } } "
                      "pageInfo { hasNextPage endCursor } } }", {"c": cur}) or {}
@@ -218,7 +239,8 @@ def tienda(gql, tok):
             mf = {m["key"]: m["value"] for m in (n.get("metafields") or {}).get("nodes") or []}
             fs, va = [f for f in fs if f], mf.get("variante") or ""
             if fs and (mf.get("cj_pid") or mf.get("ae_pid")):
-                p = {"id": n.get("id"), "titulo": n["title"], "fotos": fs, "variante": va, "mf": mf}
+                p = {"id": n.get("id"), "titulo": n["title"], "fotos": fs, "variante": va, "mf": mf,
+                     "bullets": [html.unescape(b) for b in coherencia.bullets_de(n.get("descriptionHtml") or "")]}
                 out[n["handle"]] = {**p, "firma": _firma(p)}  # otro proveedor u otra variante = todo de nuevo
         if not d["products"]["pageInfo"]["hasNextPage"]:
             return out
@@ -256,7 +278,7 @@ def revisar_proveedores(db, ps, cj, bajar_foto, ver, avisos, gql=None, tok=None)
                 avisos.append(f"• {p['titulo'][:45]}: dejé fija la variante exacta que hay que pedir: {str(v.get('variantKey') or '')[:60]} (SKU {v.get('variantSku')})")
             us, motivo = fotos_del_proveedor(p, cj, bajar_foto, ver, guardar) if cj or p["mf"].get("ae_pid") else ([], "CJ no respondió")
             if us:
-                i, motivo = juzgar_proveedor([bajar_foto(u) for u in us], [bajar_foto(x) for x in p["fotos"]], p["titulo"], ver)
+                i, motivo = juzgar_proveedor([bajar_foto(u) for u in us], [bajar_foto(x) for x in p["fotos"]], p["titulo"], ver, caja_si(p))
             else:
                 i = None
         except Exception as e:
