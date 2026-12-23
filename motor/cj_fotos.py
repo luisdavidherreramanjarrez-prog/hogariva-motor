@@ -1,19 +1,19 @@
-"""temporal: costos y envio de hoy"""
-import os,sys,re
-sys.path.insert(0,'motor')
-import radar
-tok=radar.cj_token()
+"""temporal: cuadros de los videos de la fila"""
+import os,subprocess,requests,time,base64,json
 for x in os.environ["PIDS"].split(","):
-    pid,vid,o,var=x.split(":")
-    d=(radar.cj_get(tok,"/product/query",pid=pid).get("data") or {})
-    vs=d.get("variants") or []
-    k=lambda s:re.sub(r"[^a-z0-9]","",str(s or "").lower())
-    v=next((v for v in vs if vid and str(v.get("vid"))==vid),None) or next((v for v in vs if var and k(var) and (k(var)==k(v.get("variantKey")) or k(var) in k(v.get("variantNameEn")))),None)
-    how="ok" if v else "max"
-    v=v or max(vs,key=lambda z:float(z.get("variantSellPrice") or 0))
-    print("VAR",pid,o,how,var,"|",v.get("variantKey"),v.get("variantSellPrice"),"n",len(vs),sorted({z.get("variantSellPrice") for z in vs})[:8],flush=True)
-    for q in (1,2):
-        r=radar.cj_post(tok,"/logistic/freightCalculate",{"startCountryCode":o,"endCountryCode":"US","products":[{"quantity":q,"vid":v["vid"]}]})
-        for m in sorted((r.get("data") or []),key=lambda m:float(m.get("totalPostageFee") or m.get("logisticPrice") or 9e9))[:7]:
-            print("FL",q,m.get("logisticName"),m.get("logisticAging"),"envio",m.get("logisticPrice"),"imp",m.get("taxesFee"),"adu",m.get("clearanceOperationFee"),"tot",m.get("totalPostageFee"),flush=True)
-        if not r.get("data"): print("FL",q,"nada",r.get("message"),flush=True)
+    n,k=x.split(":",1)
+    try:
+        if k.isdigit():
+            for _ in range(4):
+                d=requests.get("https://www.tikwm.com/api/",params={"url":"https://www.tiktok.com/@x/video/"+k},timeout=30).json()
+                if d.get("data"): break
+                time.sleep(2)
+            u=d["data"].get("play"); t=d["data"].get("title","")[:150]
+        else: u="https://panel.hogariva.shop/medios/"+k+"/reel.mp4"; t=k
+        open("v.mp4","wb").write(requests.get(u,timeout=90).content)
+        dur=float(subprocess.run("ffprobe -v error -show_entries format=duration -of csv=p=0 v.mp4",shell=True,capture_output=True,text=True).stdout or 10)
+        subprocess.run(f"ffmpeg -v error -y -i v.mp4 -vf \"fps=8/{dur},scale=150:267:force_original_aspect_ratio=decrease,pad=150:267,tile=8x1\" -frames:v 1 -q:v 6 s.jpg",shell=True)
+        print("META",n,round(dur),t.replace("\n"," "),flush=True)
+        print("IMG",n,base64.b64encode(open("s.jpg","rb").read()).decode(),flush=True)
+    except Exception as e: print("META",n,"ERR",str(e)[:100],flush=True)
+    time.sleep(1.2)
