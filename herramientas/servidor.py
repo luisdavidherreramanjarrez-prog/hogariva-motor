@@ -98,13 +98,13 @@ def tarea(id: int) -> dict:
 
 @mcp.tool()
 def registrar_pedido_ae(pedido: str, ae_pedido: str) -> dict:
-    """Guarda el número de pedido de AliExpress de una venta (pedido = número de Shopify, ej. #1001 o 1001;
-    ae_pedido = el número largo de AliExpress). Con eso la guía pasa sola a Shopify cuando AliExpress despache."""
+    """Guarda el número de pedido del proveedor (CJ o AliExpress) de una venta (pedido = número de Shopify, ej. #1001 o 1001;
+    ae_pedido = el número largo del proveedor). Con eso la guía pasa sola a Shopify cuando el proveedor despache."""
     import re as _re
     from trabajador import seguimiento
     ae = seguimiento.ae_numero(ae_pedido)
     if not ae:
-        return {"error": "ese no parece un número de pedido de AliExpress (son 12 a 20 dígitos)"}
+        return {"error": "ese no parece un número de pedido de CJ o AliExpress (son 12 dígitos o más)"}
     with _bm() as db:
         db.execute(seguimiento.SQL)
         clave = _re.sub(r"\D", "", str(pedido))

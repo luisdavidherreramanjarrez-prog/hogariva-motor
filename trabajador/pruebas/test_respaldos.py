@@ -57,12 +57,14 @@ class _Db:
 
 def test_el_agotado_queda_de_respaldo_pero_el_equivocado_no():
     g = {}
-    _, ok = rz.intentar(_Db(), _gql(g), "t", "P", "sin unidades", unidades_fn=lambda pv: 900, quedan=0)
+    _, ok = rz.intentar(_Db(), _gql(g), "t", "P", "sin unidades", unidades_fn=lambda pv: 900, quedan=0, apto=lambda pv, *a, **k: (pv, ""))
     assert ok and g["cj_pid"] == "B" and [x["pid"] for x in json.loads(g["proveedores_respaldo"])] == ["VIEJO"]
     g = {}
-    _, ok = rz.intentar(_Db(), _gql(g), "t", "P", "no manda lo que promete", unidades_fn=lambda pv: 900)
+    _, ok = rz.intentar(_Db(), _gql(g), "t", "P", "no manda lo que promete", unidades_fn=lambda pv: 900, apto=lambda pv, *a, **k: (pv, ""))
     assert ok and json.loads(g["proveedores_respaldo"]) == []
     # justo antes de publicar no se hace la búsqueda completa
+    txt, ok = rz.intentar(_Db(), _gql(g), "t", "P", "sin unidades", unidades_fn=lambda pv: 900, quedan=0, apto=lambda *a, **k: (None, "manda el verde"))
+    assert not ok and "manda el verde" in txt and "no lo cambié" in txt  # 23-dic: parecido no es igual
     assert rz.intentar(_Db(), _gql({}), "t", "P", "x", unidades_fn=lambda pv: 0, quedan=0, solo_respaldo=True) == ("", False)
 
 

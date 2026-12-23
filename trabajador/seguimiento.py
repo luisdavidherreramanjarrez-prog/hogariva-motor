@@ -24,11 +24,12 @@ SQL = """CREATE TABLE IF NOT EXISTS bm.pedidos_proveedor (
   guia text, transportadora text,
   despachado boolean NOT NULL DEFAULT false,
   nota text,
-  actualizado timestamptz NOT NULL DEFAULT now())"""
+  actualizado timestamptz NOT NULL DEFAULT now());
+ALTER TABLE bm.pedidos_proveedor ADD COLUMN IF NOT EXISTS proveedor text NOT NULL DEFAULT 'AliExpress'"""
 
 
 def rastreo(guia):
-    return f"https://t.17track.net/es#nums={guia}"
+    return f"https://t.17track.net/en#nums={guia}"
 
 
 def guia_de(respuesta):
@@ -46,8 +47,18 @@ def guia_de(respuesta):
     return None, None
 
 
+def guia_cj(numero, cj_get=None, tok=None):
+    """(guía, transportadora) de un pedido de CJ, o (None, None) si aún no despachan."""
+    if cj_get is None:
+        import radar
+        cj_get, tok = radar.cj_get, radar.cj_token()
+    d = (cj_get(tok, "/shopping/order/getOrderDetail", orderId=numero) or {}).get("data") or {}
+    g = str(d.get("trackNumber") or "").strip()
+    return (g, str(d.get("logisticName") or "").strip() or None) if g and g.lower() != "null" else (None, None)
+
+
 def ae_numero(texto):
-    m = re.search(r"\d{12,20}", str(texto or ""))
+    m = re.search(r"\d{12,24}", str(texto or ""))
     return m.group(0) if m else None
 
 
@@ -72,26 +83,33 @@ def main():
     hechos, notas = 0, []
     with cola.conectar() as db:
         db.execute(SQL)
-        filas = db.execute("SELECT pedido_id, pedido, ae_pedido FROM bm.pedidos_proveedor "
+        filas = db.execute("SELECT pedido_id, pedido, ae_pedido, proveedor FROM bm.pedidos_proveedor "
                            "WHERE ae_pedido IS NOT NULL AND NOT despachado").fetchall()
         if not filas:
             json.dump({"nota": "sin pedidos esperando guía"}, open("resultado.json", "w"))
             return
         tok = finanzas.token()
-        for pedido_id, pedido, ae in filas:
-            g, emp = guia_de(aliexpress.llamar("aliexpress.trade.ds.order.get", {"single_order_query": json.dumps({"order_id": ae})}))
+        for pedido_id, pedido, ae, prov in filas:
+            try:
+                g, emp = guia_cj(ae) if prov == "CJ" else guia_de(aliexpress.llamar("aliexpress.trade.ds.order.get", {"single_order_query": json.dumps({"order_id": ae})}))
+            except BaseException as e:  # un proveedor caído no frena las guías de los demás
+                if isinstance(e, KeyboardInterrupt):
+                    raise
+                notas_log = f"{pedido}: {str(e)[:80]}"
+                print("guía:", notas_log, flush=True)
+                continue
             if not g:
                 continue
             err = despachar(finanzas.gql, tok, pedido_id, g, emp)
             db.execute("UPDATE bm.pedidos_proveedor SET guia=%s, transportadora=%s, despachado=%s, nota=%s, actualizado=now() "
                        "WHERE pedido_id=%s", (g, emp, not err, err or None, pedido_id))
             if err:
-                notas.append(f"⚠ {pedido}: AliExpress ya tiene guía {g}, pero Shopify dijo: {err}")
+                notas.append(f"⚠ {pedido}: {prov} ya tiene guía {g}, pero Shopify dijo: {err}")
             else:
                 hechos += 1
                 notas.append(f"📦 {pedido}: va en camino · guía {g} ({emp or 'transportadora'}) · la clienta ya recibió el correo")
     if notas:
-        avisar.enviar("🚚 Guías de AliExpress\n" + "\n".join(notas))
+        avisar.enviar("🚚 Guías de tus pedidos\n" + "\n".join(notas))
     json.dump({"nota": f"{len(filas)} pedidos esperando guía · {hechos} despachados"}, open("resultado.json", "w"))
 
 

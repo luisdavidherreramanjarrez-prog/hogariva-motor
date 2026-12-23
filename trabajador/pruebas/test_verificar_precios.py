@@ -261,3 +261,12 @@ def test_reemplazo_sin_50_elige_el_de_mas_stock_si_supera_al_actual(monkeypatch)
     assert nuevo["pid"] == "3" and "40 vs 8" in nuevo["nota_stock"]
     nada, motivo = ojos.reemplazo([b"img"], "Mini procesador", {}, excluir=["1"], stock_actual=45)
     assert nada is None and "40 unidades" in motivo and "45" in motivo
+
+
+def test_nunca_toca_precios_en_dolares():
+    """23-dic: a un producto de $36.99 (USD) lo leía como 37 pesos y su decisión era SUBIRLO."""
+    us = {"mercado": {"value": "US"}, "title": "Brush", "variants": {"nodes": [
+        {"id": "1", "title": "Buy 1", "price": "36.99"}, {"id": "2", "title": "Buy 2", "price": "51.99"}, {"id": "3", "title": "Buy 3", "price": "83.99"}]}}
+    assert vp.revisar(us, 13.52, {"US": 0.0}, 4100)["accion"] == "subir"  # el peligro era real
+    co = {"mercado": None, "title": "Cepillo"}
+    assert vp.solo_colombia([us, co, {**co, "mercado": {"value": "CO"}}]) == [co, {**co, "mercado": {"value": "CO"}}]

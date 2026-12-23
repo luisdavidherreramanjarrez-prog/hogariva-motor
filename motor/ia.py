@@ -72,8 +72,36 @@ def limpiar_json(t):
     return None
 
 
+ESPERA = {}  # modelo -> hora desde la que se puede volver a usar (límite por minuto)
+AGUANTE = [0]  # segundos que un trabajo largo acepta esperar a que se libere el cupo por minuto (la búsqueda usa 70)
+
+
+def _limite_429(texto):
+    """("dia", 0) si se acabó el cupo del día; ("minuto", segundos) si solo hay que esperar.
+    23-dic: antes cualquier 429 daba al modelo por muerto en todo el proceso: a los pocos minutos de una búsqueda ya no
+    quedaba IA y nada se podía comprobar."""
+    t = str(texto or "")
+    if re.search(r"PerDay|per day|daily", t, re.I):
+        return "dia", 0
+    m = re.search(r"retry(?:Delay|\s+in)[\"':\s]*([\d.]+)\s*s", t, re.I)
+    return "minuto", min(90, max(5, float(m.group(1)) + 1)) if m else 30
+
+
+def libre(modelo):
+    """¿Se puede llamar ahora? Si le faltan pocos segundos y el trabajo aguanta, espera."""
+    if modelo in _agotados:
+        return False
+    falta = ESPERA.get(modelo, 0) - time.time()
+    if falta <= 0:
+        return True
+    if falta > AGUANTE[0]:
+        return False
+    time.sleep(falta)
+    return True
+
+
 def _gemini(modelo, partes, json_mode=True, timeout=60):
-    if not GEMINI_KEY or modelo in _agotados:
+    if not GEMINI_KEY or not libre(modelo):
         return None
     cfg = {"response_mime_type": "application/json"} if json_mode and not modelo.startswith("gemma") else {}
     body = {"contents": [{"parts": partes}]}
@@ -91,9 +119,13 @@ def _gemini(modelo, partes, json_mode=True, timeout=60):
             time.sleep(3)
             continue
         if r.status_code == 429:
-            if modelo not in _agotados:
-                print(f"  (IA sin cupo hoy: {modelo})", flush=True)
-            _agotados.add(modelo)
+            tipo, seg = _limite_429(r.text)
+            if tipo == "dia":
+                if modelo not in _agotados:
+                    print(f"  (IA sin cupo hoy: {modelo})", flush=True)
+                _agotados.add(modelo)
+            else:
+                ESPERA[modelo] = time.time() + seg
             return None
         if r.status_code in (500, 502, 503, 504):  # Google saturado: suele pasar en segundos
             if intento == 2:
@@ -117,7 +149,7 @@ def _gemini(modelo, partes, json_mode=True, timeout=60):
 
 
 def _groq(modelo, contenido, json_mode=True, timeout=60):
-    if not GROQ_KEY or modelo in _agotados:
+    if not GROQ_KEY or not libre(modelo):
         return None
     body = {"model": modelo, "messages": [{"role": "user", "content": contenido}]}
     if json_mode:
@@ -132,7 +164,11 @@ def _groq(modelo, contenido, json_mode=True, timeout=60):
     except Exception:
         return None
     if r.status_code == 429:
-        _agotados.add(modelo)
+        tipo, seg = _limite_429(r.text)
+        if tipo == "dia":
+            _agotados.add(modelo)
+        else:
+            ESPERA[modelo] = time.time() + seg
         return None
     if r.status_code != 200:
         return None
@@ -406,11 +442,16 @@ def ver_json(prompt, bloques, max_tokens=2000, modelo=None, gemini=None):
         else:
             partes.append({"text": str(b)})
     partes.append({"text": prompt})
-    for m in (gemini or GEMINI_VISION):
-        o = limpiar_json(_gemini(m, partes, timeout=120))
-        if o is not None:
-            _anotar("ver", m)
-            return o
+    lista = gemini or GEMINI_VISION
+    for vuelta in range(2 if AGUANTE[0] else 1):
+        for m in lista:
+            o = limpiar_json(_gemini(m, partes, timeout=120))
+            if o is not None:
+                _anotar("ver", m)
+                return o
+        vivos = [ESPERA[m] for m in lista if m not in _agotados and ESPERA.get(m, 0) > time.time()]
+        if not vuelta and AGUANTE[0] and vivos:  # todos ocupados este minuto: esperar al primero que se libere
+            time.sleep(max(0, min(AGUANTE[0], min(vivos) - time.time())))
     for m in modelos_gratis(vision=True):
         o = limpiar_json(_openrouter(m, _openai_partes(bloques, prompt), timeout=120))
         if o is not None:
