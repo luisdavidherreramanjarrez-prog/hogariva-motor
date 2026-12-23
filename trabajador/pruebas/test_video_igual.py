@@ -40,20 +40,35 @@ def test_solo_sale_lo_comprobado(monkeypatch):
     db.execute("INSERT INTO bm.usa_productos (producto, handle, url, titulo) VALUES ('c','cart','https://h/products/cart','Cart')")
     for i in (1, 2, 3):
         db.execute("INSERT INTO bm.usa_videos (orden, producto, video) VALUES (%s,'c',%s)", (i, f"https://t/v/{i}"))
-    foto = ["a.jpg"]
+    foto, prov, manda = ["a.jpg"], ["P1"], ["si"]
+    db.execute(vi.SQL_PROV)
+    db.execute("DELETE FROM bm.proveedor_igual")
+    monkeypatch.setattr(vi, "foto_del_proveedor", lambda mf, *a: "prov.jpg")
+    monkeypatch.setattr(vi, "juzgar_proveedor", lambda *a: (manda[0], "manda el gris"))
     gql = lambda t, q, v: {"products": {"pageInfo": {"hasNextPage": False}, "nodes": [
-        {"handle": "cart", "title": "Cart", "media": {"nodes": [{"image": {"url": foto[0]}}]}, "variante": None}]}}
+        {"handle": "cart", "title": "Cart", "media": {"nodes": [{"image": {"url": foto[0]}}]},
+         "metafields": {"nodes": [{"key": "cj_pid", "value": prov[0]}]}}]}}
     dice = {"https://t/v/1": ("no", "5 niveles; vendemos 4"), "https://t/v/2": ("si", ""), "https://t/v/3": (None, "sin respuesta")}
     monkeypatch.setattr(vi, "juzgar", lambda mp4, *a: dice[mp4])
     av = []
-    f = lambda: vi.correr(db, gql, "t", lambda u: u, lambda u: b"x", None, av.append)
+    f = lambda: vi.correr(db, gql, "t", lambda u: u, lambda u: b"x", None, av.append, cj=(None, None))
     assert usa.siguiente(db) is None  # sin comprobar no sale nada
     r = f()
     assert (r["si"], r["no"], r["espera"], r["comprobados"]) == (1, 1, 1, 1)
     assert usa.siguiente(db)[1] == "https://t/v/2"
-    assert "5 niveles" in av[0] and "No se borran" in av[0]
+    assert "5 niveles" in av[0] and "No se borra nada" in av[0]
     assert db.execute("SELECT count(*) FROM bm.usa_videos WHERE estado='pendiente'").fetchone()[0] == 3
-    foto[0] = "otro-proveedor.jpg"  # cambió lo que vendemos: se revisa de nuevo
+    i2 = db.execute("SELECT id FROM bm.usa_videos WHERE orden=2").fetchone()[0]
+    assert vi.vigente(db, "usa_videos", i2, gql, "t")
+    prov[0] = "P2"  # otro proveedor, y manda otro color: nada sale y se avisa
+    manda[0] = "no"
+    assert not vi.vigente(db, "usa_videos", i2, gql, "t")  # aunque todavía no haya pasado la revisión
+    f()
+    assert usa.siguiente(db) is None and "manda el gris" in av[-1]
+    prov[0], manda[0] = "P3", "si"
+    f()
+    assert usa.siguiente(db)[1] == "https://t/v/2"
+    foto[0] = "otra.jpg"  # cambió lo que vendemos: se revisa de nuevo
     dice["https://t/v/2"] = ("no", "otro modelo")
     f()
     assert usa.siguiente(db) is None

@@ -71,7 +71,14 @@ def subir(db, mp4, titulo="Silla"):
     for n in range(0, len(mp4), 30000):
         propios.guardar_parte(db, pid, n // 30000, mp4[n:n + 30000])
     propios.terminar(db, pid)
+    db.execute("UPDATE bm.propios SET igual='si' WHERE id=%s", (pid,))  # 23-dic: ya comprobado que muestra lo que vendemos
     return pid
+
+
+@pytest.fixture(autouse=True)
+def tienda_igual(monkeypatch):
+    from trabajador import video_igual
+    monkeypatch.setattr(video_igual, "vigente", lambda *a, **k: True)
 
 
 TEXTOS = lambda p: {"portada": "x", "descripcion": "auto", "cta": "link in bio", "hashtags": ["#home"]}
@@ -105,6 +112,14 @@ def test_sale_en_su_espacio_y_deja_la_carpeta_lista(db, mp4, tmp_path):
     assert d == {"carpeta": c.name, "semana": True, "usa": True, "cuenta": "AB"}
     assert db.execute("SELECT franja FROM bm.usa_videos").fetchone()[0] == "2026-12-23:14"
     assert p("2026-12-23:19") is None                                  # ya no hay más: sale uno normal
+
+
+@pg
+def test_el_nuestro_tambien_se_comprueba(db, mp4, tmp_path):
+    pid = subir(db, mp4)
+    for x in (None, "no"):
+        db.execute("UPDATE bm.propios SET igual=%s WHERE id=%s", (x, pid))
+        assert propios.siguiente(db) is None
 
 
 @pg
