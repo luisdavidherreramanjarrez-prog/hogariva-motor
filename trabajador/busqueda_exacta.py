@@ -7,7 +7,9 @@ Ahora, por cada producto de hogar que se vende en TikTok Shop de EE. UU.:
   2. Sus videos de afiliadas, con la nota de siempre (0 a 100, ganador desde 70: trabajador/nota_video.py).
   3. LOS VIDEOS GANADORES ELIGEN LA VARIANTE: de todas las del proveedor (color, tamaño, niveles) se toma la que sale en
      ellos. Si en los videos es la blanca de 5 niveles y el proveedor no la tiene, se descarta.
-  4. Cada video ganador se compara entero con la foto de esa variante: dos miradas, y con un solo "no" queda fuera.
+  4. Cada video necesita dos miradas: la que eligió esa variante entre todas, y un juicio estricto parte por parte
+     (forma, color, material, número de partes, tamaño, marca). Con un solo "no" queda fuera. Y antes de publicarse, dos más
+     contra la página ya hecha (trabajador/video_igual.py).
   5. Las cuentas de ESA variante: stock, envío real, impuestos y al menos 20 USD de ganancia.
   6. Lo que promete el video, el proveedor lo manda (kits, cantidades).
   7. Con 3 o más videos que pasaron todo, queda VALIDADO: la página se arma con esa variante y sus fotos.
@@ -107,6 +109,7 @@ def elegir_con_videos(pids, ganadores, cj_get, tok, bajar, mp4_de, ver=None, min
             n, motivo = variante_del_video(mp4_de(v["url"]), vs, imgs, ver)
             if n is None:
                 fallos.append(motivo)
+                v["otra"] = motivo
             else:
                 votos.setdefault(n, []).append(v)
         if votos:
@@ -225,8 +228,12 @@ def probar(p, tok, version="x", f=None):
         return cerrar(f"el producto exacto está en el proveedor, pero {pv['motivo']}", "cuentas")
     r["pasos"].append(f"variante de los videos: {pv['variante'][:60]}")
     foto = [f["bajar"](pv["img"])]
-    for i, v in enumerate(con_nota, 1):  # todos, no solo los que votaron
-        v["igual"], v["por_que"] = f["juzgar"](f["mp4"](v["url"]), foto, p.get("en") or p["titulo"][:80], pv["variante"], f["ver"])
+    votaron = {v["url"] for v in e["videos"]}
+    for i, v in enumerate(con_nota, 1):
+        if v["url"] in votaron:  # 1.ª mirada: entre todas las variantes eligió esta. 2.ª: el juicio estricto, parte por parte
+            v["igual"], v["por_que"] = f["juzgar"](f["mp4"](v["url"]), foto, p.get("en") or p["titulo"][:80], pv["variante"], f["ver"], 1)
+        else:
+            v["igual"], v["por_que"] = "no", v.get("otra") or "muestra otra variante u otro modelo"
         try:
             v["prueba"] = f["prueba"](version, p["nombre"], i, f["mp4"](v["url"]))
         except Exception:

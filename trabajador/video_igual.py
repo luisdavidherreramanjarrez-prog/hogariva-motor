@@ -82,7 +82,7 @@ def hojas(mp4):
     return [ojos.cuadricula(fs[i:i + 6], cols=3, lado=300) for i in range(0, len(fs), 6)] if fs else []
 
 
-def juzgar(mp4, fotos, titulo, variante="", ver=None):
+def juzgar(mp4, fotos, titulo, variante="", ver=None, miradas=2):
     """fotos = bytes de las fotos de lo que mandamos. Tienen que decir que sí DOS miradas; con un solo 'no' basta para no salir."""
     hs, fotos = hojas(mp4) if mp4 else [], [f for f in fotos if f][:3]
     if not hs or not fotos:
@@ -95,7 +95,7 @@ def juzgar(mp4, fotos, titulo, variante="", ver=None):
         modelos = ["a", "b"]
     p = PROMPT.format(titulo=str(titulo)[:120], extra=f' Exact model: "{str(variante)[:120]}".' if variante else "")
     motivo = ""
-    for orden in (modelos, modelos[1:] + modelos[:1]):
+    for orden in (modelos, modelos[1:] + modelos[:1])[:miradas]:
         b = [x for i, f in enumerate(fotos, 1) for x in (f"STORE image {i}:", f)]
         b += [x for i, h in enumerate(hs, 1) for x in (f"VIDEO frames, sheet {i}:", h)]
         try:

@@ -34,7 +34,7 @@ def _probar(monkeypatch, vids, pids=({"pid": "P", "img": "x", "tiendas": 9},), s
         "en_cj": lambda p, t: list(pids), "medir": medir, "cj_get": lambda t, r, **k: {"data": {"variants": vs, "productNameEn": "Cart"}},
         "cj_post": lambda t, r, b: {"data": [{"logisticPrice": 0, "logisticAging": envio}]}, "bajar": _jpg, "mp4": lambda u: por_url[u],
         "unidades": lambda mf: stock if mf["origen_envio"] == "US" else 0, "promesas": promesas or (lambda p, r, v: None), "prueba": lambda *a: "busqueda/x.jpg",
-        "juzgar": juez or (lambda mp4, fotos, t, va, ver: ("si", "es el mismo") if mp4 == "w5" else ("no", "otro color"))})
+        "juzgar": juez or (lambda mp4, fotos, t, va, ver, miradas: ("si", "es el mismo") if mp4 == "w5" else ("no", "otro color"))})
     return r, llamadas
 
 
@@ -42,7 +42,7 @@ def test_los_videos_eligen_la_variante(monkeypatch):
     """El carrito: los videos muestran el blanco de 5; antes se tomaba otra variante y se corregía la página."""
     r, _ = _probar(monkeypatch, [_vid(i, "w5") for i in range(4)] + [_vid(9, "k4")])
     assert r["valido"] and r["sirven"] == 4 and r["proveedor"]["vid"] == "w5" and r["proveedor"]["variante_img"] == "w5"
-    assert next(v for v in r["videos"] if v["url"].endswith("/9"))["motivo"].startswith("no es exactamente")
+    assert next(v for v in r["videos"] if v["url"].endswith("/9"))["motivo"].startswith("no es exactamente lo que manda el proveedor: muestra otra")
     assert r["proveedor"]["ganancia"] >= 20 and r["proveedor"]["venta"] >= 39.99
 
 
