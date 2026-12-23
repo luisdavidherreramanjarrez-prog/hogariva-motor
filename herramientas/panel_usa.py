@@ -1138,6 +1138,8 @@ def _dudas(t, titulos):
     out.append("</div>")
     if t.get("midieron"):
         out.append(f"<p class='sub' style='margin:14px 0 0'>📐 {t['midieron']} {'persona escribió' if t['midieron'] == 1 else 'personas escribieron'} cuánto mide su espacio.</p>")
+    if t.get("giraron"):
+        out.append(f"<p class='sub' style='margin:14px 0 0'>🧊 {t['giraron']} {'persona abrió' if t['giraron'] == 1 else 'personas abrieron'} el producto en 3D.</p>")
     vd = list((t.get("videos") or {}).items())[:5]
     if vd:
         out.append("<p class='sub' style='margin:14px 0 0'>🎬 Desde la página de los videos abrieron: <b>" + _e(" · ".join(f"{nom(h)} ({m})" for h, m in vd)) + "</b></p>")

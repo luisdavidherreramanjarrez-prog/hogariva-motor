@@ -35,11 +35,11 @@ def test_topes_y_limpieza(monkeypatch):
 def test_resumen_cuenta_personas_una_vez():
     db = Almacen().db
     g = lambda dt_, **k: toques.guardar(db, _t(**k), T + dt_)
-    g(0, h="vio", d="ship", o="videos"); g(1, d="size"); g(2, d="box"); g(3, h="midio"); g(4, h="carrito", d="box")
+    g(0, h="vio", d="ship", o="videos"); g(1, d="size"); g(2, d="box"); g(3, h="midio"); g(3, h="3d"); g(4, h="carrito", d="box")
     g(5, s="visita0002", h="vio", d="size", v="pinterest"); g(6, s="visita0002", h="carrito", d="", v="pinterest"); g(7, s="visita0002", d="size", v="pinterest")
     g(8, s="visita0002", d="size", p="shelf", v="pinterest")
     x = toques.resumen(db, 30, T + 10)
-    assert (x["visitas"], x["carritos"], x["midieron"], x["videos"]) == (2, 2, 1, {"cart": 1})
+    assert (x["visitas"], x["carritos"], x["midieron"], x["giraron"], x["videos"]) == (2, 2, 1, 1, {"cart": 1})
     # la 2 agregó ANTES de mirar la medida: no se le acredita a la duda
     assert x["dudas"]["size"] == {"personas": 2, "carrito": 1, "productos": {"cart": 2, "shelf": 1}, "vias": {"instagram": 1, "pinterest": 1}}
     assert x["dudas"]["box"]["carrito"] == 1 and toques.resumen(db, 30, T + 40 * 86400)["visitas"] == 0

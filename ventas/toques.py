@@ -1,6 +1,6 @@
 """22-dic (Luis): qué duda toca cada persona en la página del producto, y qué producto abre desde la página de los videos.
 
-La tienda avisa (navigator.sendBeacon) cuatro cosas: "vio" un producto, tocó una "duda", "midio" su espacio y tocó "carrito".
+La tienda avisa (navigator.sendBeacon) cinco cosas: "vio" un producto, tocó una "duda", "midio" su espacio, abrió el "3d" y tocó "carrito".
 Solo guarda un número al azar por visita, sin nombre, correo, dirección IP ni nada de la persona. Es una entrada pública:
 todo se valida y tiene tope, y lo que llegue de más se ignora. Se borra a los 90 días. Costo: 0.
 """
@@ -8,7 +8,7 @@ import json
 import re
 import time
 
-HECHOS = ("vio", "duda", "midio", "carrito")
+HECHOS = ("vio", "duda", "midio", "3d", "carrito")
 DUDAS = ("size", "ship", "box", "trust", "returns", "price", "ready", "")
 VIAS = ("emma_ig", "emma_fb", "instagram", "facebook", "pinterest", "buscador", "directo", "correo", "tiktok")
 MAX_VISITA, MAX_DIA = 120, 20000
@@ -64,5 +64,5 @@ def resumen(db, dias=30, ahora=None):
                 x["c"].add(s)
     n = lambda y: {k: len(z) for k, z in sorted(y.items(), key=lambda kv: -len(kv[1]))}
     return {"dias": dias, "visitas": len(vistos), "carritos": len({s for s, _ in carro}), "videos": n(videos),
-            "midieron": len({r[0] for r in filas if r[1] == "midio"}),
+            "midieron": len({r[0] for r in filas if r[1] == "midio"}), "giraron": len({r[0] for r in filas if r[1] == "3d"}),
             "dudas": {d: {"personas": len(x["p"]), "carrito": len(x["c"]), "productos": n(x["productos"]), "vias": n(x["vias"])} for d, x in dudas.items()}}
