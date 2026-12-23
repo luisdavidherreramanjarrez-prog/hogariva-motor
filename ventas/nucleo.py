@@ -178,6 +178,8 @@ class Almacen:
                 x["marcas"], x["enviado"], x["tema"] = [r[0]], r[1], r[2]
             elif u in pidieron and self.db.execute("SELECT 1 FROM leads WHERE usuario=? AND estado='enviado'", (u,)).fetchone():
                 x["enviado"] = x["ultima"]  # antes de las marcas: el link salió, pero no se puede seguir en la tienda
+            if not x["tema"]:  # todavía sin link: el tema sale de lo que escribió por privado
+                x["tema"] = tema_de([t for (t,) in self.db.execute("SELECT texto FROM mensajes WHERE usuario=? AND sentido='entra' ORDER BY id", (u,))])
             ult = self.db.execute("SELECT estado FROM leads WHERE usuario=? ORDER BY fecha DESC LIMIT 1", (u,)).fetchone()
             x["fallo"] = bool(ult and str(ult[0]).startswith("error") and not x["enviado"])
             x["estado"] = ("espera tu respuesta" if self.con_persona(u) else "lista para comprar" if "lista" in es
@@ -279,11 +281,11 @@ TIENDA = os.environ.get("TIENDA_URL", "https://hogariva.shop")
 # 22-dic (Luis): Emma atiende dos tipos de persona: la que ya quiere comprar y la que tiene una duda. El link le dice a la
 # página cuál es, para que lo primero que vea sea la respuesta a lo que la frena.
 TEMAS = [
-    ("trust", r"\b(?:legit\w*|scam\w*|trust\w*|fake|fraud|where are (?:you|u|y'?all)|located|based in|estafa|confiable|son reales)\b|\breal (?:site|store|company|business|website)\b|\bis (?:this|it) (?:for )?real\b(?!\s+[a-z])"),
+    ("trust", r"\b(?:legit\w*|scam\w*|trust\w*|fake|fraud|where are (?:you|u|y'?all)|located|based in|estafa|confiable|son reales|secure|sketchy)\b|\breal (?:site|store|company|business|website)\b|\bis (?:this|it) (?:for )?real\b(?!\s+[a-z])|\bsafe to (?:buy|order|pay)\b|\breal reviews?\b"),
     ("returns", r"\b(?:returns?|returned|returning|refund\w*|money back|exchange|devol\w+|reembols\w+)\b"),
     ("size", r"\b(?:sizes?|dimensions?|measure\w*|fits?|inches|height|width|medidas?|tamaño|cabe)\b|\bhow (?:big|tall|wide|deep|high|large)\b|\bhow long is (?:it|the|this)\b(?!.*(?:ship|deliver|arriv|take))"),
     ("ship", r"\b(?:ship\w*|deliver\w*|arriv\w*|tracking|get here|env[ií]\w*|llega\w*)\b|\bhow long\b"),
-    ("price", r"\b(?:expensive|pricey|cheaper|discount|coupon|prices?|cost|caro|cara|precio|descuento)\b|\bhow much\b|\btoo much\b"),
+    ("price", r"\b(?:expensive|pricey|cheap(?:er)?|afford|discount|coupon|prices?|cost|caro|cara|precio|descuento)\b|\bhow much\b|\btoo much\b"),
 ]
 
 

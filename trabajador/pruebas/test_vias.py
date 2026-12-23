@@ -102,3 +102,19 @@ def test_ronda_guarda_y_avisa_una_vez_el_domingo():
     assert "Emma en Instagram" in h and "&lt;b&gt;Kim" in h and "lista para comprar" in h and "$50.10" in h and "Ha entrado 1 vez" in h and "customers/77" in h
     assert "primera medición" in panel_usa._vias({"vias": {}})
     db.execute("DELETE FROM bm.vias; DELETE FROM bm.semana_marcas WHERE clave LIKE 'vias:%'")
+
+
+def test_tipos_de_persona_y_que_frena():
+    mk = {"a": {"visitas": 2, "carrito": 1, "pago": 0, "compras": 0, "ingresos": 0.0}, "b": {"visitas": 1, "carrito": 0, "pago": 0, "compras": 1, "ingresos": 91.99}}
+    ps = [{"tema": "size", "producto": "Ottoman", "marcas": ["a"], "enviado": 1}, {"tema": "ready", "marcas": ["b"], "enviado": 1}, {"tema": "size", "prueba": True},
+          {"tema": "<x>", "marcas": []}]
+    t = vias.tipos(ps, mk)
+    assert t["size"] == {"personas": 1, "entraron": 1, "carrito": 1, "pago": 0, "compraron": 0, "ingresos": 0.0, "productos": {"Ottoman": 1}}
+    assert t["ready"]["compraron"] == t["ready"]["carrito"] == 1 and t["ready"]["ingresos"] == 91.99 and t[""]["personas"] == 1
+    assert "Van 1 personas" in vias.que_frena(t) or "Va 1 persona" in vias.que_frena(t)
+    muchas = vias.tipos([{"tema": "size", "producto": "Ottoman"}] * 7 + [{"tema": "ship"}] * 4 + [{"tema": "ready"}] * 20, {})
+    assert "duda de la medida (7 de 11" in vias.que_frena(muchas) and "empezando por Ottoman" in vias.que_frena(muchas)
+    from herramientas import panel_usa
+    h = panel_usa._tipos(ps, mk)
+    assert "Duda de la medida" in h and "Ottoman (1)" in h and "<x>" not in h and "Todavía ninguna" in panel_usa._tipos([], {})
+    assert set(panel_usa.TIPO_INFO) == set(vias.TIPO_ES) == {*vias.TIPOS, ""}
