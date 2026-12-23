@@ -129,7 +129,6 @@ def numeros(url):
         d = tiktok.tikwm_video(url) or {}
     except Exception:
         d = {}
-    time.sleep(1.1)
 
     def n(k):
         try:
@@ -200,18 +199,15 @@ def piso(m):
     return None
 
 
-PROMPT_CALIDAD = """These frames cover one whole short video that promotes: {producto}. Rate it as a demanding social media editor would.
-Answer ONLY JSON: {{"calidad": 1-10, "se_entiende": true/false, "motivo": "in Spanish, max 12 words"}}
+PROMPT_CALIDAD = """A short video promotes: {producto}. "Start" images are its first 2 seconds; "Frames" sheets cover the whole video. Rate it as a
+demanding social media editor would. Answer ONLY JSON: {{"demo": true/false, "calidad": 1-10, "se_entiende": true/false, "motivo": "in Spanish, max 12 words"}}
+demo = in the Start images the product is clearly visible AND being used or showing its result (not a talking face, a box or a text-only screen).
 calidad = image quality and execution: light, focus, framing, clean scene, visually satisfying. 10 = looks professional, 7 = good and clear phone
 video, 5 = dull or messy, 3 = dark, blurry, pixelated, screen recording, still photos or a slideshow.
 se_entiende = someone seeing it without sound understands what the product does."""
 
 
-def calidad_visual(mp4, producto, ver=None):
-    """(nota 1-10 o None, motivo). None = no se pudo mirar: entonces no entra."""
-    from trabajador import video_igual
-    if not mp4:
-        return None, "no se pudo bajar el video"
+def _baja_resolucion(mp4):
     try:
         with tempfile.NamedTemporaryFile(suffix=".mp4") as f:
             f.write(mp4)
@@ -219,17 +215,33 @@ def calidad_visual(mp4, producto, ver=None):
             o = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", f.name],
                                capture_output=True, text=True, timeout=60).stdout
         lados = [int(x) for x in re.findall(r"\d+", o)[:2]]
-        if len(lados) == 2 and min(lados) < 540:
-            return 3, f"resolución baja ({lados[0]}×{lados[1]})"
+        return f"resolución baja ({lados[0]}×{lados[1]})" if len(lados) == 2 and min(lados) < 540 else ""
     except Exception:
-        pass
+        return ""
+
+
+def mirar(mp4, ref_img, producto, ver=None):
+    """UNA mirada para todo (la IA gratis tiene cupo): (demostración al inicio, calidad 1-10, motivo). None = no se pudo mirar: entonces
+    el video no entra."""
+    from trabajador import video_igual
+    if not mp4:
+        return None, None, "no se pudo bajar el video"
+    mala = _baja_resolucion(mp4)
+    if mala:
+        return None, 3, mala
     try:
-        hs = video_igual.hojas(mp4)
-        o = (ver or video_igual._ver)(PROMPT_CALIDAD.format(producto=producto), [x for i, h in enumerate(hs, 1) for x in (f"Frames {i}:", h)])
+        ini, hs = fotogramas(mp4), video_igual.hojas(mp4)
+        b = (["Product we sell:", ref_img] if ref_img else []) + [x for i, h in enumerate(ini, 1) for x in (f"Start {i}:", h)]
+        o = (ver or _ver)(PROMPT_CALIDAD.format(producto=producto), b + [x for i, h in enumerate(hs, 1) for x in (f"Frames {i}:", h)])
         n = int(float(o["calidad"]))
-        return (min(n, 5) if o.get("se_entiende") is False else n), str(o.get("motivo") or "")[:90]
+        return (bool(o["demo"]) if "demo" in o else None), (min(n, 5) if o.get("se_entiende") is False else n), str(o.get("motivo") or "")[:90]
     except Exception:
-        return None, "la IA no pudo mirarlo"
+        return None, None, "la IA no pudo mirarlo"
+
+
+def _ver(p, b):
+    import ia
+    return ia.ver_json(p, b, max_tokens=300)
 
 
 def resumen_corto(m):

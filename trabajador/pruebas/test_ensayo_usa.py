@@ -65,8 +65,7 @@ def _probar_con(monkeypatch, vids, proveedor_ok=True, stock=5000, comentarios=No
     monkeypatch.setattr(semana, "comentarios", comentarios or (lambda v: ["where can i buy this"] * 5 + ["cute"] * 15))
     monkeypatch.setattr(nv, "numeros", numeros or (lambda url: {"compartidos": 6000, "guardados": 12000, "duracion": 15, "hd": True}))
     monkeypatch.setattr(nv, "seguidores", lambda a: seguidores)
-    monkeypatch.setattr(nv, "demo", lambda mp4, ref, prod: demo)
-    monkeypatch.setattr(nv, "calidad_visual", lambda mp4, prod: (9, ""))
+    monkeypatch.setattr(nv, "mirar", lambda mp4, ref, prod: (demo, 9, ""))
     monkeypatch.setattr(simulacro, "_mp4", lambda url: url.encode())
     from trabajador import video_igual
     monkeypatch.setattr(video_igual, "juzgar", lambda mp4, f, t, v="": (igual or (lambda u: ("si", "")))(mp4.decode()))

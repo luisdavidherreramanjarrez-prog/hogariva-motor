@@ -26,9 +26,9 @@ def _op(fuente="AliExpress", origen="US", pid="P", vs=VS, **k):
             "nombre": "Cart", "nombre_cj": "Cart", "link": "l", "pedidos": 9, **k}
 
 
-def _probar(monkeypatch, vids, ops=None, juez=None, p=P, promesas=None, falla=None, mas=(), mas_vids=()):
+def _probar(monkeypatch, vids, ops=None, juez=None, p=P, promesas=None, falla=None, mas=(), mas_vids=(), frase=()):
     from trabajador import proveedores
-    por_url = {v["url"]: v["muestra"] for v in list(vids) + list(mas_vids)}
+    por_url = {v["url"]: v["muestra"] for v in list(vids) + list(mas_vids) + list(frase)}
     monkeypatch.setattr(be, "variante_del_video", lambda mp4, variantes, imgs, ver=None: next(
         ((i, "") for i, v in enumerate(variantes) if v["vid"] == mp4), (None, "el proveedor no tiene ese color")))
     monkeypatch.setattr(be, "variante_de_foto", lambda foto, vs, imgs, ver=None: 0)
@@ -50,7 +50,7 @@ def _probar(monkeypatch, vids, ops=None, juez=None, p=P, promesas=None, falla=No
         return list(mas)
     r = be.probar(p, "t", f={
         "opciones": lambda p: ([_op()], "") if ops is None else (list(ops), "sin stock suficiente"), "medir": medir, "bajar": _jpg, "mp4": lambda u: por_url[u],
-        "cerrar": cerrar, "mas": otras, "videos_de": lambda u, reg: [dict(v) for v in mas_vids], "promesas": promesas or (lambda p, r, v: None),
+        "cerrar": cerrar, "mas": otras, "frase": lambda p: list(frase), "videos_de": lambda u, reg: [dict(v) for v in mas_vids], "promesas": promesas or (lambda p, r, v: None),
         "prueba": lambda *a: "busqueda/x.jpg",
         "juzgar": juez or (lambda mp4, fotos, t, va, ver, miradas: ("si", "es el mismo") if mp4 == "w5" else ("no", "otro color"))})
     return r, llamadas
@@ -92,8 +92,10 @@ def test_si_faltan_videos_busca_en_otras_tiendas(monkeypatch):
     vids = [_vid(0, "w5"), {**_vid(1, "w5", ganador=False), "motivo": "no se gastó más: solo 1 con números para ganar"}]
     r, ll = _probar(monkeypatch, vids, mas=[{"url": "otra", "id": "9"}], mas_vids=[_vid(7, "w5"), _vid(8, "w5")])
     assert ll == {"medir": 2, "mas": 1} and r["valido"] and r["sirven"] == 3
-    r, ll = _probar(monkeypatch, [_vid(i, "w5") for i in range(3)])
-    assert ll["mas"] == 0 and r["valido"]  # con 3 no se gasta en buscar más
+    r, ll = _probar(monkeypatch, [_vid(i, "w5") for i in range(6)])
+    assert ll["mas"] == 0 and r["valido"]  # con 6 no se gasta en buscar más
+    r, _ = _probar(monkeypatch, [_vid(0, "w5")], frase=[_vid(5, "w5"), _vid(6, "w5"), _vid(7, "k4")])
+    assert r["valido"] and r["sirven"] == 3  # los de la búsqueda de TikTok también pasan por el juez
 
 
 def test_promesa_que_no_se_cumple(monkeypatch):
@@ -127,19 +129,30 @@ def test_limite_por_minuto_no_mata_la_ia(monkeypatch):
     assert ia.libre("m") and dormido
 
 
-@pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
-def test_corrida_de_ensayo_no_toca_la_tienda(monkeypatch):
+def _db():
     import psycopg
     from trabajador import ensayo_usa as eu
     db = psycopg.connect(host="/tmp/pgt", port=55432, dbname="hogariva", user="hogariva", autocommit=True, options="-c search_path=bm,public")
     db.execute(eu.SQL)
-    db.execute("DELETE FROM bm.ensayo_shop WHERE version LIKE 'x20%'")
+    be.pendiente(db)
+    db.execute("DELETE FROM bm.ensayo_shop WHERE version LIKE 'x20%' OR version LIKE 'ux20%'")
+    db.execute("DELETE FROM bm.semana_marcas WHERE clave = %s", (be.AUTO,))
+    return db
+
+
+@pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
+def test_corrida_completa(monkeypatch):
+    """Reinicio a mitad, un error suelto, nada entra a la tienda sin aprobación, y se relanza sola hasta la meta."""
+    from trabajador import ensayo_usa as eu
+    db = _db()
     monkeypatch.setattr(eu, "VERSION", "u1")
     monkeypatch.setattr(eu, "_EN_CORRIDA", [False])
+    monkeypatch.setattr(be, "META_DIAS", 99)
+    base = be.videos_por_delante(db)
     v, _ = be.pendiente(db)
-    ps = [{**P, "id": str(i), "nombre": f"p{i}"} for i in range(4)]
-    r1, _ = _probar(monkeypatch, [_vid(i, "w5") for i in range(4)])
-    av, hechos = [], []
+    ps = [{**P, "id": str(i), "nombre": f"p{i}", "consulta": "cart"} for i in range(4)]
+    r1, _ = _probar(monkeypatch, [_vid(i, "w5") for i in range(4)], p={**P, "consulta": "cart"})
+    av, hechos, pedidas = [], [], []
 
     def uno(p, tok, ver):
         hechos.append(p["nombre"])
@@ -147,23 +160,67 @@ def test_corrida_de_ensayo_no_toca_la_tienda(monkeypatch):
             raise RuntimeError("CJ caído")
         if p["nombre"] == "p2" and len(hechos) == 3:
             raise KeyboardInterrupt  # el servidor se reinicia a mitad
-        return {**r1, "producto": p["nombre"]}
+        return {**r1, "producto": p["nombre"], "creditos": 5}
     with pytest.raises(KeyboardInterrupt):
-        be.correr(db, v, lambda ya: ps, "t", uno, av.append)
+        be.correr(db, v, lambda ya, qs: pedidas.append(qs) or ps, "t", uno, av.append)
     assert be.pendiente(db) == (v, None)  # sigue la misma, sin repetir lo hecho
-    r = be.correr(db, v, lambda ya: 1 / 0, "t", uno, av.append)
-    assert r["validos"] == 3 and hechos == ["p0", "p1", "p2", "p2", "p3"]
-    assert "No publiqué nada" in av[-1] and "error: 1" in av[-1]
-    assert not [k for k in eu.leer_todo(db) if k in ("p0", "p3")]  # la tienda y la fila no ven los ensayos
-    h = be.pagina(db, "https://m")
-    assert "LO QUE MANDA EL PROVEEDOR" in h and "https://m/busqueda/x.jpg" in h and "5layer White" in h
-    db.execute("UPDATE bm.ensayo_shop SET version='x20200101b' WHERE version=%s", (v,))
+    r = be.correr(db, v, lambda ya, qs: 1 / 0, "t", uno, av.append)
+    assert r["validos"] == 3 and hechos == ["p0", "p1", "p2", "p2", "p3"] and r["por_delante"] == base + 12
+    assert "Aprobar" in av[-1] and "error: 1" in av[-1] and sum("Producto validado" in x for x in av) == 3
+    assert not [k for k in eu.leer_todo(db) if k in ("p0", "p3")]
+    h = be.pagina(db, "https://m", "/a")
+    assert "LO QUE MANDA EL PROVEEDOR" in h and "https://m/busqueda/x.jpg" in h and "5layer White" in h and "Dejarla en automático" in h and "aprendiendo" in h
+    # faltan videos para dos semanas: sigue sola con otras búsquedas
     v2, _ = be.pendiente(db)
-    assert v2.startswith("x20")  # una sola terminada: falta el segundo ensayo
-    eu.VERSION = v2
-    eu.guardar(db, "__fin__", 1, {})
-    assert be.pendiente(db)[0] is None  # dos ensayos y para: espera revisión
-    db.execute("DELETE FROM bm.ensayo_shop WHERE version LIKE 'x20%'")
+    assert v2 and be.terminada(db, v)
+    assert be.lecciones(db)["cart"] == {"vistos": 4, "proveedor": 3, "validados": 3, "videos": 12, "motivos": {"error": 1}}
+    assert not set(be.consultas_nuevas(db)) & set(pedidas[0])
+    monkeypatch.setattr(be, "META_DIAS", (base + 12) // 4)
+    assert be.pendiente(db)[0] is None  # meta cumplida: no gasta
+    # al encender el automático, lo que esperaba entra de una vez
+    assert len(be.encender(db)) == 3 and be.activa(db) and len([k for k in eu.leer_todo(db) if k.startswith("p")]) == 3
+    be.encender(db, False)
+    assert not be.activa(db)
+    _db()
+
+
+@pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
+def test_para_sola_si_una_pieza_se_dana(monkeypatch):
+    """Lo del 23-dic: 300 videos descartados porque no se leían los seguidores. Ahora para, avisa y no relanza enseguida."""
+    from trabajador import ensayo_usa as eu
+    db = _db()
+    monkeypatch.setattr(eu, "_EN_CORRIDA", [False])
+    monkeypatch.setattr(be, "META_DIAS", 99)
+    ps = [{**P, "id": str(i), "nombre": f"q{i}"} for i in range(20)]
+    malo = {"titulo": "x", "valido": False, "paso": "videos", "motivo": "solo 0", "creditos": 1, "proveedor": {"ok": False},
+            "videos": [{"url": "u", "medidas": {"vistas": 900_000, "seguidores": None, "compartidos": 900}} for _ in range(10)]}
+    av = []
+    v, _ = be.pendiente(db)
+    r = be.correr(db, v, lambda ya, qs: ps, "t", lambda p, t, w: {**malo, "producto": p["nombre"]}, av.append)
+    assert r["vistos"] == 3 and r["alto"] and "seguidores" in r["por_que"] and "Paré sola" in av[-1]
+    assert be.pendiente(db)[0] is None
+    _db()
+
+
+@pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
+def test_varios_obreros_no_se_pisan(monkeypatch):
+    db = _db()
+    db.execute("CREATE TABLE IF NOT EXISTS bm.busqueda_turnos (version text, producto text, hasta timestamptz NOT NULL, PRIMARY KEY (version, producto))")
+    db.execute("DELETE FROM bm.busqueda_turnos")
+    assert be.tomar(db, "x", "a") and not be.tomar(db, "x", "a") and be.tomar(db, "x", "b")
+    db.execute("UPDATE bm.busqueda_turnos SET hasta = now() - interval '1 minute' WHERE producto='a'")
+    assert be.tomar(db, "x", "a")  # el que lo tenía se cayó
+
+
+def test_aprende_de_lo_que_valido(monkeypatch):
+    filas = [("v", "__consultas__", ["mop"])] + [("v", f"p{i}", {"consulta": "shoe rack", "paso": "final", "valido": True, "sirven": 4}) for i in range(20)]
+    monkeypatch.setattr(be, "resultados", lambda db: filas)
+    monkeypatch.setattr(be, "_propios", lambda db: ["Rolling Cart"])
+    visto = []
+    qs = be.consultas_nuevas(None, lambda t: visto.append(t) or '{"frases": ["Boot Rack", "mop", "bench with storage"]}')
+    assert qs[:2] == ["boot rack", "bench with storage"] and "mop" not in qs and len(qs) == be.POR_TANDA
+    assert "shoe rack: 20 / 20 / 20" in visto[0] and "Rolling Cart" in visto[0]
+    assert len(be.consultas_nuevas(None, lambda t: "nada")) == be.POR_TANDA  # si la IA falla, sigue con la lista
 
 
 @pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
@@ -208,5 +265,5 @@ def test_aprobar_un_producto_lo_pasa_a_la_tienda(monkeypatch):
     assert ok and "en curso: 2 productos" in det
     db.execute("UPDATE bm.ensayo_shop SET creado = now() - interval '3 hours' WHERE version = 'x20301223b'")
     assert especialistas.buscador(db)[0] is False  # parada a mitad: avisa
-    assert "Aprobado" in be.pagina(db, "https://m", "/a") and "<button" not in be.pagina(db, "https://m", "/a")
+    assert "Aprobado" in be.pagina(db, "https://m", "/a") and "Aprobar:" not in be.pagina(db, "https://m", "/a")
     limpiar()

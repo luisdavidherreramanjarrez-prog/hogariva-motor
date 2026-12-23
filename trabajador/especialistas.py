@@ -72,7 +72,7 @@ def buscador(db):
         if hace > 120:
             return False, det + f", pero lleva {hace:.0f} min sin avanzar", ""
         return True, det, ""
-    return listos > 0, det + ("" if be.ACTIVA else " · búsqueda en ensayo"), ""
+    return listos > 0, det + ("" if be.activa(db) else " · lo validado espera aprobación"), ""
 
 
 def validador(db):

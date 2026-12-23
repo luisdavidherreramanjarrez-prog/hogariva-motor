@@ -186,7 +186,7 @@ def productos(excluir=frozenset(), consultas=None, tope=None):
     for q in consultas or CONSULTAS:
         for p in vdp.shop_buscar(q, REGION):
             if str(p["id"]) not in excluir:
-                todos.setdefault(p["id"], p)
+                todos.setdefault(p["id"], {**p, "consulta": q})
     tope = tope or MAX_PRODUCTOS
     lista = sorted(todos.values(), key=lambda p: -p["vendidos"])[:max(80, 2 * tope)]
     out = []
@@ -555,13 +555,11 @@ def medir_videos(p, r, vids=None, minimo=0, portada=True):
             if nv.techo(m) < nv.GANADOR:
                 motivo = f"no puede llegar a ganador (máximo {nv.techo(m)})"
         if not motivo:
-            m["demo"] = nv.demo(simulacro._mp4(v["url"]), ref, p.get("en") or p["nombre"])
+            m["demo"], m["calidad_visual"], por_que = nv.mirar(simulacro._mp4(v["url"]), ref, p.get("en") or p["nombre"])
             m["nota"] = nv.nota(m)
             if m["nota"] < nv.GANADOR:
                 motivo = f"nota {m['nota']} (ganador desde {nv.GANADOR})"
-        if not motivo:  # 23-dic: buenos números no bastan; tiene que verse bien
-            m["calidad_visual"], por_que = nv.calidad_visual(simulacro._mp4(v["url"]), p.get("en") or p["nombre"])
-            if m["calidad_visual"] is None or m["calidad_visual"] < nv.PISO_CALIDAD:
+            elif m["calidad_visual"] is None or m["calidad_visual"] < nv.PISO_CALIDAD:  # buenos números no bastan: tiene que verse bien
                 motivo = f"calidad visual {m['calidad_visual'] if m['calidad_visual'] is not None else 'sin revisar'}: {por_que}"
         v["ganador"] = not motivo
         v["motivo"] = motivo

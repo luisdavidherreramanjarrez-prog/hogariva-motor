@@ -92,6 +92,7 @@ def token():
                 _TOKEN = tok
                 return tok
             print("AliExpress: no pude renovar →", json.dumps(d)[:300])
+            avisar_autorizar(max(0, exp - ahora) // 3600000)  # 23-dic: avisar ANTES de que se venza, no cuando ya no sirve
         _TOKEN = t["valor"]
         return _TOKEN
     print("AliExpress: falta autorizar la cuenta. Abrir:", link_autorizar())
@@ -121,7 +122,7 @@ def renovar():
     return None
 
 
-def avisar_autorizar():
+def avisar_autorizar(horas=0):
     marca = os.path.join(os.environ.get("MEDIOS_DIR", "/medios"), ".ae_aviso_autorizar")
     try:
         if os.path.exists(marca) and time.time() - os.path.getmtime(marca) < 6 * 3600:
@@ -130,7 +131,8 @@ def avisar_autorizar():
         if tok and chat:
             requests.post(f"https://api.telegram.org/bot{tok}/sendMessage", timeout=20, json={
                 "chat_id": chat, "disable_web_page_preview": True,
-                "text": "🔑 AliExpress: la autorización de tu cuenta se venció y no se pudo renovar sola. Sin eso no se buscan "
+                "text": (f"🔑 AliExpress: la autorización de tu cuenta se vence en {horas} horas y no se renueva sola." if horas else
+                         "🔑 AliExpress: la autorización de tu cuenta se venció y no se pudo renovar sola.") + " Sin eso no se buscan "
                         "productos ni se validan.\n\n1) Abre este link (en el navegador donde tienes AliExpress abierto):\n"
                         + link_autorizar() + "\n2) Inicia sesión y toca Autorizar.\nListo: el sistema toma el permiso solo."})
             open(marca, "w").write(str(time.time()))

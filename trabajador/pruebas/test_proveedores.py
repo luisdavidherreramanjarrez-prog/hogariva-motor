@@ -111,6 +111,7 @@ def test_piso_y_calidad(monkeypatch):
     assert "medir" in nv.piso({**bien, "seguidores": None, "compartidos": None})
     assert "comparte" in nv.piso({**bien, "compartidos": 20})
     monkeypatch.setattr(video_igual, "hojas", lambda m: [b"h"])
-    assert nv.calidad_visual(b"v", "x", lambda p, b: {"calidad": 9, "se_entiende": True, "motivo": "bien"})[0] == 9
-    assert nv.calidad_visual(b"v", "x", lambda p, b: {"calidad": 9, "se_entiende": False})[0] == 5
-    assert nv.calidad_visual(b"v", "x", lambda p, b: None)[0] is None  # sin respuesta no entra
+    monkeypatch.setattr(nv, "fotogramas", lambda m: [b"a", b"b"])
+    assert nv.mirar(b"v", b"r", "x", lambda p, b: {"demo": True, "calidad": 9, "se_entiende": True, "motivo": "bien"}) == (True, 9, "bien")
+    assert nv.mirar(b"v", b"r", "x", lambda p, b: {"demo": True, "calidad": 9, "se_entiende": False})[1] == 5
+    assert nv.mirar(b"v", b"r", "x", lambda p, b: None)[1] is None  # sin respuesta no entra

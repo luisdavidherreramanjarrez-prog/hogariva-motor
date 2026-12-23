@@ -210,6 +210,9 @@ if len(REVISAR) >= 32:
         from starlette.responses import RedirectResponse
         from trabajador import busqueda_exacta, ensayo_usa
         q = parse_qs((await request.body()).decode("utf-8", "replace"))
+        if q.get("auto"):
+            await asyncio.to_thread(lambda: busqueda_exacta.encender(ensayo_usa.conectar(), q["auto"][0] == "si"))
+            return RedirectResponse(f"/revisar/{REVISAR}/usa", status_code=303)
         try:
             ok, que = await asyncio.to_thread(lambda: busqueda_exacta.activar(
                 ensayo_usa.conectar(), q.get("version", [""])[0], q.get("producto", [""])[0]))

@@ -7,6 +7,7 @@ import re
 import time
 
 import requests
+import turnos  # noqa: E402
 
 APIFY_TOKEN = os.environ.get("APIFY_TOKEN", "")
 # 16-dic (Luis pagó Apify Starter): Apify se usa SOLO en la revisión de Instagram por hashtag (ig_busqueda, con tope
@@ -78,6 +79,7 @@ def tikwm_video(url):
     """Lee el video con tikwm (servicio gratis). Si tikwm falla o bloquea, lo lee de la página pública de TikTok."""
     TIKWM_ERROR[0] = ""
     for espera in (3, 6, 0):
+        turnos.esperar("tikwm", 1.15)
         try:
             r = requests.get("https://www.tikwm.com/api/", params={"url": url, "hd": "1"}, timeout=45)  # 21-dic: con HD
             try:

@@ -81,8 +81,8 @@ def cj_por_imagen(tok, url_img):
         return []
 
 
-def cj_por_nombre(tok, en):
-    r = radar.cj_get(tok, "/product/listV2", page=1, size=20, keyWord=en, orderBy=0)
+def cj_por_nombre(tok, en, bodega=None):
+    r = radar.cj_get(tok, "/product/listV2", page=1, size=20, keyWord=en, orderBy=0, **({"countryCode": bodega} if bodega else {}))
     out = []
     for c in ((r.get("data") or {}).get("content") or []):
         for p in c.get("productList") or []:
