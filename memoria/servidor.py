@@ -54,6 +54,9 @@ def huella_de_bytes(b):
 
 
 def bajar(url):
+    if str(url).startswith("data:"):  # 23-dic: la foto puede venir adentro (las portadas de TikTok vencen y a veces no son JPEG)
+        import base64
+        return base64.b64decode(url.split(",", 1)[1])
     r = requests.get(url, timeout=30, headers={"User-Agent": "Mozilla/5.0"})
     if r.status_code != 200 or len(r.content) < 500:
         raise HTTPException(422, f"no pude bajar la imagen (HTTP {r.status_code})")

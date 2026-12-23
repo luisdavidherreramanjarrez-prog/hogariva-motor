@@ -8,6 +8,51 @@ import pytest
 from trabajador import busqueda_exacta as be, nota_video as nv, proveedores as pr
 
 
+@pytest.fixture(autouse=True)
+def _ya_es_hora(monkeypatch):
+    monkeypatch.setattr(be, "NO_ANTES", be.dt.datetime(2026, 1, 1, tzinfo=be.dt.timezone.utc))
+    be.YA_PEDIDO.clear()
+
+
+def test_espera_hasta_las_4(monkeypatch):
+    monkeypatch.setattr(be, "NO_ANTES", be.dt.datetime(2099, 1, 1, tzinfo=be.dt.timezone.utc))
+    monkeypatch.setattr("trabajador.usa.SQL", "")
+
+    class DB:
+        def execute(self, *a):
+            return self
+    v, por = be.pendiente(DB())
+    assert v is None and "4:00" in por
+
+
+def test_creditos_por_etapas():
+    """1 crédito si ya aparece en TikTok Shop; el segundo si no; el tercero solo si algo se pareció."""
+    def correr(herm, frase, parecidos=()):
+        pedidos = []
+
+        def mas(p, qs=None):
+            pedidos.append(("tienda", tuple(qs)))
+            p["parecidos"] = list(parecidos)
+            return herm.pop(0) if herm else []
+        r = be.fase1({**FIJO}, "t", f={"opciones": lambda p: ([OP], ""), "mas": mas, "frase": lambda p: pedidos.append(("videos",)) or list(range(frase)), "frases": lambda p: (["a b", "c d"], "")})
+        return r["paso"], [x[0] for x in pedidos]
+    s = {"url": "s", "id": "1", "precio": 29.0}
+    assert correr([[s]], 0) == ("con_proveedor", ["tienda"])
+    assert correr([], 3) == ("con_proveedor", ["tienda", "videos"])
+    assert correr([], 0) == ("videos", ["tienda", "videos"])
+    assert correr([[], [s]], 0, [s]) == ("con_proveedor", ["tienda", "videos", "tienda"])
+
+
+def test_no_paga_dos_veces_la_misma_busqueda(monkeypatch):
+    from trabajador import video_del_producto as vdp
+    n = []
+    monkeypatch.setattr(vdp, "_pedir", lambda ruta, **k: n.append(k["query"]) or {"search_item_list": [{}]})
+    p = {**FIJO, "frases": ["a b", "c d", "e f"]}
+    be.videos_por_frase(p, mismos=lambda *a: {}, bajar=lambda u: b"x", rapido=True)
+    be.videos_por_frase(p, mismos=lambda *a: {}, bajar=lambda u: b"x")
+    assert n == ["a b", "c d", "e f"]
+
+
 def test_parametros_de_hoy():
     from trabajador import ensayo_usa as eu
     assert (nv.MIN_GANADORES, pr.MAX_DIAS_US, eu.MAX_DIAS_CN, pr.RESPALDO_OBLIGATORIO, be.PRECIO_MIN) == (2, 7, 7, 0, 15.0)
@@ -32,7 +77,7 @@ OP = {"fuente": "CJ", "pid": "9", "origen": "US", "img": "i", "envio": 0.0, "dia
 
 def test_primero_se_mira_si_tiene_videos():
     vistos = []
-    f = lambda frase, mas=(): be.fase1({**FIJO}, "t", f={"opciones": lambda p: vistos.append(1) or ([OP], ""), "mas": lambda p: list(mas), "frase": lambda p: list(range(frase)), "frases": lambda p: (["rolling cart"], "")})
+    f = lambda frase, mas=(): be.fase1({**FIJO}, "t", f={"opciones": lambda p: vistos.append(1) or ([OP], ""), "mas": lambda p, qs=None: list(mas), "frase": lambda p: list(range(frase)), "frases": lambda p: (["rolling cart"], "")})
     r = f(1)
     assert r["paso"] == "videos" and not vistos  # sin videos no se gasta el cupo de CJ en el detalle
     r = f(2)
@@ -51,7 +96,7 @@ def test_busca_en_tiktok_con_lo_que_se_ve_en_la_foto():
     be.videos_por_frase({**p, "frases": fs}, pedir=lambda ruta, **k: q.append(k["query"]) or {}, mismos=lambda *a: {}, bajar=lambda u: b"x")
     be.mas_publicaciones({**p, "frases": fs}, buscar=lambda t, r: tienda.append(t) or [], mismos=lambda *a: {}, bajar=lambda u: b"x")
     assert q[:2] == fs[:2] and tienda == fs[:2] and p["titulo"][:50] not in tienda
-    con = be.fase1({**FIJO}, "t", f={"opciones": lambda p: 1 / 0, "mas": lambda p: 1 / 0, "frases": lambda p: (["a b"], "Sopami")})
+    con = be.fase1({**FIJO}, "t", f={"opciones": lambda p: 1 / 0, "mas": lambda p, qs=None: 1 / 0, "frases": lambda p: (["a b"], "Sopami")})
     assert con["paso"] == "riesgo" and "Sopami" in con["motivo"] and con["creditos"] == 0  # con marca ajena ni se busca
 
 
@@ -109,3 +154,59 @@ def test_la_reserva_baja_cerca_de_la_renovacion(monkeypatch):
     assert not radar.cj_sin_cupo() and radar.cj_libres() == 2200
     monkeypatch.setattr(radar.time, "time", lambda: dia + 12 * 3600)
     assert radar.cj_sin_cupo()
+
+
+def _foto(c=(200, 30, 30)):
+    import io
+    from PIL import Image
+    o = io.BytesIO()
+    Image.new("RGB", (600, 400), c).save(o, "JPEG")
+    return o.getvalue()
+
+
+def test_sin_ia_de_fotos_no_se_cae(monkeypatch):
+    """23-dic, 16:20: sin cupo de Google, el respaldo no estaba instalado en el servidor y todos los productos daban error."""
+    import clip_memoria
+    import ia
+    from trabajador import video_del_producto as vdp
+    mandado = []
+
+    class R:
+        status_code = 200
+
+        def __init__(self, n):
+            self.n = n
+
+        def json(self):
+            return {"parecido": [0.9, 0.5, None][:self.n] + [0.1] * max(0, self.n - 3)}
+    monkeypatch.setattr(clip_memoria.requests, "post", lambda url, json=None, timeout=None: mandado.append(json) or R(len(json["candidatos"])))
+    monkeypatch.setattr(ia, "_gemini", lambda *a, **k: None)
+    f = _foto()
+    assert vdp.mismos(f, [f, f, f]) == {0: "probable"}  # el comparador propio nunca dice "igual"
+    assert mandado[0]["candidatos"][0].startswith("data:image/jpeg;base64,")
+    vistas = []
+    monkeypatch.setattr(ia, "_gemini", lambda m, partes, **k: vistas.append(len(partes) - 2) or '{"iguales": [2], "probables": []}')
+    assert vdp.mismos(f, [f] * 30) == {0: "igual"} and vistas == [8]  # de 30 fotos, la IA mira solo las 8 más parecidas
+
+    def caido(*a, **k):
+        raise OSError("sin servicio")
+    monkeypatch.setattr(clip_memoria.requests, "post", caido)
+    monkeypatch.setattr(ia, "_gemini", lambda *a, **k: None)
+    monkeypatch.setattr(ia, "modelos_gratis", lambda vision=False: [])
+    monkeypatch.setitem(__import__("sys").modules, "clip_local", None)
+    assert vdp.mismos(f, [f]) == {} and ia.comparar_fotos(f, f)["mismo"] == ""
+
+    def a_ciegas(p, qs=None):
+        vdp.DETALLE["fotos sin IA"] = vdp.DETALLE.get("fotos sin IA", 0) + 1
+        return []
+    r = be.fase1({**FIJO}, "t", f={"opciones": lambda p: 1 / 0, "mas": a_ciegas, "frase": lambda p: [], "frases": lambda p: ([], "")})
+    assert "no contestó" in r["reintentar"]  # no se descarta: se vuelve a mirar
+
+
+def test_sin_ninguna_ia_para_y_vuelve_a_las_3(monkeypatch):
+    import ia
+    monkeypatch.setattr(ia, "OPENROUTER_KEY", "")
+    monkeypatch.setattr(ia, "_agotados", set(ia.GEMINI_CONFIRMA + ia.GEMINI_VISION))
+    assert ia.sin_vista()
+    monkeypatch.setattr(ia, "_agotados", {ia.GEMINI_VISION[0]})
+    assert not ia.sin_vista()
