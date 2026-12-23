@@ -100,6 +100,11 @@ def libre(modelo):
     return True
 
 
+def sin_vista():
+    """True si hoy ya no queda ninguna IA gratis que mire fotos."""
+    return all(m in _agotados for m in GEMINI_CONFIRMA + GEMINI_VISION) and not OPENROUTER_KEY
+
+
 def turno(lista):
     """Los modelos de la lista, en cada paso el que se pueda usar antes: no se espera a uno ocupado si hay otro libre."""
     faltan = list(dict.fromkeys(lista))
@@ -645,11 +650,19 @@ def comparar_fotos(img_prov, img_video):
             _anotar("fotos", "openrouter:" + m)
             o["motor"] = "openrouter:" + m
             return o
-    from clip_local import comparar  # plan final: sin créditos, corre aquí mismo
-
-    o = comparar(img_prov, img_video)
-    _anotar("fotos", "clip")
-    return o
+    import clip_memoria  # plan final: sin créditos, corre en nuestro servidor
+    ps = clip_memoria.parecido(img_prov, [img_video])
+    if ps:
+        _anotar("fotos", "clip")
+        return {"mismo": "probable" if (ps[0] or 0) >= clip_memoria.PARECE else "distinto", "presenta": "nadie", "tienda": False, "casa": False, "similitud": ps[0], "motor": "clip"}
+    try:
+        from clip_local import comparar  # en GitHub no existe el servicio
+        o = comparar(img_prov, img_video)
+        _anotar("fotos", "clip")
+        return o
+    except Exception as e:  # 23-dic: faltaba el programa en el servidor y tumbaba la búsqueda entera
+        print("sin comparador local:", str(e)[:100], flush=True)
+        return {"mismo": "", "presenta": "nadie", "tienda": False, "casa": False, "motor": "ninguno"}
 
 
 # ---------- Video completo (Gemini ve el video, no solo la portada) ----------
