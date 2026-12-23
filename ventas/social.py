@@ -324,13 +324,14 @@ class Social:
         if not texto_1:
             texto_1, ficha = r["respuesta"], ""
         try:
-            self.ig._post(f"/inbox/conversations/{conv}/messages", {"accountId": cuenta_id, "message": medible(texto_1, red)})
+            self.ig._post(f"/inbox/conversations/{conv}/messages", {"accountId": cuenta_id, "message": medible(texto_1, red, self.a.marca(usuario))})
             if ficha:  # la tarjeta va aparte, como cuando uno escribe y luego pega el link
-                self.ig._post(f"/inbox/conversations/{conv}/messages", {"accountId": cuenta_id, "message": medible(ficha, red)})
+                self.ig._post(f"/inbox/conversations/{conv}/messages", {"accountId": cuenta_id, "message": medible(ficha, red, self.a.marca(usuario))})
         except Exception as e:
             self.avisar(f"⚠️ No pude contestarle un DM a {quien.get('username') or quien.get('name') or 'una clienta'} en {red} "
                         f"({str(e)[:160]}).\nElla dijo: {juntos[:300]}\nContéstale tú desde la app.")
             return {"accion": "respuesta", "estado": f"error: {e}"}
+        self.a.link_enviado(usuario, r["respuesta"])
         self.a.mensaje(usuario, "sale", r["respuesta"], r.get("respuesta_es") or "")
         self.a.traducir(mid, r.get("traduccion") or "")
         aprender.anotar(self.a, usuario, r.get("etapa") or "")

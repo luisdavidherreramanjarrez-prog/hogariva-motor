@@ -548,10 +548,10 @@ def _cabecera(d, base, t):
         pills += (f"<span class='pill' data-t='{int(prox.timestamp())}'>{_i('reloj')}Próxima: {_co(prox)} "
                   f"<em class='falta' style='font-style:normal;color:var(--mut)'></em></span>")
     titulo = {"inicio": "Resumen del sistema", "calendario": "Calendario de publicaciones", "productos": "Productos de la tienda",
-              "videos": "Videos", "nuestros": "Nuestros videos", "vias": "De dónde llegan", "mensajes": "Conversaciones con clientas"}[t]
+              "videos": "Videos", "nuestros": "Nuestros videos", "vias": "Vías y leads", "mensajes": "Conversaciones con clientas"}[t]
     sub = {"inicio": "Estados Unidos · todo en hora de Colombia", "calendario": "Cada video sale en Instagram y Facebook a la vez",
            "productos": "Precios, oferta Buy 2 y videos de cada producto", "videos": "Lo que ya salió y lo que sigue en la fila", "nuestros": "Los que creamos nosotros: se suben aquí y se comparan solo entre ellos",
-           "vias": "Visitas, leads y compras de cada camino hacia la tienda",
+           "vias": "De dónde llega la gente y qué pasa con cada persona",
            "mensajes": "Lo que escriben en inglés, con la traducción al español"}[t]
     return ("<!doctype html><html lang='es'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1,viewport-fit=cover'>"
             f"<title>{NOMBRE_SEC[t]} · Hogariva</title><style>{CSS}</style>"
@@ -990,45 +990,133 @@ fetch('{_e(base)}propios/quitar?id='+i,{{method:'POST'}}).then(function(){{locat
     return "".join(out) + ("" if vs else "<p class='vacio-g'>Todavía no has subido ninguno.</p>") + "</div></section>"
 
 
-def _vias(d):
-    """22-dic (Luis): de dónde llega cada visita, cada lead y cada compra."""
+# 22-dic (Luis): "muy pero muy visual y ordenado, que yo pueda saber qué pasa con cada lead y sus vías".
+# vía: (color, (texto de estado, clase), pasos de lo que pasa ahí)
+VIA_INFO = {
+    "emma_ig": ("#C13584", ("automático", "ok"), ["Comenta LINK o escribe", "Emma le manda el link", "Entra directo al producto", "Precio con reloj, sin pedirle el correo"]),
+    "emma_fb": ("#1877F2", ("automático", "ok"), ["Comenta LINK o escribe", "Emma le manda el link", "Entra directo al producto", "Precio con reloj, sin pedirle el correo"]),
+    "instagram": ("#E1306C", ("automático", "ok"), ["Ve el video o el perfil", "Toca el link del perfil", "Precio con reloj 30 minutos", "Si no compra: 8 % por su correo"]),
+    "facebook": ("#4267B2", ("automático", "ok"), ["Ve el video o la página", "Toca el link", "Precio con reloj 30 minutos", "Si no compra: 8 % por su correo"]),
+    "pinterest": ("#BD081C", ("automático", "ok"), ["Ve el pin", "Entra directo al producto", "Lista gratis y 8 % por su correo"]),
+    "buscador": ("#1F9D55", ("automático", "ok"), ["Busca en Google o Bing", "Entra a la tienda", "8 % por su correo"]),
+    "correo": ("#C07A00", ("falta activar", "va"), ["Dejó su correo", "Recibe la oferta", "Vuelve a la tienda"]),
+    "directo": ("#5B6B82", ("automático", "ok"), ["Escribe la dirección o llega sin rastro", "8 % por su correo"]),
+    "tiktok": ("#111111", ("sin cuenta de EE. UU.", "no"), []), "otra": ("#8FA1BC", ("", ""), []), "nada": ("#B6C0CF", ("", ""), []),
+}
+VIAS_CSS = """<style>
+.vtab{position:absolute;opacity:0;pointer-events:none}.vtabs{display:inline-flex;background:#E9EDF4;border-radius:12px;padding:4px;margin-bottom:14px}
+.vtabs label{padding:9px 18px;border-radius:9px;font-weight:700;font-size:14px;cursor:pointer;color:var(--mut)}
+.vpan{display:none}#v7:checked~.vtabs label[for=v7],#v30:checked~.vtabs label[for=v30]{background:#fff;color:var(--navy);box-shadow:0 1px 4px rgba(11,31,56,.12)}
+#v7:checked~.p7,#v30:checked~.p30{display:block}.vtab:focus-visible~.vtabs{outline:3px solid var(--azul)}
+.vdice{background:var(--navy);color:#fff;border-radius:var(--r);padding:16px 18px;font-weight:600;line-height:1.5;margin-bottom:14px}
+.vk{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:14px}.vk div{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.vk b{display:block;font-size:26px;letter-spacing:-.02em}.vk span{font-size:12.5px;color:var(--mut);font-weight:600}
+.vg{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:14px;margin-bottom:26px}
+.vc{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:16px;min-width:0}.vc.cero{background:#FAFBFD}
+.vc header{display:flex;align-items:center;gap:10px;margin-bottom:12px}.vc header i{width:14px;height:14px;border-radius:5px;background:var(--c);flex:none}
+.vc h3{margin:0;font-size:16px;flex:1}.vc .f{display:grid;grid-template-columns:92px 1fr 34px;gap:8px;align-items:center;font-size:12.5px;margin:5px 0}
+.vc .f u{display:block;height:12px;border-radius:99px;background:#EEF1F6;text-decoration:none;overflow:hidden}.vc .f u i{display:block;height:100%;border-radius:99px;background:var(--c)}
+.vc .f b{text-align:right;font-size:14px}.vc ol{margin:14px 0 0;padding:12px 0 0;border-top:1px solid var(--line);list-style:none;font-size:12.5px;color:var(--mut);display:flex;flex-direction:column;gap:5px}
+.vc ol li:before{content:'→ ';color:var(--c);font-weight:800}
+.vp{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;margin:14px 0}
+.vp button{border:1px solid var(--line);background:#fff;border-radius:12px;padding:11px 4px;font:inherit;color:var(--ink);cursor:pointer;min-width:0}
+.vp button b{display:block;font-size:22px}.vp button span{display:block;font-size:11.5px;color:var(--mut);font-weight:600;line-height:1.25}
+.vp button.on{background:var(--navy);border-color:var(--navy);color:#fff}.vp button.on span{color:#C9D3E3}.vp button:focus-visible{outline:3px solid var(--azul)}
+.vl{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px}
+.vq{border:1px solid var(--line);border-radius:14px;padding:14px;min-width:0}.vq[hidden]{display:none}
+.vq .n{display:flex;gap:10px;align-items:center}.vq .av{width:38px;height:38px;border-radius:50%;background:var(--c);color:#fff;display:grid;place-items:center;font-weight:800;flex:none}
+.vq .n div:nth-child(2){min-width:0;flex:1}.vq .n b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vq small{color:var(--mut);font-size:12.5px}
+.vs{display:flex;margin:14px 0 10px}.vs i{flex:1;height:8px;background:#E9EDF4;margin-right:3px}.vs i:first-child{border-radius:99px 0 0 99px}.vs i:last-child{border-radius:0 99px 99px 0;margin:0}.vs i.si{background:var(--verde)}
+.vq p{margin:0;font-size:13.5px;line-height:1.45}.vq .pill{margin-top:8px;white-space:normal}
+@media(max-width:860px){.vk{grid-template-columns:repeat(2,minmax(0,1fr))}.vp{grid-template-columns:repeat(3,minmax(0,1fr))}.vl,.vg{grid-template-columns:minmax(0,1fr)}}
+</style>"""
+
+
+def _via_tarjeta(k, v):
+    from trabajador import vias
+    color, (est, cl), pasos = VIA_INFO[k]
+    filas = [("Visitas", v["visitas"]), ("De EE. UU.", v["usa"]), ("Leads", v["leads"]), ("Al carrito", v["carrito"]), ("Al pago", v["pago"]), ("Compras", v["compras"])]
+    mx = max([n for _, n in filas] + [1])
+    return (f"<article class='vc {'' if any(n for _, n in filas) else 'cero'}' style='--c:{color}'><header><i></i><h3>{_e(vias.NOMBRES[k])}</h3>"
+            + (f"<span class='pill {cl}'>{_e(est)}</span>" if est else "") + "</header>"
+            + ("" if any(n for _, n in filas) else "<p class='sub' style='margin:0'>Sin movimiento en estos días.</p>")
+            + "".join(f"<div class='f'><span>{t}</span><u><i style='width:{max(4, 100 * n / mx) if n else 0:.0f}%'></i></u><b>{n}</b></div>" for t, n in filas if any(m for _, m in filas))
+            + (f"<p style='margin:8px 0 0;font-weight:800;color:var(--verde)'>${v['ingresos']:,.2f} vendidos</p>" if v["ingresos"] else "")
+            + (f"<ol>{''.join(f'<li>{_e(p)}</li>' for p in pasos)}</ol>" if pasos else "") + "</article>")
+
+
+def _persona(p):
+    """Una persona y hasta dónde llegó, en palabras."""
     from zoneinfo import ZoneInfo
     from trabajador import vias
-    todo, out = d.get("vias") or {}, ["""<style>.vt td.num,.vt th.num{text-align:right;font-variant-numeric:tabular-nums}.vt td b{font-weight:700}
-@media(max-width:860px){.vt .sec{display:none}.tabla.vt td,.tabla.vt th{padding:10px 6px}.tabla.vt th{font-size:10px;letter-spacing:0}}</style>"""]
+    c, k = p["camino"], {"instagram": "emma_ig", "facebook": "emma_fb"}.get(p.get("red"), "nada")
+    paso, veces = c["paso"], f"{c['visitas']} {'vez' if c['visitas'] == 1 else 'veces'}"
+    txt = {0: "Está conversando con Emma. Todavía no tiene link.", 1: "No ha entrado a la tienda.",
+           2: f"Ha entrado {veces} y no ha agregado nada al carrito.", 3: "No siguió al pago.",
+           4: "No terminó la compra.", 5: f"Gastó ${c['ingresos']:,.2f}."}[paso]
+    if c["sin_rastro"]:
+        txt = "Recibió el link antes de tener marca: no se puede saber qué hizo en la tienda."
+    if p.get("fallo"):
+        txt = "Pidió el link y no le llegó. Escríbele tú."
+    nom = p.get("nombre") or "Sin nombre"
+    chip = ("<span class='pill mal'>espera tu respuesta</span>" if p.get("estado") == "espera tu respuesta" else
+            "<span class='pill ok'>lista para comprar</span>" if p.get("estado") == "lista para comprar" and paso < 5 else "")
+    return (f"<article class='vq' data-p='{paso}' style='--c:{VIA_INFO[k][0]}'><div class='n'><div class='av'>{_e(nom[:1].upper())}</div><div><b>{_e(nom)}</b>"
+            f"<small>{_e(vias.NOMBRES[k])}</small></div><small>{dt.datetime.fromtimestamp(float(p.get('ultima') or 0), ZoneInfo(CO)):%d/%m}</small></div>"
+            f"<div class='vs' role='img' aria-label='Paso {paso + 1} de 6: {vias.PASOS[paso]}'>" + "".join(f"<i class='{'si' if n <= paso else ''}'></i>" for n in range(6)) + "</div>"
+            f"<p><b>{vias.PASOS[paso]}.</b> {txt}</p><small>{_e(p.get('producto') or 'Sin producto todavía')}</small>{'<br>' + chip if chip else ''}</article>")
+
+
+def _vias(d):
+    from zoneinfo import ZoneInfo
+    from trabajador import vias
+    todo = d.get("vias") or {}
     if not todo:
         return "<section class='card'><p class='vacio-g'>La primera medición sale en las próximas 3 horas.</p></section>"
-    for n, x in sorted(todo.items()):
-        vs = sorted((x.get("vias") or {}).items(), key=lambda kv: (-kv[1]["compras"], -kv[1]["leads"], -kv[1]["visitas"]))
-        filas = "".join(
-            f"<tr><td><b>{_e(vias.NOMBRES.get(k, k))}</b></td><td class='num'>{v['visitas']}</td><td class='num'>{v['usa']}</td>"
-            f"<td class='num'>{v['leads']}</td><td class='num sec'>{v['carrito']}</td><td class='num sec'>{v['pago']}</td><td class='num'>{v['compras']}</td>"
-            f"<td class='num sec'>${v['ingresos']:,.2f}</td></tr>" for k, v in vs)
-        t = {k: sum(v[k] for _, v in vs) for k in vias.CERO}
-        filas += (f"<tr><td><b>Total</b></td><td class='num'><b>{t['visitas']}</b></td><td class='num'><b>{t['usa']}</b></td><td class='num'><b>{t['leads']}</b></td>"
-                  f"<td class='num sec'><b>{t['carrito']}</b></td><td class='num sec'><b>{t['pago']}</b></td><td class='num'><b>{t['compras']}</b></td>"
-                  f"<td class='num sec'><b>${t['ingresos']:,.2f}</b></td></tr>")
-        co = x.get("correos") or {}
-        out.append(f"<section class='card' style='margin-bottom:16px'><div class='cab'><div><h2>Últimos {n} días</h2><p class='sub'>Medido el "
-                   f"{x['medido'].astimezone(ZoneInfo(CO)):%d/%m a las %I:%M %p}</p></div></div><p><b>➡️ {_e(vias.conclusion(x, n))}</b></p>"
+    dias = sorted(todo)
+    out = [VIAS_CSS, "<section style='position:relative'>"]
+    out += [f"<input class='vtab' type='radio' name='vt' id='v{n}' {'checked' if n == dias[0] else ''}>" for n in dias]
+    out.append("<div class='vtabs'>" + "".join(f"<label for='v{n}'>Últimos {n} días</label>" for n in dias) + "</div>")
+    for n in dias:
+        x = todo[n]
+        vs = {k: {**vias.CERO, **((x.get("vias") or {}).get(k) or {})} for k in VIA_INFO}
+        t = {k: sum(v[k] for v in vs.values()) for k in vias.CERO}
+        ver = sorted(VIA_INFO, key=lambda k: (k == "nada", -vs[k]["compras"], -vs[k]["leads"], -vs[k]["visitas"]))
+        ver = [k for k in ver if k not in ("tiktok", "otra", "nada") or any(vs[k].values())]
+        out.append(f"<div class='vpan p{n}'><div class='vdice'>{_e(vias.conclusion(x, n))}</div>"
                    + (f"<div class='aviso'>{_i('alerta')}No pude leer: {_e(', '.join(x['faltan']))}.</div>" if x.get("faltan") else "")
-                   + "<table class='tabla vt'><thead><tr><th>Vía</th><th class='num'>Visitas</th><th class='num'>De EE. UU.</th><th class='num'>Leads</th>"
-                   "<th class='num sec'>Carrito</th><th class='num sec'>Llegó al pago</th><th class='num'>Compras</th><th class='num sec'>Ingresos</th></tr></thead>"
-                   f"<tbody>{filas}</tbody></table><p class='sub' style='margin-top:12px'>Dejaron el correo: {co.get('total', 0)} · de ellas compraron: "
-                   f"{co.get('compraron', 0)} · clientas que volvieron a comprar: {x.get('recompras', 0)}</p></section>")
-    ps = [p for p in d.get("personas") or [] if not p.get("prueba")]
-    clase = {"espera tu respuesta": "mal", "lista para comprar": "ok"}
-    filas = "".join(
-        f"<tr><td><b>{_e(p.get('nombre') or 'Sin nombre')}</b><br><small>{_e(p.get('producto') or 'sin producto')}</small></td>"
-        f"<td>{_e({'instagram': 'Instagram', 'facebook': 'Facebook'}.get(p.get('red'), 'sin dato'))}</td>"
-        f"<td><span class='pill {clase.get(p.get('estado'), 'fila')}'>{_e(p.get('estado'))}</span></td>"
-        f"<td class='num sec'>{dt.datetime.fromtimestamp(float(p.get('ultima') or 0), ZoneInfo(CO)):%d/%m}</td></tr>" for p in ps[:40])
-    out.append("<section class='card'><div class='cab'><div><h2>Leads que atiende Emma</h2><p class='sub'>De dónde llegó cada persona y en qué va</p></div></div>"
-               + ("<div class='aviso'>No pude leer los leads de Emma en este momento.</div>" if d.get("personas") is None else
-                  f"<table class='tabla vt'><thead><tr><th>Persona</th><th>Vía</th><th>Estado</th><th class='num sec'>Último</th></tr></thead><tbody>{filas}</tbody></table>"
-                  if ps else "<p class='vacio-g'>Todavía no hay leads.</p>") + "</section>")
-    out.append("<p class='sub' style='margin-top:12px'>Cada compra se le cuenta a la última vía por la que entró antes de comprar. Los links de Emma llevan marca "
-               "desde que se instaló este tablero; las visitas de antes salen en Instagram, Facebook o directo.</p>")
+                   + f"<div class='vk'><div><b>{t['visitas']}</b><span>visitas</span></div><div><b>{t['usa']}</b><span>de Estados Unidos</span></div>"
+                   f"<div><b>{t['leads']}</b><span>leads</span></div><div><b>{t['compras']}</b><span>compras · ${t['ingresos']:,.2f}</span></div></div>"
+                   f"<div class='vg'>{''.join(_via_tarjeta(k, vs[k]) for k in ver)}</div></div>")
+    x = todo[dias[-1]]
+    out.append(f"</section><section class='card'><div class='cab'><div><h2>Qué pasó con cada persona</h2><p class='sub'>Las que le escribieron a Emma. "
+               f"Su paso en la tienda se actualiza cada 3 horas (última: {x['medido'].astimezone(ZoneInfo(CO)):%d/%m %I:%M %p}).</p></div></div>")
+    if d.get("personas") is None:
+        out.append("<div class='aviso'>No pude leer los leads de Emma en este momento.</div>")
+    ps = [{**p, "camino": vias.camino(p, x.get("marcas"))} for p in d.get("personas") or [] if not p.get("prueba")]
+    if any(f.startswith("el camino") for f in x.get("faltan") or []):
+        out.append(f"<div class='aviso'>{_i('alerta')}No pude leer qué hicieron en la tienda: los pasos de abajo pueden estar atrasados.</div>")
+    if ps:
+        cuenta = [sum(1 for p in ps if p["camino"]["paso"] == k) for k in range(6)]
+        out.append("<p class='sub'>Cuántas se quedaron en cada paso. Toca uno para ver quiénes son.</p><div class='vp'>"
+                   + "".join(f"<button type='button' data-f='{k}' aria-pressed='false'><b>{cuenta[k]}</b><span>{vias.PASOS[k]}</span></button>" for k in range(6))
+                   + f"</div><div class='vl'>{''.join(_persona(p) for p in ps[:100])}</div>"
+                   "<script>(function(){var f='',b=document.querySelectorAll('.vp button');b.forEach(function(x){x.onclick=function(){f=f===x.dataset.f?'':x.dataset.f;"
+                   "b.forEach(function(y){var o=y.dataset.f===f;y.classList.toggle('on',o);y.setAttribute('aria-pressed',o)});"
+                   "document.querySelectorAll('.vq').forEach(function(q){q.hidden=f!==''&&q.dataset.p!==f})}})})();</script>")
+    elif d.get("personas") is not None:
+        out.append("<p class='vacio-g'>Todavía nadie le ha escrito a Emma. Cuando alguien comente LINK, aparece aquí con su camino.</p>")
+    co = (x.get("correos") or {}).get("lista") or []
+    out.append("</section><section class='card' style='margin-top:16px'><div class='cab'><div><h2>Las que dejaron el correo</h2>"
+               f"<p class='sub'>Últimos {dias[-1]} días. Toca una para verla en Shopify.</p></div></div>")
+    out.append("<div class='vl'>" + "".join(
+        f"<a class='vq' style='--c:{VIA_INFO[c['via']][0]}' href='https://admin.shopify.com/store/c4pttu-n2/customers/{_e(c['id'])}' target='_blank' rel='noopener'>"
+        f"<div class='n'><div class='av'>@</div><div><b>Dejó su correo el {dt.datetime.fromtimestamp(c['fecha'], ZoneInfo(CO)):%d/%m}</b>"
+        f"<small>Llegó por: {_e(vias.NOMBRES[c['via']])}</small></div></div><p style='margin-top:10px'>"
+        + (f"<b>Compró.</b> {c['compras']} pedido{'' if c['compras'] == 1 else 's'} · ${c['gastado']:,.2f}" if c["compras"] else "Todavía no ha comprado.")
+        + "</p></a>" for c in sorted(co, key=lambda c: -c["fecha"])[:60]) + "</div>" if co else "<p class='vacio-g'>Todavía nadie.</p>")
+    out.append("</section><p style='margin-top:14px;font-size:13px;color:var(--mut)'>Cada compra se le cuenta a la última vía por la que entró la clienta. \"Sin rastro\" es quien llega sin que "
+               "el navegador diga de dónde viene. Los leads son las personas que le escribieron a Emma o dejaron su correo.</p>")
     return "".join(out)
 
 
