@@ -1,3 +1,4 @@
+import json
 import io
 import os
 
@@ -287,6 +288,10 @@ def test_segunda_puerta_del_proveedor_al_video(monkeypatch):
     r, ll = _probar(monkeypatch, [], p=fijo)
     assert r["paso"] == "videos" and "nadie vende" in r["motivo"] and ll["medir"] == 0
     r, ll = _probar(monkeypatch, [], p=fijo, mas=[{"url": "s1", "id": "1", "precio": 6.0}], mas_vids=vids)
+    cerca = {**fijo, "parecidos": [{"url": "s2", "id": "2", "precio": 41.0}]}
+    r, _ = _probar(monkeypatch, [], p=cerca, frase=vids)
+    assert r["valido"] and r["precio"] == 41.0  # sin publicación idéntica, valen los videos exactos que salen por la frase
+    r, ll = _probar(monkeypatch, [], p=fijo, mas=[{"url": "s1", "id": "1", "precio": 6.0}], mas_vids=vids)
     assert r["paso"] == "cuentas" and ll["medir"] == 0  # a ese precio no se gana: ni se piden los videos
 
 
@@ -304,9 +309,64 @@ def test_lo_pendiente_vuelve_primero(monkeypatch):
     p = lambda i, **k: {**P, "id": str(i), "nombre": f"n{i}", **k}
     v0, v1 = "x20261220000000b", "x29990101000000b"
     filas = [(v0, "__productos__", [p(1), p(2), p(3), p(4), p(5, intento=3)]), (v0, "n1", {"paso": "proveedor", "motivo": "sin stock"}), (v0, "n2", {"paso": "videos", "reintentar": "x"}),
-             (v0, "n3", {"valido": True}), (v0, "n4", {"paso": "videos"}), (v0, "n5", {"reintentar": "x"}), (v1, "__productos__", [p(6)]), (v1, "n6", {"paso": "proveedor"})]
+             (v0, "n3", {"valido": True}), (v0, "n4", {"paso": "videos"}), (v0, "n5", {"reintentar": "x"}), (v1, "__productos__", [p(6)]), (v1, "n6", {"paso": "proveedor"}), (v1, "__productos__", [p(6), p(11)])]
     monkeypatch.setattr(be, "resultados", lambda db: filas)
     assert [(x["id"], x["intento"]) for x in be.de_antes(None)] == [("2", 2)]  # el 5 ya gastó sus 3 intentos
-    assert be.ya_vistos(None) == {"2", "3", "4", "5", "6"}  # el 1 se cayó antes de la corrección: se vuelve a mirar
-    xs = be.armar_lista(None, [], lambda ya, qs: [p(7, precio=30), p(8, precio=9)], lambda ya, qs: [p(9), {**p(10), "nombre": "n7"}], 11)
-    assert [x["id"] for x in xs] == ["2", "7", "9", "10"] and xs[3]["nombre"] == "n7 bis"
+    assert be.ya_vistos(None) == {"2", "3", "4", "5", "6"}  # el 11 quedó sin revisar; el 1 se cayó antes de la corrección: se vuelve a mirar
+    gira = [False]
+    monkeypatch.setattr(be, "giro", lambda db: gira[0])
+    monkeypatch.setattr(be, "de_la_tienda", lambda db: [p(20), p(3)])
+    lista = lambda: be.armar_lista(None, [], lambda ya, qs: [p(12, precio=15, vendidos=9000), p(7, precio=30), p(8, precio=9)], lambda ya, qs: [p(9), {**p(10), "nombre": "n7"}], 11)
+    xs = lista()
+    assert [x["id"] for x in xs] == ["20", "2", "7", "9", "12", "10"] and xs[5]["nombre"] == "n7 bis"  # lo de la casa, lo pendiente y lo de precio cómodo primero
+    gira[0] = True
+    assert [x["id"] for x in lista()] == ["20", "9", "10", "7", "12", "2"]  # cambio de rumbo: primero los que ya tienen proveedor
+
+
+def test_sin_cupo_de_cj_la_busqueda_sigue(monkeypatch):
+    """23-dic, 13:50: CJ (el auxiliar) sin cupo paraba toda la búsqueda aunque AliExpress respondiera."""
+    from trabajador import proveedores as pr
+    import radar
+    monkeypatch.setattr(radar, "cj_sin_cupo", lambda: True)
+    ops, por = pr.opciones({**P}, "t", None, None, None, bajar=lambda u: b"x", ae=lambda p, r: ([], ["sin stock suficiente"] * 3))
+    assert not ops and por.startswith("sin stock suficiente") and "cupo de CJ" in por
+    xs = {f"p{i}": {"paso": "proveedor", "motivo": "sin proveedor: " + por} for i in range(12)}
+    assert be.salud(xs) == ""
+    r, _ = _probar(monkeypatch, [])
+    ops, por = pr.opciones({**P}, "t", None, None, None, bajar=lambda u: b"x", ae=lambda p, r: ([_op()], []))
+    assert ops and not por
+
+
+@pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
+def test_tercera_puerta_lo_que_ya_tuvo_la_tienda():
+    db = _db()
+    d = {"producto": "carrito", "titulo": "Rolling Cart 3 Tier", "url": "https://www.tiktok.com/shop/pdp/1729384756102938475", "img": "i", "precio": 39.0, "valido": True}
+    for v, x in (("u209901010000", d), ("u209901020000", {**d, "url": "https://x/1729384756102938999", "valido": False})):
+        db.execute("INSERT INTO bm.ensayo_shop (version, clave, orden, datos) VALUES (%s,'carrito',1,%s) ON CONFLICT (version, clave) DO UPDATE SET datos=EXCLUDED.datos", (v, json.dumps(x)))
+    try:
+        ids = [x["id"] for x in be.de_la_tienda(db)]
+        assert "1729384756102938475" in ids and "1729384756102938999" not in ids and be.giro(db) is False
+    finally:
+        db.execute("DELETE FROM bm.ensayo_shop WHERE version LIKE 'u2099%'")
+
+
+@pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
+def test_cambia_de_rumbo_en_vez_de_terminar_una_lista_mala(monkeypatch):
+    from trabajador import ensayo_usa as eu
+    db = _db()
+    monkeypatch.setattr(eu, "_EN_CORRIDA", [False])
+    monkeypatch.setattr(be, "META_DIAS", 99)
+    malo = {"titulo": "x", "valido": False, "paso": "proveedor", "motivo": "sin stock suficiente", "videos": [], "proveedor": {"ok": False}}
+    ps = [{**P, "id": f"r{i}", "nombre": f"r{i}"} for i in range(40)]
+    av = []
+    uno = lambda p, t, w: {**malo, "producto": p["nombre"]}
+    v, _ = be.pendiente(db)
+    r = be.correr(db, v, lambda ya, qs: ps, "t", uno, av.append)
+    assert r["vistos"] == 18 and not r["alto"] and "Cambié de rumbo" in av[-1]
+    assert be.pendiente(db)[0]  # la siguiente arranca enseguida
+    assert "r30" not in be.ya_vistos(db)  # y lo que no alcanzó a revisar no se pierde
+    _db()
+    v = be.pendiente(db)[0]
+    r = be.correr(db, v, lambda ya, qs: ps[:20], "t", uno, av.append, buscar_catalogo=lambda ya, qs: [{**ps[30], "fijo": {"pid": "1"}}])
+    assert r["vistos"] == 21  # si la lista ya trae la segunda puerta, se termina
+    _db()

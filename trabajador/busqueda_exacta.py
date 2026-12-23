@@ -56,7 +56,9 @@ def en_cj(p, tok, por_imagen=None, por_nombre=None, bajar=None, comparar=None):
     from trabajador import video_del_producto as vdp
     bajar = bajar or ia.bajar_imagen
     por_nombre, en = por_nombre or gestor.cj_por_nombre, p.get("en") or p["titulo"][:40]
-    cands = list((por_imagen or gestor.cj_por_imagen)(tok, p["img"]) or []) + list(por_nombre(tok, en, "US") or []) + list(por_nombre(tok, en) or [])
+    cands = list((por_imagen or gestor.cj_por_imagen)(tok, p["img"]) or [])
+    if len(cands) < 3:  # la búsqueda por nombre cuesta 60 puntos del cupo de CJ: solo si la foto no trajo suficientes
+        cands += list(por_nombre(tok, en) or [])
     vistos = {}
     for c in cands:
         if c.get("img"):
@@ -173,6 +175,7 @@ def mas_publicaciones(p, buscar=None, mismos=None, bajar=None, maximo=2):
     bajar = bajar or ia.bajar_imagen
     xs = [x for x in (buscar or vdp.shop_buscar)(p.get("en") or p["titulo"][:50], "US") if x["id"] != str(p.get("id"))][:16]
     m = (mismos or vdp.mismos)(bajar(p["img"]), [bajar(x["img"]) for x in xs], "fotos de productos de TikTok Shop") if xs else {}
+    p["parecidos"] = [xs[i] for i, t in m.items() if t != "igual"][:5]
     return sorted([xs[i] for i, t in m.items() if t == "igual"], key=lambda x: -(x.get("vendidos") or 0))[:maximo]
 
 
@@ -244,15 +247,17 @@ def probar(p, tok, version="x", f=None, anotar=None):
     ops, por_que = ops_de(p)
     if not ops:
         r["proveedor"]["motivo"] = por_que
-        if proveedores.NO_CONTESTA in por_que:
+        if proveedores.NO_CONTESTA in por_que or proveedores.FALTA_CJ in por_que:
             r["reintentar"] = por_que
         return fin("sin proveedor: " + por_que, "proveedor")
     if p.get("fijo"):  # segunda puerta: ya hay proveedor; ¿alguien lo vende en TikTok Shop, a cuánto y con qué videos?
         hermanos = f["mas"](p)
-        if not hermanos:
+        cerca = [x for x in p.get("parecidos") or [] if x.get("precio")]
+        if not hermanos and not cerca:
             return fin("nadie vende este mismo producto en TikTok Shop", "videos")
-        precios = sorted(float(x.get("precio") or 0) for x in hermanos if x.get("precio"))
-        p = {**p, "precio": precios[len(precios) // 2] if precios else 0.0, "url": hermanos[0]["url"], "vendidos": hermanos[0].get("vendidos") or 0}
+        # sin publicación idéntica todavía puede haber videos virales del producto: se buscan por la frase, con el precio de los parecidos
+        precios = sorted(float(x["precio"]) for x in hermanos or cerca if x.get("precio"))
+        p = {**p, "precio": precios[len(precios) // 2] if precios else 0.0, "url": (hermanos or cerca)[0]["url"], "vendidos": (hermanos or cerca)[0].get("vendidos") or 0}
         r.update(precio=p["precio"], url=p["url"], vendidos=p["vendidos"])
         ops = proveedores.a_precio(ops, p) if p["precio"] else []
         if not ops:
@@ -488,8 +493,9 @@ def pendiente(db):
         vuelve = reacciones.cuando_volver(fines[0][0].get("por_que"), cuando)
         if dt.datetime.now(dt.timezone.utc) < vuelve:
             return None, f"paró por una falla ({fines[0][0].get('por_que')}); vuelve a intentar a las {vuelve.astimezone(dt.timezone(dt.timedelta(hours=-5))):%H:%M}"
-    if fines and not fines[0][0].get("validos") and fines[0][1] < 0.5:
-        return None, "la última no validó nada: espero media hora antes de otra"
+    if fines and not fines[0][0].get("validos") and fines[0][1] < 0.15 and not (
+            str(fines[0][0].get("por_que")).startswith(CAMBIO) and not (len(fines) > 1 and str(fines[1][0].get("por_que")).startswith(CAMBIO))):
+        return None, "la última no validó nada: espero diez minutos antes de otra"
     if sum(int(d.get("usados") or 0) for d, _ in fines) >= CREDITOS_DIA:
         return None, "se llegó al tope de créditos del día"
     return f"x{dt.datetime.now(dt.timezone.utc):%Y%m%d%H%M%S}b", None  # b: proveedor primero (las del 23-dic en la mañana, solo con CJ, no cuentan)
@@ -513,8 +519,9 @@ def de_antes(db):
     for v, p, x in ult.values():
         if x.get("valido"):
             continue
-        if x.get("reintentar") and int(p.get("intento") or 1) < INTENTOS:
-            out.append({**p, "intento": int(p.get("intento") or 1) + 1})
+        n = int(p.get("intento") or 1)
+        if x.get("reintentar") and ("cupo" in str(x["reintentar"]) or n < INTENTOS):  # esperar el cupo no gasta intentos
+            out.append({**p, "intento": n + ("cupo" not in str(x["reintentar"])), "falta_cj": "cupo" in str(x["reintentar"])})
         elif x.get("casi") and v < hace7:
             out.append({**p, "intento": 1})
     return out[:30]
@@ -522,25 +529,56 @@ def de_antes(db):
 
 def ya_vistos(db):
     viejo = f"x{dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=OLVIDO_DIAS):%Y%m%d%H%M%S}"
-    ps, malos = {}, set()
+    ps, malos, vistos = {}, set(), set()   # solo cuenta lo que SÍ se revisó: lo que quedó en lista al parar no se pierde
     for v, c, x in resultados(db):
         if v < viejo:
             continue
         if c == "__productos__":
             ps.update({(v, p["nombre"]): str(p.get("id")) for p in x})
-        elif not c.startswith("__") and v < REVISION and x.get("paso") in ("proveedor", "error"):
-            malos.add((v, c))
-    return {i for k, i in ps.items() if k not in malos}
+        elif not c.startswith("__"):
+            vistos.add((v, c))
+            if v < REVISION and x.get("paso") in ("proveedor", "error"):
+                malos.add((v, c))
+    return {i for k, i in ps.items() if k in vistos and k not in malos}
+
+
+PRECIO_COMODO = 25.0
+
+
+def giro(db):
+    """¿La corrida anterior terminó en cambio de rumbo?"""
+    f = db.execute("SELECT datos->>'por_que' FROM bm.ensayo_shop WHERE version LIKE 'x20%%b' AND clave='__fin__' ORDER BY creado DESC LIMIT 1").fetchone()
+    return bool(f and str(f[0]).startswith(CAMBIO))
+
+
+def de_la_tienda(db):
+    """Tercera puerta: los productos que la tienda ya tuvo. Sus videos ya ganaron una vez; falta comprobar, con las reglas de hoy, que
+    haya un proveedor con exactamente ese producto. Pasan por las mismas pruebas que cualquiera y se miran una sola vez."""
+    out = {}
+    for (d,) in db.execute("SELECT datos FROM bm.ensayo_shop WHERE version LIKE 'u20%%' AND left(clave, 2) <> '__' AND datos->>'valido' = 'true' ORDER BY version DESC").fetchall():
+        x = d if isinstance(d, dict) else json.loads(d)
+        i = (re.findall(r"\d{12,}", str(x.get("url") or "")) or [""])[-1]
+        if i and x.get("img") and x.get("titulo") and i not in out:
+            out[i] = {"id": i, "nombre": x.get("producto") or x["titulo"][:50], "titulo": x["titulo"], "en": x.get("en") or x.get("consulta") or x["titulo"][:40], "url": x["url"], "img": x["img"],
+                      "precio": float(x.get("precio") or 0), "vendidos": x.get("vendidos") or 0, "consulta": x.get("consulta")}
+    return list(out.values())
 
 
 def armar_lista(db, qs, buscar, buscar_catalogo, precio_min):
     """Las dos puertas juntas: de lo más vendido al proveedor, y del proveedor a lo más vendido. Primero, lo que quedó pendiente."""
-    ya, antes = ya_vistos(db), de_antes(db)
+    import radar
+    ya, sin_cj = ya_vistos(db), radar.cj_sin_cupo()
+    antes = [p for p in de_antes(db) if not (sin_cj and p.get("falta_cj"))]   # lo que solo espera a CJ vuelve cuando CJ tenga cupo
+    casa = [p for p in de_la_tienda(db) if str(p["id"]) not in ya]
     ps = [p for p in buscar(ya, qs) if not p.get("precio") or p["precio"] >= precio_min]
     cat = [p for p in buscar_catalogo(ya, qs)]
     out, nombres = [], set()
-    mezcla = [x for par in __import__("itertools").zip_longest(ps, cat) for x in par if x]
-    for p in antes + mezcla:
+    ps.sort(key=lambda p: ((p.get("precio") or 0) < PRECIO_COMODO, -(p.get("vendidos") or 0)))   # con envío de EE. UU. y 20 USD de ganancia, lo barato casi nunca da
+    if giro(db):  # cambio de rumbo: de verdad primero los que ya tienen proveedor
+        mezcla = cat + ps
+    else:
+        mezcla = [x for par in __import__("itertools").zip_longest(ps, cat) for x in par if x]
+    for p in casa + (mezcla + antes if giro(db) else antes + mezcla):
         while p["nombre"].lower() in nombres:
             p = {**p, "nombre": p["nombre"] + " bis"}
         nombres.add(p["nombre"].lower())
@@ -559,6 +597,7 @@ def del_catalogo(ya, qs):
         if isinstance(e, KeyboardInterrupt):
             raise
         tok = ""
+    radar.RESERVA[0] = radar.CUPO_TIENDA
     xs, out = proveedores.catalogo(qs, tok, ya, cj_get=radar.cj_get), []
     for k in range(0, len(xs), 80):
         out += eu._filtrar(ojos, xs[k:k + 80])
@@ -596,9 +635,12 @@ def _limpios(db, version):
     return {k: v for k, v in eu.leer_version(db, version).items() if not k.startswith("__")}
 
 
+CAMBIO = "cambio de rumbo"
+
+
 def por_que_parar(db, datos):
     """Motivo para no tomar más productos, o ''."""
-    from trabajador import ensayo_usa as eu, video_del_producto as vdp
+    from trabajador import ensayo_usa as eu, reacciones, video_del_producto as vdp
     n = videos_por_delante(db)
     if n >= META_DIAS * eu.POR_DIA_REAL:
         return f"meta cumplida: {n} videos comprobados"
@@ -608,7 +650,13 @@ def por_que_parar(db, datos):
     if quedan is not None and quedan < CREDITOS_MIN:
         return "quedan pocos créditos"
     mal = salud(datos)
-    return f"FALLA: {mal}" if mal else ""
+    if mal:
+        return f"FALLA: {mal}"
+    r = reacciones.resumen_de(datos.values())
+    total = sum(r.values())
+    if total >= 18 and not r.get("valido") and r.get("proveedor", 0) >= 0.75 * total and not any(p.get("fijo") for p in eu.leer_version(db, eu.VERSION).get("__productos__") or []):
+        return f"{CAMBIO}: {r['proveedor']} de {total} se cayeron en el proveedor"   # no terminar una lista que ya se ve que no da
+    return ""
 
 
 def obrero(db, version, tok=None, probar_fn=None, enviar=None):
@@ -701,6 +749,10 @@ def correr(db, version, buscar=None, tok=None, probar_fn=None, enviar=None, pens
            "usados": sum(int(x.get("creditos") or 0) for x in datos.values()) + POR_TANDA, "por_que": alto, "alto": alto.startswith("FALLA"),
            "por_delante": videos_por_delante(db)}
     eu.guardar(db, "__fin__", 9999, fin)
+    if alto.startswith(CAMBIO):
+        reacciones.anotar(db, "cambio_de_rumbo", alto.split(": ", 1)[1], True)
+        enviar(f"🔀 Cambié de rumbo: {alto.split(': ', 1)[1]}. En vez de terminar esa lista, empiezo por proveedores que ya cumplen y les busco los videos.")
+        return {"nota": alto, **fin}
     if fin["alto"]:
         reacciones.anotar(db, reacciones.clase_de_falla(alto), alto)
         reacciones.repetida(db, alto.replace("FALLA: ", ""), enviar)
@@ -828,6 +880,8 @@ def pagina(db, medios_url=None, activar_url=""):
 
 def _solo_gratis():
     import ia
+    import radar
+    radar.RESERVA[0] = radar.CUPO_TIENDA  # la búsqueda nunca se come el cupo de CJ que la tienda necesita para vigilar stock y ventas
     if "busqueda_exacta_solo_gratis" not in ia._SIN_SALDO:
         ia._SIN_SALDO.append("busqueda_exacta_solo_gratis")
     ia.AGUANTE[0] = 70  # trabajo largo: espera el cupo por minuto en vez de rendirse

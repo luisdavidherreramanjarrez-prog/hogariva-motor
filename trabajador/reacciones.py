@@ -21,6 +21,7 @@ SQL = """CREATE TABLE IF NOT EXISTS bm.reacciones (
 REGLAS = {
     "no_contesta": ("AliExpress deja de contestar unos segundos", "Insiste hasta 5 veces con pausas; nunca lo cuenta como «sin stock»"),
     "segunda_puerta": ("Lo más vendido de TikTok no siempre tiene proveedor", "Busca también al revés: parte de lo que ya está en bodegas de EE. UU. y le busca los videos"),
+    "cambio_de_rumbo": ("De los primeros 18 productos ninguno valida y 3 de cada 4 no tienen proveedor", "No termina esa lista: arranca otra que parte de proveedores que ya cumplen"),
     "sin_eeuu": ("El producto existe, pero nadie lo tiene en EE. UU. y desde China tarda más de 7 días",
                  "Vuelve a buscar solo en bodegas de EE. UU. con el nombre que le ponen los vendedores"),
     "pocos_vendedores": ("Los primeros vendedores no tienen stock o salen caros", "Mira a los siguientes 12 vendedores, del más barato al más caro"),
@@ -28,6 +29,7 @@ REGLAS = {
     "faltan_videos": ("Hay menos de 6 videos ganadores", "Los busca en otras tiendas que venden lo mismo y en la búsqueda de TikTok"),
     "no_se_pudo_mirar": ("La IA, el audio o el proveedor no contestó", "No lo descarta: lo deja pendiente y lo revisa otra vez, hasta 3 veces"),
     "casi": ("Se quedó en 1 o 2 videos ganadores", "Lo vuelve a mirar en 7 días, porque salen videos nuevos"),
+    "sin_cupo_cj": ("Se acabó el cupo diario de consultas de CJ", "Sigue solo con AliExpress, que es el principal, y deja anotado lo que falta mirar en CJ para cuando se renueve"),
     "sin_ia": ("Se acabó el cupo gratis de la IA", "Para y sigue sola cuando Google renueva el cupo, a las 3 a. m. de Colombia"),
     "proveedores_caidos": ("AliExpress y CJ no responden", "Para y reintenta en 30 minutos"),
     "medicion_danada": ("No se pueden leer los números de los videos", "Para antes de descartar productos buenos, reintenta en 3 horas y avisa"),
@@ -49,6 +51,8 @@ def anotar(db, regla, detalle="", sirvio=None):
 
 def clase_de_falla(motivo):
     m = str(motivo or "")
+    if "cupo de CJ" in m:
+        return "sin_cupo_cj"
     if "IA" in m:
         return "sin_ia"
     if "proveedores no responden" in m:
@@ -62,12 +66,14 @@ def cuando_volver(motivo, desde):
     if c == "sin_ia":
         t = desde.astimezone(dt.timezone.utc).replace(hour=CUPO_IA_UTC, minute=5, second=0, microsecond=0)
         return t if t > desde else t + dt.timedelta(days=1)
-    return desde + (dt.timedelta(minutes=30) if c == "proveedores_caidos" else dt.timedelta(hours=3))
+    return desde + {"proveedores_caidos": dt.timedelta(minutes=30), "sin_cupo_cj": dt.timedelta(0)}.get(c, dt.timedelta(hours=3))
 
 
 def repetida(db, motivo, enviar, veces=3):
     """Avisa una sola vez al día si la misma falla ya paró la búsqueda `veces` veces."""
     c = clase_de_falla(motivo)
+    if c in ("sin_cupo_cj", "sin_ia"):  # esperar un cupo no es una falla que haya que mostrarle a nadie
+        return False
     n = db.execute("SELECT count(*) FROM bm.reacciones WHERE regla=%s AND creado > now() - interval '24 hours'", (c,)).fetchone()[0]
     if n < veces or db.execute("SELECT 1 FROM bm.reacciones WHERE regla='se_repite' AND detalle LIKE %s AND creado > now() - interval '24 hours'", (c + "%",)).fetchone():
         return False
