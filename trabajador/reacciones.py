@@ -21,6 +21,7 @@ SQL = """CREATE TABLE IF NOT EXISTS bm.reacciones (
 REGLAS = {
     "no_contesta": ("AliExpress deja de contestar unos segundos", "Insiste hasta 5 veces con pausas; nunca lo cuenta como «sin stock»"),
     "segunda_puerta": ("Lo más vendido de TikTok no siempre tiene proveedor", "Busca también al revés: parte de lo que ya está en bodegas de EE. UU. y le busca los videos"),
+    "cambio_de_rumbo": ("De los primeros 18 productos ninguno valida y 3 de cada 4 no tienen proveedor", "No termina esa lista: arranca otra que parte de proveedores que ya cumplen"),
     "sin_eeuu": ("El producto existe, pero nadie lo tiene en EE. UU. y desde China tarda más de 7 días",
                  "Vuelve a buscar solo en bodegas de EE. UU. con el nombre que le ponen los vendedores"),
     "pocos_vendedores": ("Los primeros vendedores no tienen stock o salen caros", "Mira a los siguientes 12 vendedores, del más barato al más caro"),
