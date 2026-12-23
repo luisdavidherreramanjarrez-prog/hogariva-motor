@@ -97,8 +97,12 @@ def revisar(p, coh=None):
             probs.append(("titulo", f"el título no dice la verdad ({t['motivo'] or 'número que no coincide'})", t["titulo"]))
     # 2c. 21-dic: cada promesa de la descripción tiene que tener respaldo
     if hasattr(coh, "revisar_bullets") and p["fotos"] and coh.bullets_de(p["html"]):
-        b = coh.revisar_bullets(p.get("_titulo") or p["titulo"], coh.bullets_de(p["html"]), prov or "",
+        medida = p["mf"].get("medidas") or ""  # 22-dic: comprobada con la foto de medidas del proveedor (la IA no la ve)
+        b = coh.revisar_bullets(p.get("_titulo") or p["titulo"], coh.bullets_de(p["html"]),
+                                (f"VERIFIED size: {medida}. " if medida else "") + (prov or ""),
                                 [coh._imagen(u) for u in p["fotos"][:3]])
+        if medida and b["ok"] is False and b["bullets"]:
+            b = {**b, "bullets": coh.con_medida(b["bullets"], medida)}
         if b["ok"] is False and b["bullets"]:
             p["_bullets"] = b["bullets"]
             probs.append(("textos", f"la descripción promete cosas sin respaldo ({b['motivo'] or 'revisado'})", "; ".join(b["bullets"])))

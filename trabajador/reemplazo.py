@@ -81,6 +81,7 @@ def aplicar(gql, tok, producto_id, pv, html, viejas=()):
         sobran.append("variante")
     if not pv.get("vid"):
         sobran.append("cj_vid")
+    sobran.append("medidas")  # 22-dic: era la medida comprobada del proveedor anterior
     borrar = [{"ownerId": producto_id, "namespace": "hogariva", "key": k} for k in dict.fromkeys(sobran) if k in viejas]
     r = gql(tok, "mutation($p: ProductUpdateInput!, $m: [MetafieldsSetInput!]!) { productUpdate(product: $p) "
                  "{ userErrors { message } } metafieldsSet(metafields: $m) { userErrors { message } } }",
@@ -158,7 +159,9 @@ def intentar(db, gql, tok, producto_id, por_que, buscar_fn=None, unidades_fn=Non
             pv, motivo = None, "el que encontré no tiene más stock que el de ahora"
     if not pv:
         return f"• {d['title'][:50]}: {por_que}. Busqué otro proveedor y {motivo} → queda Agotado (nadie paga sin proveedor); mañana lo intento otra vez", False
-    err = aplicar(gql, tok, producto_id, pv, d.get("descriptionHtml") or "", viejas=tuple(mf))
+    from trabajador import coherencia
+    err = aplicar(gql, tok, producto_id, pv, coherencia.sin_medida(d.get("descriptionHtml") or "", mf.get("medidas")),
+                  viejas=tuple(mf))
     if not err and (pv.get("_de_respaldo") or quedan is not None):  # el que se agotó queda al final (puede reponer)
         resto = resto if pv.get("_de_respaldo") else pv.get("respaldos") or []
         viejo = {"fuente": mf.get("proveedor"), "pid": actual, "vid": mf.get("cj_vid"), "variante": mf.get("variante"),

@@ -13,6 +13,7 @@ Este módulo revisa, con las IA gratis (sin Claude):
      real de comprarlas sueltas; el Buy 2 ahorra de verdad.
 Si la IA no responde, se queda del lado seguro: solo la foto principal del proveedor y el producto NO se da por bueno.
 """
+import html as _h
 import json
 import re
 
@@ -187,9 +188,26 @@ def bullets_de(html):
 
 
 def cambiar_bullets(html, bullets):
-    import html as _h
     ul = "<ul>\n" + "\n".join(f"<li>{_h.escape(b)}</li>" for b in bullets) + "\n</ul>"
     return re.sub(r"<ul>.*?</ul>", ul, html, count=1, flags=re.S) if "<ul>" in str(html) else ul + str(html or "")
+
+
+def con_medida(bullets, medida):
+    """22-dic: la medida comprobada (metacampo `medidas`) nunca se pierde en una corrección de la IA: va de primera, sin
+    otra línea de medidas que la contradiga."""
+    medida = str(medida or "").strip()
+    if not medida:
+        return list(bullets or [])
+    otra = re.compile(r"\d\s*(in|inch|inches|ft|cm)\b.*\b(wide|deep|tall|long|high)\b", re.I)
+    return [medida] + [b for b in bullets or [] if b != medida and not otra.search(str(b))]
+
+
+def sin_medida(html, medida):
+    """Al cambiar de proveedor la medida vieja deja de estar comprobada: se quita esa línea y nada más."""
+    bs = [_h.unescape(b) for b in bullets_de(html)]
+    if not medida or medida not in bs or len(bs) < 2:
+        return html
+    return cambiar_bullets(html, [b for b in bs if b != medida])
 
 
 def revisar_titulo(titulo, proveedor, fotos, ver=None):
