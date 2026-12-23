@@ -304,9 +304,31 @@ def test_lo_pendiente_vuelve_primero(monkeypatch):
     p = lambda i, **k: {**P, "id": str(i), "nombre": f"n{i}", **k}
     v0, v1 = "x20261220000000b", "x29990101000000b"
     filas = [(v0, "__productos__", [p(1), p(2), p(3), p(4), p(5, intento=3)]), (v0, "n1", {"paso": "proveedor", "motivo": "sin stock"}), (v0, "n2", {"paso": "videos", "reintentar": "x"}),
-             (v0, "n3", {"valido": True}), (v0, "n4", {"paso": "videos"}), (v0, "n5", {"reintentar": "x"}), (v1, "__productos__", [p(6)]), (v1, "n6", {"paso": "proveedor"})]
+             (v0, "n3", {"valido": True}), (v0, "n4", {"paso": "videos"}), (v0, "n5", {"reintentar": "x"}), (v1, "__productos__", [p(6)]), (v1, "n6", {"paso": "proveedor"}), (v1, "__productos__", [p(6), p(11)])]
     monkeypatch.setattr(be, "resultados", lambda db: filas)
     assert [(x["id"], x["intento"]) for x in be.de_antes(None)] == [("2", 2)]  # el 5 ya gastó sus 3 intentos
-    assert be.ya_vistos(None) == {"2", "3", "4", "5", "6"}  # el 1 se cayó antes de la corrección: se vuelve a mirar
+    assert be.ya_vistos(None) == {"2", "3", "4", "5", "6"}  # el 11 quedó sin revisar; el 1 se cayó antes de la corrección: se vuelve a mirar
     xs = be.armar_lista(None, [], lambda ya, qs: [p(7, precio=30), p(8, precio=9)], lambda ya, qs: [p(9), {**p(10), "nombre": "n7"}], 11)
     assert [x["id"] for x in xs] == ["2", "7", "9", "10"] and xs[3]["nombre"] == "n7 bis"
+
+
+@pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
+def test_cambia_de_rumbo_en_vez_de_terminar_una_lista_mala(monkeypatch):
+    from trabajador import ensayo_usa as eu
+    db = _db()
+    monkeypatch.setattr(eu, "_EN_CORRIDA", [False])
+    monkeypatch.setattr(be, "META_DIAS", 99)
+    malo = {"titulo": "x", "valido": False, "paso": "proveedor", "motivo": "sin stock suficiente", "videos": [], "proveedor": {"ok": False}}
+    ps = [{**P, "id": f"r{i}", "nombre": f"r{i}"} for i in range(40)]
+    av = []
+    uno = lambda p, t, w: {**malo, "producto": p["nombre"]}
+    v, _ = be.pendiente(db)
+    r = be.correr(db, v, lambda ya, qs: ps, "t", uno, av.append)
+    assert r["vistos"] == 18 and not r["alto"] and "Cambié de rumbo" in av[-1]
+    assert be.pendiente(db)[0]  # la siguiente arranca enseguida
+    assert "r30" not in be.ya_vistos(db)  # y lo que no alcanzó a revisar no se pierde
+    _db()
+    v = be.pendiente(db)[0]
+    r = be.correr(db, v, lambda ya, qs: ps[:20], "t", uno, av.append, buscar_catalogo=lambda ya, qs: [{**ps[30], "fijo": {"pid": "1"}}])
+    assert r["vistos"] == 21  # si la lista ya trae la segunda puerta, se termina
+    _db()

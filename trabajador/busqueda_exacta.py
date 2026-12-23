@@ -490,7 +490,8 @@ def pendiente(db):
         vuelve = reacciones.cuando_volver(fines[0][0].get("por_que"), cuando)
         if dt.datetime.now(dt.timezone.utc) < vuelve:
             return None, f"paró por una falla ({fines[0][0].get('por_que')}); vuelve a intentar a las {vuelve.astimezone(dt.timezone(dt.timedelta(hours=-5))):%H:%M}"
-    if fines and not fines[0][0].get("validos") and fines[0][1] < 0.5:
+    if fines and not fines[0][0].get("validos") and fines[0][1] < 0.5 and not (
+            str(fines[0][0].get("por_que")).startswith(CAMBIO) and not (len(fines) > 1 and str(fines[1][0].get("por_que")).startswith(CAMBIO))):
         return None, "la última no validó nada: espero media hora antes de otra"
     if sum(int(d.get("usados") or 0) for d, _ in fines) >= CREDITOS_DIA:
         return None, "se llegó al tope de créditos del día"
@@ -525,15 +526,17 @@ def de_antes(db):
 
 def ya_vistos(db):
     viejo = f"x{dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=OLVIDO_DIAS):%Y%m%d%H%M%S}"
-    ps, malos = {}, set()
+    ps, malos, vistos = {}, set(), set()   # solo cuenta lo que SÍ se revisó: lo que quedó en lista al parar no se pierde
     for v, c, x in resultados(db):
         if v < viejo:
             continue
         if c == "__productos__":
             ps.update({(v, p["nombre"]): str(p.get("id")) for p in x})
-        elif not c.startswith("__") and v < REVISION and x.get("paso") in ("proveedor", "error"):
-            malos.add((v, c))
-    return {i for k, i in ps.items() if k not in malos}
+        elif not c.startswith("__"):
+            vistos.add((v, c))
+            if v < REVISION and x.get("paso") in ("proveedor", "error"):
+                malos.add((v, c))
+    return {i for k, i in ps.items() if k in vistos and k not in malos}
 
 
 def armar_lista(db, qs, buscar, buscar_catalogo, precio_min):
@@ -602,9 +605,12 @@ def _limpios(db, version):
     return {k: v for k, v in eu.leer_version(db, version).items() if not k.startswith("__")}
 
 
+CAMBIO = "cambio de rumbo"
+
+
 def por_que_parar(db, datos):
     """Motivo para no tomar más productos, o ''."""
-    from trabajador import ensayo_usa as eu, video_del_producto as vdp
+    from trabajador import ensayo_usa as eu, reacciones, video_del_producto as vdp
     n = videos_por_delante(db)
     if n >= META_DIAS * eu.POR_DIA_REAL:
         return f"meta cumplida: {n} videos comprobados"
@@ -614,7 +620,13 @@ def por_que_parar(db, datos):
     if quedan is not None and quedan < CREDITOS_MIN:
         return "quedan pocos créditos"
     mal = salud(datos)
-    return f"FALLA: {mal}" if mal else ""
+    if mal:
+        return f"FALLA: {mal}"
+    r = reacciones.resumen_de(datos.values())
+    total = sum(r.values())
+    if total >= 18 and not r.get("valido") and r.get("proveedor", 0) >= 0.75 * total and not any(p.get("fijo") for p in eu.leer_version(db, eu.VERSION).get("__productos__") or []):
+        return f"{CAMBIO}: {r['proveedor']} de {total} se cayeron en el proveedor"   # no terminar una lista que ya se ve que no da
+    return ""
 
 
 def obrero(db, version, tok=None, probar_fn=None, enviar=None):
@@ -707,6 +719,10 @@ def correr(db, version, buscar=None, tok=None, probar_fn=None, enviar=None, pens
            "usados": sum(int(x.get("creditos") or 0) for x in datos.values()) + POR_TANDA, "por_que": alto, "alto": alto.startswith("FALLA"),
            "por_delante": videos_por_delante(db)}
     eu.guardar(db, "__fin__", 9999, fin)
+    if alto.startswith(CAMBIO):
+        reacciones.anotar(db, "cambio_de_rumbo", alto.split(": ", 1)[1], True)
+        enviar(f"🔀 Cambié de rumbo: {alto.split(': ', 1)[1]}. En vez de terminar esa lista, empiezo por proveedores que ya cumplen y les busco los videos.")
+        return {"nota": alto, **fin}
     if fin["alto"]:
         reacciones.anotar(db, reacciones.clase_de_falla(alto), alto)
         reacciones.repetida(db, alto.replace("FALLA: ", ""), enviar)
