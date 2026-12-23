@@ -7,7 +7,9 @@ Cada mueble con medidas COMPROBADAS (metacampo `talla`, ver medidas.py) que entr
   2. El código mide los colores en la foto y arma el modelo a tamaño real (nada de "inventar" la forma: solo moldes).
   3. EXAMEN: se dibuja el modelo y la IA lo compara con la foto real, dos veces. Si alguna dice que no es igual, no se publica.
   4. Se sube a Shopify (que crea la versión para iPhone) y se conecta al producto. Se avisa por Telegram con el dibujo.
-Lo que no entra en un molde se queda con el dibujo a escala. Una vez por producto y proveedor (`tres_d_rev`). Costo: 0.
+  5. Si no entra en un molde, se arma PIEZA POR PIEZA (cajas y cilindros): la IA describe las partes, el código revisa que estén
+     unidas y que el total dé la medida real, y el mismo examen decide. Si falla, se corrige con lo que dijo el examen (3 intentos).
+Lo que ni así queda igual se queda con el dibujo a escala, y se avisa por qué. Una vez por producto y proveedor (`tres_d_rev`). Costo: 0.
 """
 import io
 import json
@@ -71,6 +73,26 @@ class Modelo:
                 if s < 0:
                     q, uv, d = q[:, ::-1], uv[:, ::-1], d[:, ::-1]
                 self.rejilla(q, uv, m, luz(q.reshape(-1, 3)) if luz else None, d)
+
+    def cilindro(self, x0, x1, y0, y1, z0, z1, eje, m, lados=28):
+        """Cilindro acostado o parado (eje x, y o z) dentro de esa caja: patas, tubos, ruedas, canecas."""
+        k = "xyz".index(eje)
+        u, v = (k + 1) % 3, (k + 2) % 3
+        c, h = np.array([x0 + x1, y0 + y1, z0 + z1]) / 2, np.array([x1 - x0, y1 - y0, z1 - z0]) / 2
+        a = np.linspace(0, 2 * np.pi, lados + 1)
+        n = np.zeros((lados + 1, 2, 3))
+        n[..., u], n[..., v] = np.cos(a)[:, None] / h[u], np.sin(a)[:, None] / h[v]
+        p = np.zeros_like(n)
+        p[..., u], p[..., v], p[..., k] = np.cos(a)[:, None] * h[u], np.sin(a)[:, None] * h[v], np.array([-h[k], h[k]])[None]
+        largo = a * (h[u] + h[v]) / 2
+        self.rejilla(p + c, np.stack(np.broadcast_arrays(largo[:, None], p[..., k]), -1), m, None, n)
+        for s in (1, -1):
+            t = np.stack([np.zeros((lados + 1, 3)), p[:, 0]], 1)
+            t[..., k] = s * h[k]
+            t = t[::-1] if s > 0 else t
+            nn = np.zeros_like(t)
+            nn[..., k] = s
+            self.rejilla(t + c, t[..., [u, v]], m, None, nn)
 
     def medidas(self):
         P = np.concatenate([x[0] for x in self.mallas])
@@ -179,7 +201,35 @@ def estante(t, f):
     return o
 
 
-MOLDES = {"baul": baul, "cajonera": cajonera, "estante": estante}
+def piezas(t, f):
+    """Armado libre: f["piezas"] = [{forma, x0..z1 de 0 a 1 (x izquierda-derecha, y piso-arriba, z atrás-adelante), eje, color, material}]."""
+    W, H, D = t["w"] * IN, t["h"] * IN, t["d"] * IN
+    o = Modelo()
+    for q in f["piezas"]:
+        c = (q["x0"] * W - W / 2, q["x1"] * W - W / 2, q["y0"] * H, q["y1"] * H, q["z0"] * D - D / 2, q["z1"] * D - D / 2)
+        m = o.mat(q["color"], q["material"])
+        if q["forma"] == "cilindro":
+            o.cilindro(*c, q["eje"], m)
+        else:
+            o.caja(*c, m, .004 if q["material"] != "tela" else .010)
+    return o
+
+
+def unidas(ps, talla, aire=.012):
+    """¿Todas las piezas forman un solo cuerpo? (ninguna flotando: se tocan o casi, a menos de 1.2 cm)."""
+    e = np.array([talla["w"], talla["h"], talla["d"]], float) * IN
+    B = np.array([[[q["x0"], q["y0"], q["z0"]], [q["x1"], q["y1"], q["z1"]]] for q in ps]) * e
+    vistas, cola = {0}, [0]
+    while cola:
+        i = cola.pop()
+        for j in range(len(B)):
+            if j not in vistas and np.all(B[i, 0] - aire <= B[j, 1]) and np.all(B[j, 0] - aire <= B[i, 1]):
+                vistas.add(j)
+                cola.append(j)
+    return len(vistas) == len(B)
+
+
+MOLDES = {"baul": baul, "cajonera": cajonera, "estante": estante, "piezas": piezas}
 
 
 def armar(talla, ficha):
@@ -346,7 +396,7 @@ def _leer(o, fotos):
     if not isinstance(o, dict):
         return None
     m = o.get("molde")
-    if m not in MOLDES or o.get("diferencias"):
+    if m not in MOLDES or m == "piezas" or o.get("diferencias"):
         return {}
     try:
         f = {"molde": m}
@@ -401,6 +451,78 @@ def entender(p, talla, fotos, ver=None):
     return a
 
 
+LIBRE = """These are the photos of ONE product sold as "{titulo}" (model: "{modelo}"). It measures {w} in wide, {d} in deep, {h} in tall.
+Rebuild ONLY the product as a 3D model made of simple parts, like a carpenter's parts list: boxes and cylinders (legs, tubes, wheels).
+Ignore decoration and things placed on it or in it. Coordinates go from 0 to 1 of the total size: x0,x1 left to right seen from the front, y0,y1 from
+floor to top, z0,z1 from the back to the front. Parts must touch each other and together fill the whole size (0 to 1 on the three axes).
+Open baskets or trays = a thin floor plus thin walls. Boards and walls need their real thickness. Repeat every repeated part (4 legs = 4 parts).
+color = a clean spot of that part's color in one photo, without shadow: photo number (from 1) and position from 0 to 1.
+material: tela, madera, metal or plastico. Maximum 60 parts.
+posible = false if the product is soft, irregular, woven, a plant, a garment, a tool with curved shapes, or cannot be recognized when built like this.
+{corrige}Answer ONLY JSON: {{"posible": true, "piezas": [{{"nombre": "left leg", "forma": "caja", "eje": "y", "x0": 0, "x1": 0.05, "y0": 0, "y1": 1, "z0": 0, "z1": 0.1,
+"foto": 1, "x": 0.5, "y": 0.5, "material": "metal"}}]}}"""
+
+
+def leer_piezas(o, talla, fotos):
+    """(ficha o {}, qué está mal). El código no deja pasar piezas flotando, fuera de la medida o con un color que no se pudo medir."""
+    if o.get("posible") is not True:
+        return {}, "no se puede armar con piezas simples"
+    ls = o.get("piezas") if isinstance(o.get("piezas"), list) else []
+    if not 2 <= len(ls) <= 60:
+        return {}, f"The list has {len(ls)} parts; it must have 2 to 60."
+    ps, colores = [], []
+    for i, q in enumerate(ls, 1):
+        try:
+            v = {k: float(q[k]) for k in ("x0", "x1", "y0", "y1", "z0", "z1")}
+            if not all(-.02 <= x <= 1.02 for x in v.values()) or any(v[k + "1"] - v[k + "0"] < .002 for k in "xyz"):
+                return {}, f"Part {i} ({q.get('nombre')}) is outside 0-1 or has no thickness."
+            v = {k: min(1., max(0., x)) for k, x in v.items()}
+            c = _color(fotos[max(1, int(q["foto"])) - 1], q["x"], q["y"])
+        except (KeyError, IndexError, TypeError, ValueError):
+            return {}, f"Part {i} is incomplete."
+        if c is None:
+            return {}, f"The color spot of part {i} ({q.get('nombre')}) is on an edge or shadow; choose a cleaner spot."
+        c = next((x for x in colores if max(abs(a - b) for a, b in zip(x, c)) <= 14), c)  # el mismo color en todas sus piezas
+        colores.append(c)
+        ps.append({**v, "forma": "cilindro" if q.get("forma") == "cilindro" else "caja", "eje": q.get("eje") if q.get("eje") in ("x", "y", "z") else "y",
+                   "color": c, "material": q.get("material") if q.get("material") in MATERIALES else "plastico"})
+    for k, n in (("x", "width"), ("y", "height"), ("z", "depth")):
+        a, b = min(q[k + "0"] for q in ps), max(q[k + "1"] for q in ps)
+        if a > .03 or b < .97:
+            return {}, f"Together the parts do not fill the whole {n} (they go from {a:.2f} to {b:.2f})."
+        for q in ps:  # el total da la medida exacta
+            q[k + "0"], q[k + "1"] = (q[k + "0"] - a) / (b - a), (q[k + "1"] - a) / (b - a)
+    if not unidas(ps, talla):
+        return {}, "Some parts are floating: every part must touch another one."
+    return {"molde": "piezas", "piezas": ps}, ""
+
+
+def libre(p, talla, fotos, ver=None, intentos=3):
+    """(modelo, dibujo, nota) armado pieza por pieza y aprobado en el examen. (None, None, nota) si no quedó igual; None si la IA no contestó."""
+    if ver is None:
+        import ojos
+        ver = ojos.ver
+    bloques, corrige, nota = [x for i, f in enumerate(fotos, 1) for x in (f"Photo {i}:", f)], "", ""
+    for _ in range(intentos):
+        o = ver(LIBRE.format(titulo=p["titulo"][:120], modelo=str(p["mf"].get("variante") or "")[:100], corrige=corrige, **{k: talla[k] for k in "wdh"}), bloques, max_tokens=6000)
+        if not isinstance(o, dict):
+            return None
+        ficha, nota = leer_piezas(o, talla, fotos)
+        if not ficha and o.get("posible") is not True:
+            break
+        if ficha:
+            m = armar(talla, ficha)
+            if m:
+                jpg = dibujo(m)
+                ok, nota = examen(p["titulo"], fotos[0], jpg, ver)
+                if ok is None:
+                    return None
+                if ok:
+                    return m, jpg, ""
+        corrige = f"Your previous attempt was rejected: {nota or 'it did not look like the product'}. Fix exactly that.\n"
+    return None, None, nota
+
+
 def examen(titulo, foto, jpg, ver=None):
     """¿El modelo es igual al producto real? Las dos revisiones tienen que decir que sí. None = la IA no contestó."""
     if ver is None:
@@ -447,6 +569,7 @@ def subir(gql, tok, producto_id, nombre, titulo, datos, enviar_http=None, espera
 
 
 MAX_POR_VUELTA = 2
+VERSION = "|2"  # si el fabricante aprende algo nuevo, se sube el número y vuelve a mirar los que quedaron sin 3D
 
 
 def correr(db=None, gql=None, tok=None, enviar=None, ver=None, bajar=None, subir_fn=None):
@@ -464,7 +587,7 @@ def correr(db=None, gql=None, tok=None, enviar=None, ver=None, bajar=None, subir
     for p in sc.productos(gql, tok):
         mf = p["mf"]
         actual = mf.get("cj_pid") or mf.get("ae_pid")
-        if not actual or mf.get("tres_d_rev") == actual or mf.get("tres_d"):
+        if not actual or mf.get("tres_d_rev") == actual + VERSION or mf.get("tres_d"):
             continue
         try:
             talla = json.loads(mf.get("talla") or "{}")
@@ -483,16 +606,21 @@ def correr(db=None, gql=None, tok=None, enviar=None, ver=None, bajar=None, subir
                 continue
             o = armar(talla, ficha) if ficha else None
             if o:
-                jpg = dibujo(o)
-                ok, nota = examen(p["titulo"], fotos[0], jpg, ver)
+                ok, nota = examen(p["titulo"], fotos[0], dibujo(o), ver)
                 if ok is None:
                     continue
-                if ok:
-                    fid = (subir_fn or subir)(gql, tok, p["id"], f"hogariva-{p['handle'][:40]}-3d.glb", p["titulo"], glb(o, p["titulo"]))
+                o = o if ok else None
+            if not o:  # no entra en un molde (o no quedó igual): pieza por pieza
+                x = libre(p, talla, fotos, ver)
+                if x is None:
+                    continue
+                o, _, nota = x
+            if o:
+                fid = (subir_fn or subir)(gql, tok, p["id"], f"hogariva-{p['handle'][:40]}-3d.glb", p["titulo"], glb(o, p["titulo"]))
         except Exception as e:
             print("3D:", p["handle"], str(e)[:200], flush=True)
             continue  # se intenta en la próxima vuelta
-        m = [("tres_d_rev", "single_line_text_field", actual)] + ([("tres_d", "file_reference", fid)] if fid else [])
+        m = [("tres_d_rev", "single_line_text_field", actual + VERSION)] + ([("tres_d", "file_reference", fid)] if fid else [])
         r = gql(tok, "mutation($m: [MetafieldsSetInput!]!) { metafieldsSet(metafields: $m) { userErrors { message } } }",
                 {"m": [{"ownerId": p["id"], "namespace": "hogariva", "key": k, "type": t, "value": v} for k, t, v in m]}) or {}
         if (r.get("data", r).get("metafieldsSet") or {}).get("userErrors"):
@@ -502,7 +630,8 @@ def correr(db=None, gql=None, tok=None, enviar=None, ver=None, bajar=None, subir
             enviar(f"🧊 Puse el 3D de «{p['titulo'][:60]}» en su página (a tamaño real y comparado con la foto).\nMíralo: {p['url']}\n"
                    "Si no te convence, dímelo y lo quito.")
         else:
-            print("3D:", p["handle"], "sin 3D:", nota or "no entra en un molde", flush=True)
+            print("3D:", p["handle"], "sin 3D:", nota, flush=True)
+            enviar(f"🧊 «{p['titulo'][:60]}» se queda sin 3D: lo intenté y no quedó igual al real. Su página muestra el dibujo a escala. No tienes que hacer nada.")
     return {"revisados": n, "puestos": puestos}
 
 
