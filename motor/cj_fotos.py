@@ -19,11 +19,8 @@ c={}
 def bf(u):
     if u not in c: c[u]=b(u)
     return c[u]
+from trabajador import usa
 for h,x in json.load(open('motor/prods.json')).items():
-    try:
-        el=[];p={'titulo':x['t'],'fotos':x['f'],'variante':'','mf':x['mf'],'bullets':x['b']}
-        us,m=vi.fotos_del_proveedor(p,(radar.cj_get,tok),bf,None,el.append)
-        r=vi.juzgar_proveedor([bf(u) for u in us],[bf(f) for f in x['f']],x['t'],None,vi.caja_si(p)) if us else (None,m)
-        ok='' if not x['vid'] else 'ACIERTO' if el and str(el[0]['vid'])==x['vid'] else 'FALLO'
-        print("EX prov",h[:30],r,ok,[(v['variantKey']) for v in el],flush=True)
-    except Exception as e: print("EX prov",h[:30],"ERR",str(e)[:150],flush=True)
+    d=radar.cj_get(tok,"/product/query",pid=x['mf']['cj_pid']).get("data") or {}
+    v=next((v for v in d.get("variants") or [] if str(v.get("vid"))==x['vid']),None)
+    print("EX foto",h[:30],vi.es_la_misma_foto({'fotos':x['f']},d,v),len(d.get("productImageSet") or []),type(d.get("productImageSet")).__name__,flush=True)

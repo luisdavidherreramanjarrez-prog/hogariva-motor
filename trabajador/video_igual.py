@@ -252,6 +252,19 @@ SQL_PROV = """CREATE TABLE IF NOT EXISTS bm.proveedor_igual (
   handle text PRIMARY KEY, firma text NOT NULL, igual text, motivo text, visto timestamptz NOT NULL DEFAULT now())"""
 
 
+def es_la_misma_foto(p, d, v=None):
+    """Sin IA: ¿la foto principal de la página ES una foto de esa variante en el proveedor? Si el producto tiene una sola
+    variante, vale todo su álbum. Así un juicio dudoso no frena lo que ya es idéntico."""
+    from trabajador import usa
+    vs = d.get("variants") or []
+    suyas = [(v or {}).get("variantImage")]
+    if len(vs) == 1:
+        otras = d.get("productImageSet") or []
+        suyas = [vs[0].get("variantImage"), d.get("bigImage")] + (otras if isinstance(otras, list) else [])
+    a = usa.huella(p["fotos"][0])
+    return any(usa.parecidas(a, usa.huella(u), 3) for u in dict.fromkeys(u for u in suyas if u)) if a else False
+
+
 def fijar_variante(gql, tok, producto_id, v):
     r = gql(tok, "mutation($m: [MetafieldsSetInput!]!) { metafieldsSet(metafields: $m) { userErrors { message } } }",
             {"m": [{"ownerId": producto_id, "namespace": "hogariva", "key": "cj_vid", "type": "single_line_text_field", "value": str(v["vid"])}]}) or {}
@@ -279,6 +292,10 @@ def revisar_proveedores(db, ps, cj, bajar_foto, ver, avisos, gql=None, tok=None)
             us, motivo = fotos_del_proveedor(p, cj, bajar_foto, ver, guardar) if cj or p["mf"].get("ae_pid") else ([], "CJ no respondió")
             if us:
                 i, motivo = juzgar_proveedor([bajar_foto(u) for u in us], [bajar_foto(x) for x in p["fotos"]], p["titulo"], ver, caja_si(p))
+                if i != "si" and p["mf"].get("cj_pid"):
+                    d = cj[0](cj[1], "/product/query", pid=p["mf"]["cj_pid"]).get("data") or {}
+                    if es_la_misma_foto(p, d, next((v for v in d.get("variants") or [] if str(v.get("vid")) == str(p["mf"].get("cj_vid"))), None)):
+                        i, motivo = "si", "la foto de la página es la del proveedor"
             else:
                 i = None
         except Exception as e:
@@ -382,15 +399,34 @@ def vigente(db, tabla, vid, gql=None, tok=None):
     return False
 
 
-def main():
+CANDADO = 771224
+
+
+def fondo():
     import ia
     if "video_igual_solo_gratis" not in ia._SIN_SALDO:  # nunca gasta el saldo de Anthropic
         ia._SIN_SALDO.append("video_igual_solo_gratis")
     from trabajador import cola
     with cola.conectar() as db:
-        r = correr(db)
-    json.dump(r, open("resultado.json", "w"), ensure_ascii=False, default=str)
+        if db.execute("SELECT pg_try_advisory_lock(%s)", (CANDADO,)).fetchone()[0]:
+            print(correr(db), flush=True)
+
+
+def lanzar():
+    """Mirar videos tarda: corre aparte para no atrasar las publicaciones."""
+    import subprocess
+    from trabajador import cola
+    with cola.conectar() as db:
+        if not db.execute("SELECT pg_try_advisory_lock(%s)", (CANDADO,)).fetchone()[0]:
+            return {"nota": "ya está revisando aparte"}
+        db.execute("SELECT pg_advisory_unlock(%s)", (CANDADO,))
+    subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--fondo"], cwd=str(RAIZ), stdout=open("/tmp/video_igual.log", "a"),
+                     stderr=subprocess.STDOUT, start_new_session=True)
+    return {"nota": "revisión lanzada aparte"}
 
 
 if __name__ == "__main__":
-    main()
+    if "--fondo" in sys.argv:
+        fondo()
+    else:
+        json.dump(lanzar(), open("resultado.json", "w"), ensure_ascii=False)

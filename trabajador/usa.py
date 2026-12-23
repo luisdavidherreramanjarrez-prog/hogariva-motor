@@ -42,6 +42,10 @@ CREATE TABLE IF NOT EXISTS bm.usa_productos (
 CREATE TABLE IF NOT EXISTS bm.usa_videos (
   id serial PRIMARY KEY, orden int, cuenta text, producto text, video text UNIQUE, vende boolean,
   estado text DEFAULT 'pendiente', franja text UNIQUE, publicado timestamptz, creado timestamptz DEFAULT now());
+ALTER TABLE bm.usa_videos ADD COLUMN IF NOT EXISTS igual text;
+ALTER TABLE bm.usa_videos ADD COLUMN IF NOT EXISTS igual_firma text;
+ALTER TABLE bm.usa_videos ADD COLUMN IF NOT EXISTS igual_motivo text;
+ALTER TABLE bm.usa_videos ADD COLUMN IF NOT EXISTS igual_visto timestamptz;
 CREATE TABLE IF NOT EXISTS bm.usa_alias (
   producto text PRIMARY KEY, destino text NOT NULL, motivo text, creado timestamptz DEFAULT now());
 """
@@ -238,6 +242,9 @@ def armar(r):
     if pv.get("respaldos"):  # 21-dic: proveedores de respaldo ya validados (para cambiar solo si se agota)
         mf.append({"namespace": "hogariva", "key": "proveedores_respaldo", "type": "json",
                    "value": json.dumps(pv["respaldos"], ensure_ascii=False)[:60000]})
+    # 22-dic: botón "What's in the box?" (solo lo que se sabe seguro; los productos de antes tienen el detalle a mano)
+    mf.append({"namespace": "hogariva", "key": "caja", "type": "json", "value": json.dumps(
+        {"si": [f"1 × {tx['title']}" + (f" (model: {tx['model']})" if tx.get("model") else "")], "no": []}, ensure_ascii=False)})
     entrada = {"title": tx["title"], "descriptionHtml": descripcion(tx, pv), "vendor": "Hogariva", "status": "ACTIVE",
                "tags": ["hogariva", "usa", "auto-servidor"], "metafields": mf,
                "productOptions": [{"name": OPCION, "values": [{"name": x["optionValues"][0]["name"]} for x in variantes]}],
@@ -586,7 +593,8 @@ def siguiente(db, cuenta=None):
                       "JOIN bm.usa_productos p ON p.producto = v.producto AND p.handle IS NOT NULL "
                       "AND NOT coalesce((p.datos->>'archivado')::boolean, false) "
                       "AND NOT coalesce((p.datos->>'agotado')::boolean, false) "  # 21-dic: sin stock no se anuncia
-                      "WHERE v.estado = 'pendiente' " + ("AND v.cuenta = %s " if cuenta else "") +
+                      "WHERE v.estado = 'pendiente' AND v.igual = 'si' " + (  # 23-dic: solo los que muestran lo que vendemos
+                      "AND v.cuenta = %s " if cuenta else "") +
                       "ORDER BY v.orden, v.id LIMIT 1", ((cuenta,) if cuenta else ())).fetchone()
 
 
@@ -614,6 +622,10 @@ def publicar(t=None):
                 escribir_catalogo(db)  # 22-dic: el de atención ve precio, stock y palabra al día
             except Exception:
                 pass
+            try:
+                fechas_en_tienda(conectar())
+            except Exception as e:
+                print("fechas de videos en la tienda:", str(e)[:200], flush=True)
         return {"nota": "fuera de horario"}
     db = conectar()
     cargar(db)
@@ -648,11 +660,19 @@ def publicar(t=None):
         return {"nota": f"video propio «{o['titulo']}» → " + " + ".join({"A": "Instagram", "B": "Facebook"}[x] for x in listas)}
     f = siguiente(db)
     for _ in range(5):  # 21-dic (Luis): nunca anunciar algo que no hay → stock en vivo antes de publicar
-        if not f or hay_stock(db, f[2]) is not False:
+        if not f:
+            break
+        from trabajador import video_igual  # 23-dic: última comprobación, contra la tienda de este momento
+        if video_igual.vigente(db, "usa_videos", f[0]) and hay_stock(db, f[2]) is not False:
             break
         f = siguiente(db)
-    if not f:
-        return {"nota": "no hay videos con producto en la tienda"}
+    else:
+        f = None  # ninguno pasó las dos comprobaciones
+    if not f:  # 23-dic (Luis): mejor un horario vacío que un video de otro producto
+        from trabajador import semana
+        if semana.marcar(db, f"usa_sin_video_igual:{marca}"):
+            avisar.enviar(f"⏸ A las {marca[-2:]}:00 no salió video: no hay ninguno comprobado del producto exacto. La búsqueda sigue.")
+        return {"nota": "no hay videos comprobados del producto exacto"}
     vid_id, video, producto, url, titulo, datos = f
     datos = datos if isinstance(datos, dict) else json.loads(datos or "{}")
     cuentas = "".join(listas)
@@ -668,6 +688,36 @@ def publicar(t=None):
                  clave=f"usa:reel:{vid_id}:{marca}")
     db.execute("UPDATE bm.usa_videos SET estado='en_cola', franja=%s, publicado=now() WHERE id=%s", (marca, vid_id))
     return {"nota": f"{titulo} → " + " + ".join({"A": "Instagram", "B": "Facebook"}[x] for x in listas)}
+
+
+def fechas_en_tienda(db, gql=None, tok=None):
+    """22-dic (Luis): la página "As seen in our videos" (link del perfil) muestra primero el producto del video más nuevo.
+    Escribe en cada producto (metacampo hogariva.ultimo_video) cuándo salió su último video. Solo escribe lo que cambió y
+    espera 30 minutos, para que el video ya esté en las redes. Devuelve cuántos actualizó."""
+    db.execute("CREATE TABLE IF NOT EXISTS bm.usa_video_tienda (handle text PRIMARY KEY, fecha text NOT NULL)")
+    filas = db.execute("SELECT p.handle, to_char(max(v.publicado) AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') FROM bm.usa_videos v "
+                       "JOIN bm.usa_productos p ON p.producto = v.producto LEFT JOIN bm.usa_video_tienda t ON t.handle = p.handle "
+                       "WHERE p.handle IS NOT NULL AND v.franja IS NOT NULL AND v.publicado < now() - interval '30 minutes' "
+                       "AND coalesce((p.datos->>'archivado')::boolean, false) = false GROUP BY p.handle, t.fecha "
+                       "HAVING t.fecha IS DISTINCT FROM to_char(max(v.publicado) AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI')").fetchall()
+    if not filas:
+        return 0
+    if gql is None:
+        from trabajador import finanzas
+        gql, tok = finanzas.gql, tok or finanzas.token()
+    n = 0
+    for handle, fecha in filas:
+        d = gql(tok, "query($h: String!) { productByIdentifier(identifier: {handle: $h}) { id } }", {"h": handle}) or {}
+        pid = ((d.get("data", d) or {}).get("productByIdentifier") or {}).get("id")
+        if not pid:
+            continue
+        r = gql(tok, "mutation($m: [MetafieldsSetInput!]!) { metafieldsSet(metafields: $m) { userErrors { message } } }",
+                {"m": [{"ownerId": pid, "namespace": "hogariva", "key": "ultimo_video", "type": "single_line_text_field", "value": fecha}]}) or {}
+        if ((r.get("data", r) or {}).get("metafieldsSet") or {"userErrors": [1]}).get("userErrors"):
+            continue
+        db.execute("INSERT INTO bm.usa_video_tienda (handle, fecha) VALUES (%s,%s) ON CONFLICT (handle) DO UPDATE SET fecha = EXCLUDED.fecha", (handle, fecha))
+        n += 1
+    return n
 
 
 def main():
