@@ -130,3 +130,44 @@ def test_corrida_de_ensayo_no_toca_la_tienda(monkeypatch):
     eu.guardar(db, "__fin__", 1, {})
     assert be.pendiente(db)[0] is None  # dos ensayos y para: espera revisión
     db.execute("DELETE FROM bm.ensayo_shop WHERE version LIKE 'x20%'")
+
+
+@pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
+def test_aprobar_un_producto_lo_pasa_a_la_tienda(monkeypatch):
+    """Luis aprueba uno mientras la búsqueda sigue: entran solo ese producto y sus videos exactos, una sola vez."""
+    import psycopg
+    from trabajador import ensayo_usa as eu, usa
+    db = psycopg.connect(host="/tmp/pgt", port=55432, dbname="hogariva", user="hogariva", autocommit=True, options="-c search_path=bm,public")
+    db.execute(eu.SQL)
+    db.execute(usa.SQL)
+
+    def limpiar():
+        db.execute("DELETE FROM bm.ensayo_shop WHERE version LIKE 'x20%' OR version LIKE 'ux20%'")
+        db.execute("DELETE FROM bm.usa_videos WHERE video LIKE 'https://t/_'")
+        db.execute("DELETE FROM bm.usa_productos WHERE producto = 'carrito'")
+    limpiar()
+    monkeypatch.setattr(eu, "_EN_CORRIDA", [False])
+    monkeypatch.setattr(eu, "VERSION", "x20301223")
+    r, _ = _probar(monkeypatch, [_vid(i, "w5") for i in range(4)] + [_vid(9, "k4")])
+    eu.guardar(db, "__productos__", -1, [P])
+    eu.guardar(db, "carrito", 0, r)
+    eu.guardar(db, "malo", 1, {**r, "producto": "malo", "valido": False})
+    # el nombre ya lo usó un producto viejo, y un video estaba en la fila con el equivocado
+    db.execute("INSERT INTO bm.usa_productos (producto, handle) VALUES ('carrito', 'viejo')")
+    db.execute("INSERT INTO bm.usa_videos (orden, cuenta, producto, video, estado, igual) VALUES (1,'A','carrito','https://t/0','pendiente','no')")
+    db.execute("INSERT INTO bm.usa_videos (orden, cuenta, producto, video, estado, publicado) VALUES (2,'A','carrito','https://t/1','publicado',now())")
+    assert "Aprobar" in be.pagina(db, "https://m", "/a") and "Aprobar" not in be.pagina(db, "https://m")
+    assert be.activar(db, "x20301223", "malo")[0] is False
+    assert be.activar(db, "x20301223", "__productos__")[0] is False
+    assert be.activar(db, "x20301223", "carrito") == (True, "carrito 2")
+    assert be.activar(db, "x20301223", "carrito") == (True, "carrito 2")  # doble toque
+    todo = eu.leer_todo(db)
+    assert todo["carrito 2"]["sirven"] == 4 and todo["carrito 2"]["proveedor"]["vid"] == "w5" and "malo" not in todo
+    urls = [c["url"] for c in todo["__calendarios__"] if c["producto"] == "carrito 2"]
+    assert sorted(urls) == [f"https://t/{i}" for i in range(4)]
+    usa.cargar(db)
+    filas = dict(db.execute("SELECT video, producto FROM bm.usa_videos WHERE video LIKE 'https://t/_'").fetchall())
+    assert filas == {"https://t/0": "carrito 2", "https://t/1": "carrito", "https://t/2": "carrito 2", "https://t/3": "carrito 2"}
+    assert db.execute("SELECT igual FROM bm.usa_videos WHERE video='https://t/0'").fetchone()[0] is None  # el juez lo mira otra vez
+    assert "Aprobado" in be.pagina(db, "https://m", "/a") and "<button" not in be.pagina(db, "https://m", "/a")
+    limpiar()

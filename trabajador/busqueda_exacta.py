@@ -305,12 +305,60 @@ def correr(db, version, buscar=None, tok=None, probar_fn=None, enviar=None):
                  "motivo": "error: " + str(e)[:120], "paso": "error", "videos": [], "proveedor": {"ok": False, "motivo": "error"}}
         eu.guardar(db, p["nombre"], i, r)
         validos += bool(r.get("valido"))
+        if r.get("valido"):
+            pv = r.get("proveedor") or {}
+            entro = activar(db, version, p["nombre"])[0] if ACTIVA else False
+            enviar(f"✅ Producto validado: {p['titulo'][:70]}\n{r.get('sirven')} videos del producto exacto · se vende a ${pv.get('venta')} · ganas ${pv.get('ganancia')}\n"
+                   + ("Ya entra a la tienda y a la fila." if entro else "Míralo en el panel (Búsqueda de productos) y toca Aprobar para que entre a la tienda y a la fila."))
         print(f"· {p['nombre']}: {'VALIDADO' if r.get('valido') else r.get('motivo')} · {r.get('minutos')} min · créditos {quedan}", flush=True)
     datos = {k: v for k, v in eu.leer_version(db, version).items() if not k.startswith("__")}
     fin = {"validos": validos, "vistos": len(datos), "creditos": vdp.DETALLE.get("créditos que quedan"), "usados": vdp.DETALLE.get("créditos usados")}
     eu.guardar(db, "__fin__", 9999, fin)
     enviar(resumen(datos, fin))
     return {"nota": f"{validos} validados de {len(datos)}", **fin}
+
+
+# ---------- activar un producto ----------
+def activar(db, version, producto):
+    """Pasa UN producto validado a la tienda y a la fila, sin esperar a que termine la búsqueda (23-dic, Luis: "hoy todo
+    enseguida"). Lo copia, con el calendario de sus videos exactos, a una versión "ux…", que es lo que leen usa.subir y
+    usa.cargar. (True, nombre) o (False, motivo). Tocar dos veces el botón no lo duplica."""
+    from trabajador import ensayo_usa as eu, usa
+    db.execute(usa.SQL)
+    x = eu.leer_version(db, version).get(producto)
+    if not isinstance(x, dict) or producto.startswith("__"):
+        return False, "ese producto ya no está en la búsqueda"
+    if x.get("activado"):
+        return True, x["activado"]
+    if not x.get("valido") or not (x.get("proveedor") or {}).get("ok"):
+        return False, "ese producto no pasó las pruebas"
+    exactos = [v for v in x.get("videos") or [] if v.get("ganador") and v.get("igual") == "si"]
+    if len(exactos) < 3:
+        return False, "no tiene 3 videos del producto exacto"
+    # un nombre que nadie haya usado: el de un producto viejo (u otra variante) no puede heredar su página ni sus videos
+    usados = {str(n).lower() for (n,) in db.execute("SELECT producto FROM bm.usa_productos UNION SELECT producto FROM bm.usa_alias UNION "
+                                                    "SELECT producto FROM bm.usa_videos UNION SELECT clave FROM bm.ensayo_shop WHERE version LIKE 'u%%'").fetchall()}
+    nombre, n = producto, 2
+    while nombre.lower() in usados:
+        nombre, n = f"{producto} {n}", n + 1
+    y = {**x, "producto": nombre, "videos": exactos, "sirven": len(exactos), "ganadores": len(exactos),
+         "venden": sum(1 for v in exactos if v.get("vende"))}
+    destino = f"ux{version[1:]}-{re.sub(r'[^a-z0-9]+', '-', nombre.lower())[:40]}"
+    with db.transaction():
+        for i, (clave, d) in enumerate(((nombre, y), ("__calendario__", eu.calendario([y])))):
+            db.execute("INSERT INTO bm.ensayo_shop (version, clave, orden, datos) VALUES (%s,%s,%s,%s)",
+                       (destino, clave, i, json.dumps(d, ensure_ascii=False, default=str)))
+        # un video exacto que estaba en la fila con el producto equivocado pasa al correcto (los ya publicados no se repiten)
+        db.execute("UPDATE bm.usa_videos SET producto = %s, estado = 'pendiente', franja = NULL, igual = NULL, igual_firma = NULL, igual_motivo = NULL "
+                   "WHERE publicado IS NULL AND video = ANY(%s)", (nombre, [q["url"] for q in exactos]))
+        db.execute("UPDATE bm.ensayo_shop SET datos = %s WHERE version = %s AND clave = %s",
+                   (json.dumps({**x, "activado": nombre}, ensure_ascii=False, default=str), version, producto))
+    try:  # que suba ya, sin esperar la vuelta de cada hora
+        from trabajador import cola
+        cola.encolar(db, "usa_subir", {"modo": "subir"}, clave=f"usa_subir:{destino}")
+    except Exception as err:
+        print("usa_subir:", str(err)[:160], flush=True)
+    return True, nombre
 
 
 PASOS = {"proveedor": "CJ no lo tiene", "videos": "sin 3 videos ganadores", "variante": "el proveedor no tiene el mismo modelo o color", "cuentas": "no dan las cuentas (stock, envío o precio)",
@@ -336,7 +384,7 @@ def resumen(datos, fin):
     return "\n".join(l)
 
 
-def pagina(db, medios_url=None):
+def pagina(db, medios_url=None, activar_url=""):
     """Panel: cada producto con la foto del proveedor al lado de los cuadros de sus videos."""
     from trabajador import ensayo_usa as eu
     e, v = eu._e, _version(db)
@@ -357,6 +405,12 @@ def pagina(db, medios_url=None):
         if pv.get("ok"):
             cab += (f"<p>Proveedor: {e(pv['variante'])} · {pv['stock']:,} unidades · {'🇺🇸 bodega EE. UU.' if pv['origen'] == 'US' else '🇨🇳 China'} · costo ${pv['costo']} + envío ${pv['envio']}"
                     f" + impuestos ${pv.get('arancel') or 0} · se vende a <b>${pv['venta']}</b> (TikTok Shop: ${e(x.get('precio'))}) · ganas <b>${pv['ganancia']}</b></p>")
+        if x.get("activado"):
+            cab += "<p>🟢 <b>Aprobado</b>: ya va para la tienda y la fila.</p>"
+        elif x.get("valido") and activar_url:
+            cab += (f"<form method=post action='{e(activar_url)}' onsubmit=\"this.querySelector('button').disabled=true\"><input type=hidden name=version value='{e(v)}'>"
+                    f"<input type=hidden name=producto value='{e(x['producto'])}'><button style='background:#1d7a46;color:#fff;border:0;border-radius:10px;padding:12px 22px;"
+                    "font-size:16px'>Aprobar: a la tienda y a la fila</button></form>")
         fotos = ""
         if any(y.get("prueba") for y in x.get("videos") or []):
             fotos = f"<div class=g><figure><img src='{e(pv.get('img'))}'><figcaption>LO QUE MANDA EL PROVEEDOR</figcaption></figure>" + "".join(
