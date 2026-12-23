@@ -81,7 +81,7 @@ def aplicar(gql, tok, producto_id, pv, html, viejas=()):
         sobran.append("variante")
     if not pv.get("vid"):
         sobran.append("cj_vid")
-    sobran += ["medidas", "talla", "tres_d"]  # 22-dic: era la medida comprobada del proveedor anterior
+    sobran += ["medidas", "talla", "tres_d", "tres_d_rev"]  # 22-dic: era la medida comprobada del proveedor anterior
     borrar = [{"ownerId": producto_id, "namespace": "hogariva", "key": k} for k in dict.fromkeys(sobran) if k in viejas]
     r = gql(tok, "mutation($p: ProductUpdateInput!, $m: [MetafieldsSetInput!]!) { productUpdate(product: $p) "
                  "{ userErrors { message } } metafieldsSet(metafields: $m) { userErrors { message } } }",
