@@ -62,6 +62,7 @@ TIPOS = {
     "historias_usa":      ("trabajador/historias_usa.py", 10, {}),  # 21-dic: tarjetas de producto con precio en historias  # 21-dic: rendimiento de cada producto en redes  # 21-dic: 7 días buscando proveedor a los archivados  # 21-dic: unidades del proveedor (agota y reabre solo)
     "escucha_usa":        ("trabajador/escucha_usa.py", 25, {}),  # 21-dic: qué dice el mercado de cada producto (IA gratis)
     "pinterest":          ("trabajador/pinterest.py", 15, {}),  # 22-dic: pines del día y listas RSS que lee Pinterest
+    "medidas":            ("trabajador/medidas.py", 15, {}),  # 22-dic: medidas y qué trae la caja, comprobado con el proveedor
     "vias":               ("trabajador/vias.py", 10, {}),  # 22-dic: de dónde llegan visitas, leads y compras
     # 18-dic (Luis): "pasemos al gringo". Productos del ensayo → tienda en inglés; calendario → 8 reels al día (A y B)
     "usa_subir":          ("trabajador/usa.py", 20, {}),
@@ -88,7 +89,7 @@ PROGRAMADAS = [("vigilante", 11, 7), ("aprender", 10, 30), ("retro", 10, 45),
                ]
 PRIMERA = {("vigilante", 11), ("aprender", 10), ("retro", 10)}
 # Trabajos cada N minutos
-PERIODICAS = [("semana_preparar", 30), ("medir_videos", 360), ("memoria_visual", 360), ("finanzas", 60), ("pedidos_ae", 15), ("vigilancia", 5), ("avisar_fichas", 3), ("publicar_tienda", 5), ("ficha_producto", 60), ("panel_tienda", 180), ("ensayo_usa", 30), ("usa_subir", 60), ("usa_publicar", 5), ("renovar_token_ig", 10080), ("subnichos", 60), ("seguimiento", 60), ("especialistas", 15), ("supervisor_catalogo", 360), ("stock_usa", 60), ("rescate", 1440), ("rendimiento_usa", 180), ("historias_usa", 10), ("escucha_usa", 60), ("pinterest", 240), ("respaldos", 180), ("vias", 180)]
+PERIODICAS = [("semana_preparar", 30), ("medir_videos", 360), ("memoria_visual", 360), ("finanzas", 60), ("pedidos_ae", 15), ("vigilancia", 5), ("avisar_fichas", 3), ("publicar_tienda", 5), ("ficha_producto", 60), ("panel_tienda", 180), ("ensayo_usa", 30), ("usa_subir", 60), ("usa_publicar", 5), ("renovar_token_ig", 10080), ("subnichos", 60), ("seguimiento", 60), ("especialistas", 15), ("supervisor_catalogo", 360), ("stock_usa", 60), ("rescate", 1440), ("rendimiento_usa", 180), ("historias_usa", 10), ("escucha_usa", 60), ("pinterest", 240), ("respaldos", 180), ("vias", 180), ("medidas", 30)]
 
 
 def conectar():
