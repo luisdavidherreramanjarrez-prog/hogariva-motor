@@ -394,6 +394,11 @@ def test_fase1_solo_proveedor_y_su_respaldo(monkeypatch):
     r = f1([], "sin stock suficiente · falta mirar en CJ (sin cupo de CJ hoy)")
     assert r["paso"] == "proveedor" and r["reintentar"]
     assert f1(_ops(3), p={**P, "precio": 19.0})["paso"] == "ticket"
+    caro = [{**x, "puesto": 204.18} for x in _ops(2)]
+    r = f1(caro)
+    assert r["paso"] == "caro" and "204.18" in r["motivo"]  # las cajas Lifewit: 204 USD contra 34 en otras tiendas
+    r = f1(caro + [_op("CJ", "US", pid="B", puesto=20.0)])
+    assert [x["pid"] for x in r["ops"]] == ["B"] and r["resumen1"]["respaldos"] == 0
     fijo = {**P, "precio": 0.0, "fijo": {"fuente": "CJ", "pid": "S0"}}
     r = f1(_ops(3), p=fijo, mas=[{"url": "s1", "id": "1", "precio": 52.0}])
     assert r["paso"] == "con_proveedor" and r["p"]["hermanos"] == [{"url": "s1"}] and r["precio"] == 52.0
