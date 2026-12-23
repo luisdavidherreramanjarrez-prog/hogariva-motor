@@ -1,35 +1,32 @@
 import json, sys, time, collections, traceback
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 R = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(R), str(R / "motor")]
-import static_ffmpeg; static_ffmpeg.add_paths()
-import aliexpress as ae, ia, radar, ojos
-ia.AGUANTE[0] = 70
-from trabajador import proveedores as pr, busqueda_exacta as be, ensayo_usa as eu
+import radar
+from trabajador import costos_usa as cu, stock_usa as su
 def ex(*a): print("EX", *a, flush=True)
-ae.token()
-def q1(q):
-    l, d = ae.buscar_texto(q, "US", 20, desde="US")
-    ds = [ae.detalle(ae._primero(x, "itemId"), "US") for x in l[:10]]
-    return q, len(l), sum(1 for d in ds if ae.fallo(d))
-t = time.time()
-with ThreadPoolExecutor(4) as p:
-    for r in p.map(q1, ["shoe rack", "shower caddy", "laundry hamper", "under sink organizer", "bath mat", "coat rack"]): ex("insistir", *r)
-ex(f"{time.time()-t:.0f}s")
 tok = radar.cj_token()
-xs = pr.catalogo(["shoe rack", "storage bench", "drying rack", "shower caddy"], tok, cj_get=radar.cj_get)
-c = collections.Counter(x["fijo"]["fuente"] for x in xs)
-ys = eu._filtrar(ojos, xs)
-ex("catálogo", dict(c), "pasan filtro", len(ys))
-def uno(p):
-    try:
-        ops, m = pr.opciones(p, tok, be.en_cj, radar.cj_get, radar.cj_post)
-        if not ops: return p, None, m
-        pv, m = pr.cuentas({**{k: v for k, v in ops[0].items() if k not in ("vs", "nota")}, "costo": min(float(str(v["variantSellPrice"]).split("-")[0]) for v in ops[0]["vs"]), "stock": 99}, p)
-        return p, (ops[0]["fuente"], ops[0]["origen"], len(ops[0]["vs"]), pv["costo"], pv["envio"], pv["dias"], pv["venta"]), m
-    except Exception: return p, None, traceback.format_exc()[-200:].replace("\n", "/")
-with ThreadPoolExecutor(3) as p:
-    rs = list(p.map(uno, ys))
-for p, o, m in rs: ex(p["fijo"]["fuente"], p["titulo"][:50], "|", o or m)
-ex("con proveedor:", collections.Counter(p["fijo"]["fuente"] for p, o, m in rs if o), "de", collections.Counter(p["fijo"]["fuente"] for p, o, m in rs), "venta<=60:", sum(1 for p, o, m in rs if o and o[-1] <= 60))
+T = collections.Counter(); dias = collections.Counter(); land = []
+for q in ["oil sprayer", "spin mop", "gap cleaning brush", "can opener", "shoe rack", "shower caddy shelf", "kitchen scissors", "drawer organizer"]:
+    d = radar.cj_get(tok, "/product/listV2", page=1, size=20, keyWord=q, orderBy=1) or {}
+    ps = [x for g in (d.get("data") or {}).get("content") or [] for x in g.get("productList") or []][:6]
+    lin = []
+    for k, c in enumerate(ps):
+        inv = radar.cj_get(tok, "/product/stock/getInventoryByPid", pid=c["id"])
+        if q == "oil sprayer" and k == 0: ex("INV", json.dumps(inv)[:900]); ex("LISTA", json.dumps({z: c[z] for z in c if z not in ("description",)})[:900])
+        us, cn = su.unidades(inv, "US"), su.unidades(inv, "CN")
+        v = (radar.cj_get(tok, "/product/query", pid=c["id"]).get("data") or {}).get("variants") or []
+        if not v: lin.append("sin variantes"); continue
+        v0 = min(v, key=lambda z: cu._n(z.get("variantSellPrice")))
+        ops = (radar.cj_post(tok, "/logistic/freightCalculate", {"startCountryCode": "CN", "endCountryCode": "US", "products": [{"quantity": 1, "vid": v0["vid"]}]}) or {}).get("data") or []
+        e = cu.mejor_envio(ops, False)
+        T["todos"] += 1; T["cn>=50"] += (cn or 0) >= 50; T["cn>0"] += (cn or 0) > 0; T["cn None"] += cn is None
+        ok = e and e["max"] <= 7
+        T["envio<=7"] += bool(ok); dias[e["max"] if e else None] += 1
+        costo = cu._n(v0["variantSellPrice"])
+        if ok:
+            tot = costo * 1.4 + 2 + e["usd"]; land.append(tot)
+            T["todo ok"] += (cn or 0) >= 50
+        lin.append(f"[us {us} cn {cn} listado {c.get('listedNum')} ${costo} +{e and e['usd']} {e and e['max']}d {e and e['nombre'][:14]}]")
+    ex(q, " ".join(lin))
+ex(dict(T)); ex("dias", dict(dias)); ex("puesto en EEUU:", sorted(round(x) for x in land))
