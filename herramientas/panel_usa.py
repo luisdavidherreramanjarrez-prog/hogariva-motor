@@ -64,7 +64,7 @@ def estado_video(estado, man):
 
 def proximos(ahora=None, horas=None, n=4):
     from zoneinfo import ZoneInfo
-    horas = horas or [8, 11, 14, 19]
+    horas = horas or [11, 14, 19]
     ahora = ahora or dt.datetime.now(ZoneInfo(NY))
     out, d = [], ahora.date()
     while len(out) < n:
@@ -323,7 +323,8 @@ def leer(db=None, medios=None, ahora=None, conversaciones=None):
     for k in range(7):
         dia = hoy + dt.timedelta(days=k)
         slots = []
-        for h in sorted(horas):
+        # lo que ya salió en un horario que se quitó (el de las 8) se sigue viendo
+        for h in sorted(set(horas) | {int(m[11:13]) for m in por_franja if m.startswith(f"{dia:%Y-%m-%d}:") and m[11:13].isdigit()}):
             t = dt.datetime(dia.year, dia.month, dia.day, h, 0, tzinfo=ZoneInfo(NY))
             marca = f"{dia:%Y-%m-%d}:{h:02d}"
             if marca in por_franja:

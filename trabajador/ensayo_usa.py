@@ -37,7 +37,7 @@ import datetime as _dt
 VERSION = f"u{_dt.date.today().isocalendar()[0]}w{_dt.date.today().isocalendar()[1]:02d}"
 ANTERIOR = "u1"
 CANDADO = 771720
-POR_DIA_REAL = 4           # 4 horarios al día; cada video sale en Instagram y Facebook a la vez
+POR_DIA_REAL = 3           # 3 horarios al día (Luis, 23-dic; antes 4); cada video sale en Instagram y Facebook a la vez
 META_DIAS = 7              # buscar cuando a la fila le quedan 7 días o menos, y sumar más de 7 días nuevos
 ESPERA_SI_FALTA_H = 24     # si una búsqueda no alcanzó la meta, la siguiente espera 24 h (no quemar créditos)
 REGION = "US"

@@ -432,3 +432,27 @@ def test_orden5_dos_fases(monkeypatch):
     assert r["fase"] == 2 and r["vistos"] == 3 and any("Fase 2" in x for x in av)
     assert [x for x in vistos if x[1]] == [("f0", True), ("f2", True), ("f3", True)] and not be.con_proveedor(db)
     _db()
+
+
+@pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
+def test_sigue_la_misma_lista_sin_volver_a_pagarla(monkeypatch):
+    """3 con proveedor, sus videos, y sigue con lo que faltaba de la lista sin volver a pagarla ni repetir."""
+    from trabajador import ensayo_usa as eu
+    db = _db()
+    monkeypatch.setattr(eu, "_EN_CORRIDA", [False])
+    monkeypatch.setattr(be, "META_DIAS", 99)
+    monkeypatch.setattr(be, "REVISION", "x20000101000000b")
+    monkeypatch.setattr(be, "FASE1", 3)
+    ps = [{**P, "id": f"s{i}", "nombre": f"s{i}", "precio": 49.0} for i in range(30)]
+    vistos, pagadas = [], []
+
+    def uno(p, t, w):
+        vistos.append((p["nombre"], bool(p.get("ops"))))
+        if p.get("ops"):
+            return {"producto": p["nombre"], "titulo": "x", "valido": False, "paso": "videos", "motivo": "solo 1", "videos": [], "proveedor": {"ok": False}}
+        return be.fase1(p, t, w, f={"opciones": lambda q: (_ops(3), "")})
+    for n in range(4):
+        v = f"x2099010100000{n}b"
+        be.correr(db, v, lambda ya, qs: pagadas.append(1) or ps, "t", uno, lambda x: None)
+    assert [x for x, f2 in vistos if not f2] == [f"s{i}" for i in range(6)] and len([x for x in vistos if x[1]]) == 6 and len(pagadas) == 1
+    _db()
