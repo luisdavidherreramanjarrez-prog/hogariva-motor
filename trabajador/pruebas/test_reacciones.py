@@ -77,3 +77,41 @@ def test_catalogo_solo_lo_que_puede_dar_cuentas():
     cj = {"data": {"content": [{"productList": [{"id": "C1", "nameEn": "Rack", "bigImage": "b", "sellPrice": "8.5 -- 12", "listedNum": 40}, {"id": "C2", "nameEn": "Sofa", "bigImage": "b", "sellPrice": "300"}]}]}}
     xs = pr.catalogo(["shelf"], "t", {"ae:7"}, cj_get=lambda *a, **k: cj, buscar_ae=lambda q: ae)
     assert {x["id"] for x in xs} == {"ae:5", "cj:C1"} and all(x["fijo"]["pid"] and x["precio"] == 0 for x in xs)
+
+
+def test_cupo_de_cj_no_repite_ni_se_come_la_reserva(monkeypatch, tmp_path):
+    import radar
+    import turnos
+    guardado, llamadas = {}, []
+    monkeypatch.setattr(radar, "CARPETA_CJ", str(tmp_path))
+    monkeypatch.setattr(turnos, "esperar", lambda *a, **k: None)
+    monkeypatch.setattr(turnos, "guardar", lambda n, v: guardado.__setitem__(n, v))
+    monkeypatch.setattr(turnos, "leer", lambda n, h: guardado.get(n, ""))
+    monkeypatch.setattr(radar, "RESERVA", [0])
+
+    class R:
+        status_code = 200
+
+        def json(self):
+            return {"data": {"x": len(llamadas)}, "pointsInfo": {"remaining": 9000}}
+    monkeypatch.setattr(radar.requests, "request", lambda *a, **k: llamadas.append(a[1]) or R())
+    assert radar.cj_get("t", "/product/query", pid="1") == radar.cj_get("t", "/product/query", pid="1") and len(llamadas) == 1
+    radar.cj_get("t", "/product/stock/queryByVid", vid="1"), radar.cj_get("t", "/product/stock/queryByVid", vid="1")
+    assert len(llamadas) == 3  # el stock siempre se pregunta en vivo
+    radar.RESERVA[0] = radar.CUPO_TIENDA  # la búsqueda: quedan 9.000 y la reserva es 10.000
+    assert radar.cj_get("t", "/product/query", pid="2") == {"sin_cupo": True} and len(llamadas) == 3
+    with pytest.raises(pr.NoContesta, match="cupo de CJ"):
+        pr.de_cj({"titulo": "x"}, "t", None, None, None)
+    radar.RESERVA[0] = 0  # la tienda sí puede
+    assert radar.cj_get("t", "/product/query", pid="2")["data"] and re_.clase_de_falla("FALLA: se acabó el cupo de CJ de hoy") == "sin_cupo_cj"
+
+
+def test_el_motivo_dice_la_verdad():
+    assert "habría que venderlo" in pr.motivo_corto(["para ganar 20 USD habría que venderlo a $83.99 y vale $20.00", "para ganar 20 USD habría que venderlo a $91.99 y vale $20.00", "sin stock suficiente"])
+
+
+def test_esperar_cupo_no_gasta_intentos(monkeypatch):
+    from trabajador import busqueda_exacta as be
+    v = "x20301220000000b"
+    monkeypatch.setattr(be, "resultados", lambda db: [(v, "__productos__", [{"id": "1", "nombre": "a", "intento": 3}]), (v, "a", {"paso": "proveedor", "reintentar": "CJ no contestó: se acabó el cupo de CJ de hoy"})])
+    assert [x["intento"] for x in be.de_antes(None)] == [3]

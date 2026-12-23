@@ -56,7 +56,9 @@ def en_cj(p, tok, por_imagen=None, por_nombre=None, bajar=None, comparar=None):
     from trabajador import video_del_producto as vdp
     bajar = bajar or ia.bajar_imagen
     por_nombre, en = por_nombre or gestor.cj_por_nombre, p.get("en") or p["titulo"][:40]
-    cands = list((por_imagen or gestor.cj_por_imagen)(tok, p["img"]) or []) + list(por_nombre(tok, en, "US") or []) + list(por_nombre(tok, en) or [])
+    cands = list((por_imagen or gestor.cj_por_imagen)(tok, p["img"]) or [])
+    if len(cands) < 3:  # la búsqueda por nombre cuesta 60 puntos del cupo de CJ: solo si la foto no trajo suficientes
+        cands += list(por_nombre(tok, en) or [])
     vistos = {}
     for c in cands:
         if c.get("img"):
@@ -513,8 +515,9 @@ def de_antes(db):
     for v, p, x in ult.values():
         if x.get("valido"):
             continue
-        if x.get("reintentar") and int(p.get("intento") or 1) < INTENTOS:
-            out.append({**p, "intento": int(p.get("intento") or 1) + 1})
+        n = int(p.get("intento") or 1)
+        if x.get("reintentar") and ("cupo" in str(x["reintentar"]) or n < INTENTOS):  # esperar el cupo no gasta intentos
+            out.append({**p, "intento": n + ("cupo" not in str(x["reintentar"]))})
         elif x.get("casi") and v < hace7:
             out.append({**p, "intento": 1})
     return out[:30]
@@ -559,6 +562,7 @@ def del_catalogo(ya, qs):
         if isinstance(e, KeyboardInterrupt):
             raise
         tok = ""
+    radar.RESERVA[0] = radar.CUPO_TIENDA
     xs, out = proveedores.catalogo(qs, tok, ya, cj_get=radar.cj_get), []
     for k in range(0, len(xs), 80):
         out += eu._filtrar(ojos, xs[k:k + 80])
@@ -569,6 +573,8 @@ def salud(datos):
     """Motivo para PARAR si una pieza se dañó. El 23-dic una corrida descartó 300 videos porque ya no se podían leer los seguidores:
     parecía que nada servía y era una falla nuestra."""
     xs = [x for x in datos.values() if isinstance(x, dict) and x.get("paso")]
+    if len(xs) >= 6 and sum(1 for x in xs if "cupo de CJ" in str(x.get("motivo"))) >= 0.5 * len(xs):
+        return "se acabó el cupo de CJ de hoy"
     if len(xs) >= 10 and sum(1 for x in xs if "no contestó" in str(x.get("motivo"))) >= 0.7 * len(xs):
         return "los proveedores no responden"
     if len(xs) >= 6 and sum(1 for x in xs if x["paso"] == "error") >= 0.7 * len(xs):
@@ -828,6 +834,8 @@ def pagina(db, medios_url=None, activar_url=""):
 
 def _solo_gratis():
     import ia
+    import radar
+    radar.RESERVA[0] = radar.CUPO_TIENDA  # la búsqueda nunca se come el cupo de CJ que la tienda necesita para vigilar stock y ventas
     if "busqueda_exacta_solo_gratis" not in ia._SIN_SALDO:
         ia._SIN_SALDO.append("busqueda_exacta_solo_gratis")
     ia.AGUANTE[0] = 70  # trabajo largo: espera el cupo por minuto en vez de rendirse

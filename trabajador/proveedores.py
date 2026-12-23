@@ -29,7 +29,12 @@ def motivo_corto(ms):
     """El motivo que más se repite, para decir por qué no hubo proveedor. Si alguno no contestó, eso manda: no se sabe si lo tiene."""
     if any(NO_CONTESTA in m for m in ms):
         return next(m for m in ms if NO_CONTESTA in m)
-    return max(set(ms), key=ms.count) if ms else "nadie tiene este producto"
+    if not ms:
+        return "nadie tiene este producto"
+    tipo = lambda m: re.sub(r"[\d.,]+", "N", m)  # "vender a $83.99" y "vender a $91.99" son el mismo motivo
+    ts = [tipo(m) for m in ms]
+    k = max(set(ts), key=ts.count)
+    return next(m for m in ms if tipo(m) == k)
 
 
 def cuentas(base, p):
@@ -151,7 +156,10 @@ def de_aliexpress(p, ref, candidatos=None, detalle=None, envio=None, desde=0, cu
 # ---------- CJ (auxiliar) ----------
 def de_cj(p, tok, en_cj, cj_get, cj_post):
     from trabajador import costos_usa, ensayo_usa as eu, stock_usa
+    import radar
     out, porque = [], []
+    if radar.cj_sin_cupo():
+        raise NoContesta("CJ " + NO_CONTESTA + ": se acabó el cupo de CJ de hoy")
     for c in en_cj(p, tok):
         d = cj_get(tok, "/product/query", pid=c["pid"]).get("data") or {}
         vs = [{**v, "variantKey": str(v.get("variantKey") or v.get("variantNameEn") or ""), "stock": None} for v in d.get("variants") or []
@@ -162,6 +170,8 @@ def de_cj(p, tok, en_cj, cj_get, cj_post):
         for origen in ("US", "CN"):
             u = stock_usa.unidades(inv, origen)
             if u is not None and u < eu.STOCK_MIN_ENTRADA:
+                if origen == "US" and (stock_usa.unidades(inv, "CN") or 0) >= eu.STOCK_MIN_ENTRADA:
+                    continue  # no está en EE. UU., pero sí en China: el motivo lo da esa
                 porque.append("sin stock suficiente")
                 continue
             v0 = min(vs, key=lambda v: costos_usa._n(v["variantSellPrice"]))
@@ -216,7 +226,8 @@ def opciones(p, tok, en_cj, cj_get, cj_post, bajar=None, ae=None, anotar=None):
         sumar((lambda: de_aliexpress(p, ref, lambda *a: [c])) if c["fuente"] == "AliExpress" else (lambda: de_cj(p, tok, lambda *a: [c], cj_get, cj_post)))
         return sorted(out, key=orden), "" if out else motivo_corto(porque)
     sumar(lambda: ae(p, ref) if ae else de_aliexpress(p, ref, cands))
-    sumar(lambda: de_cj(p, tok, en_cj, cj_get, cj_post))
+    if not any(o["origen"] == "US" for o in out):  # CJ es el auxiliar y su cupo es limitado: solo si AliExpress no lo tiene en EE. UU.
+        sumar(lambda: de_cj(p, tok, en_cj, cj_get, cj_post))
     if not out and not ae:
         hay = vistos.get("*") or []
         if hay and any("China tarda" in m for m in porque):  # existe, pero no en EE. UU.: con el nombre que usan los vendedores
@@ -248,8 +259,8 @@ def a_precio(ops, p):
 
 
 # ---------- segunda puerta: del catálogo de proveedores a los videos ----------
-def catalogo(consultas, tok, ya=frozenset(), por_consulta=6, cj_get=None, buscar_ae=None):
-    """Productos que YA están en bodegas de EE. UU. (AliExpress y CJ), los más vendidos de cada búsqueda. Gratis."""
+def catalogo(consultas, tok, ya=frozenset(), por_consulta=5, cj_get=None, buscar_ae=None):
+    """Lo más vendido de cada búsqueda que YA está en bodega de EE. UU. (AliExpress y CJ) o en CJ China (llega en 7 días). Gratis."""
     import ae_colombia
     import aliexpress
     out = {}
@@ -265,16 +276,16 @@ def catalogo(consultas, tok, ya=frozenset(), por_consulta=6, cj_get=None, buscar
                 n += 1
                 out.setdefault(f"ae:{c['pid']}", {"consulta": q, "titulo": c["nombre"], "img": c["img"], "fijo": {**c, "fuente": "AliExpress", "resenas": 0,
                                "tiendas": int(ae_colombia._num(aliexpress._primero(x, "orders")) or 0)}})
-        if not tok:
-            continue
-        d = cj_get(tok, "/product/listV2", page=1, size=30, keyWord=q, countryCode="US", orderBy=1, startWarehouseInventory=50) or {}
-        n = 0
-        for c in [x for g in (d.get("data") or {}).get("content") or [] for x in g.get("productList") or []]:
-            precio = float(str(c.get("sellPrice") or "0").split("-")[0].strip() or 0)
-            if c.get("bigImage") and 1.5 <= precio <= 45 and f"cj:{c['id']}" not in ya and n < por_consulta:
-                n += 1
-                out.setdefault(f"cj:{c['id']}", {"consulta": q, "titulo": c.get("nameEn") or "", "img": c["bigImage"], "fijo": {
-                    "fuente": "CJ", "pid": str(c["id"]), "img": c["bigImage"], "nombre": c.get("nameEn"), "tiendas": int(c.get("listedNum") or 0)}})
+        for pais, tope, cuantos in (("US", 45, por_consulta), ("CN", 16, por_consulta + 2)) if tok else ():
+            # 60 puntos traen 40 productos con precio y stock. China: hasta 16 USD, que puesto en EE. UU. con impuestos y envío queda bajo 32
+            d = cj_get(tok, "/product/listV2", page=1, size=40, keyWord=q, countryCode=pais, orderBy=1, startWarehouseInventory=50) or {}
+            n = 0
+            for c in [x for g in (d.get("data") or {}).get("content") or [] for x in g.get("productList") or []]:
+                precio = float(str(c.get("sellPrice") or "0").split("-")[0].strip() or 0)
+                if c.get("bigImage") and 1.0 <= precio <= tope and f"cj:{c['id']}" not in ya and f"cj:{c['id']}" not in out and n < cuantos:
+                    n += 1
+                    out[f"cj:{c['id']}"] = {"consulta": q, "titulo": c.get("nameEn") or "", "img": c["bigImage"], "fijo": {
+                        "fuente": "CJ", "pid": str(c["id"]), "img": c["bigImage"], "nombre": c.get("nameEn"), "tiendas": int(c.get("listedNum") or 0)}}
     return [{**p, "id": k, "url": p["fijo"].get("link") or f"https://cjdropshipping.com/product/producto-p-{p['fijo']['pid']}.html", "precio": 0.0,
              "vendidos": p["fijo"]["tiendas"]} for k, p in out.items()]
 
