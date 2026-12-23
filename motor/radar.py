@@ -100,9 +100,22 @@ def cj_quedan():
     return int(t) if t.isdigit() else None
 
 
+def reserva(ahora=None):
+    """Lo que se guarda para la tienda baja a medida que se acerca la renovación (00:00 UTC, 7 p. m. de Colombia): 600 puntos por cada hora
+    que falta, hasta el tope. Lo que no se use a esa hora se pierde."""
+    t = ahora or time.time()
+    return min(RESERVA[0], int(600 * (86400 - t % 86400) / 3600))
+
+
 def cj_sin_cupo():
     q = cj_quedan()
-    return q is not None and q < max(60, RESERVA[0])
+    return q is not None and q < max(60, reserva())
+
+
+def cj_libres():
+    """Puntos que la búsqueda puede gastar ahora (None si no se sabe)."""
+    q = cj_quedan()
+    return None if q is None else max(0, q - reserva())
 
 
 def _cj(metodo, tok, ruta, datos):
