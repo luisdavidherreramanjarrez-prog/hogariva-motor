@@ -51,7 +51,8 @@ def test_solo_sale_lo_comprobado(monkeypatch):
     dice = {"https://t/v/1": ("no", "5 niveles; vendemos 4"), "https://t/v/2": ("si", ""), "https://t/v/3": (None, "sin respuesta")}
     monkeypatch.setattr(vi, "juzgar", lambda mp4, *a: dice[mp4])
     av = []
-    f = lambda: vi.correr(db, gql, "t", lambda u: u, lambda u: b"x", None, av.append, cj=(None, None))
+    monkeypatch.setattr(vi, "es_la_misma_foto", lambda *a: False)
+    f = lambda: vi.correr(db, gql, "t", lambda u: u, lambda u: b"x", None, av.append, cj=(lambda *a, **k: {}, None))
     assert usa.siguiente(db) is None  # sin comprobar no sale nada
     r = f()
     assert (r["si"], r["no"], r["espera"], r["comprobados"]) == (1, 1, 1, 1)
