@@ -8,15 +8,19 @@ on:
 jobs:
   fotos:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install requests
+      - run: pip install -q requests pillow static-ffmpeg psycopg[binary]
       - env:
           HG_CLAVE: ${{ secrets.HG_CLAVE }}
           PIDS: ${{ github.event.inputs.pids }}
+          GEMINI_KEY: ${{ secrets.GEMINI_KEY }}
+          GROQ_KEY: ${{ secrets.GROQ_KEY }}
+          ALIEXPRESS_APP_KEY: ${{ secrets.ALIEXPRESS_APP_KEY }}
+          ALIEXPRESS_APP_SECRET: ${{ secrets.ALIEXPRESS_APP_SECRET }}
           CJ_API_KEY: ${{ secrets.CJ_API_KEY }}
         run: python motor/cj_fotos.py
