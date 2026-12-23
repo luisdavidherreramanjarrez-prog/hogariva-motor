@@ -171,13 +171,35 @@ def buscar_respaldos(e, ops, bajar, cerrar, ver=None, maximo=2):
 
 
 # ---------- 3. más videos del mismo producto ----------
+PROMPT_FRASES = """Look at this supplier photo. Supplier title (often badly written, trust the PHOTO more): "{titulo}".
+We need TikTok videos and TikTok Shop listings that show EXACTLY this item. Write 3 search phrases the way an American shopper or creator
+would name it on TikTok (3 to 6 words each): 1) the everyday name of the item; 2) the name plus what makes THIS one different (shape, number of
+tiers or pieces, material, how it folds or attaches); 3) what people say when they show it in use.
+No brands, no sizes in cm, no color unless it defines the item. If a brand name is printed on the product itself, write it in "marca".
+Answer ONLY JSON: {{"frases": ["...", "...", "..."], "marca": ""}}"""
+
+
+def frases_de_la_foto(p, ver=None, bajar=None):
+    """Cómo se busca ESTE producto en TikTok, escrito mirando su foto (23-dic, Luis: "buscar de manera adecuada para que aparezcan videos
+    de ese producto exacto"). Los títulos de CJ son listas de palabras sueltas. ([frases], marca); sin IA, ([], "")."""
+    import ia
+    try:
+        foto = (bajar or ia.bajar_imagen)(p["img"])
+        o = (ver or (lambda t, b: ia.ver_json(t, b, max_tokens=300)))(PROMPT_FRASES.format(titulo=p["titulo"][:120]), [foto]) if foto else None
+        fs = [re.sub(r"[^\w\s'-]", " ", str(x)).strip()[:60] for x in (o or {}).get("frases") or []]
+        return [x for x in dict.fromkeys(fs) if len(x.split()) >= 2][:3], str((o or {}).get("marca") or "").strip()[:40]
+    except Exception as e:
+        print("frases de la foto:", str(e)[:120], flush=True)
+        return [], ""
+
+
 def mas_publicaciones(p, buscar=None, mismos=None, bajar=None, maximo=5):
     """Otras publicaciones de TikTok Shop del MISMO producto (otra tienda, mismas fotos): 1 crédito por búsqueda, con el nombre corto y con el título."""
     import ia
     from trabajador import video_del_producto as vdp
     bajar = bajar or ia.bajar_imagen
     xs = {}
-    for q in dict.fromkeys([p.get("en") or p["titulo"][:50], p["titulo"][:50]]):
+    for q in dict.fromkeys((p.get("frases") or [p.get("en") or p["titulo"][:50], p["titulo"][:50]])[:2]):
         for x in [x for x in (buscar or vdp.shop_buscar)(q, "US") if x["id"] != str(p.get("id"))][:16]:
             xs.setdefault(x["id"], x)
     xs = list(xs.values())
@@ -194,7 +216,8 @@ def videos_por_frase(p, pedir=None, mismos=None, bajar=None, rapido=False):
     from trabajador import descubrir, nota_video as nv, producto_primero as pp, semana, video_del_producto as vdp
     bajar = bajar or ia.bajar_imagen
     en, hallados = p.get("en") or p["titulo"][:50], {}
-    for q, orden, desde in ((en, "most-liked", "last-6-months"), (en, "relevance", "last-6-months"), (p["titulo"][:50], "most-liked", "all-time"))[:1 if rapido else 3]:
+    fs = (p.get("frases") or []) + [en, en, p["titulo"][:50]][len(p.get("frases") or []):]
+    for q, orden, desde in ((fs[0], "most-liked", "last-6-months"), (fs[1], "relevance", "last-6-months"), (fs[2], "most-liked", "all-time"))[:1 if rapido else 3]:
         try:
             d = (pedir or vdp._pedir)("/v1/tiktok/search/keyword", query=q, region="US", sort_by=orden, date_posted=desde, trim="true") or {}
         except Exception as e:
@@ -245,7 +268,7 @@ def fase1(p, tok, version="x", f=None, anotar=None):
     import radar
     from trabajador import proveedores, video_del_producto as vdp
     from trabajador import nota_video as nv
-    f = {"opciones": None, "mas": mas_publicaciones, "frase": lambda p: videos_por_frase(p, rapido=True), **(f or {})}
+    f = {"opciones": None, "mas": mas_publicaciones, "frase": lambda p: videos_por_frase(p, rapido=True), "frases": frases_de_la_foto, **(f or {})}
     anotar = anotar or (lambda *a: None)
     ops_de = f["opciones"] or (lambda p: proveedores.opciones(p, tok, en_cj, radar.cj_get, radar.cj_post, anotar=anotar))
     t0, gastados = time.time(), vdp.DETALLE.get("créditos usados", 0)
@@ -260,6 +283,12 @@ def fase1(p, tok, version="x", f=None, anotar=None):
         return fin(f"en otras tiendas vale ${p.get('precio') or 0:.2f}: menos de ${PRECIO_MIN:.0f}", "ticket")
     hermanos = []
     if p.get("fijo"):  # estrategia de Luis (15:50): el catálogo ya trae stock y precio; lo primero es saber si tiene videos (unos 3 créditos)
+        fs, marca = f["frases"](p)
+        if marca:
+            return fin(f"trae la marca {marca} impresa", "riesgo")
+        if fs:
+            p = {**p, "frases": fs, "en": fs[0]}
+            r["pasos"].append("buscado en TikTok como: " + " / ".join(fs))
         hermanos = f["mas"](p)
         if not hermanos and len(f["frase"](p)) < nv.MIN_GANADORES:
             return fin("no hay videos de este producto en TikTok", "videos")
@@ -991,7 +1020,7 @@ def activar(db, version, producto):
 
 
 PASOS = {"caro": "nos cuesta más de lo que otros lo venden", "respaldos": "ningún vendedor con el producto exacto", "ticket": "ticket bajo (menos de 15 USD en otras tiendas)", "con_proveedor": "con proveedor, esperando sus videos", "proveedor": "sin proveedor que cumpla (gratis, sin gastar créditos)", "videos": "sin 2 videos ganadores", "variante": "ningún proveedor tiene el mismo modelo o color", "cuentas": "no dan las cuentas (stock, envío o precio)",
-         "riesgo": "las compradoras dicen que se daña", "final": "no quedaron 2 videos exactos", "error": "error"}
+         "riesgo": "trae marca de otro o las compradoras dicen que se daña", "final": "no quedaron 2 videos exactos", "error": "error"}
 
 
 def resumen(datos, fin, automatica=False):
