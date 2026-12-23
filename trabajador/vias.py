@@ -25,8 +25,14 @@ NOMBRES = {"emma_ig": "Emma en Instagram", "emma_fb": "Emma en Facebook", "insta
 CERO = {"visitas": 0, "usa": 0, "carrito": 0, "pago": 0, "leads": 0, "compras": 0, "ingresos": 0.0}
 SESIONES = ("FROM sessions SHOW sessions, sessions_with_cart_additions, sessions_that_reached_checkout {w}"
             "GROUP BY referrer_source, referrer_name, utm_source, utm_medium SINCE -{d}d UNTIL today ORDER BY sessions DESC LIMIT 500")
+# Visitas que ENTRARON por la página del producto (Shopify no da las que pasaron de una página a otra)
+ENTRADAS = ("FROM sessions SHOW sessions, sessions_with_cart_additions, sessions_that_reached_checkout "
+            "WHERE landing_page_path CONTAINS '/products/' {w}GROUP BY landing_page_path, referrer_source, referrer_name, utm_source, utm_medium "
+            "SINCE -{d}d UNTIL today ORDER BY sessions DESC LIMIT 1000")
+PROD0 = {"visitas": 0, "usa": 0, "carrito": 0, "pago": 0, "compras": 0, "unidades": 0, "ingresos": 0.0}
 PEDIDOS = """query($c: String, $q: String) { orders(first: 100, after: $c, query: $q) { nodes { createdAt test cancelledAt
-  displayFinancialStatus totalPriceSet { shopMoney { amount } } customerJourneySummary { customerOrderIndex
+  displayFinancialStatus totalPriceSet { shopMoney { amount } }
+  lineItems(first: 20) { nodes { quantity product { handle } discountedTotalSet { shopMoney { amount } } } } customerJourneySummary { customerOrderIndex
   firstVisit { source utmParameters { source medium } } lastVisit { source utmParameters { source medium } } } }
   pageInfo { hasNextPage endCursor } } }"""
 CORREOS = """query($c: String) { customers(first: 100, after: $c, query: "tag:'guia-closet'") { nodes { createdAt numberOfOrders tags
@@ -77,6 +83,11 @@ def _todos(gql, tok, consulta, campo, **v):
     return out
 
 
+def _handle(ruta):
+    m = re.search(r"/products/([^/?#]+)", str(ruta or ""))
+    return m.group(1) if m else ""
+
+
 def _visita(v):
     p = (v or {}).get("utmParameters") or {}
     return via(p.get("source"), p.get("medium"), (v or {}).get("source"))
@@ -100,11 +111,13 @@ def leads_emma(url=None, clave=None):
 
 
 def medir(dias, gql, tok, emma=None, ahora=None):
-    """{"vias": {vía: números}, "recompras", "correos", "faltan": [lo que no se pudo leer]}"""
+    """{"vias": {vía: números}, "recompras", "correos", "productos": {handle: números + "vias"}, "faltan": [lo que no se pudo leer]}"""
     ahora = ahora or dt.datetime.now(dt.timezone.utc)
     desde = ahora - dt.timedelta(days=dias)
     vs, faltan, recompras, correos = {}, [], 0, {"total": 0, "compraron": 0, "suscritas": 0}
     de = lambda k: vs.setdefault(k, dict(CERO))
+    productos = {}
+    prod = lambda h: productos.setdefault(h, {**PROD0, "vias": {}})
     try:
         for r in _filas(gql, tok, SESIONES.format(w="", d=dias - 1)):
             x = de(via(r.get("utm_source"), r.get("utm_medium"), r.get("referrer_name"), r.get("referrer_source")))
@@ -115,6 +128,23 @@ def medir(dias, gql, tok, emma=None, ahora=None):
     except Exception as e:
         faltan.append(f"visitas ({type(e).__name__})")
     try:
+        for w in ("", "AND session_country = 'United States' "):
+            for r in _filas(gql, tok, ENTRADAS.format(w=w, d=dias - 1)):
+                h, n = _handle(r.get("landing_page_path")), int(float(r.get("sessions") or 0))
+                if not h:
+                    continue
+                x = prod(h)
+                if w:
+                    x["usa"] += n
+                    continue
+                k = via(r.get("utm_source"), r.get("utm_medium"), r.get("referrer_name"), r.get("referrer_source"))
+                x["visitas"] += n
+                x["vias"][k] = x["vias"].get(k, 0) + n
+                x["carrito"] += int(float(r.get("sessions_with_cart_additions") or 0))
+                x["pago"] += int(float(r.get("sessions_that_reached_checkout") or 0))
+    except Exception as e:
+        faltan.append(f"entradas por producto ({type(e).__name__})")
+    try:
         for o in _todos(gql, tok, PEDIDOS, "orders", q=f"created_at:>='{desde:%Y-%m-%dT%H:%M:%SZ}'"):
             if o.get("test") or o.get("cancelledAt") or o.get("displayFinancialStatus") not in ("PAID", "PARTIALLY_REFUNDED"):
                 continue
@@ -122,6 +152,16 @@ def medir(dias, gql, tok, emma=None, ahora=None):
             x = de(_visita(j.get("lastVisit") or j.get("firstVisit")))
             x["compras"] += 1
             x["ingresos"] = round(x["ingresos"] + float(((o.get("totalPriceSet") or {}).get("shopMoney") or {}).get("amount") or 0), 2)
+            vistos = set()
+            for li in (o.get("lineItems") or {}).get("nodes") or []:
+                h = (li.get("product") or {}).get("handle")
+                if not h:
+                    continue
+                y = prod(h)
+                y["compras"] += h not in vistos
+                vistos.add(h)
+                y["unidades"] += int(li.get("quantity") or 0)
+                y["ingresos"] = round(y["ingresos"] + float(((li.get("discountedTotalSet") or {}).get("shopMoney") or {}).get("amount") or 0), 2)
             recompras += int(j.get("customerOrderIndex") or 1) > 1
     except Exception as e:
         faltan.append(f"compras ({type(e).__name__})")
@@ -141,7 +181,7 @@ def medir(dias, gql, tok, emma=None, ahora=None):
     for p in emma or []:
         if not p.get("prueba") and float(p.get("fecha") or 0) >= desde.timestamp():
             de({"instagram": "emma_ig", "facebook": "emma_fb"}.get(p.get("red"), "nada"))["leads"] += 1
-    return {"vias": vs, "recompras": recompras, "correos": correos, "faltan": faltan}
+    return {"vias": vs, "recompras": recompras, "correos": correos, "productos": productos, "faltan": faltan}
 
 
 def leer(db):
