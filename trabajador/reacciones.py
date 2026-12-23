@@ -29,7 +29,7 @@ REGLAS = {
     "faltan_videos": ("Hay menos de 12 videos ganadores", "Los busca en otras tiendas que venden lo mismo y en la búsqueda de TikTok"),
     "no_se_pudo_mirar": ("La IA, el audio o el proveedor no contestó", "No lo descarta: lo deja pendiente y lo revisa otra vez, hasta 3 veces"),
     "casi": ("Se quedó en 1 o 2 videos ganadores", "Lo vuelve a mirar en 7 días, porque salen videos nuevos"),
-    "sin_cupo_cj": ("Se acabó el cupo diario de consultas de CJ", "Sigue solo con AliExpress, que es el principal, y deja anotado lo que falta mirar en CJ para cuando se renueve"),
+    "sin_cupo_cj": ("Se acabó el cupo diario de consultas de CJ", "Guarda por dónde iba, no gasta créditos y pregunta cada media hora hasta que CJ lo renueve"),
     "sin_ia": ("Se acabó el cupo gratis de la IA", "Para y sigue sola cuando Google renueva el cupo, a las 3 a. m. de Colombia"),
     "proveedores_caidos": ("AliExpress y CJ no responden", "Para y reintenta en 30 minutos"),
     "medicion_danada": ("No se pueden leer los números de los videos", "Para antes de descartar productos buenos, reintenta en 3 horas y avisa"),
@@ -66,7 +66,7 @@ def cuando_volver(motivo, desde):
     if c == "sin_ia":
         t = desde.astimezone(dt.timezone.utc).replace(hour=CUPO_IA_UTC, minute=5, second=0, microsecond=0)
         return t if t > desde else t + dt.timedelta(days=1)
-    return desde + {"proveedores_caidos": dt.timedelta(minutes=30), "sin_cupo_cj": dt.timedelta(0)}.get(c, dt.timedelta(hours=3))
+    return desde + {"proveedores_caidos": dt.timedelta(minutes=30), "sin_cupo_cj": dt.timedelta(minutes=30)}.get(c, dt.timedelta(hours=3))
 
 
 def repetida(db, motivo, enviar, veces=3):

@@ -13,7 +13,7 @@ inicio del video (¿se ve el producto funcionando en los primeros 2 segundos?) c
 | extra: alcance ya probado                | +10  | 5 millones de vistas o más             |
 
 Lo que no se pudo medir cuenta la MITAD de su peso (ni premia ni castiga del todo).
-Video GANADOR: nota >= GANADOR (70). Un producto se valida con al menos MIN_GANADORES (3).
+Video GANADOR: nota >= GANADOR (70). Un producto se valida con al menos MIN_GANADORES (2; Luis, 23-dic 15:50).
 """
 import math
 import os
@@ -23,7 +23,7 @@ import tempfile
 import time
 
 GANADOR = int(os.environ.get("USA_NOTA_GANADOR", "70"))
-MIN_GANADORES = int(os.environ.get("USA_MIN_GANADORES", "3"))
+MIN_GANADORES = int(os.environ.get("USA_MIN_GANADORES", "2"))
 # 23-dic: la vara de compartidos (5) y guardados (10 por mil) era de videos de entretenimiento. Medidos 11 videos de afiliadas con
 # 0,3 a 17 millones de vistas, comparten 0,3-1,5 y guardan 0,4-4,8 por mil: con la vara vieja ni uno podía llegar a 70.
 COMPARTIDOS_LLENO, GUARDADOS_LLENO = 2, 3
@@ -183,7 +183,7 @@ def demo(mp4, ref_img, producto):
 
 # 23-dic (Luis: "hay videos con pésimos números y calidad baja; si no, entra cualquier porquería"): además de la nota, un
 # piso que ningún video ganador puede incumplir. Una nota alta en una cosa no tapa que en otra esté mal.
-PISO_VISTAS = int(os.environ.get("USA_PISO_VISTAS", "100000"))
+PISO_VISTAS = 50_000      # 23-dic (Luis: "menos exigente"): antes 100 mil. La nota de 70 y la calidad visual no cambian
 PISO_CALIDAD = 7
 
 
