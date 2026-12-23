@@ -1,4 +1,5 @@
 """temporal: examen, elegir la variante mirando el video"""
+import static_ffmpeg; static_ffmpeg.add_paths()
 import os,sys,json,time,requests
 sys.path[:0]=['.','motor']
 import ia,ojos,radar; ia._SIN_SALDO.append('x'); ia.AGUANTE[0]=70
