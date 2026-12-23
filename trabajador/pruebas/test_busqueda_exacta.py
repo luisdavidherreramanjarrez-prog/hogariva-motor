@@ -169,5 +169,10 @@ def test_aprobar_un_producto_lo_pasa_a_la_tienda(monkeypatch):
     filas = dict(db.execute("SELECT video, producto FROM bm.usa_videos WHERE video LIKE 'https://t/_'").fetchall())
     assert filas == {"https://t/0": "carrito 2", "https://t/1": "carrito", "https://t/2": "carrito 2", "https://t/3": "carrito 2"}
     assert db.execute("SELECT igual FROM bm.usa_videos WHERE video='https://t/0'").fetchone()[0] is None  # el juez lo mira otra vez
+    from trabajador import especialistas
+    ok, det, _ = especialistas.buscador(db)
+    assert ok and "en curso: 2 productos" in det
+    db.execute("UPDATE bm.ensayo_shop SET creado = now() - interval '3 hours' WHERE version = 'x20301223'")
+    assert especialistas.buscador(db)[0] is False  # parada a mitad: avisa
     assert "Aprobado" in be.pagina(db, "https://m", "/a") and "<button" not in be.pagina(db, "https://m", "/a")
     limpiar()

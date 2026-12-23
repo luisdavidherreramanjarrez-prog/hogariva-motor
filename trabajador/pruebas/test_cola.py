@@ -26,7 +26,7 @@ def test_reintento_google_solo_links_marcados():
 def test_programar_vigilante_una_vez_al_dia():
     db = DB()
     cola.programar(db, dt.datetime(2026, 12, 9, 9, 50))
-    assert [q[1][1].split(":")[0] for q in db.sql] == ["semana_preparar", "medir_videos", "memoria_visual", "finanzas", "pedidos_ae", "vigilancia", "avisar_fichas", "publicar_tienda", "ficha_producto", "panel_tienda", "busqueda_exacta", "usa_subir", "usa_publicar", "renovar_token_ig", "subnichos", "seguimiento", "especialistas", "supervisor_catalogo", "stock_usa", "rescate", "rendimiento_usa", "historias_usa", "escucha_usa", "pinterest", "respaldos", "vias", "medidas", "tres_d", "costos_usa", "video_igual"]  # antes de las 10:00 solo lo periódico
+    assert [q[1][1].split(":")[0] for q in db.sql] == ["finanzas", "pedidos_ae", "vigilancia", "busqueda_exacta", "usa_subir", "usa_publicar", "renovar_token_ig", "subnichos", "seguimiento", "especialistas", "supervisor_catalogo", "stock_usa", "rescate", "rendimiento_usa", "historias_usa", "escucha_usa", "pinterest", "respaldos", "vias", "medidas", "tres_d", "costos_usa", "video_igual"]  # antes de las 10:00 solo lo periódico
     db.sql.clear()
     cola.programar(db, dt.datetime(2026, 12, 9, 11, 7))
     claves = [q[1][1] for q in db.sql]
@@ -77,7 +77,9 @@ def test_recupera_tareas_huerfanas_al_arrancar():
 
 def test_panel_tienda_se_refresca_solo():
     from trabajador import cola
-    assert ("panel_tienda", 180) in cola.PERIODICAS
+    # 23-dic: la tienda en español está en pausa: sus trabajos no se programan, pero siguen existiendo
+    fijas = {t for t, _ in cola.PERIODICAS}
+    assert not fijas & set(cola.EN_PAUSA) and set(cola.EN_PAUSA) <= set(cola.TIPOS)
     assert cola.TIPOS["panel_tienda"][0] == cola.TIPOS["verificar_precios"][0]
     assert cola.variables("panel_tienda", {})["TIPO_TAREA"] == "panel_tienda"
     assert cola.variables("verificar_precios", {"silencioso": "si"})["SILENCIOSO"] == "si"
@@ -115,3 +117,21 @@ def test_ejecutar_muestra_el_avance_en_vivo_y_guarda_lo_escrito_si_se_pasa_del_t
     ok, res, msg = cola.ejecutar("vigilante", {})
     assert not ok and "tardó" in msg and "paso 1" in res["registro"]
     assert "[vigilante] paso 1" in capsys.readouterr().out
+
+
+def test_lo_urgente_va_primero(monkeypatch):
+    """Un reel con hora no espera detrás de trabajos largos que llegaron antes."""
+    assert set(cola.URGENTES) <= set(cola.TIPOS) and "usa_publicar" in cola.URGENTES
+    pedidos = []
+
+    class Base:
+        def execute(self, sql, params=()):
+            if "tomar_tarea" in sql:
+                pedidos.append(params[1])
+
+            class R:
+                def fetchone(self):
+                    return None
+            return R()
+    assert cola.una_vuelta(Base()) is False
+    assert pedidos == [cola.URGENTES, list(cola.TIPOS)]
