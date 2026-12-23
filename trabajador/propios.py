@@ -4,7 +4,7 @@ feedback y cada vez hacer mejores videos. Ojo que solo tome en cuenta nuestros v
   1. SUBIR: Luis sube el MP4 en el panel y escoge producto, formato y gancho (bm.propios; el archivo queda en la base).
   2. PUBLICAR: en los horarios de PROPIOS_HORAS (2 p. m. y 7 p. m. del este) sale el siguiente video propio en vez de uno
      normal. Si no hay, o su producto está agotado, sale uno normal. No se borra ni se mueve nada de la fila normal.
-  3. MEDIR: a las 48 horas y a los 7 días. Nota = (compartidos + guardados + personas que piden el link) por cada 1.000
+  3. MEDIR: a las 48 horas y a los 7 días. Nota viral = (3 x compartidos + guardados + personas que piden el link) por cada 1.000
      personas alcanzadas. Se compara SOLO contra los otros videos propios.
   4. APRENDER: por etapas y cambiando una sola cosa: formato → gancho → duración. Con menos de 6 videos es una pista.
 No usa IA de pago.
@@ -21,13 +21,24 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ))
 
-FORMATOS = {"queja": "Objeto que se queja", "asmr": "ASMR (manos y sonido real)", "antes": "Antes y después",
-            "demo": "Demostración: problema y solución"}
+FORMATOS = {"inusual": "Algo inusual (efecto wow)", "meme": "Meme de la casa", "queja": "Objeto que se queja", "pov": "POV: ella vive el momento",
+            "historia": "Mini historia con remate", "error": "El error que todas cometen", "antes": "Antes y después", "asmr": "ASMR (manos y sonido real)",
+            "demo": "Demostración: problema y solución", "usos": "3 usos que no esperabas"}
+# 22-dic (Luis): "variar mucho en formato, para saber cuál rinde mejor". El producto manda: no todos sirven para todo.
+SIRVE = {"queja": "mueble adorno", "asmr": "limpieza", "antes": "mueble limpieza", "error": "mueble limpieza", "usos": "mueble limpieza"}
+# Lo que Luis ya aprobó o rechazó: es el primer aprendizaje, antes de tener números
+LECCIONES = ["Lo primero es la viralidad: que alguien se lo mande a una amiga. La venta va dentro: el producto causa o resuelve lo raro, y al final 'Comment LINK'.",
+             "Aprobado: la silla de la ropa que se queja (17 s, cómoda). Un objeto con voz propia y un remate.",
+             "Rechazado: ASMR del cepillo de baño. Los movimientos no eran reales y el sonido no satisfacía.",
+             "Rechazado: videos armados con fotos o imágenes quietas, ni siquiera como borrador.",
+             "El sonido empieza y termina con la acción: una pasada, un raspado.",
+             "El video tiene que estar completo y con una historia que se entienda.",
+             "No se copia el video ganador: se hacen variaciones para nuestra clienta."]
 GANCHOS = {"identificacion": "Identificación (“todo cuarto tiene esta silla”)", "dolor": "Problema o dolor",
            "curiosidad": "Curiosidad", "pregunta": "Pregunta"}
 MAX_MB = 80
 CONFIABLE = 6      # videos por grupo para que deje de ser una pista
-ETAPAS = ((8, "formato"), (16, "gancho"), (24, "duracion"))
+ETAPAS = ((20, "formato"), (28, "gancho"), (36, "duracion"))  # 10 formatos x 2 videos primero
 
 SQL = """
 CREATE TABLE IF NOT EXISTS bm.propios (
@@ -160,11 +171,12 @@ def publicar(db, marca, cuentas, hay_stock=None, palabras=None, medios=None, tex
 
 # ---------- medir ----------
 def nota(m):
-    """(compartidos + guardados + personas que piden el link) por cada 1.000 alcanzadas; None si casi nadie lo vio."""
+    """Nota VIRAL por cada 1.000 alcanzadas; None si casi nadie lo vio. 22-dic (Luis): "todo enfocado en viralidad, que venda también":
+    compartir vale el triple (es lo que lleva el video a gente nueva); guardar y pedir el link valen uno."""
     alc = int(m.get("alcance") or 0) or int(m.get("vistas") or 0)
     if alc < 50:
         return None
-    return round(1000 * (int(m.get("compartidos") or 0) + int(m.get("guardados") or 0) + int(m.get("piden") or 0)) / alc, 1)
+    return round(1000 * (3 * int(m.get("compartidos") or 0) + int(m.get("guardados") or 0) + int(m.get("piden") or 0)) / alc, 1)
 
 
 def _piden():
@@ -223,7 +235,7 @@ def medir(db, medios=None, metricas=None, piden=None, enviar=None, ahora=None):
         enviar(f"🎬 Tu video «{titulo}» a {'los 7 días' if hito == '7d' else 'las 48 horas'}:\n"
                f"👀 {x['vistas']} vistas · 👥 {x['alcance']} personas\n↗️ {x['compartidos']} compartidos · 🔖 {x['guardados']} guardados · "
                f"💬 {x['comentarios']} comentarios · 🔗 {x['piden']} pidieron el link\n"
-               f"Nota: {'—' if x['nota'] is None else x['nota']} por cada 1.000 personas. {cmp_}")
+               f"Nota viral: {'—' if x['nota'] is None else x['nota']} por cada 1.000 personas. {cmp_}")
     return hechos
 
 
@@ -270,6 +282,59 @@ def aprendido(vs):
     else:
         sigue = f"7 de cada 10 con lo que mejor va ({mejor or 'por medir'}) y 3 con ideas nuevas."
     return {"etapa": etapa, "n": len(hechos), "medidos": len(medidos), "grupos": grupos, "sigue": sigue}
+
+
+def clase(titulo):
+    """mueble, limpieza o adorno: decide qué formatos le quedan bien."""
+    import re
+    t = str(titulo or "").lower()
+    if re.search(r"brush|scrub|mop|clean|wash|soap|dispenser|glove|lint|hair remover|sponge|squeegee|vacuum", t):
+        return "limpieza"
+    return "adorno" if re.search(r"\btree|plant|lamp|\blight|decor|mirror|vase|artificial", t) else "mueble"
+
+
+def quedan_bien(titulo):
+    return [k for k in FORMATOS if clase(titulo) in SIRVE.get(k, clase(titulo)).split()]
+
+
+def ruta(productos, vs, escucha=None):
+    """22-dic (Luis): "hacerle por lo menos uno a cada uno… ordenarnos para los que ya se les hizo y los que se vayan agregando".
+    productos: [{"producto", "titulo", "agotado"}] de la tienda. Devuelve la lista ordenada: primero los que no tienen video, los más
+    escuchados; los agotados al final. A cada uno le toca el formato MENOS probado que le quede bien y que ese producto no haya usado."""
+    vivos = [v for v in vs if v["estado"] in ("en fila", "publicado")]
+    uso = {k: sum(1 for v in vivos if v["formato"] == k) for k in FORMATOS}
+    out = []
+    for p in productos:
+        suyos = [v for v in vivos if v.get("producto") == p["producto"]]
+        e = (escucha or {}).get(p["producto"]) or {}
+        out.append({**p, "videos": len(suyos), "usados": {v["formato"] for v in suyos}, "escucha": e,
+                    "estado": "agotado" if p.get("agotado") else "hecho" if suyos else "falta"})
+    out.sort(key=lambda x: (x["estado"] == "agotado", x["videos"], -int(x["escucha"].get("utiles") or 0), x["titulo"]))
+    for x in out:
+        ops = [k for k in quedan_bien(x["titulo"]) if k not in x["usados"]] or quedan_bien(x["titulo"])
+        x["formato"] = "" if x["estado"] == "agotado" else min(ops, key=lambda k: (uso[k], list(FORMATOS).index(k)))
+        if x["formato"]:
+            uso[x["formato"]] += 1
+    return out
+
+
+def ficha(x, aprendido_=None):
+    """Texto para pegarle a Claude: la clienta en sus palabras (comentarios reales) y lo aprendido. Si no hay datos, lo dice."""
+    e = x["escucha"]
+    ls = [f"VIDEO NUEVO: {x['titulo']}", f"Formato que toca: {FORMATOS.get(x['formato'], 'agotado: no hacer')}", ""]
+    if e.get("estado") == "listo":
+        ls.append(f"La clienta, en {e.get('utiles', 0)} comentarios reales:")
+        for k, tx in (("deseos", "Qué quiere"), ("quejas", "Qué le molesta"), ("objeciones", "Qué la frena"), ("usos", "Dónde o cuándo lo usa")):
+            for t in e.get(k) or []:
+                ls.append(f"- {tx}: {t['es']} ({t['n']}). Lo dijo así: “{t['cita']}”")
+    else:
+        ls.append("La clienta: todavía no hay comentarios suficientes de este producto. Hay que buscarlos antes de escribir el gancho.")
+    ls += ["", "Lo aprendido:"] + [f"- {t}" for t in LECCIONES]
+    for tema, tx in (("formato", "Formato"), ("gancho", "Gancho"), ("duracion", "Duración")):
+        g = ((aprendido_ or {}).get("grupos") or {}).get(tema) or []
+        if g:
+            ls.append(f"- {tx} que va mejor: {g[0][0]} (nota {g[0][1]:g}, {g[0][2]} videos{'' if g[0][3] else ', solo una pista'})")
+    return "\n".join(ls)
 
 
 def resumen_semanal(db, enviar=None, ahora=None):

@@ -968,8 +968,22 @@ r.onload=function(){{var j={{}};try{{j=JSON.parse(r.responseText)}}catch(_){{}}i
 r.onerror=function(){{b.disabled=false;e.textContent='Se cortó la conexión. Intenta otra vez.'}};r.send(a)}};
 document.addEventListener('click',function(x){{var i=x.target.dataset&&x.target.dataset.quitar;if(!i)return;x.target.disabled=true;
 fetch('{_e(base)}propios/quitar?id='+i,{{method:'POST'}}).then(function(){{location.reload()}})}})}})();</script>"""]
+    ps = [{"producto": k, "titulo": p["titulo"], "agotado": p.get("agotado") or (p.get("stock_estado") == "agotado")} for k, p in d["productos"].items() if not p["archivado"] or p.get("agotado")]
+    rt = propios.ruta(ps, vs, {k: p.get("escucha") or {} for k, p in d["productos"].items()})
+    faltan = [x for x in rt if x["estado"] == "falta"]
+    out.append(f"<section class='card' style='margin-top:16px'><div class='cab'><div><h2>La ruta: qué video sigue</h2><p class='sub'>{len(faltan)} "
+               f"{'producto' if len(faltan) == 1 else 'productos'} sin video nuestro. Los productos nuevos entran solos. A cada uno le toca el formato menos probado que le queda bien.</p></div></div>")
+    for i, x in enumerate(rt, 1):
+        pil = {"falta": ("fila", "falta su video"), "hecho": ("ok", f"{x['videos']} hecho{'' if x['videos'] == 1 else 's'}"), "agotado": ("no", "agotado")}[x["estado"]]
+        out.append(f"<div style='border-top:1px solid var(--line);padding:12px 0;display:flex;gap:10px;flex-wrap:wrap;align-items:center'><b style='min-width:22px'>{i}</b>"
+                   f"<div style='flex:1;min-width:170px'><b>{_e(x['titulo'])}</b><br><small>{_e(propios.FORMATOS.get(x['formato'], 'Cuando vuelva a tener unidades'))}</small></div>"
+                   f"<span class='pill {pil[0]}'>{pil[1]}</span>"
+                   + (f"<button class='qp' style='background:var(--navy);color:#fff' data-ficha='{_e(propios.ficha(x, a))}'>Copiar para Claude</button>" if x["formato"] else "") + "</div>")
+    out.append("<script>document.addEventListener('click',function(e){var b=e.target.closest('[data-ficha]');if(!b)return;var t=b.dataset.ficha,ok=function(){b.textContent='✅ Copiado: pégalo en el chat'};"
+               "var viejo=function(){var a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();document.execCommand('copy');a.remove();ok()};"
+               "navigator.clipboard?navigator.clipboard.writeText(t).then(ok,viejo):viejo()});</script></section>")
     out.append(f"<section class='card' style='margin-top:16px'><div class='cab'><div><h2>Qué va funcionando</h2><p class='sub'>{a['n']} videos nuestros · "
-               f"{a['medidos']} medidos. Nota: compartidos + guardados + gente que pide el link, por cada 1.000 personas.</p></div></div>"
+               f"{a['medidos']} medidos. Nota viral por cada 1.000 personas: compartir vale 3, guardar vale 1 y pedir el link vale 1.</p></div></div>"
                f"<p><b>El siguiente:</b> {_e(a['sigue'])}</p>")
     if not a["medidos"]:
         out.append("<p class='vacio-g'>La primera medición sale 48 horas después de publicar.</p>")

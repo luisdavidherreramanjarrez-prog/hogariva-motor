@@ -16,20 +16,35 @@ def v(i, formato="queja", gancho="dolor", nota=None, dur=17, estado="publicado")
 
 
 def test_nota():
-    assert propios.nota({"alcance": 1000, "compartidos": 5, "guardados": 3, "piden": 2}) == 10
+    assert propios.nota({"alcance": 1000, "compartidos": 5, "guardados": 3, "piden": 2}) == 20
     assert propios.nota({"alcance": 20, "compartidos": 5}) is None
     assert propios.nota({"alcance": 0, "vistas": 500, "piden": 1}) == 2
 
 
 def test_aprende_por_etapas_y_no_exagera():
     a = propios.aprendido([v(1, nota=10)])
-    assert a["etapa"] == "formato" and "ASMR" in a["sigue"] and a["grupos"]["formato"][0][3] is False
-    vs = [v(i, list(propios.FORMATOS)[i % 4], nota=5 + (i % 4 == 1) * 9) for i in range(8)]
+    assert a["etapa"] == "formato" and "inusual" in a["sigue"] and a["grupos"]["formato"][0][3] is False
+    vs = [v(i, list(propios.FORMATOS)[i % 4], nota=5 + (i % 4 == 1) * 9) for i in range(20)]
     a = propios.aprendido(vs)
-    assert a["etapa"] == "gancho" and a["grupos"]["formato"][0][0].startswith("ASMR") and "ASMR" in a["sigue"]
-    assert propios.aprendido([v(i, nota=5) for i in range(17)])["etapa"] == "duracion"
-    a = propios.aprendido([v(i, nota=5) for i in range(30)])
+    assert a["etapa"] == "gancho" and a["grupos"]["formato"][0][0].startswith("Meme") and "Meme" in a["sigue"]
+    assert propios.aprendido([v(i, nota=5) for i in range(29)])["etapa"] == "duracion"
+    a = propios.aprendido([v(i, nota=5) for i in range(40)])
     assert a["etapa"] == "mejorar" and a["grupos"]["formato"][0][3] is True
+
+
+def test_ruta_ordena_varia_y_no_fuerza():
+    ps = [{"producto": k, "titulo": t, "agotado": a} for k, t, a in (("A", "5-Drawer Fabric Dresser", False), ("B", "Rotating Floor Scrub Brush with Squeegee", False),
+          ("C", "Artificial Olive Tree", False), ("D", "Paper Towel Holder", True), ("E", "Narrow Bookshelf", False), ("F", "Pet Hair Remover Glove", False))]
+    e = {"B": {"estado": "listo", "utiles": 90, "deseos": [{"es": "no agacharse", "n": 7, "cita": "my back thanks me"}]}, "E": {"utiles": 10}}
+    r = propios.ruta(ps, [{**v(1), "producto": "A"}, {**v(2, "meme", estado="retirado"), "producto": "C"}], e)
+    assert [x["producto"] for x in r] == ["B", "E", "C", "F", "A", "D"] and [x["estado"] for x in r][-2:] == ["hecho", "agotado"]
+    fs = {x["producto"]: x["formato"] for x in r}
+    assert fs["D"] == "" and fs["A"] != "queja" and len({f for f in fs.values() if f}) == 5            # todos distintos
+    assert fs["B"] == "inusual" and all(f in propios.quedan_bien(t["titulo"]) for t in ps for f in [fs[t["producto"]]] if f)
+    assert "asmr" not in propios.quedan_bien("Dresser") and "queja" not in propios.quedan_bien("Toilet Brush Set") and "usos" not in propios.quedan_bien("Olive Tree")
+    t = propios.ficha(r[0], propios.aprendido([v(1, nota=8)]))
+    assert "no agacharse (7)" in t and "my back thanks me" in t and "solo una pista" in t and "no hay comentarios suficientes" in propios.ficha(r[1])
+    assert len(propios.FORMATOS) == 10
 
 
 @pytest.fixture
@@ -112,9 +127,9 @@ def test_mide_a_las_48_horas_y_a_los_7_dias_una_sola_vez(db, mp4, tmp_path):
     met = lambda pid: {"views": 900, "reach": 500, "shares": 4, "saved": 1, "comments": 3, "likes": 9}
     medir = lambda horas: propios.medir(db, tmp_path, met, {f"ig{ids[0]}": 5}, av.append, ahora + dt.timedelta(hours=horas))
     assert medir(20) == [] and medir(49) == ids and medir(60) == []
-    assert "Nota: 15.0" in av[0] and "primero que medimos" in av[0] and "por debajo de 15" in av[1]
+    assert "Nota viral: 31.0" in av[0] and "primero que medimos" in av[0] and "por debajo de 31" in av[1]
     assert medir(24 * 7 + 1) == ids and "7 días" in av[-1]
-    assert [float(x["nota"]) for x in propios.lista(db)] == [15, 10]
+    assert [float(x["nota"]) for x in propios.lista(db)] == [31, 26]
     dom = dt.datetime(2026, 12, 27, 23, 30, tzinfo=dt.timezone.utc)
     assert propios.resumen_semanal(db, av.append, dom) and "El mejor: «Uno»" in av[-1]
     assert not propios.resumen_semanal(db, av.append, dom)
@@ -130,6 +145,7 @@ def test_panel_sube_muestra_y_quita(db, mp4, monkeypatch, tmp_path):
     from zoneinfo import ZoneInfo
     d = panel_usa.leer(db, medios=str(tmp_path), ahora=dt.datetime(2026, 12, 23, 9, 0, tzinfo=ZoneInfo("America/New_York")), conversaciones=[])
     h = panel_usa.pagina(d, base="/x/", t="nuestros")
+    assert "La ruta: qué video sigue" in h and "0 productos sin video nuestro" in h and "Copiar para Claude" in h
     assert "La silla &lt;b&gt;" in h and "Quitar de la fila" in h and "/x/propios?" in h and "Dresser" in h
     s = {x["t"].hour: x["v"] for x in d["semana"][0]["slots"]}
     assert "La silla" in s[14]["producto"] and s[19] is None and s[11] is None
