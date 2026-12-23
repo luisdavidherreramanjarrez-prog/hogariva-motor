@@ -1,4 +1,5 @@
 """18-dic: ensayo Estados Unidos. Simulados: ScrapeCreators, Whisper, la IA y CJ."""
+import pytest
 import os
 import sys
 from pathlib import Path
@@ -8,6 +9,14 @@ RAIZ = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(RAIZ)); sys.path.insert(0, str(RAIZ / "motor"))
 
 from trabajador import ensayo_usa as eu  # noqa: E402
+
+@pytest.fixture(autouse=True)
+def _parametros_de_antes(monkeypatch):
+    """Estas pruebas cuidan la LÓGICA con los parámetros con que se escribieron; los de hoy se prueban en test_estrategia_cj.py."""
+    from trabajador import nota_video as nv, proveedores
+    monkeypatch.setattr(nv, "MIN_GANADORES", 3)
+    monkeypatch.setattr(nv, "PISO_VISTAS", 100_000)
+    monkeypatch.setattr(proveedores, "MAX_DIAS_US", 14)
 
 
 def test_pide_en_ingles():

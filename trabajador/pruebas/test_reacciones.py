@@ -7,6 +7,14 @@ from trabajador import proveedores as pr, reacciones as re_
 
 UTC = dt.timezone.utc
 
+@pytest.fixture(autouse=True)
+def _parametros_de_antes(monkeypatch):
+    """Estas pruebas cuidan la LÓGICA con los parámetros con que se escribieron; los de hoy se prueban en test_estrategia_cj.py."""
+    from trabajador import nota_video as nv, proveedores
+    monkeypatch.setattr(nv, "MIN_GANADORES", 3)
+    monkeypatch.setattr(nv, "PISO_VISTAS", 100_000)
+    monkeypatch.setattr(proveedores, "MAX_DIAS_US", 14)
+
 
 def test_cuando_vuelve_segun_la_falla():
     t = dt.datetime(2026, 12, 23, 18, 0, tzinfo=UTC)

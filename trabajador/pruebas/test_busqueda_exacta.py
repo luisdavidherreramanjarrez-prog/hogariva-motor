@@ -6,6 +6,15 @@ import pytest
 
 from trabajador import busqueda_exacta as be
 
+@pytest.fixture(autouse=True)
+def _parametros_de_antes(monkeypatch):
+    """Estas pruebas cuidan la LÓGICA con los parámetros con que se escribieron; los de hoy se prueban en test_estrategia_cj.py."""
+    from trabajador import nota_video as nv, proveedores
+    monkeypatch.setattr(nv, "MIN_GANADORES", 3)
+    monkeypatch.setattr(nv, "PISO_VISTAS", 100_000)
+    monkeypatch.setattr(proveedores, "MAX_DIAS_US", 14)
+    monkeypatch.setattr(be, "REVISION", "x20261221000000b")
+
 
 def _jpg(u=""):
     from PIL import Image
@@ -227,7 +236,7 @@ def test_varios_obreros_no_se_pisan(monkeypatch):
 
 
 def test_aprende_de_lo_que_valido(monkeypatch):
-    filas = [("v", "__consultas__", ["mop"])] + [("v", f"p{i}", {"consulta": "shoe rack", "paso": "final", "valido": True, "sirven": 4}) for i in range(20)]
+    filas = [("x2099", "__consultas__", ["mop"])] + [("v", f"p{i}", {"consulta": "shoe rack", "paso": "final", "valido": True, "sirven": 4}) for i in range(20)]
     monkeypatch.setattr(be, "resultados", lambda db: filas)
     monkeypatch.setattr(be, "_propios", lambda db: ["Rolling Cart"])
     visto = []
@@ -393,7 +402,7 @@ def test_fase1_solo_proveedor_y_su_respaldo(monkeypatch):
     assert f1(_ops(4, igual=False))["paso"] == "respaldos"  # "parecido" no es respaldo
     r = f1([], "sin stock suficiente · falta mirar en CJ (sin cupo de CJ hoy)")
     assert r["paso"] == "proveedor" and r["reintentar"]
-    assert f1(_ops(3), p={**P, "precio": 19.0})["paso"] == "ticket"
+    assert f1(_ops(3), p={**P, "precio": 9.0})["paso"] == "ticket"
     caro = [{**x, "puesto": 204.18} for x in _ops(2)]
     r = f1(caro)
     assert r["paso"] == "caro" and "204.18" in r["motivo"]  # las cajas Lifewit: 204 USD contra 34 en otras tiendas
