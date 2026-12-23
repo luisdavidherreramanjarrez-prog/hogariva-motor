@@ -107,20 +107,21 @@ def juzgar(mp4, fotos, titulo, variante="", ver=None):
     return "si", "es el mismo"
 
 
-def juzgar_proveedor(foto_prov, fotos, titulo, ver=None):
+def juzgar_proveedor(fotos_prov, fotos, titulo, ver=None):
     """¿Lo que manda el proveedor es lo que muestra la página?"""
-    fotos = [f for f in fotos if f][:3]
-    if not foto_prov or not fotos:
-        return None, "no pude ver la foto del proveedor" if not foto_prov else "no pude ver las fotos de la tienda"
+    fotos_prov, fotos = [f for f in fotos_prov or [] if f][:3], [f for f in fotos if f][:3]
+    if not fotos_prov or not fotos:
+        return None, "no pude ver la foto del proveedor" if not fotos_prov else "no pude ver las fotos de la tienda"
     if ver is None:
-        import ia
-        ver = lambda p, b: ia.ver_json(p, b, max_tokens=900, gemini=list(dict.fromkeys(ia.GEMINI_CONFIRMA + ia.GEMINI_VISION)))
+        ver = _ver
     p = (PROMPT.format(titulo=str(titulo)[:120], extra="").replace("A customer watches a video, taps the link and lands on our store page. "
-         "Would she receive EXACTLY the item she saw?", "A customer buys what our store page shows. The supplier ships the item in the VIDEO image "
-         "(it is a photo, not a video). Would she receive EXACTLY the item she saw on the page?")
-         + "\nA store photo that shows other color options does not matter if the main item matches.")
+         "Would she receive EXACTLY the item she saw?", "A customer buys what our store page shows. The supplier ships the item in the VIDEO images "
+         "(they are photos, not a video). Would she receive EXACTLY the item she saw on the page?")
+         + "\nAn inner detail (liner, divider, screws) that simply isn't visible in the supplier photo is not a difference. A bottle, base or part "
+           "that the page shows as part of the product and the supplier photo clearly lacks IS a difference.")
     try:
-        o = ver(p, [x for i, f in enumerate(fotos, 1) for x in (f"STORE image {i}:", f)] + ["VIDEO image (what the supplier ships):", foto_prov])
+        o = ver(p, [x for i, f in enumerate(fotos, 1) for x in (f"STORE image {i}:", f)]
+                + [x for i, f in enumerate(fotos_prov, 1) for x in (f"VIDEO image {i} (what the supplier ships):", f)])
     except Exception as e:
         return None, str(e)[:120]
     if isinstance(o, dict) and isinstance(o.get("same"), dict):
@@ -128,28 +129,86 @@ def juzgar_proveedor(foto_prov, fotos, titulo, ver=None):
     return veredicto(o)
 
 
-def foto_del_proveedor(mf, cj_get, tok):
-    """Foto de la variante exacta que se le compra (la misma con la que se calculan los costos)."""
+def _ver(p, b):
+    import ia
+    return ia.ver_json(p, b, max_tokens=900, gemini=list(dict.fromkeys(ia.GEMINI_CONFIRMA + ia.GEMINI_VISION)))
+
+
+PROMPT_VARIANTE = """Our store page sells ONE unit of: "{titulo}"{medidas}. The STORE images show exactly what the customer will receive.
+The supplier offers these variants of the product (each image has its number and name above):
+{lista}
+Which ONE variant must we order so the customer gets exactly what the page shows? Same color, same number of tiers/parts, same size, same style,
+and ONE unit (never a 2PCS/3PCS pack unless the page sells a set). If the page states a size, the variant must match it.
+Answer ONLY JSON: {{"n": number or null, "motivo": "short reason in Spanish, max 12 words"}}. Use null if none clearly matches."""
+
+
+def elegir_variante(p, variantes, bajar_foto, ver=None):
+    """La variante del proveedor que es la de la página (vid), o (None, motivo). Dos miradas tienen que coincidir."""
+    vs = [v for v in variantes or [] if v.get("vid") and v.get("variantImage")][:30]
+    if not vs:
+        return None, "el proveedor no muestra sus variantes"
+    fotos = [f for f in (bajar_foto(u) for u in p["fotos"]) if f][:3]
+    imgs = [(i, v, bajar_foto(v["variantImage"])) for i, v in enumerate(vs, 1)]
+    if not fotos or not any(b for _, _, b in imgs):
+        return None, "no pude ver las fotos"
+    import ojos
+    lista = "\n".join(f"{i}. {str(v.get('variantKey') or '')[:90]}" for i, v, _ in imgs)
+    b = [x for i, f in enumerate(fotos, 1) for x in (f"STORE image {i}:", f)]
+    b += [x for i, v, im in imgs if im for x in (f"Variant {i}: {str(v.get('variantKey') or '')[:90]}", ojos._jpg(ojos._img(im), 380, 80))]
+    med = p["mf"].get("medidas") or ""
+    q = PROMPT_VARIANTE.format(titulo=str(p["titulo"])[:120], medidas=f" ({med})" if med else "", lista=lista)
+    votos = []
+    for _ in range(2):
+        try:
+            o = (ver or _ver)(q, b)
+            votos.append((int(o["n"]), str(o.get("motivo") or "")))
+        except Exception:
+            return None, "ninguna variante coincide con seguridad con la página"
+    if votos[0][0] != votos[1][0] or not 1 <= votos[0][0] <= len(vs):
+        return None, "no quedó claro cuál variante es la de la página"
+    return vs[votos[0][0] - 1], votos[0][1]
+
+
+def fotos_del_proveedor(p, cj, bajar_foto, ver=None, guardar=None):
+    """Fotos de la variante exacta que se le compra. Si no estaba anotada, la elige, y guardar(vid) la deja fija en el producto."""
+    mf = p["mf"]
     if mf.get("ae_pid"):
         import aliexpress
-        det = aliexpress.detalle(mf["ae_pid"], pais="US")
-        u = aliexpress._primero(det or {}, "image_urls") or ""
-        return str(u).split(";")[0] or None
-    from trabajador.costos_usa import variante_cj
+        u = str(aliexpress._primero(aliexpress.detalle(mf["ae_pid"], pais="US") or {}, "image_urls") or "")
+        return [x for x in u.split(";") if x][:3], ""
+    cj_get, tok = cj
     d = cj_get(tok, "/product/query", pid=mf["cj_pid"]).get("data") or {}
-    v, _ = variante_cj(d.get("variants"), mf)
-    return (v or {}).get("variantImage") or d.get("bigImage")
+    vs = d.get("variants") or []
+    if not vs:
+        return [], "el proveedor no respondió"
+    if len(vs) == 1:  # una sola: sus demás fotos también son de ella
+        otras = d.get("productImageSet") or []
+        return list(dict.fromkeys([u for u in [vs[0].get("variantImage"), *(otras if isinstance(otras, list) else [])] if u]))[:3], ""
+    from trabajador.costos_usa import variante_cj
+    v, segura = variante_cj(vs, mf)
+    if not segura:
+        v, motivo = elegir_variante(p, vs, bajar_foto, ver)
+        if not v:
+            return [], motivo
+        if guardar:
+            guardar(v)
+    return [v["variantImage"]] if v.get("variantImage") else [], ""
 
 
 def firma(titulo, fotos, variante=""):
     return hashlib.sha1("|".join([str(titulo), str(variante)] + [str(f).split("?")[0] for f in fotos[:3]]).encode()).hexdigest()[:16]
 
 
+def _firma(p):
+    mf = p["mf"]
+    return firma(p["titulo"], p["fotos"], "|".join([p["variante"], mf.get("cj_pid") or "", mf.get("cj_vid") or "", mf.get("ae_pid") or ""]))
+
+
 def tienda(gql, tok):
     """{handle: {titulo, fotos, variante, firma}} de lo que está hoy a la venta."""
     out, cur = {}, None
     for _ in range(10):
-        d = gql(tok, "query($c: String) { products(first: 50, after: $c, query: \"status:active\") { nodes { handle title "
+        d = gql(tok, "query($c: String) { products(first: 50, after: $c, query: \"status:active\") { nodes { id handle title "
                      "media(first: 3) { nodes { ... on MediaImage { image { url } } } } "
                      "metafields(first: 50, namespace: \"hogariva\") { nodes { key value } } } "
                      "pageInfo { hasNextPage endCursor } } }", {"c": cur}) or {}
@@ -159,8 +218,8 @@ def tienda(gql, tok):
             mf = {m["key"]: m["value"] for m in (n.get("metafields") or {}).get("nodes") or []}
             fs, va = [f for f in fs if f], mf.get("variante") or ""
             if fs and (mf.get("cj_pid") or mf.get("ae_pid")):
-                quien = "|".join([va, mf.get("cj_pid") or "", mf.get("cj_vid") or "", mf.get("ae_pid") or ""])  # otro proveedor = todo de nuevo
-                out[n["handle"]] = {"titulo": n["title"], "fotos": fs, "variante": va, "mf": mf, "firma": firma(n["title"], fs, quien)}
+                p = {"id": n.get("id"), "titulo": n["title"], "fotos": fs, "variante": va, "mf": mf}
+                out[n["handle"]] = {**p, "firma": _firma(p)}  # otro proveedor u otra variante = todo de nuevo
         if not d["products"]["pageInfo"]["hasNextPage"]:
             return out
         cur = d["products"]["pageInfo"]["endCursor"]
@@ -171,7 +230,15 @@ SQL_PROV = """CREATE TABLE IF NOT EXISTS bm.proveedor_igual (
   handle text PRIMARY KEY, firma text NOT NULL, igual text, motivo text, visto timestamptz NOT NULL DEFAULT now())"""
 
 
-def revisar_proveedores(db, ps, cj, bajar_foto, ver, avisos):
+def fijar_variante(gql, tok, producto_id, v):
+    r = gql(tok, "mutation($m: [MetafieldsSetInput!]!) { metafieldsSet(metafields: $m) { userErrors { message } } }",
+            {"m": [{"ownerId": producto_id, "namespace": "hogariva", "key": "cj_vid", "type": "single_line_text_field", "value": str(v["vid"])}]}) or {}
+    errs = ((r.get("data", r) or {}).get("metafieldsSet") or {}).get("userErrors") or []
+    if errs:
+        raise RuntimeError(errs[0]["message"])
+
+
+def revisar_proveedores(db, ps, cj, bajar_foto, ver, avisos, gql=None, tok=None):
     """{handle: 'si'|'no'|None} de cada producto a la venta. Se mira una vez por firma; lo que no se pudo, cada 3 horas."""
     db.execute(SQL_PROV)
     ya = {h: (f, i, r) for h, f, i, r in db.execute("SELECT handle, firma, igual, visto > now() - interval '3 hours' FROM bm.proveedor_igual").fetchall()}
@@ -182,15 +249,23 @@ def revisar_proveedores(db, ps, cj, bajar_foto, ver, avisos):
             out[h] = i
             continue
         try:
-            u = foto_del_proveedor(p["mf"], *cj) if cj or p["mf"].get("ae_pid") else None
-            i, motivo = juzgar_proveedor(bajar_foto(u) if u else None, [bajar_foto(x) for x in p["fotos"]], p["titulo"], ver)
+            def guardar(v, p=p):
+                fijar_variante(gql, tok, p["id"], v)
+                p["mf"]["cj_vid"] = str(v["vid"])
+                p["firma"] = _firma(p)
+                avisos.append(f"• {p['titulo'][:45]}: dejé fija la variante exacta que hay que pedir: {str(v.get('variantKey') or '')[:60]} (SKU {v.get('variantSku')})")
+            us, motivo = fotos_del_proveedor(p, cj, bajar_foto, ver, guardar) if cj or p["mf"].get("ae_pid") else ([], "CJ no respondió")
+            if us:
+                i, motivo = juzgar_proveedor([bajar_foto(u) for u in us], [bajar_foto(x) for x in p["fotos"]], p["titulo"], ver)
+            else:
+                i = None
         except Exception as e:
             i, motivo = None, str(e)[:120]
         db.execute("INSERT INTO bm.proveedor_igual (handle, firma, igual, motivo) VALUES (%s,%s,%s,%s) ON CONFLICT (handle) DO UPDATE SET "
                    "firma=EXCLUDED.firma, igual=EXCLUDED.igual, motivo=EXCLUDED.motivo, visto=now()", (h, p["firma"], i, motivo))
         out[h] = i
         if i == "no":
-            avisos.append(f"• {p['titulo'][:45]}: el proveedor manda otra cosa. {motivo}")
+            avisos.append(f"• {p['titulo'][:45]}: el proveedor manda otra cosa, sus videos quedan frenados. {motivo}")
     return out
 
 
@@ -237,7 +312,7 @@ def correr(db, gql=None, tok=None, bajar_video=None, bajar_foto=None, ver=None, 
         except BaseException:
             cj = None
     av_prov, av_video = [], []
-    prov = revisar_proveedores(db, ps, cj, bajar_foto, ver, av_prov)
+    prov = revisar_proveedores(db, ps, cj, bajar_foto, ver, av_prov, gql, tok)
     filas = pendientes(db)
     for t, vid, _, igual, fir, h, _ in filas:  # cambió lo que vendemos, o el proveedor manda otra cosa: el visto bueno ya no vale
         if igual == "si" and (h not in ps or fir != ps[h]["firma"] or prov.get(h) != "si"):
@@ -260,7 +335,7 @@ def correr(db, gql=None, tok=None, bajar_video=None, bajar_foto=None, ver=None, 
             av_video.append(f"• {'(nuestro) ' if t == 'propios' else ''}{titulo[:45]}: {motivo}")
     quedan = sum(1 for f in pendientes(db) if f[3] == "si")
     if av_prov or av_video:
-        enviar(("🚨 El proveedor no manda lo que muestra la tienda. Sus videos quedan frenados:\n" + "\n".join(av_prov) + "\n\n" if av_prov else "")
+        enviar(("🚨 Proveedor contra tienda\n" + "\n".join(av_prov) + "\n\n" if av_prov else "")
                + ("🔎 Videos apartados: no muestran exactamente lo que vendemos\n" + "\n".join(av_video) + "\n\n" if av_video else "")
                + f"No se borra nada, pero no salen. Videos comprobados en la fila: {quedan}."
                + (f" Faltan {res['faltan']} por revisar." if res["faltan"] else ""))
