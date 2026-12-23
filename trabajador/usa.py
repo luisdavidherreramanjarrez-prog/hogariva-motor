@@ -238,6 +238,9 @@ def armar(r):
     if pv.get("respaldos"):  # 21-dic: proveedores de respaldo ya validados (para cambiar solo si se agota)
         mf.append({"namespace": "hogariva", "key": "proveedores_respaldo", "type": "json",
                    "value": json.dumps(pv["respaldos"], ensure_ascii=False)[:60000]})
+    # 22-dic: botón "What's in the box?" (solo lo que se sabe seguro; los productos de antes tienen el detalle a mano)
+    mf.append({"namespace": "hogariva", "key": "caja", "type": "json", "value": json.dumps(
+        {"si": [f"1 × {tx['title']}" + (f" (model: {tx['model']})" if tx.get("model") else "")], "no": []}, ensure_ascii=False)})
     entrada = {"title": tx["title"], "descriptionHtml": descripcion(tx, pv), "vendor": "Hogariva", "status": "ACTIVE",
                "tags": ["hogariva", "usa", "auto-servidor"], "metafields": mf,
                "productOptions": [{"name": OPCION, "values": [{"name": x["optionValues"][0]["name"]} for x in variantes]}],
