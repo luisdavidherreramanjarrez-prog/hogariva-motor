@@ -267,3 +267,21 @@ def test_usa_lo_privado_nunca_sale_en_un_comentario(armar):
     assert "hospital" not in so.prompts[1] and "twins" not in so.prompts[1]
     com(so, "3", "me again")
     assert "love this closet" in so.prompts[2]  # lo público sí lo recuerda
+
+
+def test_usa_links_con_marca_y_leads_con_su_via(armar):
+    """22-dic (Luis): saber de dónde viene cada lead y cada compra."""
+    from ventas.nucleo import medible
+    assert medible("Here: https://hogariva.shop/products/cart?x=1.", "facebook") == "Here: https://hogariva.shop/products/cart?utm_source=emma-fb."
+    assert medible("See https://hogariva.shop 😊", "instagram") == "See https://hogariva.shop?utm_source=emma-ig 😊"
+    assert medible("contacto@hogariva.shop https://otra.com/a", "instagram") == "contacto@hogariva.shop https://otra.com/a"
+    so = armar()
+    com(so, "1", "LINK")
+    assert "https://hogariva.shop/products/cart?utm_source=emma-ig" in so.s.ll[0][1]["message"]
+    so.a.contacto("u9", "facebook", "Ana")
+    so.a.mensaje("solo-comento", "entra", "cute!")
+    ps = {p["usuario"]: p for p in so.a.personas()}
+    assert set(ps) == {"u-kim", "u9"} and ps["u-kim"]["estado"] == "pidió el link" and ps["u-kim"]["red"] == "instagram"
+    assert ps["u9"]["red"] == "facebook" and ps["u9"]["estado"] == "conversando"
+    so.a.pasar_a_persona("u9", "queja")
+    assert next(p for p in so.a.personas() if p["usuario"] == "u9")["estado"] == "espera tu respuesta"

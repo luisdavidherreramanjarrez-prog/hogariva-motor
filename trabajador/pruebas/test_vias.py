@@ -1,0 +1,83 @@
+"""22-dic: de dónde vienen visitas, leads y compras."""
+import datetime as dt
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from trabajador import vias  # noqa: E402
+
+AHORA = dt.datetime(2026, 12, 27, 23, 30, tzinfo=dt.timezone.utc)  # domingo, 6:30 p. m. en Colombia
+
+
+def test_cada_visita_en_su_via():
+    """Filas reales del informe de la tienda (22-dic) y las marcas nuevas."""
+    casos = [(("ig", "social", "instagram", "social"), "instagram"), (("ig", "social", None, "direct"), "instagram"),
+             ((None, None, None, "direct"), "directo"), ((None, None, "google", "search"), "buscador"), ((None, None, "yahoo!", "search"), "buscador"),
+             ((None, None, "facebook", "social"), "facebook"), ((None, None, None, None), "nada"), (("emma-ig", None, "instagram", "social"), "emma_ig"),
+             (("emma-fb", None, None, "direct"), "emma_fb"), (("pinterest", "organic", "pinterest", "social"), "pinterest"),
+             (("shopify_email", "email", None, "direct"), "correo"), ((None, None, "youtube", "social"), "otra"),
+             (("", "", "an unknown source", ""), "nada"), (("", "", "direct", ""), "directo")]
+    assert [vias.via(*a) for a, _ in casos] == [b for _, b in casos]
+    assert {b for _, b in casos} <= set(vias.NOMBRES)
+
+
+def _gql(tok, q, v):
+    if "shopifyql" in q:
+        f = lambda n, *a: dict(zip(("referrer_source", "referrer_name", "utm_source", "utm_medium"), a), sessions=str(n),
+                               sessions_with_cart_additions="1", sessions_that_reached_checkout="0")
+        return {"shopifyqlQuery": {"parseErrors": [], "tableData": {"rows": [f(4, "social", "pinterest", "pinterest", "organic")] if "United States" in q
+                else [f(10, "social", "pinterest", "pinterest", "organic"), f(6, "direct", None, "emma-ig", None)]}}}
+    if "customers(" in q:
+        c = lambda t, n, d="2026-12-26T00:00:00Z": {"createdAt": d, "numberOfOrders": n, "tags": t, "defaultEmailAddress": {"marketingState": "SUBSCRIBED"}}
+        return {"customers": {"nodes": [c(["guia-closet", "via-pinterest"], "1"), c(["guia-closet"], "0"), c(["guia-closet", "via-pinterest"], "0", "2026-12-10T00:00:00Z")],
+                              "pageInfo": {"hasNextPage": False}}}
+    o = lambda src, usd, i=1, **k: {"createdAt": "2026-12-26T00:00:00Z", "displayFinancialStatus": "PAID", "totalPriceSet": {"shopMoney": {"amount": usd}},
+                                    "customerJourneySummary": {"customerOrderIndex": i, "firstVisit": {"source": "Instagram"},
+                                                               "lastVisit": {"source": "x", "utmParameters": {"source": src}}}, **k}
+    return {"orders": {"nodes": [o("pinterest", "50.10"), o("emma-ig", "20", 2), o("emma-ig", "99", cancelledAt="2026-12-26"), o("emma-ig", "99", test=True),
+                                 o("emma-ig", "99", displayFinancialStatus="PENDING")], "pageInfo": {"hasNextPage": False}}}
+
+
+EMMA = [{"red": "instagram", "fecha": AHORA.timestamp() - 90, "prueba": False}, {"red": "instagram", "fecha": AHORA.timestamp() - 90, "prueba": True},
+        {"red": "facebook", "fecha": AHORA.timestamp() - 9 * 86400, "prueba": False}]
+
+
+def test_medir_solo_cuenta_lo_real():
+    x = vias.medir(7, _gql, "t", EMMA, AHORA)
+    p, e = x["vias"]["pinterest"], x["vias"]["emma_ig"]
+    assert (p["visitas"], p["usa"], p["leads"], p["compras"], p["ingresos"]) == (10, 4, 1, 1, 50.1)
+    assert (e["visitas"], e["usa"], e["leads"], e["compras"], e["ingresos"]) == (6, 0, 1, 1, 20.0)
+    assert x["vias"]["nada"]["leads"] == 1 and "emma_fb" not in x["vias"] and x["recompras"] == 1
+    assert x["correos"] == {"total": 2, "compraron": 1, "suscritas": 2} and x["faltan"] == []
+    c = vias.conclusion(x)
+    assert "Pinterest (1 compras, $50.10)" in c and "4 de 16 (25 %)" in c and "Son pocas visitas" in c
+    assert vias.medir(30, _gql, "t", EMMA, AHORA)["vias"]["emma_fb"]["leads"] == 1
+
+
+def test_si_algo_falla_se_dice_y_no_se_concluye():
+    def roto(tok, q, v):
+        raise RuntimeError("403")
+    x = vias.medir(7, roto, "t", None, AHORA)
+    assert len(x["faltan"]) == 4 and x["vias"] == {} and "Faltan datos" in vias.conclusion(x)
+
+
+@pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
+def test_ronda_guarda_y_avisa_una_vez_el_domingo():
+    import psycopg
+    db = psycopg.connect(host="/tmp/pgt", port=55432, dbname="hogariva", user="hogariva", autocommit=True, options="-c search_path=bm,public")
+    db.execute(vias.SQL)
+    db.execute("DELETE FROM bm.vias")
+    ll = []
+    for _ in range(2):
+        vias.correr(db, _gql, "t", EMMA, ll.append, AHORA)
+    assert len(ll) == 1 and "Pinterest: 10 visitas, 1 leads, 1 compras" in ll[0]
+    d = vias.leer(db)
+    assert set(d) == {7, 30} and d[7]["medido"]
+    from herramientas import panel_usa
+    h = panel_usa._vias({"vias": d, "personas": [{"nombre": "<b>Kim", "red": "instagram", "estado": "lista para comprar", "ultima": AHORA.timestamp()}]})
+    assert "Emma en Instagram" in h and "&lt;b&gt;Kim" in h and "lista para comprar" in h and "$50.10" in h
+    assert "primera medición" in panel_usa._vias({"vias": {}})
+    db.execute("DELETE FROM bm.vias; DELETE FROM bm.semana_marcas WHERE clave LIKE 'vias:%'")

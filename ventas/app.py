@@ -155,6 +155,15 @@ def crear_app(ventas=None, verify_token=None, app_secret=None, cerebro=None):
         vids = a.db.execute("SELECT media_id, count(DISTINCT usuario) FROM leads WHERE coalesce(media_id,'') <> '' GROUP BY 1").fetchall()
         return {"productos": {p: {"leads": n, "personas": u} for p, n, u in filas if p}, "videos": {str(m): n for m, n in vids}}
 
+    @app.get("/panel/personas")
+    def panel_personas(request: Request):
+        """22-dic: cada persona que escribió o pidió el link: de dónde vino, por cuál producto y en qué va."""
+        clave = os.environ.get("REVISAR_CLAVE", "")
+        if len(clave) < 32 or request.headers.get("x-clave") != clave:
+            return Response(status_code=404)
+        a = getattr(ventas, "a", None)
+        return {"personas": a.personas() if a and hasattr(a, "personas") else []}
+
     @app.get("/panel/voces")
     def panel_voces(request: Request):
         """21-dic: qué escriben nuestras clientas de cada producto (para la escucha del mercado). Sin nombres ni

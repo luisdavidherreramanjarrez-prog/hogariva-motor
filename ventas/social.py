@@ -18,7 +18,7 @@ import re
 import time
 
 from ventas import aprender
-from ventas.nucleo import PALABRAS_EN, normalizar, tiene_palabra
+from ventas.nucleo import PALABRAS_EN, medible, normalizar, tiene_palabra
 
 ESPERA = float(os.environ.get("DM_ESPERA", "1.5"))  # si escribe varios mensajes seguidos, se contestan juntos
 MAX_PUBLICAS_DIA = 4
@@ -279,6 +279,7 @@ class Social:
             return {"accion": "lo tiene otra app"}
         if not self.a.primera_vez("z:" + str(m.get("platformMessageId") or m.get("id") or ev.get("id"))) and not repaso:
             return {"accion": "repetido"}
+        self.a.contacto(usuario, red, quien.get("username") or quien.get("name") or "")
         texto = str(m.get("text") or "").strip()
         for x in m.get("attachments") or []:
             t = str(x.get("originalType") or x.get("type") or "")
@@ -323,9 +324,9 @@ class Social:
         if not texto_1:
             texto_1, ficha = r["respuesta"], ""
         try:
-            self.ig._post(f"/inbox/conversations/{conv}/messages", {"accountId": cuenta_id, "message": texto_1})
+            self.ig._post(f"/inbox/conversations/{conv}/messages", {"accountId": cuenta_id, "message": medible(texto_1, red)})
             if ficha:  # la tarjeta va aparte, como cuando uno escribe y luego pega el link
-                self.ig._post(f"/inbox/conversations/{conv}/messages", {"accountId": cuenta_id, "message": ficha})
+                self.ig._post(f"/inbox/conversations/{conv}/messages", {"accountId": cuenta_id, "message": medible(ficha, red)})
         except Exception as e:
             self.avisar(f"⚠️ No pude contestarle un DM a {quien.get('username') or quien.get('name') or 'una clienta'} en {red} "
                         f"({str(e)[:160]}).\nElla dijo: {juntos[:300]}\nContéstale tú desde la app.")
