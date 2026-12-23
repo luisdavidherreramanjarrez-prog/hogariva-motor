@@ -94,10 +94,23 @@ def test_si_faltan_videos_busca_en_otras_tiendas(monkeypatch):
     vids = [_vid(0, "w5"), {**_vid(1, "w5", ganador=False), "motivo": "no se gastó más: solo 1 con números para ganar"}]
     r, ll = _probar(monkeypatch, vids, mas=[{"url": "otra", "id": "9"}], mas_vids=[_vid(7, "w5"), _vid(8, "w5")])
     assert ll == {"medir": 2, "mas": 1} and r["valido"] and r["sirven"] == 3
-    r, ll = _probar(monkeypatch, [_vid(i, "w5") for i in range(6)])
-    assert ll["mas"] == 0 and r["valido"]  # con 6 no se gasta en buscar más
+    r, ll = _probar(monkeypatch, [_vid(i, "w5") for i in range(be.QUIERO_VIDEOS)])
+    assert ll["mas"] == 0 and r["valido"]  # con 12 no se gasta en buscar más
     r, _ = _probar(monkeypatch, [_vid(0, "w5")], frase=[_vid(5, "w5"), _vid(6, "w5"), _vid(7, "k4")])
     assert r["valido"] and r["sirven"] == 3  # los de la búsqueda de TikTok también pasan por el juez
+
+
+def test_busca_videos_a_fondo_sin_repetir():
+    pedidos = []
+
+    def pedir(ruta, **k):
+        pedidos.append((k["query"], k["sort_by"]))
+        if len(pedidos) == 2:
+            raise RuntimeError("caído")
+        a = lambda i, n: {"aweme_info": {"aweme_id": str(i), "desc": "love", "author": {"unique_id": "ana"}, "statistics": {"play_count": n}, "video": {"cover": {"url_list": ["c"]}}}}
+        return {"search_item_list": [a(1, 900_000), a(2, 5_000)] + ([a(3, 300_000)] if len(pedidos) == 3 else [])}
+    vs = be.videos_por_frase({**P, "en": "laundry hamper"}, pedir, lambda ref, imgs, que: {i: "igual" for i in range(len(imgs))}, lambda u: b"x")
+    assert len(pedidos) == 3 and sorted(v["id"] for v in vs) == ["1", "3"]
 
 
 def test_promesa_que_no_se_cumple(monkeypatch):
