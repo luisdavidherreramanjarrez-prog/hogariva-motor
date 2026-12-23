@@ -70,6 +70,8 @@ class Almacen:
         CREATE TABLE IF NOT EXISTS contactos(usuario TEXT PRIMARY KEY, red TEXT, nombre TEXT, fecha REAL, ultima REAL);
         CREATE TABLE IF NOT EXISTS marcas(usuario TEXT PRIMARY KEY, marca TEXT UNIQUE, enviado REAL);
         """)
+        from ventas import toques
+        self.db.executescript(toques.SQL)
         try:  # 22-dic: por qué duda vino
             self.db.execute("ALTER TABLE marcas ADD COLUMN tema TEXT")
         except sqlite3.OperationalError:

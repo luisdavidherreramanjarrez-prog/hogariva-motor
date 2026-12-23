@@ -165,6 +165,22 @@ def leads_emma(url=None, clave=None):
         return None
 
 
+DUDAS = {"size": ("📏", "¿Me cabe?"), "ship": ("🚚", "¿Cuándo llega?"), "box": ("📦", "¿Qué trae la caja?"), "trust": ("🛡️", "¿Es seguro comprar?")}
+
+
+def toques(url=None, clave=None):
+    """Qué dudas tocan en la página del producto (30 días). None si no se pudo leer."""
+    url, clave = url or os.environ.get("VENTAS_URL", ""), clave or os.environ.get("REVISAR_CLAVE", "")
+    if not (url and clave):
+        return None
+    try:
+        import requests
+        r = requests.get(url.rstrip("/") + "/panel/toques", headers={"x-clave": clave}, timeout=8)
+        return r.json() if r.status_code == 200 else None
+    except Exception:
+        return None
+
+
 def medir(dias, gql, tok, emma=None, ahora=None):
     """{"vias": {vía: números}, "recompras", "correos", "productos": {handle: números + "vias"}, "faltan": [lo que no se pudo leer]}"""
     ahora = ahora or dt.datetime.now(dt.timezone.utc)

@@ -321,7 +321,8 @@ def leer(db=None, medios=None, ahora=None, conversaciones=None):
     return {"cuentas": cuentas, "productos": prods, "calendario": cal, "fila": fila, "enviados": enviados,
             "semana": semana, "barras": barras, "proximos": proximos(ahora, horas, n=4), "gasto": gasto, "tope": tope, "pines": pines, "horas": horas,
             "conversaciones": convs, "propios": mios, "vias": med_vias,
-            "personas": vias.leads_emma() if conversaciones is None else [], "problema_mensajes": problema, "ahora": ahora, "supervision": supervision}
+            "personas": vias.leads_emma() if conversaciones is None else [], "toques": vias.toques() if conversaciones is None else {},
+            "titulos": {pr["handle"]: pr["titulo"] for pr in prods.values() if pr.get("handle")}, "problema_mensajes": problema, "ahora": ahora, "supervision": supervision}
 
 
 
@@ -1109,6 +1110,40 @@ def _tipos(ps, marcas):
     return "".join(out)
 
 
+def _dudas(t, titulos):
+    """Qué botón de duda tocan en la página del producto y cuántas siguen al carrito."""
+    from trabajador import vias
+    ini = ("<section class='card' style='margin-bottom:16px'><div class='cab'><div><h2>Qué duda tocan en la tienda</h2>"
+           "<p class='sub'>Los botones debajo del precio. Últimos 30 días, sin importar por dónde llegaron.</p></div></div>")
+    if t is None:
+        return ini + "<div class='aviso'>No pude leer los toques de la tienda en este momento.</div></section>"
+    ds, vis = t.get("dudas") or {}, t.get("visitas") or 0
+    nom = lambda h: (titulos.get(h) or h.replace("-", " ").capitalize())[:44]
+    total = sum((ds.get(k) or {}).get("personas", 0) for k in vias.DUDAS)
+    if total >= 10:
+        k = max(vias.DUDAS, key=lambda k: (ds.get(k) or {}).get("personas", 0))
+        dice = f"La duda que más tocan: {vias.DUDAS[k][1]} ({ds[k]['personas']} personas). Contéstala en los videos."
+    else:
+        dice = f"{vis} {'visita vio' if vis == 1 else 'visitas vieron'} un producto. Desde 10 toques te digo qué duda pesa más." if vis else "Todavía nadie ha pasado por aquí."
+    out = [ini, f"<p style='font-weight:700;margin:0 0 14px'>➡️ {_e(dice)}</p><div class='vg' style='margin:0'>"]
+    for (k, (ico, txt)), color in zip(vias.DUDAS.items(), ("#8A4FD0", "#3B6FD8", "#C07A00", "#1F9D55")):
+        x = ds.get(k) or {"personas": 0, "carrito": 0, "productos": {}, "vias": {}}
+        n = x["personas"]
+        pr = list(x["productos"].items())[:2]
+        out.append(f"<article class='vc {'' if n else 'cero'}' style='--c:{color}'><header><span style='font-size:20px' aria-hidden='true'>{ico}</span><h3>{_e(txt)}</h3><b style='font-size:22px'>{n}</b></header>"
+                   + (f"<div class='f'><span>Al carrito</span><u><i style='width:{max(4, 100 * x['carrito'] / n) if x['carrito'] else 0:.0f}%'></i></u><b>{x['carrito']}</b></div>"
+                      f"<p style='margin:8px 0 0;font-size:12.5px'>Más en: <b>{_e(' · '.join(f'{nom(h)} ({m})' for h, m in pr))}</b></p>"
+                      f"<p style='margin:4px 0 0;font-size:12.5px'>Llegaron por: {_e(' · '.join(f'{vias.NOMBRES.get(v, v)} {m}' for v, m in list(x['vias'].items())[:3]))}</p>"
+                      if n else "<p class='sub' style='margin:0'>Todavía ninguna.</p>") + "</article>")
+    out.append("</div>")
+    if t.get("midieron"):
+        out.append(f"<p class='sub' style='margin:14px 0 0'>📐 {t['midieron']} {'persona escribió' if t['midieron'] == 1 else 'personas escribieron'} cuánto mide su espacio.</p>")
+    vd = list((t.get("videos") or {}).items())[:5]
+    if vd:
+        out.append("<p class='sub' style='margin:14px 0 0'>🎬 Desde la página de los videos abrieron: <b>" + _e(" · ".join(f"{nom(h)} ({m})" for h, m in vd)) + "</b></p>")
+    return "".join(out) + "</section>"
+
+
 def _vias(d):
     from zoneinfo import ZoneInfo
     from trabajador import vias
@@ -1131,7 +1166,7 @@ def _vias(d):
                    f"<div><b>{t['leads']}</b><span>leads</span></div><div><b>{t['compras']}</b><span>compras · ${t['ingresos']:,.2f}</span></div></div>"
                    f"<div class='vg'>{_perfil(x.get('perfil'))}{''.join(_via_tarjeta(k, vs[k]) for k in ver)}</div></div>")
     x = todo[dias[-1]]
-    out.append("</section>" + (_tipos(d["personas"], x.get("marcas")) if d.get("personas") is not None else ""))
+    out.append("</section>" + _dudas(d.get("toques"), d.get("titulos") or {}) + (_tipos(d["personas"], x.get("marcas")) if d.get("personas") is not None else ""))
     out.append(f"<section class='card'><div class='cab'><div><h2>Qué pasó con cada persona</h2><p class='sub'>Las que le escribieron a Emma. "
                f"Su paso en la tienda se actualiza cada 3 horas (última: {x['medido'].astimezone(ZoneInfo(CO)):%d/%m %I:%M %p}).</p></div></div>")
     if d.get("personas") is None:

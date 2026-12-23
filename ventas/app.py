@@ -132,6 +132,27 @@ def crear_app(ventas=None, verify_token=None, app_secret=None, cerebro=None):
             return Response("json inválido", status_code=400)
         return {"ok": True, "hechos": ventas.procesar(aviso)}
 
+    @app.post("/meta/toque")
+    async def toque(request: Request):
+        """22-dic: la tienda avisa qué duda tocó una visita (sin datos personales). Siempre contesta igual."""
+        from ventas import toques
+        try:
+            if 0 < int(request.headers.get("content-length") or 0) <= 600:
+                toques.guardar(ventas.a.db, (await request.body()).decode("utf-8", "ignore"))
+        except Exception as e:
+            print("toque:", repr(e)[:150], flush=True)
+        return Response(status_code=204, headers={"Access-Control-Allow-Origin": "https://hogariva.shop"})
+
+    @app.get("/panel/toques")
+    def panel_toques(request: Request):
+        """22-dic: qué dudas tocan en la tienda, para la sección Vías del panel."""
+        from ventas import toques
+        clave = os.environ.get("REVISAR_CLAVE", "")
+        if len(clave) < 32 or request.headers.get("x-clave") != clave:
+            return Response(status_code=404)
+        a = getattr(ventas, "a", None)
+        return toques.resumen(a.db) if a else {}
+
     @app.get("/panel/mensajes")
     def panel_mensajes(request: Request):
         """21-dic: las conversaciones con su traducción al español, para el panel de Luis (red interna, con clave)."""

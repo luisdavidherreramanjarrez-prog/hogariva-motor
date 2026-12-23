@@ -223,6 +223,16 @@ def tarjeta_en(p, nombre=""):
     return "\n".join(ls)
 
 
+def festivo(d):
+    """Festivos federales de EE. UU. (días sin correo). La página del producto hace esta misma cuenta (hgLlega)."""
+    import datetime as dt
+    if (d.month, d.day) in ((1, 1), (6, 19), (7, 4), (11, 11), (12, 25)):
+        return True
+    n, ultimo = (d.day + 6) // 7, (d + dt.timedelta(days=7)).month != d.month
+    return (d.weekday() == 0 and ((d.month, n) in ((1, 3), (2, 3), (9, 1), (10, 2)) or (d.month == 5 and ultimo))) \
+        or (d.weekday() == 3 and (d.month, n) == (11, 4))
+
+
 def fecha_limite(entrega, hoy=None):
     """El último día en que puede llegar si se pide hoy (días hábiles; hoy no cuenta, ni fines de semana ni festivos)."""
     import datetime as dt
@@ -234,7 +244,7 @@ def fecha_limite(entrega, hoy=None):
     d, n = hoy or dt.datetime.now(ZoneInfo("America/New_York")).date(), int(m.group(1))
     while n:
         d += dt.timedelta(days=1)
-        if d.weekday() < 5 and (d.month, d.day) not in ((12, 25), (1, 1), (7, 4)):
+        if d.weekday() < 5 and not festivo(d):
             n -= 1
     return d
 
