@@ -18,11 +18,12 @@ sys.path.insert(0, str(RAIZ / "motor"))
 
 SALE_DE = 200007763      # propiedad "Ships From" de AliExpress
 MAX_DIAS_US = 14         # la API da el plazo MÁXIMO (ej. USPS 6 a 13 días) y ese es el que se promete en la página
-MIRAR = 8                # vendedores del mismo producto a los que se les piden detalle y envío
+MIRAR = 12               # vendedores del mismo producto a los que se les piden detalle y envío
 PRECIO_MAX = 2.5         # si para ganar 20 USD hay que vender a más de 2,5 veces lo que cobra TikTok Shop, nadie lo compra
 
 
 NO_CONTESTA = "no contestó"
+VECINOS, VECINO_MIN = 3, 0.8   # búsquedas extra con la foto de los más parecidos
 
 
 def motivo_corto(ms):
@@ -108,26 +109,58 @@ class SinCupo(NoContesta):
 FALTA_CJ = "falta mirar en CJ (sin cupo de CJ hoy)"
 
 
-def candidatos_ae(p, ref, textos=None):
-    """Vendedores de AliExpress cuya foto muestra el mismo producto, los iguales primero. textos: frases a buscar solo en EE. UU."""
+def candidatos_ae(p, ref, textos=None, mismos=None, bajar=None):
+    """Vendedores de AliExpress cuya foto muestra el mismo producto; primero los que ya se sabe que despachan desde EE. UU.
+    textos: frases a buscar solo en EE. UU.
+    23-dic (Luis: "busca muchísimo mejor con imagen"): la API da SOLO 10 resultados por foto. Con la foto de los más parecidos se
+    vuelve a buscar, "de vecino en vecino": en las pruebas, de 4 a 13, de 8 a 18 y de 4 a 14 vendedores del mismo producto. La comparadora
+    propia (CLIP, gratis y sin cupo) ordena, y la IA de Google solo confirma a los mejores."""
     import ae_colombia
+    import ae_principal
     import aliexpress
     import ia
     from trabajador import video_del_producto as vdp
-    en = p.get("en") or p["titulo"][:40]
-    vistos = {}
-    rs = [aliexpress.buscar_texto(q, "US", 20, desde="US") for q in textos] if textos else [
-        aliexpress.buscar_texto(en, "US", 20, desde="US"), aliexpress.buscar_imagen(None, "US", 20, imagen_bytes=ref), aliexpress.buscar_texto(p["titulo"][:70], "US", 20, desde="US")]
-    if rs and all(not l and aliexpress.fallo(d) for l, d in rs):
+    bajar = bajar or ia.bajar_imagen
+    en, vistos, rs = p.get("en") or p["titulo"][:40], {}, []
+
+    def meter(r, us=False):
+        rs.append(r)
+        for x in r[0]:
+            c = ae_colombia._normal(x)
+            if c:
+                c = vistos.setdefault(c["pid"], {**c, "tiendas": int(ae_colombia._num(aliexpress._primero(x, "orders", "lastest_volume")) or 0),
+                                                 "resenas": ae_colombia._num(str(aliexpress._primero(x, "evaluateRate", "evaluate_rate") or "").replace("%", "")) or 0})
+                c["us"] = c.get("us") or us
+    for q in textos or [en, p["titulo"][:70]]:
+        meter(aliexpress.buscar_texto(q, "US", 20, desde="US"), True)
+    if not textos:
+        meter(aliexpress.buscar_imagen(None, "US", 20, imagen_bytes=ref))
+    if all(not l and aliexpress.fallo(d) for l, d in rs):
         raise NoContesta("AliExpress " + NO_CONTESTA)
-    for x in [x for l, _ in rs for x in l]:
-        c = ae_colombia._normal(x)
-        if c:
-            vistos.setdefault(c["pid"], {**c, "tiendas": int(ae_colombia._num(aliexpress._primero(x, "orders", "lastest_volume")) or 0),
-                                         "resenas": ae_colombia._num(str(aliexpress._primero(x, "evaluateRate", "evaluate_rate") or "").replace("%", "")) or 0})
-    cands = list(vistos.values())[:40]
-    m = vdp.mismos(ref, [ia.bajar_imagen(c["img"]) for c in cands], "fotos de vendedores de AliExpress") if cands else {}
-    return [cands[i] for i, _ in sorted(m.items(), key=lambda x: (x[1] != "igual", -cands[x[0]]["tiendas"]))]
+
+    def parecidos():
+        nuevos = [c for c in vistos.values() if "clip" not in c]
+        ae_principal.ordenar_por_parecido([ref], nuevos[:60])
+        for c in nuevos:
+            c.setdefault("clip", None)
+        return sorted(vistos.values(), key=lambda c: -(c["clip"] or 0))
+    cands, usados = parecidos(), set()
+    for _ in range(0 if textos else VECINOS):
+        c = next((c for c in cands if (c["clip"] or 0) >= VECINO_MIN and c["pid"] not in usados), None)
+        foto = c and bajar(c["img"])
+        if not c:
+            break
+        usados.add(c["pid"])
+        if foto:
+            meter(aliexpress.buscar_imagen(None, "US", 20, imagen_bytes=foto))
+            cands = parecidos()
+    if any(c["clip"] is not None for c in cands):  # 24 fotos = 3 consultas a la IA; la mitad del cupo, para los de EE. UU.
+        us = [c for c in cands if c["us"]][:12]
+        cands = us + [c for c in cands if c["pid"] not in {u["pid"] for u in us}][:24 - len(us)]
+    else:
+        cands = list(vistos.values())[:40]
+    m = (mismos or vdp.mismos)(ref, [bajar(c["img"]) for c in cands], "fotos de vendedores de AliExpress") if cands else {}
+    return [cands[i] for i, _ in sorted(m.items(), key=lambda x: (x[1] != "igual", not cands[x[0]]["us"], -cands[x[0]]["tiendas"]))]
 
 
 def de_aliexpress(p, ref, candidatos=None, detalle=None, envio=None, desde=0, cuantos=MIRAR):

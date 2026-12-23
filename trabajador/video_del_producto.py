@@ -124,7 +124,7 @@ def consultas(img, nombre):
     if img:
         partes = [{"text": PROMPT_CONSULTAS.format(nombre=str(nombre)[:100])},
                   {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(img).decode()}}]
-        for m in ia.GEMINI_VISION:
+        for m in ia.turno(ia.GEMINI_VISION):
             o = ia.limpiar_json(ia._gemini(m, partes))
             if isinstance(o, dict) and o.get("es"):
                 return {"en": [str(x)[:70] for x in o.get("en") or []][:2], "es": [str(x)[:60] for x in o["es"]][:3]}
@@ -155,7 +155,7 @@ def mismos(img_prov, imgs, que="portadas de videos de TikTok"):
                   {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(img_prov).decode()}}]
         partes += [{"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(b).decode()}} for _, b in grupo]
         o = None
-        for m in ia.GEMINI_VISION:
+        for m in ia.turno(ia.GEMINI_VISION):
             o = ia.limpiar_json(ia._gemini(m, partes))
             if isinstance(o, dict) and ("iguales" in o or "probables" in o):
                 break

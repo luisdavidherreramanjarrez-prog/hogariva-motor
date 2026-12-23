@@ -26,7 +26,7 @@ REGLAS = {
                  "Vuelve a buscar solo en bodegas de EE. UU. con el nombre que le ponen los vendedores"),
     "pocos_vendedores": ("Los primeros vendedores no tienen stock o salen caros", "Mira a los siguientes 12 vendedores, del más barato al más caro"),
     "video_manda": ("Hay videos ganadores, pero muestran otro modelo o color", "Recorta el producto del video y busca al proveedor que tiene exactamente ese"),
-    "faltan_videos": ("Hay menos de 6 videos ganadores", "Los busca en otras tiendas que venden lo mismo y en la búsqueda de TikTok"),
+    "faltan_videos": ("Hay menos de 12 videos ganadores", "Los busca en otras tiendas que venden lo mismo y en la búsqueda de TikTok"),
     "no_se_pudo_mirar": ("La IA, el audio o el proveedor no contestó", "No lo descarta: lo deja pendiente y lo revisa otra vez, hasta 3 veces"),
     "casi": ("Se quedó en 1 o 2 videos ganadores", "Lo vuelve a mirar en 7 días, porque salen videos nuevos"),
     "sin_cupo_cj": ("Se acabó el cupo diario de consultas de CJ", "Sigue solo con AliExpress, que es el principal, y deja anotado lo que falta mirar en CJ para cuando se renueve"),

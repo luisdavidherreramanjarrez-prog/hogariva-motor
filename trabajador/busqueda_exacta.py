@@ -39,7 +39,7 @@ AUTO = "busqueda_automatica"   # marca en la base: encendida desde el panel, lo 
 META_DIAS = 14            # videos comprobados que siempre debe haber por delante (4 al día)
 OBREROS = int(os.environ.get("BUSQUEDA_OBREROS", "3"))   # productos que se revisan a la vez, cada uno en su propio proceso
 MAX_PRODUCTOS = 120       # mirar un producto es gratis hasta que tiene proveedor; solo ahí empieza a gastar créditos
-QUIERO_VIDEOS = 6         # con menos de estos ganadores se buscan más videos del mismo producto
+QUIERO_VIDEOS = 12        # con menos de estos ganadores se buscan más videos del mismo producto
 CREDITOS_CORRIDA = 1200   # tope por corrida
 CREDITOS_DIA = int(os.environ.get("BUSQUEDA_CREDITOS_DIA", "3000"))
 CREDITOS_MIN = int(os.environ.get("BUSQUEDA_CREDITOS_MIN", "1500"))   # reserva que nunca se toca
@@ -168,27 +168,40 @@ def buscar_respaldos(e, ops, bajar, cerrar, ver=None, maximo=2):
 
 
 # ---------- 3. más videos del mismo producto ----------
-def mas_publicaciones(p, buscar=None, mismos=None, bajar=None, maximo=2):
-    """Otras publicaciones de TikTok Shop del MISMO producto (otra tienda, mismas fotos): 1 crédito la búsqueda."""
+def mas_publicaciones(p, buscar=None, mismos=None, bajar=None, maximo=5):
+    """Otras publicaciones de TikTok Shop del MISMO producto (otra tienda, mismas fotos): 1 crédito por búsqueda, con el nombre corto y con el título."""
     import ia
     from trabajador import video_del_producto as vdp
     bajar = bajar or ia.bajar_imagen
-    xs = [x for x in (buscar or vdp.shop_buscar)(p.get("en") or p["titulo"][:50], "US") if x["id"] != str(p.get("id"))][:16]
+    xs = {}
+    for q in dict.fromkeys([p.get("en") or p["titulo"][:50], p["titulo"][:50]]):
+        for x in [x for x in (buscar or vdp.shop_buscar)(q, "US") if x["id"] != str(p.get("id"))][:16]:
+            xs.setdefault(x["id"], x)
+    xs = list(xs.values())
     m = (mismos or vdp.mismos)(bajar(p["img"]), [bajar(x["img"]) for x in xs], "fotos de productos de TikTok Shop") if xs else {}
     p["parecidos"] = [xs[i] for i, t in m.items() if t != "igual"][:5]
     return sorted([xs[i] for i, t in m.items() if t == "igual"], key=lambda x: -(x.get("vendidos") or 0))[:maximo]
 
 
 def videos_por_frase(p, pedir=None, mismos=None, bajar=None):
-    """Videos de TikTok EE. UU. del mismo producto que no están en la publicación: 1 crédito. La portada solo elige candidatos; el
+    """Videos de TikTok EE. UU. del mismo producto que no están en la publicación: 3 créditos (23-dic: el cesto Lifewit se cayó por 2
+    videos habiendo mirado solo 21; un producto que YA tiene proveedor merece una búsqueda a fondo). La portada solo elige candidatos; el
     juez de siempre decide después."""
     import ia
     from trabajador import descubrir, producto_primero as pp, semana, video_del_producto as vdp
     bajar = bajar or ia.bajar_imagen
-    d = (pedir or vdp._pedir)("/v1/tiktok/search/keyword", query=p.get("en") or p["titulo"][:50], region="US", sort_by="most-liked",
-                              date_posted="last-6-months", trim="true") or {}
-    vs = [v for v in (descubrir._aweme(x) for x in d.get("search_item_list") or d.get("aweme_list") or [] if isinstance(x, dict)) if v]
-    vs = [{**v, "url": semana.url_de(v)} for v in vs if v["play_count"] >= 100_000 and not pp.es_negocio(v)][:16]
+    en, hallados = p.get("en") or p["titulo"][:50], {}
+    for q, orden, desde in ((en, "most-liked", "last-6-months"), (en, "relevance", "last-6-months"), (p["titulo"][:50], "most-liked", "all-time")):
+        try:
+            d = (pedir or vdp._pedir)("/v1/tiktok/search/keyword", query=q, region="US", sort_by=orden, date_posted=desde, trim="true") or {}
+        except Exception as e:
+            print("videos por frase:", str(e)[:120], flush=True)
+            continue
+        for v in (descubrir._aweme(x) for x in d.get("search_item_list") or d.get("aweme_list") or [] if isinstance(x, dict)):
+            if v:
+                hallados.setdefault(str(v.get("id") or v.get("video_id") or v.get("url")), v)
+    vs = list(hallados.values())
+    vs = [{**v, "url": semana.url_de(v)} for v in vs if v["play_count"] >= 100_000 and not pp.es_negocio(v)][:40]
     m = (mismos or vdp.mismos)(bajar(p["img"]), [bajar(v["cover"]) if v.get("cover") else None for v in vs], "portadas de videos de TikTok") if vs else {}
     return [vs[i] for i in m]
 

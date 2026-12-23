@@ -115,3 +115,29 @@ def test_piso_y_calidad(monkeypatch):
     assert nv.mirar(b"v", b"r", "x", lambda p, b: {"demo": True, "calidad": 9, "se_entiende": True, "motivo": "bien"}) == (True, 9, "bien")
     assert nv.mirar(b"v", b"r", "x", lambda p, b: {"demo": True, "calidad": 9, "se_entiende": False})[1] == 5
     assert nv.mirar(b"v", b"r", "x", lambda p, b: None)[1] is None  # sin respuesta no entra
+
+
+def test_de_vecino_en_vecino_encuentra_mas_vendedores(monkeypatch):
+    """La API da 10 por foto: con la foto del más parecido salen otros. La comparadora propia ordena y la IA solo confirma."""
+    import ae_principal
+    import aliexpress
+    from trabajador import proveedores as pr
+    x = lambda i: {"product_id": str(i), "product_main_image_url": f"http://f/{i}.jpg", "product_title": f"rack {i}", "target_sale_price": "9.9"}
+    por_foto = {b"ref": [x(1), x(2)], b"http://f/1.jpg": [x(1), x(3)], b"http://f/3.jpg": [x(4)], b"http://f/4.jpg": []}
+    fotos = []
+    monkeypatch.setattr(aliexpress, "buscar_texto", lambda q, *a, **k: ([x(9)], {}))
+    monkeypatch.setattr(aliexpress, "buscar_imagen", lambda u, pais, n, imagen_bytes=None: fotos.append(imagen_bytes) or (por_foto[imagen_bytes], {}))
+    monkeypatch.setattr(aliexpress, "fallo", lambda d: False)
+    clip = {"1": .95, "2": .3, "3": .9, "4": .85, "9": .7}
+    monkeypatch.setattr(ae_principal, "ordenar_por_parecido", lambda caps, cs, url=None: [c.__setitem__("clip", clip[c["pid"]]) for c in cs])
+    mis = lambda ref, imgs, que: {i: "igual" for i, b in enumerate(imgs) if b != b"http://f/2.jpg"}
+    r = pr.candidatos_ae({"titulo": "rack", "en": "rack"}, b"ref", mismos=mis, bajar=lambda u: u.encode())
+    assert [c["pid"] for c in r][0] == "9" and {c["pid"] for c in r} == {"1", "3", "4", "9"} and len(fotos) == 4  # el de EE. UU., primero
+    monkeypatch.setattr(ae_principal, "ordenar_por_parecido", lambda caps, cs, url=None: cs)  # la comparadora no contesta: como antes
+    assert {c["pid"] for c in pr.candidatos_ae({"titulo": "rack", "en": "rack"}, b"ref", mismos=mis, bajar=lambda u: u.encode())} == {"1", "9"}
+
+
+def test_ia_ocupada_pasa_a_otra(monkeypatch):
+    import ia
+    monkeypatch.setattr(ia, "ESPERA", {"a": ia.time.time() + 60})
+    assert list(ia.turno(["a", "b", "c"])) == ["b", "c", "a"]

@@ -34,10 +34,10 @@ GEMINI_TEXTO = [
 ]
 GEMINI_VISION = [
     "gemini-flash-lite-latest",
-    "gemma-4-26b-a4b-it",
     "gemini-3.1-flash-lite",
     "gemini-2.5-flash-lite",
     "gemma-4-31b-it",
+    "gemma-4-26b-a4b-it",
 ]
 # Groq (9-dic, docs de Groq): texto gratis con gpt-oss-120b, qwen3.8-27b y gpt-oss-20b (1.000 al día cada uno).
 # Groq ya no ofrece modelos de visión: las fotos y los videos los mira Gemini.
@@ -100,6 +100,15 @@ def libre(modelo):
     return True
 
 
+def turno(lista):
+    """Los modelos de la lista, en cada paso el que se pueda usar antes: no se espera a uno ocupado si hay otro libre."""
+    faltan = list(dict.fromkeys(lista))
+    while faltan:
+        m = min(faltan, key=lambda x: max(0, ESPERA.get(x, 0) - time.time()))
+        faltan.remove(m)
+        yield m
+
+
 def _gemini(modelo, partes, json_mode=True, timeout=60):
     if not GEMINI_KEY or not libre(modelo):
         return None
@@ -128,10 +137,11 @@ def _gemini(modelo, partes, json_mode=True, timeout=60):
                 ESPERA[modelo] = time.time() + seg
             return None
         if r.status_code in (500, 502, 503, 504):  # Google saturado: suele pasar en segundos
-            if intento == 2:
+            if intento:  # 23-dic: insistir aquí gastaba hasta un minuto por consulta; mejor sigue otro modelo y a este se vuelve después
                 print(f"  (IA {modelo} caída: error {r.status_code})", flush=True)
-            else:
-                time.sleep(5 + intento * 10)
+                ESPERA[modelo] = max(ESPERA.get(modelo, 0), time.time() + 45)
+                return None
+            time.sleep(5)
             continue
         if r.status_code == 404:  # modelo retirado por Google: no insistir en esta corrida
             print(f"  (IA {modelo} ya no existe en Google: se salta)", flush=True)
@@ -444,7 +454,7 @@ def ver_json(prompt, bloques, max_tokens=2000, modelo=None, gemini=None):
     partes.append({"text": prompt})
     lista = gemini or GEMINI_VISION
     for vuelta in range(2 if AGUANTE[0] else 1):
-        for m in lista:
+        for m in turno(lista):
             o = limpiar_json(_gemini(m, partes, timeout=120))
             if o is not None:
                 _anotar("ver", m)
@@ -509,7 +519,7 @@ def busquedas_desde_foto(img, nombre=""):
     rasgos, y una búsqueda con esos rasgos encuentra el mismo producto mucho mejor que el nombre en español."""
     partes = [{"text": PROMPT_TITULOS.format(nombre=str(nombre or "")[:80])},
               {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(img).decode()}}]
-    for m in GEMINI_VISION:
+    for m in turno(GEMINI_VISION):
         o = limpiar_json(_gemini(m, partes))
         if isinstance(o, dict) and isinstance(o.get("busquedas"), list):
             qs = [str(q).strip()[:80] for q in o["busquedas"] if str(q).strip()]
@@ -530,7 +540,7 @@ def recortar_producto(img, nombre):
         return None
     partes = [{"text": PROMPT_RECORTE.format(nombre=str(nombre or "el producto")[:80])},
               {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(img).decode()}}]
-    for m in GEMINI_VISION:
+    for m in turno(GEMINI_VISION):
         o = limpiar_json(_gemini(m, partes))
         if not isinstance(o, dict) or o.get("x") is None:
             continue
@@ -612,7 +622,7 @@ def comparar_fotos(img_prov, img_video):
         {"inline_data": {"mime_type": "image/jpeg", "data": a}},
         {"inline_data": {"mime_type": "image/jpeg", "data": b}},
     ]
-    for m in GEMINI_VISION:
+    for m in turno(GEMINI_VISION):
         o = limpiar_json(_gemini(m, partes))
         if isinstance(o, dict) and o.get("mismo"):
             _anotar("fotos", m)
