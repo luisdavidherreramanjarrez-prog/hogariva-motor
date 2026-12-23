@@ -33,8 +33,8 @@ SQL = """CREATE TABLE IF NOT EXISTS bm.stock_usa (
 CONSULTA = """query($c: String) {
   products(first: 50, after: $c, query: "status:active") {
     nodes { id handle title
-      variants(first: 5) { nodes { id title sku inventoryPolicy inventoryItem { tracked } } }
-      metafields(first: 30, namespace: "hogariva") { nodes { key value } } }
+      variants(first: 5) { nodes { id title sku price inventoryPolicy inventoryItem { tracked } } }
+      metafields(first: 50, namespace: "hogariva") { nodes { key value } } }
     pageInfo { hasNextPage endCursor } } }"""
 
 _CANT = ("storageNum", "totalInventoryNum", "totalInventory", "inventoryNum", "warehouseQuantity", "cjInventoryNum", "quantity", "num")
@@ -304,7 +304,7 @@ def correr(db, gql=None, tok=None, cj_get=None, tok_cj=None, enviar=None, ae_det
 
 
 UNO = """query($h: String!) { productByIdentifier(identifier: {handle: $h}) { id handle title
-  variants(first: 5) { nodes { id title sku inventoryPolicy inventoryItem { tracked } } }
+  variants(first: 5) { nodes { id title sku price inventoryPolicy inventoryItem { tracked } } }
   metafields(first: 30, namespace: "hogariva") { nodes { key value } } } }"""
 
 

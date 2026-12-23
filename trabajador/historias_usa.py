@@ -1,17 +1,21 @@
-"""Historias de producto con precio (21-dic, Luis: "publicación de historias… del video y de sus fotos de producto con
-precio… para tener varias vías de tráfico y verse más profesional").
+"""Historias: el video y, enseguida, las mejores fotos del MISMO producto (23-dic, Luis: "las que publica son las de otros
+productos y eso enreda todo; las historias son para ponerlas en destacadas y por secciones, que se vea como en la tienda").
 
-- El VIDEO de cada reel también sale como historia (lo hace contenido/publicar.py justo después del reel).
-- Además, 2 veces al día (10 a. m. y 4 p. m. de Nueva York) sale una TARJETA de producto (foto real, nombre, precio
-  Buy 1 y Buy 2 de la tienda en ese momento, envío honesto) en Instagram y Facebook. Rota por los productos que se
-  pueden vender (activos y con stock), el que hace más que no sale va primero.
-- Las destacadas ("Highlights") NO se pueden armar por la API de Instagram: hay que hacerlas en la app (una vez por
-  categoría); las historias quedan en el archivo para agregarlas.
-No usa IA. Costo: 0.
+- El VIDEO de cada reel sale como historia justo después del reel (contenido/publicar.py).
+- Cuando ya salió, este trabajo publica detrás las tarjetas de ESE producto, en orden:
+    1. foto principal con nombre y precio de hoy;  2. otra foto buena con una medida o un beneficio real;
+    3. qué trae la caja.
+  Si el producto ya tuvo su juego completo hace menos de DIAS_JUEGO, salen solo 2: precio y una nueva (una duda
+  respondida, u otra foto). Nunca se mezcla otro producto.
+- Las fotos las elige el mismo juez de Pinterest (IA gratis; cada foto se mira una sola vez).
+- Cada tarjeta lleva arriba su SECCIÓN (Kitchen, Storage…): la misma de la destacada donde va.
+- Instagram no deja crear destacadas desde afuera: cada mañana llega a Telegram la lista de qué historia va en cuál.
+Costo: 0.
 """
 import datetime as dt
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -20,106 +24,247 @@ sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(RAIZ / "motor"))
 sys.path.insert(0, str(RAIZ / "contenido"))
 
-HORAS_ET = [10, 16]
 NY = "America/New_York"
-SQL = """CREATE TABLE IF NOT EXISTS bm.historias_usa (
-  franja text PRIMARY KEY, handle text, titulo text, imagen text, resultado jsonb, creado timestamptz DEFAULT now())"""
+DIAS_JUEGO = 14
+HORAS_VALIDO = 5   # si el reel salió hace más, ya no: sus fotos quedarían detrás de otro producto
+ESPERA_MIN = 45    # si el video no pudo salir como historia, las fotos no lo esperan más de esto
+INTENTOS = 3
+SQL = """CREATE TABLE IF NOT EXISTS bm.historias_reel (
+  carpeta text NOT NULL, n int NOT NULL, handle text NOT NULL, titulo text, seccion text NOT NULL, tipo text NOT NULL,
+  foto text, imagen text NOT NULL, resultado jsonb NOT NULL DEFAULT '{}', intentos int NOT NULL DEFAULT 0,
+  completa boolean NOT NULL DEFAULT false, creado timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (carpeta, n))"""
+
+# Subnicho de la tienda → sección del perfil (destacada). Pocas y claras: una destacada con un solo producto se ve vacía.
+SECCIONES = {"cocina": "Kitchen", "organizacion": "Storage", "bano": "Clean & Bath", "limpieza": "Clean & Bath",
+             "lavanderia": "Clean & Bath", "sala y comedor": "Living", "dormitorio": "Living", "iluminacion": "Living",
+             "exterior": "Outdoor", "mascotas": "Pets"}
+ORDEN = ["Kitchen", "Storage", "Clean & Bath", "Living", "Outdoor", "Pets", "More finds"]
 
 DATOS = """query($c: String) { products(first: 50, after: $c, query: "status:active") {
-  nodes { handle title featuredMedia { preview { image { url } } }
+  nodes { handle title descriptionHtml media(first: 12) { nodes { ... on MediaImage { image { url } } } }
     variants(first: 3) { nodes { title price availableForSale } }
-    metafields(first: 30, namespace: "hogariva") { nodes { key value } } }
+    metafields(first: 50, namespace: "hogariva") { nodes { key value } } }
   pageInfo { hasNextPage endCursor } } }"""
 
 
-def turno(ahora=None):
-    from zoneinfo import ZoneInfo
-    t = ahora or dt.datetime.now(ZoneInfo(NY))
-    return f"{t:%Y-%m-%d}:{t.hour:02d}" if t.hour in HORAS_ET and t.minute < 50 else None
+def seccion(subnicho):
+    from trabajador.semana import sin_tildes
+    return SECCIONES.get(sin_tildes(subnicho).strip(), "More finds")
 
 
-def candidatos(gql, tok):
-    out, cur = [], None
+def productos(gql, tok):
+    """{handle: datos} de lo que se puede comprar ahora: nunca se anuncia otra cosa."""
+    import html
+    from trabajador import coherencia
+    out, cur = {}, None
     for _ in range(10):
         d = gql(tok, DATOS, {"c": cur}) or {}
         d = d.get("data", d)
         for n in d["products"]["nodes"]:
             mf = {m["key"]: m["value"] for m in (n.get("metafields") or {}).get("nodes") or []}
             vs = (n.get("variants") or {}).get("nodes") or []
-            img = (((n.get("featuredMedia") or {}).get("preview") or {}).get("image") or {}).get("url")
-            if mf.get("mercado") != "US" or not img or not vs or not vs[0].get("availableForSale"):
-                continue  # nunca anunciar lo que no se puede comprar
-            out.append({"handle": n["handle"], "titulo": n["title"], "foto": img, "buy1": float(vs[0]["price"]),
-                        "buy2": float(vs[1]["price"]) if len(vs) > 1 and vs[1].get("availableForSale") else None,
-                        "us": mf.get("origen_envio", "US") == "US"})
+            fotos = [((m or {}).get("image") or {}).get("url") for m in (n.get("media") or {}).get("nodes") or []]
+            fotos = [f for f in fotos if f]
+            if mf.get("mercado") != "US" or not fotos or not vs or not vs[0].get("availableForSale"):
+                continue
+            try:
+                caja = json.loads(mf.get("caja") or "{}")
+            except ValueError:
+                caja = {}
+            out[n["handle"]] = {
+                "handle": n["handle"], "titulo": n["title"], "fotos": fotos, "buy1": float(vs[0]["price"]),
+                "buy2": float(vs[1]["price"]) if len(vs) > 1 and vs[1].get("availableForSale") else None,
+                "us": mf.get("origen_envio", "US") == "US", "seccion": seccion(mf.get("subnicho")), "medidas": mf.get("medidas") or "",
+                "caja": caja if isinstance(caja, dict) else {},
+                "bullets": [html.unescape(b) for b in coherencia.bullets_de(n.get("descriptionHtml") or "")]}
         if not d["products"]["pageInfo"]["hasNextPage"]:
             break
         cur = d["products"]["pageInfo"]["endCursor"]
     return out
 
 
-def elegir(db, cands):
-    """El que hace más que no sale en historia (o nunca)."""
-    ult = {h: c for h, c in db.execute("SELECT handle, max(creado) FROM bm.historias_usa GROUP BY handle").fetchall()}
-    return min(cands, key=lambda c: (ult.get(c["handle"]) is not None, ult.get(c["handle"]) or dt.datetime.min.replace(tzinfo=dt.timezone.utc))) if cands else None
+def _fecha(x):
+    try:
+        return dt.datetime.strptime(str(x), "%Y-%m-%dT%H:%M:%S%z")
+    except ValueError:
+        return None
 
 
-def correr(db, ahora=None, gql=None, tok=None, publicar=None, bajar=None, medios=None, cuentas=None):
+def reels(medios, ahora):
+    """[(fecha, carpeta, handle, título)] de los reels recién publicados cuyo video ya salió como historia (o ya no saldrá)."""
+    out = []
+    for m in Path(medios).glob("*/manifiesto.json"):
+        try:
+            man = json.loads(m.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        pubs = man.get("publicaciones") or {}
+        fs = [_fecha((pubs.get(f"usa_{x}") or {}).get("fecha")) for x in "AB" if (pubs.get(f"usa_{x}") or {}).get("estado") == "publicado"]
+        fs = [f for f in fs if f]
+        if not fs or ahora - min(fs) > dt.timedelta(hours=HORAS_VALIDO):
+            continue
+        # el video primero: sus fotos van detrás
+        falta = [x for x in "AB" if (pubs.get(f"usa_{x}") or {}).get("estado") == "publicado"
+                 and (pubs.get(f"usa_{x}_historia") or {}).get("estado") != "publicado"
+                 and int((pubs.get(f"usa_{x}_historia") or {}).get("intentos") or 0) < 3]
+        if falta and ahora - max(fs) < dt.timedelta(minutes=ESPERA_MIN):
+            continue
+        try:
+            link = json.loads((m.parent / "textos.json").read_text(encoding="utf-8")).get("link") or ""
+        except (OSError, ValueError):
+            link = ""
+        h = re.search(r"/products/([^/?#]+)", link)
+        out.append((min(fs), m.parent.name, h.group(1) if h else "", man.get("producto") or ""))
+    return sorted(out)
+
+
+def mejores_fotos(db, p, bajar, ver=None):
+    """Las aprobadas por el juez, la mejor primero; si no pudo mirarlas o ninguna pasó, las de la tienda en su orden."""
+    from trabajador import pinterest
+    try:
+        db.execute(pinterest.SQL)
+        buenas = pinterest.calificar(db, p, bajar, ver) or []
+    except Exception as e:
+        print("juez de fotos:", str(e)[:160], flush=True)
+        buenas = []
+    if len(buenas) >= 2:  # solo las bonitas: mejor repetir una buena que mostrar un collage del proveedor
+        return buenas
+    return buenas + [f for f in p["fotos"] if f not in buenas]
+
+
+def plan(p, fotos, completo, dudas=(), vueltas=0):
+    """[(tipo, foto, dato)] de las tarjetas de ese producto, en orden."""
+    datos = ([p["medidas"]] if p["medidas"] else []) + list(p["bullets"])
+    out = [("precio", fotos[0], None)]
+    if completo:
+        if len(fotos) > 1 and datos:
+            out.append(("foto", fotos[1], datos[0]))
+        if p["caja"].get("si"):
+            out.append(("caja", fotos[2 % len(fotos)], p["caja"]))
+        return out
+    if dudas and vueltas % 2:
+        out.append(("duda", fotos[vueltas % len(fotos)], dudas[(vueltas // 2) % len(dudas)]))
+    elif len(fotos) > 1 and datos:
+        i = 1 + vueltas % (len(fotos) - 1)
+        out.append(("foto", fotos[i], datos[vueltas % len(datos)]))
+    return out
+
+
+def dibujar(p, tipo, foto, dato):
+    import tarjeta_historia as t
+    if tipo == "foto":
+        return t.crear_foto(p["titulo"], foto, dato, p["seccion"])
+    if tipo == "caja":
+        return t.crear_caja(p["titulo"], foto, dato.get("si") or [], dato.get("no") or [], p["seccion"])
+    return t.crear(p["titulo"], foto, p["buy1"], p["buy2"], p["us"], duda=dato if tipo == "duda" else None, seccion=p["seccion"])
+
+
+def armar(db, carpeta, p, medios, bajar, ver=None, dudas=()):
+    """Dibuja y guarda las tarjetas de un reel. Devuelve cuántas."""
+    fotos = mejores_fotos(db, p, bajar, ver)
+    completo = not db.execute("SELECT 1 FROM bm.historias_reel WHERE handle=%s AND tipo IN ('caja','foto') AND "
+                              "creado > now() - make_interval(days => %s) LIMIT 1", (p["handle"], DIAS_JUEGO)).fetchone()
+    vueltas = db.execute("SELECT count(DISTINCT carpeta) FROM bm.historias_reel WHERE handle=%s", (p["handle"],)).fetchone()[0]
+    (Path(medios) / "historias").mkdir(parents=True, exist_ok=True)
+    n = 0
+    for tipo, foto, dato in plan(p, fotos, completo, dudas, vueltas):
+        b = bajar(foto)
+        if not b:
+            continue
+        try:
+            jpg = dibujar(p, tipo, b, dato)
+        except Exception as e:
+            print("tarjeta", p["handle"], tipo, str(e)[:160], flush=True)
+            continue
+        n += 1
+        nombre = f"historias/{carpeta}-{n}.jpg"
+        (Path(medios) / nombre).write_bytes(jpg)
+        db.execute("INSERT INTO bm.historias_reel (carpeta, n, handle, titulo, seccion, tipo, foto, imagen) VALUES (%s,%s,%s,%s,%s,%s,%s,%s) "
+                   "ON CONFLICT DO NOTHING", (carpeta, n, p["handle"], p["titulo"], p["seccion"], tipo, foto, nombre))
+    return n
+
+
+def enviar_pendientes(db, carpeta, publicar, destinos):
+    """Publica en orden lo que falta de un reel. Si una falla, espera a la próxima vuelta: así no salen desordenadas."""
+    base = os.environ.get("MEDIOS_URL", "").rstrip("/")
+    hechas = 0
+    for n, imagen, res, intentos in db.execute("SELECT n, imagen, resultado, intentos FROM bm.historias_reel WHERE carpeta=%s AND NOT completa "
+                                               "AND intentos < %s ORDER BY n", (carpeta, INTENTOS)).fetchall():
+        res = dict(res if isinstance(res, dict) else json.loads(res or "{}"))
+        mal = False
+        for letra, (red, cid) in destinos.items():
+            if (res.get(red) or {}).get("ok"):
+                continue
+            try:
+                r = publicar(red, cid, f"{base}/{imagen}", "", historia=True, clave=f"{carpeta}:foto{n}:{letra}", tipo="image")
+                res[red] = {**(r if isinstance(r, dict) else {}), "ok": True}
+            except Exception as e:
+                res[red], mal = {"error": str(e)[:200]}, True
+        db.execute("UPDATE bm.historias_reel SET resultado=%s, intentos=intentos+1, completa=%s WHERE carpeta=%s AND n=%s",
+                   (json.dumps(res, default=str), not mal, carpeta, n))
+        if mal and intentos + 1 < INTENTOS:
+            break
+        hechas += not mal
+    return hechas
+
+
+def correr(db, ahora=None, gql=None, tok=None, publicar=None, bajar=None, medios=None, ver=None):
     db.execute(SQL)
-    marca = turno(ahora)
-    if not marca:
-        return {"nota": "fuera de horario"}
-    if db.execute("SELECT 1 FROM bm.historias_usa WHERE franja = %s", (marca,)).fetchone():
-        return {"nota": "ya salió"}
-    if gql is None:
-        from trabajador import finanzas
-        gql, tok = finanzas.gql, tok or finanzas.token()
+    ahora = ahora or dt.datetime.now(dt.timezone.utc)
+    medios = Path(medios or os.environ.get("MEDIOS_DIR", "/medios"))
+    if not os.environ.get("MEDIOS_URL"):
+        return {"nota": "falta MEDIOS_URL"}
+    lista = reels(medios, ahora)
+    if not lista:
+        return {"nota": "sin videos nuevos"}
     import publicar as pub
-    import tarjeta_historia
+    destinos = {x: d for x in "AB" for d in [pub.cuenta_usa(x)] if d}
+    if not destinos:
+        return {"nota": "sin cuentas configuradas"}
     if publicar is None:
         import zernio
         publicar = zernio.publicar
     if bajar is None:
         import ia
         bajar = ia.bajar_imagen
-    cands, duda = candidatos(gql, tok), None
-    p = elegir(db, cands)
-    if marca.endswith(":16"):  # 21-dic (Luis): la de la tarde responde la duda más común (escucha del mercado)
+    ya = {c for (c,) in db.execute("SELECT DISTINCT carpeta FROM bm.historias_reel").fetchall()}
+    # solo el más nuevo: si se atrasó uno, sus fotos ya quedarían detrás del video de otro producto
+    _, carpeta, handle, nombre = lista[-1]
+    if carpeta not in ya:
+        if gql is None:
+            from trabajador import finanzas
+            gql, tok = finanzas.gql, tok or finanzas.token()
+        ps = productos(gql, tok)
+        p = ps.get(handle) or next((x for x in ps.values() if nombre and x["titulo"].lower() == nombre.lower()), None)
+        if not p:
+            return {"nota": f"«{nombre}» no está a la venta: sin fotos"}
         try:
             from trabajador import escucha_usa
-            oido = escucha_usa.leer(db)
-            por_handle = {h: escucha_usa.dudas(oido.get(x)) for x, h in
-                          db.execute("SELECT producto, handle FROM bm.usa_productos").fetchall()}
-            q = elegir(db, [c for c in cands if por_handle.get(c["handle"])])
-            if q:
-                n = db.execute("SELECT count(*) FROM bm.historias_usa WHERE handle = %s AND franja LIKE '%%:16'",
-                               (q["handle"],)).fetchone()[0]
-                p, duda = q, por_handle[q["handle"]][n % len(por_handle[q["handle"]])]
+            clave = db.execute("SELECT producto FROM bm.usa_productos WHERE handle=%s", (p["handle"],)).fetchone()
+            dudas = escucha_usa.dudas(escucha_usa.leer(db).get(clave[0])) if clave else []
         except Exception:
-            duda = None
-    if not p:
-        return {"nota": "no hay productos a la venta"}
-    foto = bajar(p["foto"])
-    if not foto:
-        return {"nota": "no pude bajar la foto"}
-    medios = Path(medios or os.environ.get("MEDIOS_DIR", "/medios"))
-    nombre = f"historias/{p['handle'][:60]}-{marca.replace(':', '-')}.jpg"
-    (medios / "historias").mkdir(parents=True, exist_ok=True)
-    (medios / nombre).write_bytes(tarjeta_historia.crear(p["titulo"], foto, p["buy1"], p["buy2"], p["us"], duda=duda))
-    url = (os.environ.get("MEDIOS_URL", "").rstrip("/") + "/" + nombre)
-    res = {}
-    for letra in (cuentas or ("A", "B")):
-        destino = pub.cuenta_usa(letra)
-        if not destino:
-            continue
-        red, cid = destino
-        try:
-            res[red] = publicar(red, cid, url, "", historia=True, clave=f"tarjeta:{marca}:{letra}", tipo="image")
-        except Exception as e:
-            res[red] = {"error": str(e)[:200]}
-    db.execute("INSERT INTO bm.historias_usa (franja, handle, titulo, imagen, resultado) VALUES (%s,%s,%s,%s,%s)",
-               (marca, p["handle"], p["titulo"], url, json.dumps(res, default=str)))
-    return {"nota": f"historia de «{p['titulo']}»", "redes": list(res)}
+            dudas = []
+        if not armar(db, carpeta, p, medios, bajar, ver, dudas):
+            return {"nota": f"no pude armar las fotos de «{p['titulo']}»"}
+    n = enviar_pendientes(db, carpeta, publicar, destinos)
+    return {"nota": f"{n} fotos de «{nombre}» detrás de su video" if n else "al día", "publicadas": n}
+
+
+def aviso_destacadas(db, ahora=None):
+    """Texto de la mañana: qué producto de ayer va en qué destacada, o '' si no hubo."""
+    from zoneinfo import ZoneInfo
+    db.execute(SQL)
+    filas = db.execute("SELECT seccion, titulo, count(*), min(creado) FROM bm.historias_reel WHERE completa AND creado > now() - "
+                       "interval '24 hours' GROUP BY seccion, titulo, carpeta ORDER BY min(creado)").fetchall()
+    if not filas:
+        return ""
+    por = {}
+    for s, t, n, f in filas:
+        h = f.astimezone(ZoneInfo(NY))
+        por.setdefault(s, []).append(f"   • {t[:55]}: el video y sus {n} fotos ({h:%I:%M %p})".replace("(0", "("))
+    txt = "\n".join(f"{s}\n" + "\n".join(por[s]) for s in sorted(por, key=lambda s: ORDEN.index(s) if s in ORDEN else 99))
+    return ("⭐ Destacadas: dónde va cada historia de ayer\n\n" + txt + "\n\nEn Instagram: tu perfil → mantén presionada la destacada → "
+            "Editar → Historias → marca esas y listo. La sección también está escrita arriba en cada foto.")
 
 
 def main():

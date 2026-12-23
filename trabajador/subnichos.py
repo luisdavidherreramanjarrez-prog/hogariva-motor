@@ -199,33 +199,14 @@ def clasificar():
     return {"clasificados": len(puestos), "nuevos": nuevos, "menu": menu_cambio}
 
 
-def destacadas(medios=None, ahora=None):
-    """Aviso diario: historias del día anterior y la destacada donde va cada una."""
-    from trabajador import avisar, finanzas
-    ahora = ahora or time.time()
-    medios = Path(medios or os.environ.get("MEDIOS_DIR", "/medios"))
-    piezas = []
-    for m in medios.glob("*/manifiesto.json"):
-        try:
-            man = json.loads(m.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        h = ((man.get("publicaciones") or {}).get("historia") or {})
-        listo = m.parent.joinpath("reel.mp4").exists() and ahora - m.parent.joinpath("reel.mp4").stat().st_mtime < 86400
-        if (h.get("estado") == "publicado") or (listo and not h):
-            piezas.append((man.get("producto") or m.parent.name, h.get("estado") == "publicado"))
-    if not piezas:
+def destacadas(db=None):
+    """Aviso diario: las historias de ayer y la destacada (sección del perfil) donde va cada una."""
+    from trabajador import avisar, cola, historias_usa
+    txt = historias_usa.aviso_destacadas(db or cola.conectar())
+    if not txt:
         return {"nota": "sin historias nuevas"}
-    tok = finanzas.token()
-    prods = productos_activos(finanzas.gql, tok)
-    sub = {sin_tildes(p["title"]): (p.get("sub") or {}).get("value") for p in prods}
-    lineas = []
-    for nombre, publicada in piezas:
-        s = sub.get(sin_tildes(nombre)) or next((v for k, v in sub.items() if v and (k in sin_tildes(nombre) or sin_tildes(nombre) in k)), None)
-        lineas.append(f"• {nombre[:60]} → destacada «{s or 'sin subnicho todavía'}»" + ("" if publicada else " (súbela primero como historia)"))
-    avisar.enviar("⭐ Destacadas de hoy: agrega cada historia a su destacada (en la historia: Destacar → elige la destacada)\n"
-                  + "\n".join(lineas))
-    return {"historias": len(piezas)}
+    avisar.enviar(txt)
+    return {"historias": 1}
 
 
 def main():

@@ -141,6 +141,28 @@ def _tienda(t):
             f"<br><b>{venta}</b>" + (f"<br><small>Llegaron por: {por}</small>" if por else "") + "</div>")
 
 
+def _costos(c):
+    """Ficha del producto: qué cuesta vender cada oferta y cuánto queda (23-dic, Luis)."""
+    if not c or not c.get("ofertas"):
+        return "<div class='oido vac'>💵 Costos: se calculan en la próxima hora</div>"
+    os_, us = c["ofertas"], c.get("us")
+    filas = [("Producto", "producto"), ("Envío", "envio"), ("Impuestos y aduana" + (" (estimado)" if c.get("estimado") else ""), "impuestos"),
+             ("Comisiones del pago (8%)", "comisiones"), ("Costo total", "total"), ("Se vende en", "precio"), ("Te queda", "ganancia")]
+    cel = lambda k, o: ("incluido" if k == "envio" and not o[k] else "$0" if k == "impuestos" and us else _m(o[k]))
+    tabla = "".join(f"<tr class='{k}'><td>{t}</td>" + "".join(f"<td>{cel(k, o)}</td>" for o in os_) + "</tr>" for t, k in filas)
+    nota = ("Sale de una bodega de EE. UU.: no paga impuestos de importación." if us else
+            "Sale de China: el impuesto lo calculo yo (40% del producto + $2 de aduana) porque el proveedor no lo separa en su cotización. "
+            "El valor exacto se confirma con el primer pedido." if c.get("estimado") else "Sale de China: impuesto informado por el proveedor.")
+    if not c.get("variante_segura", True):
+        nota += " El proveedor tiene varias opciones y usé la más cara: " + (c.get("variante") or "sin nombre") + "."
+    peor = min(o["ganancia"] for o in os_)
+    return (f"<details class='oido costos'><summary>💵 <b>Costo total {_m(os_[0]['total'])}</b><small>Buy 1 · impuestos "
+            + ("$0" if us else _m(os_[0]["impuestos"]) + (" estimado" if c.get("estimado") else "")) + " · toca para ver la cuenta</small></summary>"
+            + (f"<p class='al'>⚠️ Una oferta deja solo {_m(peor)}</p>" if peor < 20 else "")
+            + "<table><thead><tr><th></th>" + "".join(f"<th>Buy {o['unidades']}</th>" for o in os_) + f"</tr></thead><tbody>{tabla}</tbody></table>"
+            f"<p class='nota'>{_e(nota)} No incluye publicidad ni devoluciones.</p></details>")
+
+
 def _escucha(e):
     """Ficha del producto: qué dice el mercado (social listening), en español y con cuántos comentarios lo respaldan."""
     if not e:
@@ -210,6 +232,10 @@ def leer(db=None, medios=None, ahora=None, conversaciones=None):
             pr["respaldos"] = resp.get(pr["handle"])
     except Exception:
         pass
+    from trabajador import costos_usa
+    costos = costos_usa.leer(db)
+    for pr in prods.values():
+        pr["costos"] = costos.get(pr["handle"])
     from trabajador import escucha_usa
     oido = escucha_usa.leer(db)
     for clave_p, pr in prods.items():
@@ -448,7 +474,7 @@ border-radius:9px;padding:4px 9px;z-index:1;display:flex;gap:5px;align-items:cen
 .mini>div:last-child{min-width:0}.mini .im{width:30px;height:40px;border-radius:8px;background:#E9EDF4 center/cover no-repeat;flex:none}
 .mini .p{overflow-wrap:anywhere}.mini .t{font-size:11.5px;font-weight:800;color:var(--mut)}.mini .p{font-size:12px;line-height:1.3;font-weight:600;margin:2px 0 4px}
 .mini .pill{padding:2px 7px;font-size:10.5px;max-width:100%;white-space:normal}
-.rend{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:8px 0}.rend div{background:#F6F8FC;border-radius:10px;padding:6px 4px;text-align:center}.rend b{display:block;font-size:13px}.rend small{font-size:10px;color:var(--mut);white-space:nowrap}.rend div{min-width:0;overflow:hidden}.oido{background:#F6F8FC;border-radius:10px;padding:9px 11px;margin:8px 0;font-size:12.5px}.oido.vac{color:var(--mut)}.oido summary{cursor:pointer;list-style:none}.oido summary small{display:block;color:var(--mut);margin-top:2px}.oido h5{margin:12px 0 4px;font-size:12px}.oido ul{margin:0;padding:0;list-style:none}.oido li{padding:6px 0;border-top:1px solid #E3E8F1}.oido li i{font-style:normal;color:var(--mut);font-size:11px}.oido li i:before{content:\"· \"}.oido li i:after{content:\" coment.\"}.oido q,.oido .si,.oido .no{display:block;margin-top:2px}.oido q{color:var(--mut);font-size:11.5px}.oido .si{color:#16794A}.oido .no{color:#9A6700}.oido p{margin:8px 0 0}.oido .nota{color:var(--mut);font-size:11px}.prod .al{color:#B42318;font-size:12.5px;margin:6px 0}.mini.vacio{opacity:.6}.mini.vacio .im{background:repeating-linear-gradient(135deg,#F1F3F8 0 6px,#EAEEF4 6px 12px)}
+.rend{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:8px 0}.rend div{background:#F6F8FC;border-radius:10px;padding:6px 4px;text-align:center}.rend b{display:block;font-size:13px}.rend small{font-size:10px;color:var(--mut);white-space:nowrap}.rend div{min-width:0;overflow:hidden}.oido{background:#F6F8FC;border-radius:10px;padding:9px 11px;margin:8px 0;font-size:12.5px}.oido.vac{color:var(--mut)}.oido summary{cursor:pointer;list-style:none}.oido summary small{display:block;color:var(--mut);margin-top:2px}.oido h5{margin:12px 0 4px;font-size:12px}.oido ul{margin:0;padding:0;list-style:none}.oido li{padding:6px 0;border-top:1px solid #E3E8F1}.oido li i{font-style:normal;color:var(--mut);font-size:11px}.oido li i:before{content:\"· \"}.oido li i:after{content:\" coment.\"}.oido q,.oido .si,.oido .no{display:block;margin-top:2px}.oido q{color:var(--mut);font-size:11.5px}.oido .si{color:#16794A}.oido .no{color:#9A6700}.oido p{margin:8px 0 0}.oido .nota{color:var(--mut);font-size:11px}.costos table{width:100%;border-collapse:collapse;margin-top:8px;font-size:12px}.costos th,.costos td{padding:5px 3px;text-align:right;border-top:1px solid #E3E8F1;font-variant-numeric:tabular-nums}.costos th{border:0;color:var(--mut);font-weight:600}.costos td:first-child{text-align:left}.costos .total td,.costos .ganancia td{font-weight:700}.costos .ganancia td{color:#16794A}.prod .al{color:#B42318;font-size:12.5px;margin:6px 0}.mini.vacio{opacity:.6}.mini.vacio .im{background:repeating-linear-gradient(135deg,#F1F3F8 0 6px,#EAEEF4 6px 12px)}
 .leg{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--mut)}.leg span{display:flex;gap:6px;align-items:center}
 .leg i{width:10px;height:10px;border-radius:3px;display:inline-block}
 /* productos */
@@ -807,7 +833,8 @@ def _productos(d):
     if not ps:
         return "<section class='card'><p class='vacio-g'>Todavía no hay productos de EE. UU. en la tienda.</p></section>"
     activos = [p for p in ps if not p["archivado"]]
-    ganancias = [float((p["d"].get("precios") or {}).get("ganancia1") or 0) for p in activos]
+    ganancias = [float((((p.get("costos") or {}).get("ofertas") or [{}])[0]).get("ganancia") or (p["d"].get("precios") or {}).get("ganancia1") or 0)
+                 for p in activos]
     prom = sum(ganancias) / len(ganancias) if ganancias else 0
     filas = sorted(activos, key=lambda p: (-(p["fila"] + p["salieron"]), p["titulo"] or ""))
     mx = max([p["fila"] + p["salieron"] for p in filas] + [1])
@@ -838,6 +865,9 @@ def _productos(d):
            f"<div><b>{sum(p['fila'] for p in activos)}</b><span>videos en fila</span></div></div></section><div class='prods'>"]
     for p in ps:
         pr = p["d"].get("precios") or {}
+        of = {o["unidades"]: o for o in (p.get("costos") or {}).get("ofertas") or []}
+        if of.get(1):  # 23-dic: precio y ganancia con la tienda y los costos de hoy, no los del día que se publicó
+            pr = {**pr, "buy1": of[1]["precio"], "ganancia1": of[1]["ganancia"], **({"buy2": of[2]["precio"]} if of.get(2) else {})}
         b1, b2 = pr.get("buy1"), pr.get("buy2")
         ah = round(100 * (1 - b2 / (2 * b1))) if b1 and b2 else None
         origen = "🇺🇸 bodega EE. UU." if p["d"].get("origen", "US") == "US" else "🌏 internacional"
@@ -849,7 +879,8 @@ def _productos(d):
                    + (f"<div class='vtot'><span>🔑 Palabra: <b>{_e(p['d']['palabra'])}</b></span></div>" if p["d"].get("palabra") else "")
                    + _rend(p.get("rend")) + _tienda(p.get("tienda")) + _escucha(p.get("escucha")) +
                    f"<div class='precios'><div><small>Buy 1</small><b>{_m(b1)}</b></div><div><small>Buy 2</small><b>{_m(b2)}</b></div>"
-                   f"<div class='g'><small>Ganas</small><b>{_m(pr.get('ganancia1'))}</b></div></div>"
+                   f"<div class='g'><small>Ganas</small><b>{_m(pr.get('ganancia1'))}</b></div></div>" + (_costos(p.get("costos")) if not p["archivado"] else "") +
+                   f""
                    f"<div class='pie'><span class='pill {_stock(p['stock'])[1]}'>📦 {_e(_stock(p['stock'])[0])}</span>"
                    + ("<span class='pill va'>en pausa · buscando proveedor</span>" if p.get("agotado") else
                       "<span class='pill mal'>fuera de la tienda</span>" if p["archivado"] else "<span class='pill ok'>activo</span>")
