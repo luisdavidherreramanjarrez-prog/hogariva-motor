@@ -43,7 +43,7 @@ def test_solo_sale_lo_comprobado(monkeypatch):
     foto, prov, manda = ["a.jpg"], ["P1"], ["si"]
     db.execute(vi.SQL_PROV)
     db.execute("DELETE FROM bm.proveedor_igual")
-    monkeypatch.setattr(vi, "foto_del_proveedor", lambda mf, *a: "prov.jpg")
+    monkeypatch.setattr(vi, "fotos_del_proveedor", lambda *a: (["prov.jpg"], ""))
     monkeypatch.setattr(vi, "juzgar_proveedor", lambda *a: (manda[0], "manda el gris"))
     gql = lambda t, q, v: {"products": {"pageInfo": {"hasNextPage": False}, "nodes": [
         {"handle": "cart", "title": "Cart", "media": {"nodes": [{"image": {"url": foto[0]}}]},
@@ -72,3 +72,26 @@ def test_solo_sale_lo_comprobado(monkeypatch):
     dice["https://t/v/2"] = ("no", "otro modelo")
     f()
     assert usa.siguiente(db) is None
+
+
+def _foto(u):
+    import io
+    from PIL import Image
+    b = io.BytesIO()
+    Image.new("RGB", (40, 40)).save(b, "JPEG")
+    return b.getvalue()
+
+
+def test_fija_la_variante_exacta():
+    """23-dic: el carrito viene en 20 variantes y no estaba anotada cuál se pide."""
+    vs = [{"vid": "1", "variantKey": "5layer Green", "variantSellPrice": 4.19, "variantImage": "g"},
+          {"vid": "2", "variantKey": "4layer Khaki", "variantSellPrice": 3.87, "variantImage": "k"}]
+    p = lambda **mf: {"titulo": "4-Tier Cart", "fotos": ["a"], "variante": "", "mf": {"cj_pid": "P", **mf}}
+    cj = (lambda t, r, **k: {"data": {"variants": vs}}, "t")
+    fijas = []
+    r = [{"n": 2}, {"n": 2}]
+    assert vi.fotos_del_proveedor(p(), cj, _foto, lambda q, b: r.pop(0), fijas.append) == (["k"], "") and fijas == [vs[1]]
+    r = [{"n": 2}, {"n": 1}]  # dos miradas distintas: no se adivina
+    assert vi.fotos_del_proveedor(p(), cj, _foto, lambda q, b: r.pop(0), fijas.append)[0] == [] and len(fijas) == 1
+    assert vi.fotos_del_proveedor(p(), cj, _foto, lambda q, b: {"n": None}, fijas.append)[0] == []
+    assert vi.fotos_del_proveedor(p(cj_vid="1"), cj, _foto, None, fijas.append) == (["g"], "") and len(fijas) == 1

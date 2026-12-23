@@ -38,9 +38,9 @@ def variante_cj(variantes, mf):
         return None, False
     k = lambda s: re.sub(r"[^a-z0-9]", "", str(s or "").lower())
     vid, nombre = str(mf.get("cj_vid") or ""), mf.get("variante") or ""
-    sku = re.search(r"SKU\s+(\w+)", nombre)
+    sku = re.search(r"SKU\s+[A-Z]*(\d\w+)", nombre)  # el prefijo del SKU de CJ cambia (QSSB…, CJSB…): vale desde el primer número
     for v in vs:
-        if (vid and str(v.get("vid")) == vid) or (sku and str(v.get("variantSku")) == sku.group(1)) or \
+        if (vid and str(v.get("vid")) == vid) or (sku and str(v.get("variantSku") or "").endswith(sku.group(1))) or \
                 (nombre and k(nombre) == k(v.get("variantKey"))):
             return v, True
     return max(vs, key=lambda v: _n(v["variantSellPrice"])), len(vs) == 1

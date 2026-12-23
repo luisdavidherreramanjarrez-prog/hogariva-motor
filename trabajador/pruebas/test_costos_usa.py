@@ -22,9 +22,9 @@ def test_envio_que_cumple_la_promesa():
 
 
 def test_variante():
-    vs = [{"vid": "1", "variantSellPrice": 2, "variantSku": "QS1", "variantKey": "Small"}, {"vid": "2", "variantSellPrice": 5, "variantKey": "Big"}]
+    vs = [{"vid": "1", "variantSellPrice": 2, "variantSku": "CJSB32UF", "variantKey": "Small"}, {"vid": "2", "variantSellPrice": 5, "variantKey": "Big"}]
     assert c.variante_cj(vs, {"cj_vid": "1"}) == (vs[0], True)
-    assert c.variante_cj(vs, {"variante": "Small · Khaki (SKU QS1)"}) == (vs[0], True)
+    assert c.variante_cj(vs, {"variante": "Small · Khaki (SKU QSSB32UF)"}) == (vs[0], True)
     assert c.variante_cj(vs, {}) == (vs[1], False)
 
 
