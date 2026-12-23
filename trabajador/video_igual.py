@@ -309,6 +309,40 @@ def revisar_proveedores(db, ps, cj, bajar_foto, ver, avisos, gql=None, tok=None)
     return out
 
 
+def apto_reemplazo(pv, titulo, fotos_tienda, cj=None, bajar=None, ver=None, descripcion=""):
+    """Antes de cambiar de proveedor: ¿el nuevo manda EXACTAMENTE lo de la página? Fija su variante. (pv listo, '') o (None, motivo).
+    23-dic: el cambio automático comparaba "por encima" y podía dejar en la tienda otro color o modelo."""
+    import html
+    from trabajador import coherencia
+    if bajar is None:
+        import ia
+        bajar = ia.bajar_imagen
+    p = {"titulo": titulo, "fotos": fotos_tienda, "variante": "", "bullets": [html.unescape(b) for b in coherencia.bullets_de(descripcion)],
+         "mf": {"ae_pid" if pv.get("fuente") == "AliExpress" else "cj_pid": str(pv.get("pid") or "")}}  # sin su vid: se elige contra la página
+    if cj is None and p["mf"].get("cj_pid"):
+        import radar
+        try:
+            cj = (radar.cj_get, radar.cj_token())
+        except BaseException:
+            return None, "CJ no respondió"
+    elegida = []
+    try:
+        us, motivo = fotos_del_proveedor(p, cj, bajar, ver, elegida.append)
+        if not us:
+            return None, motivo or "sin foto del proveedor"
+        v, motivo = juzgar_proveedor([bajar(u) for u in us], [bajar(u) for u in fotos_tienda], titulo, ver)
+    except Exception as e:
+        return None, str(e)[:120]
+    if v != "si":
+        return None, motivo
+    if elegida:
+        x = elegida[0]
+        if float(x.get("variantSellPrice") or 0) > float(pv.get("costo") or 0) * 1.05:
+            return None, "la variante de la página le cuesta más de lo calculado"
+        pv = {**pv, "vid": str(x["vid"]), "variante": str(x.get("variantKey") or "")[:120], "variante_img": x.get("variantImage")}
+    return pv, ""
+
+
 def pendientes(db):
     """Videos en la fila (los de otros y los nuestros), en orden: (tabla, id, video, igual, firma, handle, título)."""
     from trabajador import propios

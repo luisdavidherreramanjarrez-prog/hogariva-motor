@@ -40,10 +40,17 @@ CONSULTA = """query($n: Int!, $c: String) { products(first: $n, after: $c, query
     inc: metafield(namespace: "hogariva", key: "incluye") { value }
     faq: metafield(namespace: "hogariva", key: "faq") { value }
     uni: metafield(namespace: "hogariva", key: "unidades") { value }
+    mercado: metafield(namespace: "hogariva", key: "mercado") { value }
     unid: metafield(namespace: "hogariva", key: "unidad") { value }
     variants(first: 30) { nodes { id title sku price compareAtPrice inventoryPolicy inventoryItem { tracked } } }
     %s } } }""" % " ".join(f'{cc}: publishedOnPublication(publicationId: "gid://shopify/Publication/{pid}")'
                           for cc, pid in CATALOGOS.items())
+
+
+def solo_colombia(nodos):
+    """23-dic: este agente calcula en PESOS. Un producto de EE. UU. a 36.99 (dólares) lo leía como 37 pesos y podía
+    subirlo a 150.000. Los de EE. UU. tienen sus propios agentes: stock_usa y costos_usa."""
+    return [n for n in nodos if (n.get("mercado") or {}).get("value") != "US"]
 
 
 def proveedor(n):
@@ -560,7 +567,7 @@ def main():
     while True:
         d = finanzas.gql(tok, CONSULTA, {"n": 50, "c": cur}) or {}
         pr = d.get("products") or {}
-        nodos += pr.get("nodes") or []
+        nodos += solo_colombia(pr.get("nodes") or [])
         if not (pr.get("pageInfo") or {}).get("hasNextPage"):
             break
         cur = pr["pageInfo"]["endCursor"]

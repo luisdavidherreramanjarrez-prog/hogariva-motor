@@ -170,11 +170,12 @@ def main():
         tablero = []
     d = finanzas.gql(tok, """{ products(first: 100, query: "status:active") { nodes { id title
         ae: metafield(namespace: "hogariva", key: "ae_pid") { value } cj: metafield(namespace: "hogariva", key: "cj_pid") { value }
-        link: metafield(namespace: "hogariva", key: "proveedor_link") { value }
+        link: metafield(namespace: "hogariva", key: "proveedor_link") { value } mercado: metafield(namespace: "hogariva", key: "mercado") { value }
         ben: metafield(namespace: "hogariva", key: "beneficios") { value }
         v: metafield(namespace: "hogariva", key: "ben_v") { value } } } }""", {}) or {}
     # los que no tienen beneficios primero; después los de la versión vieja (se reescriben solos, 5 por hora)
-    nodos = (d.get("products") or {}).get("nodes") or []
+    from trabajador.verificar_precios import solo_colombia  # 23-dic: escribe en español; las páginas de EE. UU. las arma usa.py
+    nodos = solo_colombia((d.get("products") or {}).get("nodes") or [])
     faltan = sorted([n for n in nodos if not n.get("ben") or (n.get("v") or {}).get("value") != VERSION],
                     key=lambda n: bool(n.get("ben")))[:POR_VUELTA]
     try:

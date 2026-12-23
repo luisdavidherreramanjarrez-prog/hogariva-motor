@@ -107,3 +107,15 @@ def test_misma_foto_sin_ia(monkeypatch):
     dos = {"variants": [{"vid": "1", "variantImage": "z"}, {"vid": "2", "variantImage": "a2"}], "productImageSet": ["a"]}
     assert not vi.es_la_misma_foto(p, dos, dos["variants"][0])  # con varias variantes solo vale la foto de la elegida
     assert vi.es_la_misma_foto(p, dos, dos["variants"][1])
+
+
+def test_reemplazo_exacto():
+    pv = {"fuente": "CJ", "pid": "P", "costo": 4.0}
+    vs = [{"vid": "1", "variantKey": "Green", "variantSellPrice": 3, "variantImage": "g"}, {"vid": "2", "variantKey": "Khaki", "variantSellPrice": 3.9, "variantImage": "k"}]
+    cj = (lambda t, r, **k: {"data": {"variants": vs}}, "t")
+    igual = {"same": {k: True for k in vi.CLAVES}, "brand": "", "visible": True}
+    ver = lambda q, b: {"n": 2} if "Which ONE variant" in q else igual
+    r, _ = vi.apto_reemplazo(pv, "Cart", ["a"], cj, _foto, ver)
+    assert r["vid"] == "2"
+    assert vi.apto_reemplazo({**pv, "costo": 3.0}, "Cart", ["a"], cj, _foto, ver)[0] is None  # esa variante cuesta más
+    assert vi.apto_reemplazo(pv, "Cart", ["a"], cj, _foto, lambda q, b: {"n": 2} if "Which ONE" in q else {**igual, "same": {**igual["same"], "color": False}})[0] is None

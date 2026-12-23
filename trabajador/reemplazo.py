@@ -127,7 +127,7 @@ def de_respaldo(d, actual, unidades_fn=None, minimo=0):
     return {**lista[i], "stock": u, "ok": True, "_de_respaldo": True}, lista[:i] + lista[i + 1:]
 
 
-def intentar(db, gql, tok, producto_id, por_que, buscar_fn=None, unidades_fn=None, quedan=None, solo_respaldo=False):
+def intentar(db, gql, tok, producto_id, por_que, buscar_fn=None, unidades_fn=None, quedan=None, solo_respaldo=False, apto=None):
     """Busca y aplica un proveedor nuevo para un producto. (texto para Luis, cambió: bool).
     quedan: unidades del actual si el cambio es por STOCK (el nuevo debe tener al menos el doble, y el actual, que es
     bueno, queda de respaldo). None = el actual no sirve (no manda lo prometido): nunca vuelve a la lista.
@@ -159,6 +159,13 @@ def intentar(db, gql, tok, producto_id, por_que, buscar_fn=None, unidades_fn=Non
             pv, motivo = None, "el que encontré no tiene más stock que el de ahora"
     if not pv:
         return f"• {d['title'][:50]}: {por_que}. Busqué otro proveedor y {motivo} → queda Agotado (nadie paga sin proveedor); mañana lo intento otra vez", False
+    # 23-dic (Luis: "que no vuelva a pasar"): el nuevo tiene que mandar EXACTAMENTE lo que muestra la página
+    pagina = (((d.get("featuredMedia") or {}).get("preview") or {}).get("image") or {}).get("url") or img
+    from trabajador import video_igual
+    nuevo, motivo = (apto or video_igual.apto_reemplazo)(pv, d["title"], [pagina], descripcion=d.get("descriptionHtml") or "")
+    if not nuevo:
+        return (f"• {d['title'][:50]}: {por_que}. Encontré otro proveedor, pero no manda exactamente lo de la página ({motivo}) → no lo cambié"), False
+    pv = nuevo
     from trabajador import coherencia
     err = aplicar(gql, tok, producto_id, pv, coherencia.sin_medida(d.get("descriptionHtml") or "", mf.get("medidas")),
                   viejas=tuple(mf))
