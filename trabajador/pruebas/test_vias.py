@@ -25,6 +25,9 @@ def test_cada_visita_en_su_via():
 
 
 def _gql(tok, q, v):
+    if "GROUP BY utm_campaign" in q:
+        f = lambda m, v, c, p: {"utm_campaign": m, "sessions": v, "sessions_with_cart_additions": c, "sessions_that_reached_checkout": p}
+        return {"shopifyqlQuery": {"parseErrors": [], "tableData": {"rows": [f("pkim", "3", "1", "0"), f("pana", "1", "0", "0"), f(None, "9", "0", "0")]}}}
     if "landing_page_path" in q:
         f = lambda h, n, u: {"landing_page_path": h, "sessions": str(n), "utm_source": u, "sessions_with_cart_additions": "1", "sessions_that_reached_checkout": "0"}
         return {"shopifyqlQuery": {"parseErrors": [], "tableData": {"rows": [f("/products/cart", 2, "pinterest")] if "United States" in q
@@ -35,13 +38,13 @@ def _gql(tok, q, v):
         return {"shopifyqlQuery": {"parseErrors": [], "tableData": {"rows": [f(4, "social", "pinterest", "pinterest", "organic")] if "United States" in q
                 else [f(10, "social", "pinterest", "pinterest", "organic"), f(6, "direct", None, "emma-ig", None)]}}}
     if "customers(" in q:
-        c = lambda t, n, d="2026-12-26T00:00:00Z": {"createdAt": d, "numberOfOrders": n, "tags": t, "defaultEmailAddress": {"marketingState": "SUBSCRIBED"}}
+        c = lambda t, n, d="2026-12-26T00:00:00Z": {"id": "gid://shopify/Customer/77", "amountSpent": {"amount": "50.1"}, "createdAt": d, "numberOfOrders": n, "tags": t, "defaultEmailAddress": {"marketingState": "SUBSCRIBED"}}
         return {"customers": {"nodes": [c(["guia-closet", "via-pinterest"], "1"), c(["guia-closet"], "0"), c(["guia-closet", "via-pinterest"], "0", "2026-12-10T00:00:00Z")],
                               "pageInfo": {"hasNextPage": False}}}
     o = lambda src, usd, i=1, **k: {"createdAt": "2026-12-26T00:00:00Z", "displayFinancialStatus": "PAID", "totalPriceSet": {"shopMoney": {"amount": usd}},
                                     "lineItems": {"nodes": [{"quantity": 2, "product": {"handle": "cart"}, "discountedTotalSet": {"shopMoney": {"amount": usd}}}, {"quantity": 1, "product": None}]},
                                     "customerJourneySummary": {"customerOrderIndex": i, "firstVisit": {"source": "Instagram"},
-                                                               "lastVisit": {"source": "x", "utmParameters": {"source": src}}}, **k}
+                                                               "lastVisit": {"source": "x", "utmParameters": {"source": src, "campaign": "pkim" if src == "emma-ig" else "pin4"}}}, **k}
     return {"orders": {"nodes": [o("pinterest", "50.10"), o("emma-ig", "20", 2), o("emma-ig", "99", cancelledAt="2026-12-26"), o("emma-ig", "99", test=True),
                                  o("emma-ig", "99", displayFinancialStatus="PENDING")], "pageInfo": {"hasNextPage": False}}}
 
@@ -56,6 +59,12 @@ def test_medir_solo_cuenta_lo_real():
     assert (p["visitas"], p["usa"], p["leads"], p["compras"], p["ingresos"]) == (10, 4, 1, 1, 50.1)
     assert (e["visitas"], e["usa"], e["leads"], e["compras"], e["ingresos"]) == (6, 0, 1, 1, 20.0)
     assert x["vias"]["nada"]["leads"] == 1 and "emma_fb" not in x["vias"] and x["recompras"] == 1
+    assert [c["via"] for c in x["correos"].pop("lista")] == ["pinterest", "nada"]
+    assert x["marcas"] == {"pkim": {"visitas": 3, "carrito": 1, "pago": 0, "compras": 1, "ingresos": 20.0},
+                           "pana": {"visitas": 1, "carrito": 0, "pago": 0, "compras": 0, "ingresos": 0.0}}
+    paso = lambda **p: vias.camino(p, x["marcas"])["paso"]
+    assert [paso(), paso(enviado=1, marcas=["pz"]), paso(enviado=1, marcas=["pana"]), paso(marcas=["pana", "pkim"])] == [0, 1, 2, 5]
+    assert vias.camino({"enviado": 1}, {})["sin_rastro"]
     assert x["correos"] == {"total": 2, "compraron": 1, "suscritas": 2} and x["faltan"] == []
     c = vias.conclusion(x)
     assert "Pinterest (1 compras, $50.10)" in c and "4 de 16 (25 %)" in c and "Son pocas visitas" in c
@@ -73,7 +82,7 @@ def test_si_algo_falla_se_dice_y_no_se_concluye():
     def roto(tok, q, v):
         raise RuntimeError("403")
     x = vias.medir(7, roto, "t", None, AHORA)
-    assert len(x["faltan"]) == 5 and x["vias"] == {} and "Faltan datos" in vias.conclusion(x)
+    assert len(x["faltan"]) == 6 and x["vias"] == {} and "Faltan datos" in vias.conclusion(x)
 
 
 @pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
@@ -89,7 +98,7 @@ def test_ronda_guarda_y_avisa_una_vez_el_domingo():
     d = vias.leer(db)
     assert set(d) == {7, 30} and d[7]["medido"]
     from herramientas import panel_usa
-    h = panel_usa._vias({"vias": d, "personas": [{"nombre": "<b>Kim", "red": "instagram", "estado": "lista para comprar", "ultima": AHORA.timestamp()}]})
-    assert "Emma en Instagram" in h and "&lt;b&gt;Kim" in h and "lista para comprar" in h and "$50.10" in h
+    h = panel_usa._vias({"vias": d, "personas": [{"nombre": "<b>Kim", "red": "instagram", "estado": "lista para comprar", "ultima": AHORA.timestamp(), "marcas": ["pana"], "enviado": 1}]})
+    assert "Emma en Instagram" in h and "&lt;b&gt;Kim" in h and "lista para comprar" in h and "$50.10" in h and "Ha entrado 1 vez" in h and "customers/77" in h
     assert "primera medición" in panel_usa._vias({"vias": {}})
     db.execute("DELETE FROM bm.vias; DELETE FROM bm.semana_marcas WHERE clave LIKE 'vias:%'")

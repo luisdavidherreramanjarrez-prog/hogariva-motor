@@ -277,11 +277,21 @@ def test_usa_links_con_marca_y_leads_con_su_via(armar):
     assert medible("contacto@hogariva.shop https://otra.com/a", "instagram") == "contacto@hogariva.shop https://otra.com/a"
     so = armar()
     com(so, "1", "LINK")
-    assert "https://hogariva.shop/products/cart?utm_source=emma-ig" in so.s.ll[0][1]["message"]
+    m = so.a.marca("u-kim")
+    assert len(m) == 9 and f"https://hogariva.shop/products/cart?utm_source=emma-ig&utm_campaign={m}" in so.s.ll[0][1]["message"]
+    assert so.a.marca("u-kim") == m != so.a.marca("u-otra") and so.a.marca("") == ""
     so.a.contacto("u9", "facebook", "Ana")
     so.a.mensaje("solo-comento", "entra", "cute!")
     ps = {p["usuario"]: p for p in so.a.personas()}
     assert set(ps) == {"u-kim", "u9"} and ps["u-kim"]["estado"] == "pidió el link" and ps["u-kim"]["red"] == "instagram"
+    assert ps["u-kim"]["enviado"] and ps["u-kim"]["marcas"] == [m] and not ps["u-kim"]["fallo"]
     assert ps["u9"]["red"] == "facebook" and ps["u9"]["estado"] == "conversando"
+    so.a.contacto("dm-kim", "instagram", "Kim")  # la misma clienta, con el número de sus mensajes privados
+    m2 = so.a.marca("dm-kim")
+    kim = [p for p in so.a.personas() if p["nombre"].lower() == "kim"]
+    assert len(kim) == 1 and set(kim[0]["marcas"]) == {m, m2} and kim[0]["enviado"] and kim[0]["estado"] == "pidió el link"
+    mal = armar(falla="private-reply")
+    com(mal, "1", "LINK")
+    assert mal.a.personas()[0]["fallo"] and not mal.a.personas()[0]["enviado"]
     so.a.pasar_a_persona("u9", "queja")
     assert next(p for p in so.a.personas() if p["usuario"] == "u9")["estado"] == "espera tu respuesta"

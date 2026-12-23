@@ -30,12 +30,16 @@ ENTRADAS = ("FROM sessions SHOW sessions, sessions_with_cart_additions, sessions
             "WHERE landing_page_path CONTAINS '/products/' {w}GROUP BY landing_page_path, referrer_source, referrer_name, utm_source, utm_medium "
             "SINCE -{d}d UNTIL today ORDER BY sessions DESC LIMIT 1000")
 PROD0 = {"visitas": 0, "usa": 0, "carrito": 0, "pago": 0, "compras": 0, "unidades": 0, "ingresos": 0.0}
+# 22-dic (Luis): qué hace cada persona en la tienda con el link que le mandó Emma
+PERSONAS = ("FROM sessions SHOW sessions, sessions_with_cart_additions, sessions_that_reached_checkout WHERE utm_source IN ('emma-ig', 'emma-fb') "
+            "GROUP BY utm_campaign SINCE -{d}d UNTIL today ORDER BY sessions DESC LIMIT 1000")
+PASOS = ["Escribió", "Recibió el link", "Entró a la tienda", "Agregó al carrito", "Llegó al pago", "Compró"]
 PEDIDOS = """query($c: String, $q: String) { orders(first: 100, after: $c, query: $q) { nodes { createdAt test cancelledAt
   displayFinancialStatus totalPriceSet { shopMoney { amount } }
   lineItems(first: 20) { nodes { quantity product { handle } discountedTotalSet { shopMoney { amount } } } } customerJourneySummary { customerOrderIndex
-  firstVisit { source utmParameters { source medium } } lastVisit { source utmParameters { source medium } } } }
+  firstVisit { source utmParameters { source medium campaign } } lastVisit { source utmParameters { source medium campaign } } } }
   pageInfo { hasNextPage endCursor } } }"""
-CORREOS = """query($c: String) { customers(first: 100, after: $c, query: "tag:'guia-closet'") { nodes { createdAt numberOfOrders tags
+CORREOS = """query($c: String) { customers(first: 100, after: $c, query: "tag:'guia-closet'") { nodes { id createdAt numberOfOrders tags amountSpent { amount }
   defaultEmailAddress { marketingState } } pageInfo { hasNextPage endCursor } } }"""
 
 
@@ -97,6 +101,15 @@ def _fecha(t):
     return dt.datetime.fromisoformat(str(t).replace("Z", "+00:00"))
 
 
+def camino(p, marcas=None):
+    """Hasta dónde llegó una persona: 0 (escribió) a 5 (compró). None en "tienda" = su link es de antes de las marcas."""
+    ms = [(marcas or {}).get(m) for m in p.get("marcas") or []]
+    ms = [m for m in ms if m]
+    t = {k: sum(m[k] for m in ms) for k in ("visitas", "carrito", "pago", "compras", "ingresos")}
+    paso = 5 if t["compras"] else 4 if t["pago"] else 3 if t["carrito"] else 2 if t["visitas"] else 1 if p.get("enviado") else 0
+    return {**t, "paso": paso, "sin_rastro": bool(p.get("enviado")) and not p.get("marcas")}
+
+
 def leads_emma(url=None, clave=None):
     """[{red, fecha, producto, estado, nombre, prueba}] de quien le escribió a Emma. None si no se pudo leer."""
     url, clave = url or os.environ.get("VENTAS_URL", ""), clave or os.environ.get("REVISAR_CLAVE", "")
@@ -114,9 +127,10 @@ def medir(dias, gql, tok, emma=None, ahora=None):
     """{"vias": {vía: números}, "recompras", "correos", "productos": {handle: números + "vias"}, "faltan": [lo que no se pudo leer]}"""
     ahora = ahora or dt.datetime.now(dt.timezone.utc)
     desde = ahora - dt.timedelta(days=dias)
-    vs, faltan, recompras, correos = {}, [], 0, {"total": 0, "compraron": 0, "suscritas": 0}
+    vs, faltan, recompras, correos = {}, [], 0, {"total": 0, "compraron": 0, "suscritas": 0, "lista": []}
     de = lambda k: vs.setdefault(k, dict(CERO))
-    productos = {}
+    productos, marcas = {}, {}
+    marca = lambda k: marcas.setdefault(k, {"visitas": 0, "carrito": 0, "pago": 0, "compras": 0, "ingresos": 0.0})
     prod = lambda h: productos.setdefault(h, {**PROD0, "vias": {}})
     try:
         for r in _filas(gql, tok, SESIONES.format(w="", d=dias - 1)):
@@ -127,6 +141,14 @@ def medir(dias, gql, tok, emma=None, ahora=None):
             de(via(r.get("utm_source"), r.get("utm_medium"), r.get("referrer_name"), r.get("referrer_source")))["usa"] += int(float(r.get("sessions") or 0))
     except Exception as e:
         faltan.append(f"visitas ({type(e).__name__})")
+    try:
+        for r in _filas(gql, tok, PERSONAS.format(d=dias - 1)):
+            if r.get("utm_campaign"):
+                x = marca(r["utm_campaign"])
+                for k, c in (("visitas", "sessions"), ("carrito", "sessions_with_cart_additions"), ("pago", "sessions_that_reached_checkout")):
+                    x[k] += int(float(r.get(c) or 0))
+    except Exception as e:
+        faltan.append(f"el camino de cada persona ({type(e).__name__})")
     try:
         for w in ("", "AND session_country = 'United States' "):
             for r in _filas(gql, tok, ENTRADAS.format(w=w, d=dias - 1)):
@@ -152,6 +174,13 @@ def medir(dias, gql, tok, emma=None, ahora=None):
             x = de(_visita(j.get("lastVisit") or j.get("firstVisit")))
             x["compras"] += 1
             x["ingresos"] = round(x["ingresos"] + float(((o.get("totalPriceSet") or {}).get("shopMoney") or {}).get("amount") or 0), 2)
+            for v in (j.get("lastVisit"), j.get("firstVisit")):
+                u = (v or {}).get("utmParameters") or {}
+                if str(u.get("source") or "").startswith("emma-") and u.get("campaign"):
+                    z = marca(u["campaign"])
+                    z["compras"] += 1
+                    z["ingresos"] = round(z["ingresos"] + float(((o.get("totalPriceSet") or {}).get("shopMoney") or {}).get("amount") or 0), 2)
+                    break
             vistos = set()
             for li in (o.get("lineItems") or {}).get("nodes") or []:
                 h = (li.get("product") or {}).get("handle")
@@ -172,6 +201,8 @@ def medir(dias, gql, tok, emma=None, ahora=None):
             m = next((t[4:] for t in c.get("tags") or [] if t.startswith("via-")), "")
             de(m if m in NOMBRES else "nada")["leads"] += 1
             correos["total"] += 1
+            correos["lista"].append({"id": str(c.get("id") or "").split("/")[-1], "via": m if m in NOMBRES else "nada", "fecha": _fecha(c["createdAt"]).timestamp(),
+                                     "compras": int(c.get("numberOfOrders") or 0), "gastado": float((c.get("amountSpent") or {}).get("amount") or 0)})
             correos["compraron"] += int(c.get("numberOfOrders") or 0) > 0
             correos["suscritas"] += (c.get("defaultEmailAddress") or {}).get("marketingState") == "SUBSCRIBED"
     except Exception as e:
@@ -181,7 +212,7 @@ def medir(dias, gql, tok, emma=None, ahora=None):
     for p in emma or []:
         if not p.get("prueba") and float(p.get("fecha") or 0) >= desde.timestamp():
             de({"instagram": "emma_ig", "facebook": "emma_fb"}.get(p.get("red"), "nada"))["leads"] += 1
-    return {"vias": vs, "recompras": recompras, "correos": correos, "productos": productos, "faltan": faltan}
+    return {"vias": vs, "recompras": recompras, "correos": correos, "productos": productos, "marcas": marcas, "faltan": faltan}
 
 
 def leer(db):
