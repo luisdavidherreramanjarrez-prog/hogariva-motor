@@ -109,3 +109,59 @@ def test_la_reserva_baja_cerca_de_la_renovacion(monkeypatch):
     assert not radar.cj_sin_cupo() and radar.cj_libres() == 2200
     monkeypatch.setattr(radar.time, "time", lambda: dia + 12 * 3600)
     assert radar.cj_sin_cupo()
+
+
+def _foto(c=(200, 30, 30)):
+    import io
+    from PIL import Image
+    o = io.BytesIO()
+    Image.new("RGB", (600, 400), c).save(o, "JPEG")
+    return o.getvalue()
+
+
+def test_sin_ia_de_fotos_no_se_cae(monkeypatch):
+    """23-dic, 16:20: sin cupo de Google, el respaldo no estaba instalado en el servidor y todos los productos daban error."""
+    import clip_memoria
+    import ia
+    from trabajador import video_del_producto as vdp
+    mandado = []
+
+    class R:
+        status_code = 200
+
+        def __init__(self, n):
+            self.n = n
+
+        def json(self):
+            return {"parecido": [0.9, 0.5, None][:self.n] + [0.1] * max(0, self.n - 3)}
+    monkeypatch.setattr(clip_memoria.requests, "post", lambda url, json=None, timeout=None: mandado.append(json) or R(len(json["candidatos"])))
+    monkeypatch.setattr(ia, "_gemini", lambda *a, **k: None)
+    f = _foto()
+    assert vdp.mismos(f, [f, f, f]) == {0: "probable"}  # el comparador propio nunca dice "igual"
+    assert mandado[0]["candidatos"][0].startswith("data:image/jpeg;base64,")
+    vistas = []
+    monkeypatch.setattr(ia, "_gemini", lambda m, partes, **k: vistas.append(len(partes) - 2) or '{"iguales": [2], "probables": []}')
+    assert vdp.mismos(f, [f] * 30) == {0: "igual"} and vistas == [8]  # de 30 fotos, la IA mira solo las 8 más parecidas
+
+    def caido(*a, **k):
+        raise OSError("sin servicio")
+    monkeypatch.setattr(clip_memoria.requests, "post", caido)
+    monkeypatch.setattr(ia, "_gemini", lambda *a, **k: None)
+    monkeypatch.setattr(ia, "modelos_gratis", lambda vision=False: [])
+    monkeypatch.setitem(__import__("sys").modules, "clip_local", None)
+    assert vdp.mismos(f, [f]) == {} and ia.comparar_fotos(f, f)["mismo"] == ""
+
+    def a_ciegas(p):
+        vdp.DETALLE["fotos sin IA"] = vdp.DETALLE.get("fotos sin IA", 0) + 1
+        return []
+    r = be.fase1({**FIJO}, "t", f={"opciones": lambda p: 1 / 0, "mas": a_ciegas, "frase": lambda p: [], "frases": lambda p: ([], "")})
+    assert "no contestó" in r["reintentar"]  # no se descarta: se vuelve a mirar
+
+
+def test_sin_ninguna_ia_para_y_vuelve_a_las_3(monkeypatch):
+    import ia
+    monkeypatch.setattr(ia, "OPENROUTER_KEY", "")
+    monkeypatch.setattr(ia, "_agotados", set(ia.GEMINI_CONFIRMA + ia.GEMINI_VISION))
+    assert ia.sin_vista()
+    monkeypatch.setattr(ia, "_agotados", {ia.GEMINI_VISION[0]})
+    assert not ia.sin_vista()

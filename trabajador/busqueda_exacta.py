@@ -283,6 +283,7 @@ def fase1(p, tok, version="x", f=None, anotar=None):
         return fin(f"en otras tiendas vale ${p.get('precio') or 0:.2f}: menos de ${PRECIO_MIN:.0f}", "ticket")
     hermanos = []
     if p.get("fijo"):  # estrategia de Luis (15:50): el catálogo ya trae stock y precio; lo primero es saber si tiene videos (unos 3 créditos)
+        ciegas = vdp.DETALLE.get("fotos sin IA", 0)
         fs, marca = f["frases"](p)
         if marca:
             return fin(f"trae la marca {marca} impresa", "riesgo")
@@ -291,7 +292,9 @@ def fase1(p, tok, version="x", f=None, anotar=None):
             r["pasos"].append("buscado en TikTok como: " + " / ".join(fs))
         hermanos = f["mas"](p)
         if not hermanos and len(f["frase"](p)) < nv.MIN_GANADORES:
-            return fin("no hay videos de este producto en TikTok", "videos")
+            if vdp.DETALLE.get("fotos sin IA", 0) > ciegas:  # no poder mirar no es lo mismo que no haber
+                r["reintentar"] = "la IA que mira fotos no contestó"
+            return fin("no hay videos de este producto en TikTok" if not r.get("reintentar") else r["reintentar"], "videos")
         ref = hermanos or p.get("parecidos") or []
         precios = sorted(float(x["precio"]) for x in ref if x.get("precio"))
         p = {**p, "precio": precios[len(precios) // 2] if precios else 0.0, "url": ref[0]["url"] if ref else p["url"], "vendidos": (ref[0].get("vendidos") if ref else 0) or 0,
@@ -692,7 +695,7 @@ def ya_vistos(db):
             ps.update({(v, p["nombre"]): str(p.get("id")) for p in x})
         elif not c.startswith("__"):
             vistos.add((v, c))
-            if v < REVISION and x.get("paso") in ("proveedor", "error"):
+            if x.get("paso") == "error" or v < REVISION and x.get("paso") == "proveedor":  # un error nuestro no descarta el producto
                 malos.add((v, c))
     return {i for k, i in ps.items() if k in vistos and k not in malos}
 
@@ -836,6 +839,9 @@ def por_que_parar(db, datos):
     from trabajador import proveedores
     if not proveedores.usa_ae() and radar.cj_sin_cupo():
         return "FALLA: se acabó el cupo de CJ de hoy"
+    import ia
+    if ia.sin_vista():
+        return "FALLA: la IA gratis no contesta (sin cupo por ahora)"
     mal = salud(datos)
     if mal:
         return f"FALLA: {mal}"
