@@ -17,10 +17,10 @@ def test_cuando_vuelve_segun_la_falla():
 
 
 def test_ajusta_solo_lo_ajustable():
-    assert re_.ajustes([]) == re_.ajustes([{"proveedor": 5}]) == {"precio_min": 35.0, "primero": "", "regla": ""}
+    assert re_.ajustes([]) == re_.ajustes([{"proveedor": 5}]) == {"precio_min": 25.0, "primero": "", "regla": ""}
     assert re_.ajustes([{"proveedor": 30, "valido": 10}])["regla"] == ""  # va bien: no se toca
     a = [{"proveedor": 40, "videos": 5}]
-    assert re_.ajustes(a)["regla"] == "falta_proveedor" and re_.ajustes(a * 9)["precio_min"] == 35
+    assert re_.ajustes(a)["regla"] == "falta_proveedor" and re_.ajustes(a * 9)["precio_min"] == 25
     assert re_.ajustes([{"videos": 40, "proveedor": 10}])["primero"] == "videos"
 
 

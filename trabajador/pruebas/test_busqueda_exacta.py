@@ -389,7 +389,7 @@ def test_fase1_solo_proveedor_y_su_respaldo(monkeypatch):
     f1 = lambda ops, por="", p=None, mas=(): be.fase1(p or {**P, "precio": 49.0}, "t", f={"opciones": lambda q: (ops, por), "mas": lambda q: list(mas)})
     r = f1(_ops(3))
     assert r["paso"] == "con_proveedor" and len(r["ops"]) == 3 and r["resumen1"]["respaldos"] == 2 and not r["valido"]
-    assert f1(_ops(2))["paso"] == "con_proveedor" and f1(_ops(1))["paso"] == "respaldos"
+    assert f1(_ops(2))["paso"] == "con_proveedor" and f1(_ops(1))["paso"] == "con_proveedor"  # el respaldo se busca, no se exige
     assert f1(_ops(4, igual=False))["paso"] == "respaldos"  # "parecido" no es respaldo
     r = f1([], "sin stock suficiente · falta mirar en CJ (sin cupo de CJ hoy)")
     assert r["paso"] == "proveedor" and r["reintentar"]

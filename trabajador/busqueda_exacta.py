@@ -45,7 +45,7 @@ CREDITOS_DIA = int(os.environ.get("BUSQUEDA_CREDITOS_DIA", "3000"))
 CREDITOS_MIN = int(os.environ.get("BUSQUEDA_CREDITOS_MIN", "1500"))   # reserva que nunca se toca
 CANDADO = 771225
 OLVIDO_DIAS = 21          # un producto ya revisado se puede volver a mirar después (aparecen proveedores y videos nuevos)
-PRECIO_MIN = 35.0         # Orden 2 (Luis, 23-dic): solo ticket medio y alto, medido con el precio del mismo producto en otras tiendas
+PRECIO_MIN = 25.0         # precio del mismo producto en otras tiendas. Orden 2 decía 35; con las pruebas de hoy eso dejaba pasar 1 de cada 6 (Luis, 15:04: "encontrar el equilibrio")
 FASE1 = int(os.environ.get("BUSQUEDA_FASE1", "3"))   # Orden 5, en tandas: 3 con proveedor y enseguida sus videos (Luis, 23-dic: "ver los resultados ahora"; antes 20)
 
 
@@ -241,7 +241,7 @@ SIN_MIRAR = ("no se pudo", "calidad visual sin revisar", "no se pudo comprobar")
 
 
 def fase1(p, tok, version="x", f=None, anotar=None):
-    """FASE 1 (Orden 5): solo el proveedor. Pasa con stock, envío, precio de 35 USD o más en otras tiendas y 2 respaldos del mismo producto."""
+    """FASE 1 (Orden 5): solo el proveedor. Pasa con stock, envío, precio desde PRECIO_MIN en otras tiendas. Los respaldos se buscan y se anotan, no se exigen."""
     import radar
     from trabajador import proveedores, video_del_producto as vdp
     f = {"opciones": None, "mas": mas_publicaciones, **(f or {})}
@@ -265,10 +265,10 @@ def fase1(p, tok, version="x", f=None, anotar=None):
         return fin("sin proveedor: " + por_que, "proveedor")
     n = proveedores.distintos(ops)
     r["pasos"].append(f"{n} vendedor(es) del mismo producto que cumplen")
-    if n <= proveedores.RESPALDOS:
+    if n <= proveedores.RESPALDO_OBLIGATORIO:
         if proveedores.FALTA_CJ in por_que:
             r["reintentar"] = por_que
-        return fin(f"tiene proveedor, pero solo {n - 1} de {proveedores.RESPALDOS} respaldos", "respaldos")
+        return fin(f"tiene proveedor, pero ninguno es exactamente el mismo producto", "respaldos")
     if p.get("fijo"):  # segunda puerta: a cuánto lo venden otras tiendas
         hermanos = f["mas"](p)
         ref = hermanos or [x for x in p.get("parecidos") or [] if x.get("precio")]
@@ -503,7 +503,7 @@ Results so far per search phrase (seen / with supplier / validated):
 {tabla}
 Our own posts that got the most views: {propios}
 Write {n} NEW search phrases (2 to 4 English words, the name of a product type) most likely to validate: close relatives of what validated, items that usually sell
-for 35 to 120 USD, foldable, flat or light to ship, very visual on video. No brands, electronics, batteries, chemicals, cosmetics, food, baby or kids items. Do not repeat: {usadas}
+for 25 to 120 USD, foldable, flat or light to ship, very visual on video. No brands, electronics, batteries, chemicals, cosmetics, food, baby or kids items. Do not repeat: {usadas}
 Answer ONLY JSON: {{"frases": ["..."]}}"""
 
 
@@ -654,7 +654,7 @@ def ya_vistos(db):
     return {i for k, i in ps.items() if k in vistos and k not in malos}
 
 
-PRECIO_COMODO = 40.0
+PRECIO_COMODO = 35.0
 
 
 def giro(db):
@@ -929,7 +929,7 @@ def activar(db, version, producto):
     return True, nombre
 
 
-PASOS = {"respaldos": "sin proveedor de respaldo", "ticket": "ticket bajo (menos de 35 USD en otras tiendas)", "con_proveedor": "con proveedor, esperando sus videos", "proveedor": "sin proveedor que cumpla (gratis, sin gastar créditos)", "videos": "sin 3 videos ganadores", "variante": "ningún proveedor tiene el mismo modelo o color", "cuentas": "no dan las cuentas (stock, envío o precio)",
+PASOS = {"respaldos": "ningún vendedor con el producto exacto", "ticket": "ticket bajo (menos de 25 USD en otras tiendas)", "con_proveedor": "con proveedor, esperando sus videos", "proveedor": "sin proveedor que cumpla (gratis, sin gastar créditos)", "videos": "sin 3 videos ganadores", "variante": "ningún proveedor tiene el mismo modelo o color", "cuentas": "no dan las cuentas (stock, envío o precio)",
          "riesgo": "las compradoras dicen que se daña", "final": "no quedaron 3 videos exactos", "error": "error"}
 
 

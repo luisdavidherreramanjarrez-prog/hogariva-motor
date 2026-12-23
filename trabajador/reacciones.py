@@ -85,7 +85,7 @@ def repetida(db, motivo, enviar, veces=3):
 def ajustes(resumenes):
     """Qué cambiar en la próxima corrida según dónde se cayeron los productos de la última. Solo mueve lo AJUSTABLE.
     resumenes: [{paso: cuántos}] de las últimas corridas, la más reciente primero."""
-    out = {"precio_min": 35.0, "primero": "", "regla": ""}
+    out = {"precio_min": 25.0, "primero": "", "regla": ""}
     if not resumenes:
         return out
     r = resumenes[0]
@@ -98,7 +98,7 @@ def ajustes(resumenes):
             if x.get("proveedor", 0) + x.get("cuentas", 0) < 0.6 * max(1, sum(x.values())):
                 break
             seguidas += 1
-        return {**out, "precio_min": 35.0, "regla": "falta_proveedor"}
+        return {**out, "precio_min": 25.0, "regla": "falta_proveedor"}
     if r.get("videos", 0) >= 0.5 * total:
         return {**out, "primero": "videos", "regla": "falta_video"}
     return out
