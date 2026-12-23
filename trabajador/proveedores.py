@@ -1,0 +1,214 @@
+"""PROVEEDOR PRIMERO (23-dic, Luis: "prioridad bodega en EE. UU.; si no hay, China con envío de 7 días o menos; así va
+validando los proveedores, y luego que esté validado ahí sí empieza a buscarle videos").
+
+opciones(p) junta los vendedores que tienen el producto y deja solo los que YA cumplen todo: stock, plazo de envío y al menos
+20 USD de ganancia a un precio que alguien pague. Nada de esto gasta créditos. Orden: AliExpress en EE. UU., CJ en EE. UU.,
+AliExpress en China, CJ en China (AliExpress es el principal; CJ, el auxiliar).
+
+Hasta hoy AliExpress nunca aportó nada en la búsqueda de EE. UU.: la foto se mandaba mal (su API la rechazaba siempre), el envío
+se preguntaba sin la variante (respondía "SelectSkuId is Required") y nunca se usó el filtro de bodega en EE. UU.
+"""
+import re
+import sys
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(RAIZ))
+sys.path.insert(0, str(RAIZ / "motor"))
+
+SALE_DE = 200007763      # propiedad "Ships From" de AliExpress
+MAX_DIAS_US = 14         # la API da el plazo MÁXIMO (ej. USPS 6 a 13 días) y ese es el que se promete en la página
+MIRAR = 8                # vendedores del mismo producto a los que se les piden detalle y envío
+PRECIO_MAX = 2.5         # si para ganar 20 USD hay que vender a más de 2,5 veces lo que cobra TikTok Shop, nadie lo compra
+
+
+def motivo_corto(ms):
+    """El motivo que más se repite, para decir por qué no hubo proveedor."""
+    return max(set(ms), key=ms.count) if ms else "nadie tiene este producto"
+
+
+def cuentas(base, p):
+    """base: fuente, origen, costo, envio, dias_max, stock… → (proveedor listo, "") o (None, motivo)."""
+    from trabajador import ensayo_usa as eu, usa
+    us = base["origen"] == "US"
+    if not base.get("costo"):
+        return None, "el proveedor no dice el precio"
+    if base.get("stock") is not None and base["stock"] < eu.STOCK_MIN_ENTRADA:
+        return None, "sin stock suficiente"
+    if (base.get("dias_max") or 99) > (MAX_DIAS_US if us else eu.MAX_DIAS_CN):
+        return None, f"el envío desde {'EE. UU.' if us else 'China'} tarda más de {MAX_DIAS_US if us else eu.MAX_DIAS_CN} días"
+    pv, tk = dict(base), float(p.get("precio") or 0)
+    eu._ganancia(pv, tk, pv["costo"], pv["envio"], not us)
+    pr = usa.precios3(pv, tk)
+    pv.update(venta=pr["buy1"], ganancia=pr["g1"], ok=True, coherente_ok=True)
+    pv.pop("precio_minimo", None)
+    if tk and pr["buy1"] > PRECIO_MAX * tk:
+        return None, f"para ganar 20 USD habría que venderlo a ${pr['buy1']:.2f} y en TikTok Shop vale ${tk:.2f}"
+    pv["nota"] = eu.calificar(pv)
+    return pv, ""
+
+
+# ---------- AliExpress ----------
+def variantes_ae(det, img=""):
+    """{"US": [variantes], "CN": […], "?": […]} con costo real, stock y foto de cada una. "?" = no dice de dónde sale."""
+    import ae_colombia
+    import aliexpress
+    skus = aliexpress._primero(det or {}, "ae_item_sku_info_d_t_o", "ae_item_sku_info_dtos") or []
+    if isinstance(skus, dict):
+        skus = aliexpress._primero(skus, "ae_item_sku_info_d_t_o") or [skus]
+    out = {}
+    for s in skus if isinstance(skus, list) else []:
+        ps = (s.get("ae_sku_property_dtos") or {}).get("ae_sku_property_d_t_o") or []
+        origen, nombre, foto = "?", [], ""
+        for a in [ps] if isinstance(ps, dict) else ps:
+            val = str(a.get("property_value_definition_name") or a.get("sku_property_value") or "")
+            if a.get("sku_property_id") == SALE_DE or re.search(r"ships? from|enviado desde", str(a.get("sku_property_name")), re.I):
+                v = str(a.get("sku_property_value") or val)
+                origen = "US" if re.search(r"united states|estados unidos|^us$", v, re.I) else "CN" if re.search(r"china|^cn$", v, re.I) else "otro"
+            else:
+                nombre.append(val)
+                foto = foto or a.get("sku_image") or ""
+        costo, st = ae_colombia.precio_real(s), ae_colombia._num(s.get("sku_available_stock"))
+        if origen == "otro" or not costo or not s.get("sku_id"):
+            continue
+        out.setdefault(origen, []).append({"vid": str(s["sku_id"]), "variantKey": " · ".join(x for x in nombre if x)[:120], "variantImage": foto or img,
+                                           "variantSellPrice": round(float(costo), 2), "stock": None if st is None else int(st)})
+    return out
+
+
+def _envio_ae(pid, vid, origen):
+    """({"envio", "dias", "dias_max"}, de dónde sale de verdad) o (None, "")."""
+    import aliexpress
+    m, crudo = aliexpress.envio(pid, vid, "US", desde=origen, rapido=True)
+    if not m:
+        return None, ""
+    sale = str(aliexpress._primero(crudo, "ship_from_country") or origen).upper()
+    minimo = aliexpress._primero(crudo, "min_delivery_days")
+    return {"envio": m[0], "dias": f"{minimo}-{m[1]}" if minimo and int(minimo) < m[1] else str(m[1]), "dias_max": m[1], "servicio": m[2]}, sale
+
+
+def candidatos_ae(p, ref):
+    """Vendedores de AliExpress cuya foto muestra el mismo producto, los iguales primero."""
+    import ae_colombia
+    import aliexpress
+    import ia
+    from trabajador import video_del_producto as vdp
+    en = p.get("en") or p["titulo"][:40]
+    vistos = {}
+    for x in (aliexpress.buscar_texto(en, "US", 20, desde="US")[0] + aliexpress.buscar_imagen(None, "US", 20, imagen_bytes=ref)[0]
+              + aliexpress.buscar_texto(p["titulo"][:70], "US", 20, desde="US")[0]):
+        c = ae_colombia._normal(x)
+        if c:
+            vistos.setdefault(c["pid"], {**c, "tiendas": int(ae_colombia._num(aliexpress._primero(x, "orders", "lastest_volume")) or 0),
+                                         "resenas": ae_colombia._num(str(aliexpress._primero(x, "evaluateRate", "evaluate_rate") or "").replace("%", "")) or 0})
+    cands = list(vistos.values())[:40]
+    m = vdp.mismos(ref, [ia.bajar_imagen(c["img"]) for c in cands], "fotos de vendedores de AliExpress") if cands else {}
+    return [cands[i] for i, _ in sorted(m.items(), key=lambda x: (x[1] != "igual", -cands[x[0]]["tiendas"]))]
+
+
+def de_aliexpress(p, ref, candidatos=None, detalle=None, envio=None):
+    import aliexpress
+    out, porque = [], []
+    for c in (candidatos or candidatos_ae)(p, ref)[:MIRAR]:
+        det = (detalle or (lambda pid: aliexpress.detalle(pid, "US")))(c["pid"])
+        for origen, vs in variantes_ae(det, c["img"]).items():
+            vs = [v for v in vs if v["stock"] is None or v["stock"] > 0]
+            if not vs:
+                porque.append("sin stock suficiente")
+                continue
+            con = max(vs, key=lambda v: v["stock"] or 0)
+            e, sale = (envio or _envio_ae)(c["pid"], con["vid"], "CN" if origen == "?" else origen)
+            if not e:
+                porque.append("no envía a EE. UU.")
+                continue
+            origen = ("US" if sale == "US" else "CN") if origen == "?" else origen
+            base = {"fuente": "AliExpress", "pid": c["pid"], "origen": origen, "img": c["img"], "nombre": c["nombre"], "nombre_cj": c["nombre"],
+                    "link": f"https://www.aliexpress.com/item/{c['pid']}.html", "pedidos": c["tiendas"], "resenas": c["resenas"], **e}
+            buenas = []
+            for v in vs:
+                pv, m = cuentas({**base, "costo": v["variantSellPrice"], "stock": v["stock"]}, p)
+                porque.append(m) if m else buenas.append(v)
+            if buenas:
+                out.append({**base, "vs": buenas[:30], "nota": cuentas({**base, "costo": buenas[0]["variantSellPrice"], "stock": buenas[0]["stock"]}, p)[0]["nota"]})
+    return out, porque
+
+
+# ---------- CJ (auxiliar) ----------
+def de_cj(p, tok, en_cj, cj_get, cj_post):
+    from trabajador import costos_usa, ensayo_usa as eu, stock_usa
+    out, porque = [], []
+    for c in en_cj(p, tok):
+        d = cj_get(tok, "/product/query", pid=c["pid"]).get("data") or {}
+        vs = [{**v, "variantKey": str(v.get("variantKey") or v.get("variantNameEn") or ""), "stock": None} for v in d.get("variants") or []
+              if v.get("vid") and v.get("variantImage") and costos_usa._n(v.get("variantSellPrice"))][:30]
+        if not vs:
+            continue
+        inv = cj_get(tok, "/product/stock/getInventoryByPid", pid=c["pid"])
+        for origen in ("US", "CN"):
+            u = stock_usa.unidades(inv, origen)
+            if u is not None and u < eu.STOCK_MIN_ENTRADA:
+                porque.append("sin stock suficiente")
+                continue
+            v0 = min(vs, key=lambda v: costos_usa._n(v["variantSellPrice"]))
+            env = costos_usa.mejor_envio((cj_post(tok, "/logistic/freightCalculate", {"startCountryCode": origen, "endCountryCode": "US", "products": [
+                {"quantity": 1, "vid": v0["vid"]}]}) or {}).get("data"), origen == "US")
+            if not env:
+                porque.append("no envía a EE. UU.")
+                continue
+            base = {"fuente": "CJ", "pid": str(c["pid"]), "origen": origen, "img": c.get("img"), "nombre": c.get("nombre"), "nombre_cj": d.get("productNameEn") or c.get("nombre") or "",
+                    "link": f"https://cjdropshipping.com/product/producto-p-{c['pid']}.html", "pedidos": int(c.get("tiendas") or 0),
+                    "envio": round(env["usd"], 2), "dias": env["dias"], "dias_max": env["max"]}
+            buenas = []
+            for v in vs:
+                pv, m = cuentas({**base, "costo": costos_usa._n(v["variantSellPrice"]), "stock": u}, p)
+                porque.append(m) if m else buenas.append(v)
+            if buenas:
+                out.append({**base, "vs": buenas, "nota": 0})
+    return out, porque
+
+
+def orden(o):
+    return (o["origen"] != "US", o["fuente"] != "AliExpress", -(o.get("nota") or 0))
+
+
+def opciones(p, tok, en_cj, cj_get, cj_post, bajar=None, ae=None):
+    """Todos los proveedores que YA cumplen, en el orden de Luis. ([opciones], por qué no los demás)."""
+    import ia
+    ref = (bajar or ia.bajar_imagen)(p["img"])
+    if not ref:
+        return [], "no se pudo ver la foto del producto"
+    out, porque = [], []
+    for f in (lambda: (ae or de_aliexpress)(p, ref), lambda: de_cj(p, tok, en_cj, cj_get, cj_post)):
+        try:
+            a, b = f()
+            out += a
+            porque += b
+        except Exception as e:  # si uno de los dos está caído, el otro sigue
+            print("proveedores:", type(e).__name__, str(e)[:160], flush=True)
+            porque.append("un proveedor no respondió")
+    return sorted(out, key=orden), "" if out else motivo_corto(porque)
+
+
+def cerrar(o, v, p, tok, cj_get, cj_post, envio=None, unidades=None):
+    """Las cuentas finales de la variante EXACTA que eligieron los videos, con su propio envío y stock de este momento."""
+    from trabajador import costos_usa, stock_usa
+    us = o["origen"] == "US"
+    base = {k: x for k, x in o.items() if k not in ("vs", "nota")}
+    base.update(vid=str(v["vid"]), variante=str(v.get("variantNameEn") or v.get("variantKey") or "")[:120], variante_img=v["variantImage"], img=v["variantImage"],
+                costo=round(costos_usa._n(v["variantSellPrice"]), 2), respaldos=[])
+    if o["fuente"] == "AliExpress":
+        e, _ = (envio or _envio_ae)(o["pid"], v["vid"], o["origen"])
+        if not e:
+            return None, "no envía esa variante a EE. UU."
+        base.update(e, stock=v["stock"])
+    else:
+        env = costos_usa.mejor_envio((cj_post(tok, "/logistic/freightCalculate", {"startCountryCode": o["origen"], "endCountryCode": "US", "products": [
+            {"quantity": 1, "vid": v["vid"]}]}) or {}).get("data"), us)
+        if not env:
+            return None, "no envía esa variante a EE. UU."
+        u = (unidades or (lambda m: stock_usa.consultar(cj_get, tok, {"mf": m, "skus": []})))(
+            {"cj_pid": o["pid"], "cj_vid": base["vid"], "origen_envio": o["origen"]})
+        if u is None:
+            return None, "no se pudo confirmar el stock"
+        base.update(envio=round(env["usd"], 2), dias=env["dias"], dias_max=env["max"], stock=u)
+    return cuentas(base, p)

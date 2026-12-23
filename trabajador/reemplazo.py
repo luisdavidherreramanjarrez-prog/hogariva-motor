@@ -70,17 +70,17 @@ def aplicar(gql, tok, producto_id, pv, html, viejas=()):
     ae = pv.get("fuente") == "AliExpress"
     mfs = [("proveedor", pv.get("fuente") or "CJ"), ("proveedor_link", pv.get("link") or ""),
            ("ae_pid" if ae else "cj_pid", str(pv.get("pid") or "")), ("origen_envio", pv.get("origen") or "US"),
-           ("variante", pv.get("variante") or ""), ("cj_vid", str(pv.get("vid") or ""))]
+           ("variante", pv.get("variante") or ""), ("ae_sku" if ae else "cj_vid", str(pv.get("vid") or ""))]
     sets = [{"ownerId": producto_id, "namespace": "hogariva", "key": k, "type": "single_line_text_field", "value": str(v)}
             for k, v in mfs if v]
     if pv.get("respaldos"):  # 21-dic: la búsqueda nueva también deja sus respaldos calificados
         sets.append({"ownerId": producto_id, "namespace": "hogariva", "key": "proveedores_respaldo", "type": "json",
                      "value": json.dumps(pv["respaldos"], ensure_ascii=False)})
-    sobran = ["cj_pid", "cj_vid"] if ae else ["ae_pid"]
+    sobran = ["cj_pid", "cj_vid"] if ae else ["ae_pid", "ae_sku"]
     if not pv.get("variante"):
         sobran.append("variante")
     if not pv.get("vid"):
-        sobran.append("cj_vid")
+        sobran.append("ae_sku" if ae else "cj_vid")
     sobran += ["medidas", "talla", "tres_d", "tres_d_rev"]  # 22-dic: era la medida comprobada del proveedor anterior
     borrar = [{"ownerId": producto_id, "namespace": "hogariva", "key": k} for k in dict.fromkeys(sobran) if k in viejas]
     r = gql(tok, "mutation($p: ProductUpdateInput!, $m: [MetafieldsSetInput!]!) { productUpdate(product: $p) "

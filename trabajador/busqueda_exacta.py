@@ -1,16 +1,16 @@
 """LA BÚSQUEDA (23-dic, reforma pedida por Luis): producto, video y proveedor son EXACTAMENTE lo mismo, o no entra.
 
 La vieja buscaba un proveedor "parecido" al de TikTok y tomaba su variante más cara; después nadie comparaba los videos.
-Ahora, por cada producto de hogar que se vende en TikTok Shop de EE. UU.:
+Ahora, por cada producto de hogar que se vende en TikTok Shop de EE. UU., en el orden de Luis (23-dic):
 
-  1. ¿CJ tiene ese producto? Con sus fotos (gratis). Si no, se descarta sin gastar créditos.
-  2. Sus videos de afiliadas, con la nota de siempre (0 a 100, ganador desde 70: trabajador/nota_video.py).
-  3. LOS VIDEOS GANADORES ELIGEN LA VARIANTE: de todas las del proveedor (color, tamaño, niveles) se toma la que sale en
-     ellos. Si en los videos es la blanca de 5 niveles y el proveedor no la tiene, se descarta.
-  4. Cada video necesita dos miradas: la que eligió esa variante entre todas, y un juicio estricto parte por parte
-     (forma, color, material, número de partes, tamaño, marca). Con un solo "no" queda fuera. Y antes de publicarse, dos más
-     contra la página ya hecha (trabajador/video_igual.py).
-  5. Las cuentas de ESA variante: stock, envío real, impuestos y al menos 20 USD de ganancia.
+  1. PROVEEDOR PRIMERO, GRATIS (trabajador/proveedores.py): bodega en EE. UU.; si no hay, China en 7 días o menos. AliExpress es
+     el principal y CJ el auxiliar. Tiene que cumplir ya stock, envío y 20 USD de ganancia. Sin eso no se gasta ni un crédito.
+  2. Videos: 1 crédito trae los de las afiliadas. Los números de todos se miran gratis; si no quedan 3 que puedan ganar, se
+     buscan en otras publicaciones del mismo producto; si ni así, ahí para.
+  3. Ganador = nota 70+ (trabajador/nota_video.py), el piso de números y calidad visual 7 o más.
+  4. LOS VIDEOS GANADORES ELIGEN LA VARIANTE entre las del proveedor (color, tamaño, niveles) y cada uno pasa un juicio
+     estricto parte por parte. Antes de publicarse, dos miradas más contra la página ya hecha (trabajador/video_igual.py).
+  5. Las cuentas finales de ESA variante, y otros vendedores de lo mismo quedan de respaldo.
   6. Lo que promete el video, el proveedor lo manda (kits, cantidades).
   7. Con 3 o más videos que pasaron todo, queda VALIDADO: la página se arma con esa variante y sus fotos.
 
@@ -32,12 +32,13 @@ sys.path.insert(0, str(RAIZ / "motor"))
 
 ACTIVA = False            # True: lo validado entra solo a la tienda y a la fila
 ENSAYOS = 2               # corridas de prueba antes de activarla
-META_ENSAYO = 5           # productos validados que bastan en un ensayo
-MAX_PRODUCTOS = 30        # productos de TikTok Shop que se miran por corrida
+META_ENSAYO = 8           # productos validados que bastan en un ensayo
+MAX_PRODUCTOS = 120       # mirar un producto es gratis hasta que tiene proveedor; solo ahí empieza a gastar créditos
+MAX_CREDITOS = 450        # tope de créditos por corrida
 MAX_PIDS = 4              # productos del proveedor que se comparan por cada uno
 CREDITOS_MIN = int(os.environ.get("BUSQUEDA_CREDITOS_MIN", "400"))
 CANDADO = 771225
-PRECIO_MAX = 2.5          # si para ganar 20 USD hay que vender a más de 2,5 veces lo que cobra TikTok Shop, nadie lo compra
+PRECIO_MIN = 11.0         # por debajo de esto en TikTok Shop es imposible ganar 20 USD a un precio creíble
 
 
 # ---------- 1. ¿el proveedor lo tiene? ----------
@@ -68,6 +69,12 @@ same size class. "Similar" is not enough. Count the parts one by one.
 Answer ONLY JSON: {{"n": number or null, "motivo": "in Spanish, max 14 words"}}. null if none is exactly it."""
 
 
+def _mirar(p, b):
+    """El modelo que sacó 10 de 10 en el examen del 23-dic va primero; después, los de siempre."""
+    import ia
+    return ia.ver_json(p, b, max_tokens=500, gemini=list(dict.fromkeys(["gemini-3.1-flash-lite", "gemini-flash-lite-latest", "gemma-4-31b-it"] + ia.GEMINI_VISION)))
+
+
 def variante_del_video(mp4, variantes, imgs, ver=None):
     """Número (0..) de la variante que sale en el video, o None."""
     from trabajador import video_igual
@@ -79,7 +86,7 @@ def variante_del_video(mp4, variantes, imgs, ver=None):
     b = [x for i, h in enumerate(hs, 1) for x in (f"VIDEO frames, sheet {i}:", h)]
     b += [x for i, im in enumerate(imgs, 1) if im for x in (f"Variant {i}:", ojos._jpg(ojos._img(im), 420, 82))]
     try:
-        o = (ver or video_igual._ver)(PROMPT_CUAL.format(lista=lista), b)
+        o = (ver or _mirar)(PROMPT_CUAL.format(lista=lista), b)
         n = int(o["n"]) - 1
         return (n, str(o.get("motivo") or "")) if 0 <= n < len(variantes) else (None, "respuesta sin sentido")
     except Exception:
@@ -92,70 +99,73 @@ def _unidades(v):
     return int(m.group(1)) if m else 1
 
 
-def elegir_con_videos(pids, ganadores, cj_get, tok, bajar, mp4_de, ver=None, minimo=3):
-    """El (producto, variante) del proveedor que sale en más videos ganadores. None si no llega a `minimo`.
-    Devuelve ({pid, datos, variante, videos:[…]}, motivo)."""
-    mejor, porque = None, "el proveedor no tiene exactamente el de los videos"
-    for c in pids:
-        d = cj_get(tok, "/product/query", pid=c["pid"]).get("data") or {}
-        vs = [v for v in d.get("variants") or [] if v.get("vid") and v.get("variantImage")][:30]
-        if not vs:
-            continue
+def elegir_con_videos(ops, ganadores, p, tok, bajar, mp4_de, cerrar, ver=None, minimo=3):
+    """El primer proveedor (en el orden de Luis) que tiene EXACTAMENTE lo que muestran al menos `minimo` videos ganadores y cuyas
+    cuentas cierran con esa variante. Si le quedan menos de la mitad de los videos, se mira también el siguiente.
+    ({"op", "variante", "pv", "videos"}, motivo)."""
+    mejor, porque = None, "ningún proveedor tiene exactamente el de los videos"
+    for op in ops:
+        vs = op["vs"]
         imgs = [bajar(v["variantImage"]) for v in vs]
-        votos, fallos = {}, []
+        votos = {}
         for i, v in enumerate(ganadores):
             if len(ganadores) - i + max([len(x) for x in votos.values()] + [0]) < minimo:
                 break  # ya no alcanza: no gastar más IA en este proveedor
             n, motivo = variante_del_video(mp4_de(v["url"]), vs, imgs, ver)
             if n is None:
-                fallos.append(motivo)
                 v["otra"] = motivo
             else:
                 votos.setdefault(n, []).append(v)
-        if votos:
-            n, suyos = max(votos.items(), key=lambda x: (len(x[1]), -_unidades(vs[x[0]])))
-            if len(suyos) >= minimo and (mejor is None or len(suyos) > len(mejor["videos"])):
-                mejor = {"pid": c["pid"], "datos": d, "variante": vs[n], "videos": suyos, "img": c.get("img"), "tiendas": c.get("tiendas")}
-        elif fallos:
-            porque = f"el proveedor no tiene exactamente el de los videos: {fallos[0]}"
-        if mejor and len(mejor["videos"]) == len(ganadores):
+        for n, suyos in sorted(votos.items(), key=lambda x: (-len(x[1]), _unidades(vs[x[0]]))):
+            if len(suyos) < minimo or (mejor and len(suyos) <= len(mejor["videos"])):
+                break
+            pv, motivo = cerrar(op, vs[n])
+            if pv:
+                mejor = {"op": op, "variante": vs[n], "pv": pv, "videos": suyos}
+                break
+            porque = f"el producto exacto está en el proveedor, pero {motivo}"
+        if mejor and 2 * len(mejor["videos"]) >= len(ganadores):
             break
     return mejor, "" if mejor else porque
 
 
-# ---------- 3. las cuentas de esa variante ----------
-def armar_proveedor(e, p, cj_get, cj_post, tok, unidades=None):
-    """Proveedor listo para la tienda con la variante exacta, o {"ok": False, "motivo"}. Primero la bodega de EE. UU."""
-    from trabajador import costos_usa, ensayo_usa as eu, stock_usa
-    v, pid = e["variante"], e["pid"]
-    base = {"fuente": "CJ", "pid": pid, "vid": str(v["vid"]), "img": v["variantImage"], "variante_img": v["variantImage"],
-            "variante": str(v.get("variantNameEn") or v.get("variantKey") or "")[:120], "nombre_cj": e["datos"].get("productNameEn") or "",
-            "link": f"https://cjdropshipping.com/product/producto-p-{pid}.html", "costo": round(costos_usa._n(v.get("variantSellPrice")), 2),
-            "pedidos": int(e.get("tiendas") or 0), "coherente_ok": True, "respaldos": []}
-    if not base["costo"]:
-        return {**base, "ok": False, "motivo": "el proveedor no dice el precio"}
-    motivo = "sin stock suficiente"
-    for origen in ("US", "CN"):
-        u = (unidades or (lambda m: stock_usa.consultar(cj_get, tok, {"mf": m, "skus": []})))(
-            {"cj_pid": pid, "cj_vid": base["vid"], "origen_envio": origen})
-        if u is None or u < eu.STOCK_MIN_ENTRADA:
+def variante_de_foto(foto, vs, imgs, ver=None):
+    """Índice de la variante de otro vendedor que es exactamente la de la foto, o None."""
+    import ojos
+    lista = "\n".join(f"{i}. {str(v.get('variantKey') or '')[:80]}" for i, v in enumerate(vs, 1))
+    b = ["Photo of the exact item (treat it as the VIDEO frames):", ojos._jpg(ojos._img(foto), 600, 85)]
+    b += [x for i, im in enumerate(imgs, 1) if im for x in (f"Variant {i}:", ojos._jpg(ojos._img(im), 420, 82))]
+    try:
+        n = int((ver or _mirar)(PROMPT_CUAL.format(lista=lista), b)["n"]) - 1
+        return n if 0 <= n < len(vs) else None
+    except Exception:
+        return None
+
+
+def buscar_respaldos(e, ops, bajar, cerrar, ver=None, maximo=2):
+    """Otros vendedores de la MISMA variante, con sus cuentas ya hechas: si el elegido se agota, se pasa a otro solo."""
+    foto, out = bajar(e["pv"]["img"]), []
+    for op in ops:
+        if len(out) >= maximo:
+            break
+        if op["pid"] == e["op"]["pid"] or not foto:
             continue
-        ops = (cj_post(tok, "/logistic/freightCalculate", {"startCountryCode": origen, "endCountryCode": "US",
-                                                           "products": [{"quantity": 1, "vid": v["vid"]}]}) or {}).get("data")
-        env = costos_usa.mejor_envio(ops, origen == "US")
-        if not env or env["max"] > (10 if origen == "US" else eu.MAX_DIAS_CN):
-            motivo = "el envío tarda más de lo que prometemos"
-            continue
-        pv = {**base, "origen": origen, "stock": u, "envio": round(env["usd"], 2), "dias": env["dias"], "dias_max": env["max"]}
-        eu._ganancia(pv, float(p.get("precio") or 0), pv["costo"], pv["envio"], origen != "US")
-        from trabajador import usa
-        pr = usa.precios3(pv, p.get("precio"))
-        pv.update(venta=pr["buy1"], ganancia=pr["g1"])
-        if p.get("precio") and pr["buy1"] > PRECIO_MAX * float(p["precio"]):
-            motivo = f"para ganar 20 USD habría que venderlo a ${pr['buy1']:.2f} y en TikTok Shop vale ${float(p['precio']):.2f}"
-            continue
-        return {**pv, "ok": True, "nota": eu.calificar(pv)}
-    return {**base, "ok": False, "motivo": motivo}
+        n = variante_de_foto(foto, op["vs"], [bajar(v["variantImage"]) for v in op["vs"]], ver)
+        pv = cerrar(op, op["vs"][n])[0] if n is not None else None
+        if pv:
+            out.append({k: x for k, x in pv.items() if k not in ("ok", "respaldos", "coherente_ok")})
+    return out
+
+
+# ---------- 3. más videos del mismo producto ----------
+def mas_publicaciones(p, buscar=None, mismos=None, bajar=None, maximo=2):
+    """Otras publicaciones de TikTok Shop del MISMO producto (otra tienda, mismas fotos): 1 crédito la búsqueda."""
+    import ia
+    from trabajador import video_del_producto as vdp
+    bajar = bajar or ia.bajar_imagen
+    xs = [x for x in (buscar or vdp.shop_buscar)(p.get("en") or p["titulo"][:50], "US") if x["id"] != str(p.get("id"))][:16]
+    m = (mismos or vdp.mismos)(bajar(p["img"]), [bajar(x["img"]) for x in xs], "fotos de productos de TikTok Shop") if xs else {}
+    return sorted([xs[i] for i, t in m.items() if t == "igual"], key=lambda x: -(x.get("vendidos") or 0))[:maximo]
 
 
 # ---------- 4. pruebas para revisar a ojo ----------
@@ -178,9 +188,11 @@ def probar(p, tok, version="x", f=None):
     """f: funciones de repuesto para las pruebas."""
     import ia
     import radar
-    from trabajador import ensayo_usa as eu, escucha_usa, nota_video as nv, simulacro, video_igual
-    f = {"en_cj": en_cj, "medir": eu.medir_videos, "cj_get": radar.cj_get, "cj_post": radar.cj_post, "bajar": ia.bajar_imagen,
-         "mp4": simulacro._mp4, "ver": None, "unidades": None, "promesas": eu.revisar_promesas, "prueba": guardar_prueba, "juzgar": video_igual.juzgar, **(f or {})}
+    from trabajador import ensayo_usa as eu, escucha_usa, nota_video as nv, proveedores, simulacro, video_del_producto as vdp, video_igual
+    f = {"opciones": None, "medir": eu.medir_videos, "bajar": ia.bajar_imagen, "mp4": simulacro._mp4, "ver": None, "cerrar": None, "mas": mas_publicaciones,
+         "videos_de": vdp.shop_videos, "promesas": eu.revisar_promesas, "prueba": guardar_prueba, "juzgar": video_igual.juzgar, **(f or {})}
+    ops_de = f["opciones"] or (lambda p: proveedores.opciones(p, tok, en_cj, radar.cj_get, radar.cj_post))
+    cerrar_v = f["cerrar"] or (lambda o, v: proveedores.cerrar(o, v, p, tok, radar.cj_get, radar.cj_post))
     t0 = time.time()
     r = {"producto": p["nombre"], "titulo": p["titulo"], "region": "US", "vendidos": p.get("vendidos") or 0, "url": p["url"], "img": p["img"],
          "precio": p.get("precio"), "videos_total": 0, "sirven": 0, "venden": 0, "ganadores": 0, "valido": False, "videos": [], "motivos": {},
@@ -190,14 +202,26 @@ def probar(p, tok, version="x", f=None):
         r["motivo"], r["paso"], r["minutos"] = motivo, paso, round((time.time() - t0) / 60, 1)
         simulacro.MP4S.clear()
         return r
-    pids = f["en_cj"](p, tok)
-    if not pids:
-        r["proveedor"]["motivo"] = "CJ no tiene este producto"
-        return fin("sin proveedor: CJ no tiene este producto", "proveedor")
-    r["pasos"].append(f"{len(pids)} posibles en el proveedor")
-    vids, voces = f["medir"](p, r)
+    ops, por_que = ops_de(p)
+    if not ops:
+        r["proveedor"]["motivo"] = por_que
+        return fin("sin proveedor: " + por_que, "proveedor")
+    o = ops[0]
+    r["pasos"].append(f"{len(ops)} proveedor(es) que cumplen; primero {o['fuente']} {'🇺🇸' if o['origen'] == 'US' else '🇨🇳'} ({o['dias']} días)")
+    vids, voces = f["medir"](p, r, minimo=nv.MIN_GANADORES, portada=False)
+    if sum(1 for v in vids if v.get("ganador")) < nv.MIN_GANADORES:  # antes de rendirse: el mismo producto en otras tiendas
+        vistos, otros = {v["url"] for v in vids}, []
+        for x in f["mas"](p):
+            nuevos = [v for v in f["videos_de"](x["url"], "US") if v["url"] not in vistos]
+            vistos |= {v["url"] for v in nuevos}
+            otros += nuevos
+        if otros:  # los que se quedaron a medias por falta de compañía vuelven a contar, junto con los nuevos
+            medias = [v for v in vids if v.get("motivo") and v["motivo"].startswith(eu.A_MEDIAS)]
+            vids = [v for v in vids if v not in medias]
+            a, b = f["medir"](p, r, vids=medias + otros, minimo=nv.MIN_GANADORES - sum(1 for v in vids if v.get("ganador")), portada=False)
+            vids, voces = vids + a, voces + b
     con_nota = [v for v in vids if v.get("ganador")]
-    r["pasos"].append(f"{len(vids)} videos, {len(con_nota)} con nota de ganador")
+    r["pasos"].append(f"{len(vids)} videos, {len(con_nota)} ganadores")
 
     def cerrar(motivo, paso):
         ganan = [v for v in vids if v.get("ganador")]
@@ -218,14 +242,11 @@ def probar(p, tok, version="x", f=None):
     if len(con_nota) < nv.MIN_GANADORES:
         return cerrar(f"solo {len(con_nota)} video(s) con nota de ganador; hacen falta {nv.MIN_GANADORES}", "videos")
     con_nota.sort(key=lambda v: -(v["medidas"].get("nota") or 0))
-    e, motivo = elegir_con_videos(pids, con_nota[:10], f["cj_get"], tok, f["bajar"], f["mp4"], f["ver"], nv.MIN_GANADORES)
+    e, motivo = elegir_con_videos(ops, con_nota[:10], p, tok, f["bajar"], f["mp4"], cerrar_v, f["ver"], nv.MIN_GANADORES)
     if not e:
         r["proveedor"]["motivo"] = motivo
-        return cerrar(motivo, "variante")
-    pv = armar_proveedor(e, p, f["cj_get"], f["cj_post"], tok, f["unidades"])
-    r["proveedor"] = pv
-    if not pv["ok"]:
-        return cerrar(f"el producto exacto está en el proveedor, pero {pv['motivo']}", "cuentas")
+        return cerrar(motivo, "cuentas" if "está en el proveedor" in motivo else "variante")
+    pv = r["proveedor"] = e["pv"]
     r["pasos"].append(f"variante de los videos: {pv['variante'][:60]}")
     foto = [f["bajar"](pv["img"])]
     votaron = {v["url"] for v in e["videos"]}
@@ -242,6 +263,9 @@ def probar(p, tok, version="x", f=None):
             v["ganador"] = False
             v["motivo"] = ("no es exactamente lo que manda el proveedor: " if v["igual"] else "no se pudo comprobar que sea el mismo: ") + v["por_que"]
     r["pasos"].append(f"{sum(1 for v in con_nota if v['igual'] == 'si')} videos del producto exacto")
+    if sum(1 for v in con_nota if v["igual"] == "si") >= nv.MIN_GANADORES:
+        pv["respaldos"] = buscar_respaldos(e, ops, f["bajar"], cerrar_v, f["ver"])
+        r["pasos"].append(f"{len(pv['respaldos'])} proveedor(es) de respaldo")
     f["promesas"](p, r, vids)
     r["voces"] = escucha_usa.limpiar(voces)[:400]
     malo = escucha_usa.riesgo(voces)
@@ -249,8 +273,28 @@ def probar(p, tok, version="x", f=None):
 
 
 # ---------- la corrida ----------
+CONSULTAS_MAS = ["storage rack", "shoe rack", "over the door organizer", "under sink organizer", "laundry basket", "spice rack", "drying rack", "shower caddy",
+                 "storage bins", "vegetable chopper", "dish rack", "wall shelf", "trash can", "pet bed", "entryway bench", "garden tools"]
+
+
+def productos(ya):
+    """Los más vendidos de TikTok Shop EE. UU. Si una tanda de búsquedas ya se vio casi toda, la otra (16 créditos por tanda)."""
+    from trabajador import ensayo_usa as eu
+    out = []
+    for qs in (eu.CONSULTAS, CONSULTAS_MAS):
+        out += [p for p in eu.productos(ya, qs, MAX_PRODUCTOS) if p["id"] not in {x["id"] for x in out}]
+        if len(out) >= MAX_PRODUCTOS // 2:
+            break
+    vistos = set()
+    for p in out:  # dos publicaciones con el mismo nombre se guardan aparte
+        while p["nombre"].lower() in vistos:
+            p["nombre"] += " bis"
+        vistos.add(p["nombre"].lower())
+    return sorted(out, key=lambda p: -p["vendidos"])
+
+
 def _version(db):
-    r = db.execute("SELECT version FROM bm.ensayo_shop WHERE version LIKE 'x20%%' AND clave='__productos__' ORDER BY creado DESC LIMIT 1").fetchone()
+    r = db.execute("SELECT version FROM bm.ensayo_shop WHERE version LIKE 'x20%%b' AND clave='__productos__' ORDER BY creado DESC LIMIT 1").fetchone()
     return r[0] if r else None
 
 
@@ -263,10 +307,10 @@ def pendiente(db):
     v = _version(db)
     if v and not terminada(db, v):
         return v, None
-    n = db.execute("SELECT count(DISTINCT version) FROM bm.ensayo_shop WHERE version LIKE 'x20%%' AND clave='__fin__'").fetchone()[0]
+    n = db.execute("SELECT count(DISTINCT version) FROM bm.ensayo_shop WHERE version LIKE 'x20%%b' AND clave='__fin__'").fetchone()[0]
     if not ACTIVA and n >= ENSAYOS:
         return None, f"los {ENSAYOS} ensayos terminaron: esperan revisión"
-    return f"x{dt.datetime.now(dt.timezone.utc):%Y%m%d%H%M%S}", None
+    return f"x{dt.datetime.now(dt.timezone.utc):%Y%m%d%H%M%S}b", None  # b: proveedor primero (las del 23-dic en la mañana, solo con CJ, no cuentan)
 
 
 def correr(db, version, buscar=None, tok=None, probar_fn=None, enviar=None):
@@ -280,9 +324,9 @@ def correr(db, version, buscar=None, tok=None, probar_fn=None, enviar=None):
     if "__productos__" in datos:
         ps = datos["__productos__"]
     else:
-        ya = {str(p.get("id")) for (d,) in db.execute("SELECT datos FROM bm.ensayo_shop WHERE version LIKE 'x20%%' AND clave='__productos__'").fetchall()
+        ya = {str(p.get("id")) for (d,) in db.execute("SELECT datos FROM bm.ensayo_shop WHERE version LIKE 'x20%%b' AND clave='__productos__'").fetchall()
               for p in (d if isinstance(d, list) else json.loads(d))}
-        ps = (buscar or eu.productos)(ya)[:MAX_PRODUCTOS]
+        ps = [p for p in (buscar or productos)(ya) if not p.get("precio") or p["precio"] >= PRECIO_MIN][:MAX_PRODUCTOS]
         if not ps:
             return {"nota": "ScrapeCreators no devolvió productos"}
         eu.guardar(db, "__productos__", -1, ps)
@@ -296,7 +340,7 @@ def correr(db, version, buscar=None, tok=None, probar_fn=None, enviar=None):
         if p["nombre"] in datos:
             continue
         quedan = vdp.DETALLE.get("créditos que quedan")
-        if validos >= META_ENSAYO or (quedan is not None and quedan < CREDITOS_MIN):
+        if validos >= META_ENSAYO or (quedan is not None and quedan < CREDITOS_MIN) or vdp.DETALLE.get("créditos usados", 0) >= MAX_CREDITOS:
             break
         try:
             r = (probar_fn or probar)(p, tok, version)
@@ -361,7 +405,7 @@ def activar(db, version, producto):
     return True, nombre
 
 
-PASOS = {"proveedor": "CJ no lo tiene", "videos": "sin 3 videos ganadores", "variante": "el proveedor no tiene el mismo modelo o color", "cuentas": "no dan las cuentas (stock, envío o precio)",
+PASOS = {"proveedor": "sin proveedor que cumpla (gratis, sin gastar créditos)", "videos": "sin 3 videos ganadores", "variante": "ningún proveedor tiene el mismo modelo o color", "cuentas": "no dan las cuentas (stock, envío o precio)",
          "riesgo": "las compradoras dicen que se daña", "final": "no quedaron 3 videos exactos", "error": "error"}
 
 

@@ -158,6 +158,60 @@ def demo(mp4, ref_img, producto):
         return None
 
 
+# 23-dic (Luis: "hay videos con pésimos números y calidad baja; si no, entra cualquier porquería"): además de la nota, un
+# piso que ningún video ganador puede incumplir. Una nota alta en una cosa no tapa que en otra esté mal.
+PISO_VISTAS = int(os.environ.get("USA_PISO_VISTAS", "100000"))
+PISO_CALIDAD = 7
+
+
+def piso(m):
+    """Motivo por el que NO puede ser ganador aunque la nota le alcance, o None."""
+    v = m.get("vistas") or 0
+    if v < PISO_VISTAS:
+        return f"menos de {PISO_VISTAS // 1000} mil vistas"
+    sin = [NOMBRES[k] for k, c in (("viral", "seguidores"), ("compartidos", "compartidos"), ("guardados", "guardados")) if m.get(c) is None]
+    if len(sin) >= 2:
+        return "no se pudieron medir sus números (" + ", ".join(sin) + ")"
+    if m.get("compartidos") is not None and m["compartidos"] * 1000 / v < 0.5:
+        return "casi nadie lo comparte"
+    d = m.get("duracion")
+    if d and not 5 <= d <= 90:
+        return f"dura {d} segundos"
+    return None
+
+
+PROMPT_CALIDAD = """These frames cover one whole short video that promotes: {producto}. Rate it as a demanding social media editor would.
+Answer ONLY JSON: {{"calidad": 1-10, "se_entiende": true/false, "motivo": "in Spanish, max 12 words"}}
+calidad = image quality and execution: light, focus, framing, clean scene, visually satisfying. 10 = looks professional, 7 = good and clear phone
+video, 5 = dull or messy, 3 = dark, blurry, pixelated, screen recording, still photos or a slideshow.
+se_entiende = someone seeing it without sound understands what the product does."""
+
+
+def calidad_visual(mp4, producto, ver=None):
+    """(nota 1-10 o None, motivo). None = no se pudo mirar: entonces no entra."""
+    from trabajador import video_igual
+    if not mp4:
+        return None, "no se pudo bajar el video"
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".mp4") as f:
+            f.write(mp4)
+            f.flush()
+            o = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", f.name],
+                               capture_output=True, text=True, timeout=60).stdout
+        lados = [int(x) for x in re.findall(r"\d+", o)[:2]]
+        if len(lados) == 2 and min(lados) < 540:
+            return 3, f"resolución baja ({lados[0]}×{lados[1]})"
+    except Exception:
+        pass
+    try:
+        hs = video_igual.hojas(mp4)
+        o = (ver or video_igual._ver)(PROMPT_CALIDAD.format(producto=producto), [x for i, h in enumerate(hs, 1) for x in (f"Frames {i}:", h)])
+        n = int(float(o["calidad"]))
+        return (min(n, 5) if o.get("se_entiende") is False else n), str(o.get("motivo") or "")[:90]
+    except Exception:
+        return None, "la IA no pudo mirarlo"
+
+
 def resumen_corto(m):
     return (f"nota {m['nota']} · {m.get('vistas', 0) / 1000:.0f} mil vistas"
             + (f" · {m['vistas'] / max(m['seguidores'], 1):.0f}× sus seguidores" if m.get("seguidores") else "")

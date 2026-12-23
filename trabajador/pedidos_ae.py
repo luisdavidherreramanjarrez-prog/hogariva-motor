@@ -40,7 +40,8 @@ def ventas_ae(pedidos):
                 out.append({"ref": f"{p['id']}:{i}", "pedido": p["name"], "pedido_id": p["id"].rsplit("/", 1)[-1],
                             "producto": prod.get("title"), "variante": li.get("variantTitle") or "", "cantidad": li.get("quantity"),
                             "pais": (p.get("shippingAddress") or {}).get("countryCodeV2") or "?", "link": link,
-                            "sku": li.get("sku") or ""})
+                            "sku": li.get("sku") or "", "unidades": int(li.get("quantity") or 1) * unidades_de_oferta(li.get("variantTitle")),
+                            "mf": {m["key"]: m["value"] for m in (prod.get("metafields") or {}).get("nodes") or []}})
     return out
 
 
@@ -114,7 +115,10 @@ def mensaje_cj(v, d, tienda_admin="https://admin.shopify.com/store/c4pttu-n2"):
 def mensaje(v, tienda_admin="https://admin.shopify.com/store/c4pttu-n2"):
     return (f"🛒 Venta con proveedor AliExpress · pedido {v['pedido']}\n"
             f"• {v['producto']}" + (f" ({v['variante']})" if v["variante"] else "") + f" × {v['cantidad']} · envío a {v['pais']}\n"
-            f"• Comprar en AliExpress: {v['link']}\n"
+            + (f"👉 PIDE {v['unidades']} unidad{'es' if v['unidades'] != 1 else ''} de la variante exacta: {v['mf']['variante']}"
+               f" · sale de {'Estados Unidos: elige «Ships From: United States»' if v['mf'].get('origen_envio') == 'US' else 'China'}\n"
+               if (v.get("mf") or {}).get("variante") and v.get("unidades") else "")
+            + f"• Comprar en AliExpress: {v['link']}\n"
             f"• Dirección y datos de la clienta: {tienda_admin}/orders/{v['pedido_id']}\n"
             "El pedido a AliExpress todavía se hace a mano (con tu cuenta). Cuando lo hagas, pega el número de pedido de "
             "AliExpress en el panel (pestaña Pedidos): la guía pasa sola a Shopify y la clienta recibe el aviso de envío.")
@@ -131,10 +135,10 @@ def agotado(v):
         if not m:
             return None
         pid = m.group(1)
-        st = vp.stock_ae(aliexpress.detalle(pid, "MX"))
+        st = vp.stock_ae(aliexpress.detalle(pid, "US"))
         if not st:
             return None
-        sid = vp._sku_id(v.get("sku"), pid)
+        sid = (v.get("mf") or {}).get("ae_sku") or vp._sku_id(v.get("sku"), pid)
         if sid and sid in st:
             return st[sid] is not None and st[sid] <= 0
         return all(x is not None and x <= 0 for x in st.values())

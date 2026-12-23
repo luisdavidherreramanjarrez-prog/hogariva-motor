@@ -154,7 +154,7 @@ def fotos(pv, img_tiktok):
         if pv.get("fuente") == "AliExpress" and pv.get("pid"):
             import aliexpress
             import ae_principal
-            out = ae_principal._fotos(aliexpress.detalle(pv["pid"], "US"), "")
+            out = ae_principal._fotos(aliexpress.detalle(pv["pid"], "US"), "", 14)
         elif pv.get("pid"):
             import radar
             d = (radar.cj_get(radar.cj_token(), "/product/query", pid=pv["pid"]).get("data") or {})
@@ -218,7 +218,7 @@ def armar(r):
     if not imgs:
         return None, "sin fotos"
     pid = str(pv.get("pid") or "")
-    sku = ("AE-" if pv.get("fuente") == "AliExpress" else "CJ-") + pid
+    sku = f"AE-{pid}" + (f"-{pv['vid']}" if pv.get("vid") else "") if pv.get("fuente") == "AliExpress" else f"CJ-{pid}"
     v = lambda nombre, precio, suf, compara=None: {
         "optionValues": [{"optionName": OPCION, "name": nombre}], "price": f"{precio:.2f}", "sku": sku + suf,
         "inventoryPolicy": "CONTINUE", "inventoryItem": {"tracked": False},
@@ -237,7 +237,7 @@ def armar(r):
           for k, val in (("proveedor", pv.get("fuente") or "CJ"), ("proveedor_link", pv.get("link") or ""),
                          ("ae_pid" if pv.get("fuente") == "AliExpress" else "cj_pid", pid),
                          ("origen_envio", pv.get("origen", "US")), ("mercado", "US"), ("producto_ensayo", r.get("producto")),
-                         ("variante", pv.get("variante")), ("cj_vid", pv.get("vid")), ("proveedor_nota", pv.get("nota")),
+                         ("variante", pv.get("variante")), ("ae_sku" if pv.get("fuente") == "AliExpress" else "cj_vid", pv.get("vid")), ("proveedor_nota", pv.get("nota")),
                          ("publicado_por", "servidor-usa")) if val]
     if pv.get("respaldos"):  # 21-dic: proveedores de respaldo ya validados (para cambiar solo si se agota)
         mf.append({"namespace": "hogariva", "key": "proveedores_respaldo", "type": "json",

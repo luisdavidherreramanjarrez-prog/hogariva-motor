@@ -138,7 +138,7 @@ def avisar_autorizar():
         print("no pude avisar para autorizar AliExpress:", str(e)[:80])
 
 
-def llamar(metodo, params, _reintento=True):
+def llamar(metodo, params, _reintento=True, archivos=None):
     tok = token()
     if not tok:
         avisar_autorizar()
@@ -147,11 +147,12 @@ def llamar(metodo, params, _reintento=True):
          "timestamp": str(int(time.time() * 1000)), "simplify": "true", **{k: v for k, v in params.items() if v is not None}}
     p["sign"] = _firmar(p)
     try:
-        d = requests.post(SYNC, data=p, timeout=60).json()
+        # los archivos van aparte (multipart) y sin firmar: así los pide AliExpress
+        d = requests.post(SYNC, data=p, files={k: ("foto.jpg", b, "image/jpeg") for k, b in archivos.items()} if archivos else None, timeout=60).json()
     except Exception as e:
         return {"error": str(e)}
     if _reintento and _vencido(d) and renovar():
-        return llamar(metodo, params, _reintento=False)
+        return llamar(metodo, params, _reintento=False, archivos=archivos)
     return d
 
 
@@ -173,13 +174,35 @@ def _primero(d, *llaves):
     return None
 
 
-def buscar_texto(palabras, pais="MX", n=20):
-    d = llamar("aliexpress.ds.text.search", {"keyWord": palabras, "local": "es_ES", "countryCode": pais,
-                                             "currency": "USD", "pageSize": n, "pageIndex": 1})
+def buscar_texto(palabras, pais="MX", n=20, desde=None):
+    """desde="US": solo vendedores con bodega en ese país (filtro ship_from, probado el 23-dic)."""
+    d = llamar("aliexpress.ds.text.search", {"keyWord": palabras, "local": "en_US" if pais == "US" else "es_ES", "countryCode": pais,
+                                             "currency": "USD", "pageSize": n, "pageIndex": 1,
+                                             "searchExtend": json.dumps([{"searchKey": "ship_from", "searchValue": desde}]) if desde else None})
     lista = _primero(d, "products", "selection_search_product", "product") or []
     if isinstance(lista, dict):
         lista = _primero(lista, "selection_search_product", "product", "products") or []
     return lista if isinstance(lista, list) else [], d
+
+
+def _liviana(b, tope=95_000):
+    """AliExpress no acepta fotos de más de ~100 KB: JPEG más chico hasta que quepa."""
+    if len(b) <= tope and b[:2] == b"\xff\xd8":
+        return b
+    import io
+    from PIL import Image
+    try:
+        im = Image.open(io.BytesIO(b)).convert("RGB")
+    except Exception:
+        return b
+    for lado, cal in ((800, 82), (640, 78), (512, 72), (400, 65)):
+        c = im.copy()
+        c.thumbnail((lado, lado))
+        o = io.BytesIO()
+        c.save(o, "JPEG", quality=cal)
+        if o.tell() <= tope:
+            break
+    return o.getvalue()
 
 
 def buscar_imagen(url_imagen, pais="MX", n=20, imagen_bytes=None):
@@ -190,17 +213,21 @@ def buscar_imagen(url_imagen, pais="MX", n=20, imagen_bytes=None):
             b = requests.get(url_imagen, timeout=30).content
         except Exception as e:
             return [], {"error": str(e)}
-    d = llamar("aliexpress.ds.image.search", {"image_file_bytes": base64.b64encode(b).decode(), "shpt_to": pais,
-                                              "target_currency": "USD", "target_language": "ES", "product_cnt": n})
+    # 23-dic: la foto iba como texto y AliExpress la rechazaba SIEMPRE ("image_file_bytes is not supplied"), en silencio:
+    # la búsqueda por imagen nunca encontró un proveedor. Va como archivo.
+    d = llamar("aliexpress.ds.image.search", {"shpt_to": pais, "target_currency": "USD", "target_language": "EN", "product_cnt": n},
+               archivos={"image_file_bytes": _liviana(b)})
     lista = _primero(d, "products", "product") or []
     if isinstance(lista, dict):
-        lista = _primero(lista, "product", "products") or []
+        lista = _primero(lista, "traffic_image_product_d_t_o", "product", "products") or []
+    if not lista:  # nunca más en silencio
+        print("AliExpress, búsqueda por foto sin resultados:", json.dumps(d, ensure_ascii=False)[:200], flush=True)
     return lista if isinstance(lista, list) else [], d
 
 
 def detalle(product_id, pais="MX"):
     return llamar("aliexpress.ds.product.get", {"product_id": product_id, "ship_to_country": pais,
-                                                "target_currency": "USD", "target_language": "ES"})
+                                                "target_currency": "USD", "target_language": "EN" if pais == "US" else "ES"})
 
 
 def envio(product_id, sku_id, pais, cantidad=1, desde="CN", rapido=False):

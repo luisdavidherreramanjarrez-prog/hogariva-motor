@@ -66,6 +66,7 @@ def _probar_con(monkeypatch, vids, proveedor_ok=True, stock=5000, comentarios=No
     monkeypatch.setattr(nv, "numeros", numeros or (lambda url: {"compartidos": 6000, "guardados": 12000, "duracion": 15, "hd": True}))
     monkeypatch.setattr(nv, "seguidores", lambda a: seguidores)
     monkeypatch.setattr(nv, "demo", lambda mp4, ref, prod: demo)
+    monkeypatch.setattr(nv, "calidad_visual", lambda mp4, prod: (9, ""))
     monkeypatch.setattr(simulacro, "_mp4", lambda url: url.encode())
     from trabajador import video_igual
     monkeypatch.setattr(video_igual, "juzgar", lambda mp4, f, t, v="": (igual or (lambda u: ("si", "")))(mp4.decode()))
@@ -145,7 +146,7 @@ def test_video_flojo_no_es_ganador_y_no_gasta_comentarios(monkeypatch):
     r, _ = _probar_con(monkeypatch, [_vid(0, 900_000)], seguidores=5_000_000,
                        numeros=lambda url: {"compartidos": 10, "guardados": 10, "duracion": 120, "hd": False},
                        comentarios=lambda v: pedidos.append(v) or ["lol"])
-    assert not r["videos"][0]["ganador"] and "no puede llegar a ganador" in r["videos"][0]["motivo"] and pedidos == []
+    assert not r["videos"][0]["ganador"] and "comparte" in r["videos"][0]["motivo"] and pedidos == []
 
 
 def test_nota_video():

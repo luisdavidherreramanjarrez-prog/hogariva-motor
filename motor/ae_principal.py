@@ -60,10 +60,10 @@ def variantes(det):
     return out
 
 
-def _fotos(det, img):
+def _fotos(det, img, n=4):
     base = aliexpress._primero(det, "ae_multimedia_info_dto", "multimedia_info") or {}
     urls = str(aliexpress._primero(base, "image_urls") or "").split(";")
-    return [u for u in [img] + urls if u and u.startswith("http")][:4]
+    return [u for u in [img] + urls if u and u.startswith("http")][:n]
 
 
 def _ventas(det):
