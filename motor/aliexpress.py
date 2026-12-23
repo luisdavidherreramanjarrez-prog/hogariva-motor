@@ -9,6 +9,7 @@ import requests
 APP_KEY = os.environ.get("ALIEXPRESS_APP_KEY", "").strip()
 APP_SECRET = os.environ.get("ALIEXPRESS_APP_SECRET", "").strip()
 import rutas  # noqa: E402
+import turnos  # noqa: E402
 N8N = rutas.ae_llave()
 REST = "https://api-sg.aliexpress.com/rest"
 SYNC = "https://api-sg.aliexpress.com/sync"
@@ -84,7 +85,9 @@ def token():
             exp = int(float(t.get("expira") or 0))
         except Exception:
             exp = 0
-        if exp and exp - ahora < 3 * 86400 * 1000 and t.get("refresh"):
+        # 23-dic: el permiso dura 1 día. Renovarlo en cada proceso gastaba la renovación y chocaban entre ellos ("IllegalRefreshToken"):
+        # ahora, solo si le quedan menos de 8 horas, y uno a la vez
+        if exp and exp - ahora < 8 * 3600 * 1000 and t.get("refresh") and turnos.tomar("ae_renovar", 120):
             d = _sistema("/auth/token/refresh", {"refresh_token": t["refresh"]})
             tok = _guardar_resp(d)
             if tok:
@@ -140,19 +143,36 @@ def avisar_autorizar(horas=0):
         print("no pude avisar para autorizar AliExpress:", str(e)[:80])
 
 
+def _limite(d):
+    t = json.dumps(d)[:1500] if isinstance(d, dict) else ""
+    return "CallLimit" in t or "RATE_LIMIT" in t or "access control" in t.lower() or "ServiceTimeout" in t or "SystemError" in t
+
+
+def fallo(d):
+    """True si la respuesta es un error de AliExpress (no contestó), no un "no hay"."""
+    return not isinstance(d, dict) or not d or "error" in d or "error_response" in d
+
+
 def llamar(metodo, params, _reintento=True, archivos=None):
     tok = token()
     if not tok:
         avisar_autorizar()
         return {"error": "sin token"}
-    p = {"method": metodo, "app_key": APP_KEY, "session": tok, "sign_method": "sha256",
-         "timestamp": str(int(time.time() * 1000)), "simplify": "true", **{k: v for k, v in params.items() if v is not None}}
-    p["sign"] = _firmar(p)
-    try:
-        # los archivos van aparte (multipart) y sin firmar: así los pide AliExpress
-        d = requests.post(SYNC, data=p, files={k: ("foto.jpg", b, "image/jpeg") for k, b in archivos.items()} if archivos else None, timeout=60).json()
-    except Exception as e:
-        return {"error": str(e)}
+    base = {"method": metodo, "app_key": APP_KEY, "session": tok, "sign_method": "sha256", "simplify": "true", **{k: v for k, v in params.items() if v is not None}}
+    d = {}
+    for intento in range(5):  # 23-dic: con varias consultas seguidas deja de contestar unos segundos; antes eso se leía como "sin stock"
+        turnos.esperar("aliexpress", 0.3)
+        p = {**base, "timestamp": str(int(time.time() * 1000))}
+        p["sign"] = _firmar(p)
+        try:
+            # los archivos van aparte (multipart) y sin firmar: así los pide AliExpress
+            d = requests.post(SYNC, data=p, files={k: ("foto.jpg", b, "image/jpeg") for k, b in archivos.items()} if archivos else None, timeout=60).json()
+        except Exception as e:
+            d = {"error": str(e)[:200]}
+        if not (_limite(d) or "error" in d):
+            break
+        if intento < 4:
+            time.sleep(1.5 * (intento + 1))
     if _reintento and _vencido(d) and renovar():
         return llamar(metodo, params, _reintento=False, archivos=archivos)
     return d

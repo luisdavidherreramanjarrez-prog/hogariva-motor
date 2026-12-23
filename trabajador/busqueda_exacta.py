@@ -206,14 +206,30 @@ def guardar_prueba(version, producto, i, mp4, medios=None):
 
 
 # ---------- un producto de punta a punta ----------
-def probar(p, tok, version="x", f=None):
-    """f: funciones de repuesto para las pruebas."""
+def recorte_del_video(mp4, nombre):
+    """El producto recortado de un cuadro del medio del video, o None."""
+    import ia
+    import ojos
+    fs = ojos.frames(mp4) if mp4 else []
+    for i in (len(fs) // 3, 2 * len(fs) // 3):
+        r = ia.recortar_producto(fs[i], nombre) if fs else None
+        if r:
+            return r
+    return None
+
+
+SIN_MIRAR = ("no se pudo", "calidad visual sin revisar", "no se pudo comprobar")   # no se supo, que no es lo mismo que "no sirve"
+
+
+def probar(p, tok, version="x", f=None, anotar=None):
+    """f: funciones de repuesto para las pruebas. anotar(regla, detalle, sirvió): bitácora de reacciones."""
     import ia
     import radar
     from trabajador import ensayo_usa as eu, escucha_usa, nota_video as nv, proveedores, simulacro, video_del_producto as vdp, video_igual
-    f = {"opciones": None, "medir": eu.medir_videos, "bajar": ia.bajar_imagen, "mp4": simulacro._mp4, "ver": None, "cerrar": None, "mas": mas_publicaciones, "frase": videos_por_frase,
+    f = {"opciones": None, "medir": eu.medir_videos, "bajar": ia.bajar_imagen, "mp4": simulacro._mp4, "ver": None, "cerrar": None, "mas": mas_publicaciones, "frase": videos_por_frase, "recorte": recorte_del_video, "desde_foto": proveedores.desde_foto,
          "videos_de": vdp.shop_videos, "promesas": eu.revisar_promesas, "prueba": guardar_prueba, "juzgar": video_igual.juzgar, **(f or {})}
-    ops_de = f["opciones"] or (lambda p: proveedores.opciones(p, tok, en_cj, radar.cj_get, radar.cj_post))
+    anotar = anotar or (lambda *a: None)
+    ops_de = f["opciones"] or (lambda p: proveedores.opciones(p, tok, en_cj, radar.cj_get, radar.cj_post, anotar=anotar))
     cerrar_v = f["cerrar"] or (lambda o, v: proveedores.cerrar(o, v, p, tok, radar.cj_get, radar.cj_post))
     t0, gastados = time.time(), vdp.DETALLE.get("créditos usados", 0)
     r = {"producto": p["nombre"], "consulta": p.get("consulta"), "titulo": p["titulo"], "region": "US", "vendidos": p.get("vendidos") or 0, "url": p["url"], "img": p["img"],
@@ -228,13 +244,29 @@ def probar(p, tok, version="x", f=None):
     ops, por_que = ops_de(p)
     if not ops:
         r["proveedor"]["motivo"] = por_que
+        if proveedores.NO_CONTESTA in por_que:
+            r["reintentar"] = por_que
         return fin("sin proveedor: " + por_que, "proveedor")
+    if p.get("fijo"):  # segunda puerta: ya hay proveedor; ¿alguien lo vende en TikTok Shop, a cuánto y con qué videos?
+        hermanos = f["mas"](p)
+        if not hermanos:
+            return fin("nadie vende este mismo producto en TikTok Shop", "videos")
+        precios = sorted(float(x.get("precio") or 0) for x in hermanos if x.get("precio"))
+        p = {**p, "precio": precios[len(precios) // 2] if precios else 0.0, "url": hermanos[0]["url"], "vendidos": hermanos[0].get("vendidos") or 0}
+        r.update(precio=p["precio"], url=p["url"], vendidos=p["vendidos"])
+        ops = proveedores.a_precio(ops, p) if p["precio"] else []
+        if not ops:
+            return fin(f"en TikTok Shop vale ${p['precio']:.2f}: no dan las cuentas" if p["precio"] else "TikTok Shop no dice el precio", "cuentas")
     o = ops[0]
     r["pasos"].append(f"{len(ops)} proveedor(es) que cumplen; primero {o['fuente']} {'🇺🇸' if o['origen'] == 'US' else '🇨🇳'} ({o['dias']} días)")
-    vids, voces = f["medir"](p, r, minimo=nv.MIN_GANADORES, portada=False)
+    if p.get("fijo"):
+        suyos = {v["url"]: v for x in hermanos for v in f["videos_de"](x["url"], "US")}
+        vids, voces = f["medir"](p, r, vids=list(suyos.values()), minimo=nv.MIN_GANADORES, portada=False)
+    else:
+        vids, voces = f["medir"](p, r, minimo=nv.MIN_GANADORES, portada=False)
     if sum(1 for v in vids if v.get("ganador")) < QUIERO_VIDEOS:  # el mismo producto en otras tiendas y en la búsqueda de TikTok
         vistos, otros = {v["url"] for v in vids}, []
-        for lote in [lambda x=x: f["videos_de"](x["url"], "US") for x in f["mas"](p)] + [lambda: f["frase"](p)]:
+        for lote in [lambda x=x: f["videos_de"](x["url"], "US") for x in ([] if p.get("fijo") else f["mas"](p))] + [lambda: f["frase"](p)]:
             nuevos = [v for v in lote() if v["url"] not in vistos]
             vistos |= {v["url"] for v in nuevos}
             otros += nuevos
@@ -243,6 +275,7 @@ def probar(p, tok, version="x", f=None):
             vids = [v for v in vids if v not in medias]
             a, b = f["medir"](p, r, vids=medias + otros, minimo=max(1, nv.MIN_GANADORES - sum(1 for v in vids if v.get("ganador"))), portada=False)
             vids, voces = vids + a, voces + b
+            anotar("faltan_videos", p["titulo"][:80], any(v.get("ganador") for v in a))
     con_nota = [v for v in vids if v.get("ganador")]
     r["pasos"].append(f"{len(vids)} videos, {len(con_nota)} ganadores")
 
@@ -261,11 +294,29 @@ def probar(p, tok, version="x", f=None):
                         "nota": (v.get("medidas") or {}).get("nota"), "medidas": v.get("medidas"), "vende": v.get("vende"), "promete": v.get("promete"),
                         "igual": v.get("igual"), "por_que": v.get("por_que"), "prueba": v.get("prueba"),
                         "pide": (v.get("comentarios") or {}).get("pide"), "leidos": (v.get("comentarios") or {}).get("leidos")} for v in vids]
+        dudas = [v for v in vids if not v.get("ganador") and str(v.get("motivo") or "").startswith(SIN_MIRAR)]
+        if not r["valido"] and dudas and len(ganan) + len(dudas) >= nv.MIN_GANADORES and paso != "riesgo":
+            r["reintentar"] = f"{len(dudas)} videos no se pudieron revisar"
+        r["casi"] = not r["valido"] and not r.get("reintentar") and paso in ("videos", "final") and 1 <= len(ganan) < nv.MIN_GANADORES
         return fin(motivo or ("" if r["valido"] else f"solo {len(ganan)} video(s) del producto exacto; hacen falta {nv.MIN_GANADORES}"), paso)
     if len(con_nota) < nv.MIN_GANADORES:
         return cerrar(f"solo {len(con_nota)} video(s) con nota de ganador; hacen falta {nv.MIN_GANADORES}", "videos")
     con_nota.sort(key=lambda v: -(v["medidas"].get("nota") or 0))
     e, motivo = elegir_con_videos(ops, con_nota[:10], p, tok, f["bajar"], f["mp4"], cerrar_v, f["ver"], nv.MIN_GANADORES)
+    if not e and motivo.startswith("ningún proveedor"):  # los videos mandan: buscar al proveedor de lo que se ve en ellos
+        ya, nuevas = {o["pid"] for o in ops}, []
+        for v in con_nota[:2]:
+            foto_v = f["recorte"](f["mp4"](v["url"]), p.get("en") or p["titulo"][:60])
+            if foto_v:
+                try:
+                    nuevas += [o for o in f["desde_foto"](p, foto_v, ya) if o["pid"] not in ya]
+                except Exception as err:
+                    print("proveedor desde el video:", str(err)[:120], flush=True)
+                ya |= {o["pid"] for o in nuevas}
+        if nuevas:
+            e, m2 = elegir_con_videos(sorted(nuevas, key=proveedores.orden)[:4], con_nota[:10], p, tok, f["bajar"], f["mp4"], cerrar_v, f["ver"], nv.MIN_GANADORES)
+            motivo, ops = m2 or motivo, ops + nuevas
+        anotar("video_manda", p["titulo"][:80], bool(e))
     if not e:
         r["proveedor"]["motivo"] = motivo
         return cerrar(motivo, "cuentas" if "está en el proveedor" in motivo else "variante")
@@ -428,23 +479,97 @@ def pendiente(db):
     n = videos_por_delante(db)
     if n >= META_DIAS * eu.POR_DIA_REAL:
         return None, f"hay {n} videos comprobados por delante ({n // eu.POR_DIA_REAL} días): no hace falta buscar"
-    fines = db.execute("SELECT datos, extract(epoch FROM now() - creado) / 3600 FROM bm.ensayo_shop WHERE version LIKE 'x20%%b' AND clave='__fin__' "
+    from trabajador import reacciones
+    fines = db.execute("SELECT datos, extract(epoch FROM now() - creado) / 3600, creado FROM bm.ensayo_shop WHERE version LIKE 'x20%%b' AND clave='__fin__' "
                        "AND creado > now() - interval '24 hours' ORDER BY creado DESC").fetchall()
-    fines = [(d if isinstance(d, dict) else json.loads(d), float(h)) for d, h in fines]
-    if fines and fines[0][0].get("alto") and fines[0][1] < 3:
-        return None, "la búsqueda paró por una falla; reintenta en unas horas"
-    if fines and not fines[0][0].get("validos") and fines[0][1] < 2:
-        return None, "la última no validó nada: espero 2 horas antes de otra"
+    cuando = fines[0][2] if fines else None
+    fines = [(d if isinstance(d, dict) else json.loads(d), float(h)) for d, h, _ in fines]
+    if fines and fines[0][0].get("alto"):
+        vuelve = reacciones.cuando_volver(fines[0][0].get("por_que"), cuando)
+        if dt.datetime.now(dt.timezone.utc) < vuelve:
+            return None, f"paró por una falla ({fines[0][0].get('por_que')}); vuelve a intentar a las {vuelve.astimezone(dt.timezone(dt.timedelta(hours=-5))):%H:%M}"
+    if fines and not fines[0][0].get("validos") and fines[0][1] < 0.5:
+        return None, "la última no validó nada: espero media hora antes de otra"
     if sum(int(d.get("usados") or 0) for d, _ in fines) >= CREDITOS_DIA:
         return None, "se llegó al tope de créditos del día"
     return f"x{dt.datetime.now(dt.timezone.utc):%Y%m%d%H%M%S}b", None  # b: proveedor primero (las del 23-dic en la mañana, solo con CJ, no cuentan)
+
+
+INTENTOS, ESPERA_REINTENTO_MIN = 3, 20
+REVISION = "x20261223200000b"    # lo que se cayó en el proveedor ANTES de esta corrección se vuelve a mirar (AliExpress no contestaba)
+
+
+def de_antes(db):
+    """Productos que merecen otra mirada sin volver a gastar en buscarlos: los que no se pudieron revisar y, a los 7 días, los que casi."""
+    hace7 = f"x{dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=7):%Y%m%d%H%M%S}"
+    ficha, ult = {}, {}
+    for v, c, x in resultados(db):
+        if c == "__productos__":
+            ficha.update({(v, p["nombre"]): p for p in x})
+        elif not c.startswith("__") and (v, c) in ficha:
+            p = ficha[(v, c)]
+            ult[str(p.get("id"))] = (v, p, x)
+    out = []
+    for v, p, x in ult.values():
+        if x.get("valido"):
+            continue
+        if x.get("reintentar") and int(p.get("intento") or 1) < INTENTOS:
+            out.append({**p, "intento": int(p.get("intento") or 1) + 1})
+        elif x.get("casi") and v < hace7:
+            out.append({**p, "intento": 1})
+    return out[:30]
+
+
+def ya_vistos(db):
+    viejo = f"x{dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=OLVIDO_DIAS):%Y%m%d%H%M%S}"
+    ps, malos = {}, set()
+    for v, c, x in resultados(db):
+        if v < viejo:
+            continue
+        if c == "__productos__":
+            ps.update({(v, p["nombre"]): str(p.get("id")) for p in x})
+        elif not c.startswith("__") and v < REVISION and x.get("paso") in ("proveedor", "error"):
+            malos.add((v, c))
+    return {i for k, i in ps.items() if k not in malos}
+
+
+def armar_lista(db, qs, buscar, buscar_catalogo, precio_min):
+    """Las dos puertas juntas: de lo más vendido al proveedor, y del proveedor a lo más vendido. Primero, lo que quedó pendiente."""
+    ya, antes = ya_vistos(db), de_antes(db)
+    ps = [p for p in buscar(ya, qs) if not p.get("precio") or p["precio"] >= precio_min]
+    cat = [p for p in buscar_catalogo(ya, qs)]
+    out, nombres = [], set()
+    mezcla = [x for par in __import__("itertools").zip_longest(ps, cat) for x in par if x]
+    for p in antes + mezcla:
+        while p["nombre"].lower() in nombres:
+            p = {**p, "nombre": p["nombre"] + " bis"}
+        nombres.add(p["nombre"].lower())
+        out.append(p)
+    return out[:MAX_PRODUCTOS]
+
+
+def del_catalogo(ya, qs):
+    """Productos que ya están en bodegas de EE. UU., pasados por el mismo filtro de nicho y seguridad. Gratis."""
+    import ojos
+    import radar
+    from trabajador import ensayo_usa as eu, proveedores
+    try:
+        tok = radar.cj_token()
+    except BaseException as e:
+        if isinstance(e, KeyboardInterrupt):
+            raise
+        tok = ""
+    xs, out = proveedores.catalogo(qs, tok, ya, cj_get=radar.cj_get), []
+    for k in range(0, len(xs), 80):
+        out += eu._filtrar(ojos, xs[k:k + 80])
+    return sorted(out, key=lambda p: -p["vendidos"])
 
 
 def salud(datos):
     """Motivo para PARAR si una pieza se dañó. El 23-dic una corrida descartó 300 videos porque ya no se podían leer los seguidores:
     parecía que nada servía y era una falla nuestra."""
     xs = [x for x in datos.values() if isinstance(x, dict) and x.get("paso")]
-    if len(xs) >= 10 and sum(1 for x in xs if "no respondió" in str(x.get("motivo"))) >= 0.7 * len(xs):
+    if len(xs) >= 10 and sum(1 for x in xs if "no contestó" in str(x.get("motivo"))) >= 0.7 * len(xs):
         return "los proveedores no responden"
     if len(xs) >= 6 and sum(1 for x in xs if x["paso"] == "error") >= 0.7 * len(xs):
         return "errores del sistema: " + str(next(x["motivo"] for x in xs if x["paso"] == "error"))[:120]
@@ -502,6 +627,8 @@ def obrero(db, version, tok=None, probar_fn=None, enviar=None):
             print("CJ:", str(e)[:120], flush=True)
             tok = ""
     eu.VERSION, eu._EN_CORRIDA[0] = version, True
+    from trabajador import reacciones
+    anota = lambda regla, det="", ok=None: reacciones.anotar(db, regla, det, ok)
     ps = eu.leer_version(db, version)["__productos__"]
     for i, p in enumerate(ps):
         datos = _limpios(db, version)
@@ -509,13 +636,15 @@ def obrero(db, version, tok=None, probar_fn=None, enviar=None):
             continue
         if por_que_parar(db, datos):
             db.execute("DELETE FROM bm.busqueda_turnos WHERE version=%s AND producto=%s", (version, p["nombre"]))
-            break
+            return
         try:
-            r = (probar_fn or probar)(p, tok, version)
+            r = probar_fn(p, tok, version) if probar_fn else probar(p, tok, version, anotar=anota)
         except Exception as e:
             r = {"producto": p["nombre"], "titulo": p["titulo"], "consulta": p.get("consulta"), "error": str(e)[:200], "sirven": 0, "venden": 0, "valido": False,
                  "motivo": "error: " + str(e)[:120], "paso": "error", "videos": [], "proveedor": {"ok": False, "motivo": "error"}}
         eu.guardar(db, p["nombre"], i, r)
+        if int(p.get("intento") or 1) > 1:
+            anota("no_se_pudo_mirar" if not r.get("casi") else "casi", p["titulo"][:80], bool(r.get("valido")))
         if r.get("valido"):
             pv = r.get("proveedor") or {}
             entro = activar(db, version, p["nombre"])[0] if activa(db) else False
@@ -525,9 +654,18 @@ def obrero(db, version, tok=None, probar_fn=None, enviar=None):
         print(f"· {p['nombre']}: {'VALIDADO' if r.get('valido') else r.get('motivo')} · {r.get('minutos')} min · {r.get('creditos')} créditos", flush=True)
 
 
-def correr(db, version, buscar=None, tok=None, probar_fn=None, enviar=None, pensar=None):
+def ultimos_resumenes(db, n=3):
+    from trabajador import reacciones
+    xs = {}
+    for v, c, x in resultados(db):
+        if not c.startswith("__"):
+            xs.setdefault(v, []).append(x)
+    return [reacciones.resumen_de(xs[v]) for v in sorted(xs, reverse=True)[:n]]
+
+
+def correr(db, version, buscar=None, tok=None, probar_fn=None, enviar=None, pensar=None, buscar_catalogo=None):
     """Una corrida: elige qué buscar, reparte entre los obreros y cierra con el resumen."""
-    from trabajador import ensayo_usa as eu, video_del_producto as vdp
+    from trabajador import ensayo_usa as eu, reacciones, video_del_producto as vdp
     if enviar is None:
         from trabajador import avisar
         enviar = avisar.enviar
@@ -535,10 +673,14 @@ def correr(db, version, buscar=None, tok=None, probar_fn=None, enviar=None, pens
     db.execute("DELETE FROM bm.busqueda_turnos")  # solo hay una corrida a la vez: lo que quedó tomado es de una que se reinició
     eu.VERSION, eu._EN_CORRIDA[0] = version, True
     if "__productos__" not in eu.leer_version(db, version):
-        viejo = f"x{dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=OLVIDO_DIAS):%Y%m%d%H%M%S}"
-        ya = {str(p.get("id")) for v, c, x in resultados(db) if c == "__productos__" and v >= viejo for p in x}
+        aj = reacciones.ajustes(ultimos_resumenes(db))
+        if aj["regla"]:
+            reacciones.anotar(db, aj["regla"], f"precio mínimo ${aj['precio_min']:.0f}" if aj["regla"] == "falta_proveedor" else "")
         qs = consultas_nuevas(db, pensar)
-        ps = [p for p in (buscar or productos)(ya, qs) if not p.get("precio") or p["precio"] >= PRECIO_MIN][:MAX_PRODUCTOS]
+        ps = armar_lista(db, qs, buscar or productos, buscar_catalogo or ((lambda ya, qs: []) if buscar else del_catalogo), max(PRECIO_MIN, aj["precio_min"]))
+        if aj["primero"] == "videos":  # donde ya hubo ganadores, primero
+            buenas = {q for q, t in lecciones(db).items() if t["validados"]}
+            ps.sort(key=lambda p: (p.get("intento", 1) < 2, p.get("consulta") not in buenas, -(p.get("vendidos") or 0)))
         if not ps:
             return {"nota": "ScrapeCreators no devolvió productos"}
         eu.guardar(db, "__consultas__", -2, qs)
@@ -559,6 +701,9 @@ def correr(db, version, buscar=None, tok=None, probar_fn=None, enviar=None, pens
            "usados": sum(int(x.get("creditos") or 0) for x in datos.values()) + POR_TANDA, "por_que": alto, "alto": alto.startswith("FALLA"),
            "por_delante": videos_por_delante(db)}
     eu.guardar(db, "__fin__", 9999, fin)
+    if fin["alto"]:
+        reacciones.anotar(db, reacciones.clase_de_falla(alto), alto)
+        reacciones.repetida(db, alto.replace("FALLA: ", ""), enviar)
     enviar(resumen(datos, fin, activa(db)))
     return {"nota": f"{fin['validos']} validados de {len(datos)}", **fin}
 
@@ -623,7 +768,7 @@ def resumen(datos, fin, automatica=False):
     if m:
         l.append("Descartados: " + " · ".join(f"{PASOS.get(k, k)}: {n}" for k, n in sorted(m.items(), key=lambda z: -z[1])))
     if fin.get("alto"):
-        l.append(f"🛑 Paré sola. {fin['por_que']}. No es que los productos no sirvan. Reintento en 3 horas; si se repite, muéstrale esto a Claude.")
+        l.append(f"🛑 Paré sola. {fin['por_que']}. No es que los productos no sirvan. Vuelvo a intentar sola; si se repite, te aviso.")
     if fin.get("por_delante") is not None:
         l.append(f"📅 Videos comprobados por delante: {fin['por_delante']} ({fin['por_delante'] // 4} días).")
     l.append(f"Créditos usados: {fin.get('usados')}.")
@@ -634,7 +779,7 @@ def resumen(datos, fin, automatica=False):
 
 def pagina(db, medios_url=None, activar_url=""):
     """Panel: cada producto con la foto del proveedor al lado de los cuadros de sus videos."""
-    from trabajador import ensayo_usa as eu
+    from trabajador import ensayo_usa as eu, reacciones
     e, v = eu._e, _version(db)
     if not v:
         return ""
@@ -672,6 +817,7 @@ def pagina(db, medios_url=None, activar_url=""):
                 f"<a href='{e(y['url'])}' target=_blank>ver</a></figcaption></figure>" for y in x["videos"] if y.get("prueba")) + "</div>"
         mot = " · ".join(f"{e(k)}: {c}" for k, c in sorted((x.get("motivos") or {}).items(), key=lambda z: -z[1])[:6])
         out.append(cab + fotos + f"<p style=color:#777>{e(' → '.join(x.get('pasos') or []))}{'<br>Videos descartados: ' + mot if mot else ''}</p></div>")
+    out.append(reacciones.pagina(db, e))
     les = sorted(lecciones(db).items(), key=lambda z: (-z[1]["validados"], -z[1]["proveedor"]))[:15]
     if les:
         out.append("<div class=c><h3>🧠 Lo que va aprendiendo</h3><p>Cada corrida busca más de lo que valida.</p><table><tr><td><b>Búsqueda</b></td><td><b>Vistos</b></td><td><b>Con proveedor</b></td>"

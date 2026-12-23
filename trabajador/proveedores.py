@@ -22,8 +22,13 @@ MIRAR = 8                # vendedores del mismo producto a los que se les piden 
 PRECIO_MAX = 2.5         # si para ganar 20 USD hay que vender a más de 2,5 veces lo que cobra TikTok Shop, nadie lo compra
 
 
+NO_CONTESTA = "no contestó"
+
+
 def motivo_corto(ms):
-    """El motivo que más se repite, para decir por qué no hubo proveedor."""
+    """El motivo que más se repite, para decir por qué no hubo proveedor. Si alguno no contestó, eso manda: no se sabe si lo tiene."""
+    if any(NO_CONTESTA in m for m in ms):
+        return next(m for m in ms if NO_CONTESTA in m)
     return max(set(ms), key=ms.count) if ms else "nadie tiene este producto"
 
 
@@ -87,16 +92,23 @@ def _envio_ae(pid, vid, origen):
     return {"envio": m[0], "dias": f"{minimo}-{m[1]}" if minimo and int(minimo) < m[1] else str(m[1]), "dias_max": m[1], "servicio": m[2]}, sale
 
 
-def candidatos_ae(p, ref):
-    """Vendedores de AliExpress cuya foto muestra el mismo producto, los iguales primero."""
+class NoContesta(RuntimeError):
+    pass
+
+
+def candidatos_ae(p, ref, textos=None):
+    """Vendedores de AliExpress cuya foto muestra el mismo producto, los iguales primero. textos: frases a buscar solo en EE. UU."""
     import ae_colombia
     import aliexpress
     import ia
     from trabajador import video_del_producto as vdp
     en = p.get("en") or p["titulo"][:40]
     vistos = {}
-    for x in (aliexpress.buscar_texto(en, "US", 20, desde="US")[0] + aliexpress.buscar_imagen(None, "US", 20, imagen_bytes=ref)[0]
-              + aliexpress.buscar_texto(p["titulo"][:70], "US", 20, desde="US")[0]):
+    rs = [aliexpress.buscar_texto(q, "US", 20, desde="US") for q in textos] if textos else [
+        aliexpress.buscar_texto(en, "US", 20, desde="US"), aliexpress.buscar_imagen(None, "US", 20, imagen_bytes=ref), aliexpress.buscar_texto(p["titulo"][:70], "US", 20, desde="US")]
+    if rs and all(not l and aliexpress.fallo(d) for l, d in rs):
+        raise NoContesta("AliExpress " + NO_CONTESTA)
+    for x in [x for l, _ in rs for x in l]:
         c = ae_colombia._normal(x)
         if c:
             vistos.setdefault(c["pid"], {**c, "tiendas": int(ae_colombia._num(aliexpress._primero(x, "orders", "lastest_volume")) or 0),
@@ -106,11 +118,14 @@ def candidatos_ae(p, ref):
     return [cands[i] for i, _ in sorted(m.items(), key=lambda x: (x[1] != "igual", -cands[x[0]]["tiendas"]))]
 
 
-def de_aliexpress(p, ref, candidatos=None, detalle=None, envio=None):
+def de_aliexpress(p, ref, candidatos=None, detalle=None, envio=None, desde=0, cuantos=MIRAR):
     import aliexpress
     out, porque = [], []
-    for c in (candidatos or candidatos_ae)(p, ref)[:MIRAR]:
+    for c in (candidatos or candidatos_ae)(p, ref)[desde:desde + cuantos]:
         det = (detalle or (lambda pid: aliexpress.detalle(pid, "US")))(c["pid"])
+        if aliexpress.fallo(det):
+            porque.append("AliExpress " + NO_CONTESTA)
+            continue
         for origen, vs in variantes_ae(det, c["img"]).items():
             vs = [v for v in vs if v["stock"] is None or v["stock"] > 0]
             if not vs:
@@ -171,22 +186,97 @@ def orden(o):
     return (o["origen"] != "US", o["fuente"] != "AliExpress", -(o.get("nota") or 0))
 
 
-def opciones(p, tok, en_cj, cj_get, cj_post, bajar=None, ae=None):
-    """Todos los proveedores que YA cumplen, en el orden de Luis. ([opciones], por qué no los demás)."""
+def opciones(p, tok, en_cj, cj_get, cj_post, bajar=None, ae=None, anotar=None):
+    """Todos los proveedores que YA cumplen, en el orden de Luis. ([opciones], por qué no los demás). Si la primera vuelta no da ninguno,
+    reacciona según el motivo (ver reacciones.REGLAS) antes de rendirse."""
     import ia
     ref = (bajar or ia.bajar_imagen)(p["img"])
     if not ref:
         return [], "no se pudo ver la foto del producto"
-    out, porque = [], []
-    for f in (lambda: (ae or de_aliexpress)(p, ref), lambda: de_cj(p, tok, en_cj, cj_get, cj_post)):
+    anotar = anotar or (lambda *a: None)
+    vistos = {}
+
+    def cands(p, ref, textos=None):
+        k = "|".join(textos or ["*"])
+        if k not in vistos:
+            vistos[k] = candidatos_ae(p, ref, textos)
+        return vistos[k]
+
+    def sumar(f):
         try:
             a, b = f()
-            out += a
-            porque += b
+            out.extend(a)
+            porque.extend(b)
         except Exception as e:  # si uno de los dos está caído, el otro sigue
             print("proveedores:", type(e).__name__, str(e)[:160], flush=True)
-            porque.append("un proveedor no respondió")
+            porque.append(str(e) if isinstance(e, NoContesta) else "un proveedor " + NO_CONTESTA)
+    out, porque = [], []
+    if p.get("fijo"):  # segunda puerta: el proveedor ya se conoce, solo se le hacen las cuentas
+        c = p["fijo"]
+        sumar((lambda: de_aliexpress(p, ref, lambda *a: [c])) if c["fuente"] == "AliExpress" else (lambda: de_cj(p, tok, lambda *a: [c], cj_get, cj_post)))
+        return sorted(out, key=orden), "" if out else motivo_corto(porque)
+    sumar(lambda: ae(p, ref) if ae else de_aliexpress(p, ref, cands))
+    sumar(lambda: de_cj(p, tok, en_cj, cj_get, cj_post))
+    if not out and not ae:
+        hay = vistos.get("*") or []
+        if hay and any("China tarda" in m for m in porque):  # existe, pero no en EE. UU.: con el nombre que usan los vendedores
+            sumar(lambda: de_aliexpress(p, ref, lambda *a: [c for c in cands(p, ref, [h["nombre"][:60] for h in hay[:2]]) if c["pid"] not in {h["pid"] for h in hay}]))
+            anotar("sin_eeuu", p["titulo"][:80], bool(out))
+        if not out and len(hay) > MIRAR:
+            sumar(lambda: de_aliexpress(p, ref, lambda *a: sorted(hay[MIRAR:], key=lambda c: c.get("precio") or 999), cuantos=12))
+            anotar("pocos_vendedores", p["titulo"][:80], bool(out))
     return sorted(out, key=orden), "" if out else motivo_corto(porque)
+
+
+def desde_foto(p, foto, ya=()):
+    """Proveedores del producto que se ve en `foto` (recortado de un video ganador): cuando la publicación y los videos no coinciden,
+    mandan los videos."""
+    ops, _ = de_aliexpress(p, foto, lambda p, r: [c for c in candidatos_ae(p, r) if c["pid"] not in set(ya)])
+    return sorted(ops, key=orden)
+
+
+def a_precio(ops, p):
+    """Las opciones que siguen dando las cuentas cuando por fin se sabe a cuánto se vende en TikTok Shop."""
+    from trabajador import costos_usa
+    out = []
+    for o in ops:
+        base = {k: v for k, v in o.items() if k not in ("vs", "nota")}
+        vs = [v for v in o["vs"] if cuentas({**base, "costo": costos_usa._n(v["variantSellPrice"]), "stock": v.get("stock")}, p)[0]]
+        if vs:
+            out.append({**o, "vs": vs})
+    return out
+
+
+# ---------- segunda puerta: del catálogo de proveedores a los videos ----------
+def catalogo(consultas, tok, ya=frozenset(), por_consulta=6, cj_get=None, buscar_ae=None):
+    """Productos que YA están en bodegas de EE. UU. (AliExpress y CJ), los más vendidos de cada búsqueda. Gratis."""
+    import ae_colombia
+    import aliexpress
+    out = {}
+    for q in consultas:
+        try:
+            xs = (buscar_ae or (lambda q: aliexpress.buscar_texto(q, "US", 20, desde="US")[0]))(q)
+        except Exception:
+            xs = []
+        n = 0
+        for x in sorted(xs, key=lambda x: -int(ae_colombia._num(aliexpress._primero(x, "orders")) or 0)):
+            c = ae_colombia._normal(x)
+            if c and 1.5 <= (c["precio"] or 0) <= 35 and f"ae:{c['pid']}" not in ya and n < por_consulta:
+                n += 1
+                out.setdefault(f"ae:{c['pid']}", {"consulta": q, "titulo": c["nombre"], "img": c["img"], "fijo": {**c, "fuente": "AliExpress", "resenas": 0,
+                               "tiendas": int(ae_colombia._num(aliexpress._primero(x, "orders")) or 0)}})
+        if not tok:
+            continue
+        d = cj_get(tok, "/product/listV2", page=1, size=30, keyWord=q, countryCode="US", orderBy=1, startWarehouseInventory=50) or {}
+        n = 0
+        for c in [x for g in (d.get("data") or {}).get("content") or [] for x in g.get("productList") or []]:
+            precio = float(str(c.get("sellPrice") or "0").split("-")[0].strip() or 0)
+            if c.get("bigImage") and 1.5 <= precio <= 45 and f"cj:{c['id']}" not in ya and n < por_consulta:
+                n += 1
+                out.setdefault(f"cj:{c['id']}", {"consulta": q, "titulo": c.get("nameEn") or "", "img": c["bigImage"], "fijo": {
+                    "fuente": "CJ", "pid": str(c["id"]), "img": c["bigImage"], "nombre": c.get("nameEn"), "tiendas": int(c.get("listedNum") or 0)}})
+    return [{**p, "id": k, "url": p["fijo"].get("link") or f"https://cjdropshipping.com/product/producto-p-{p['fijo']['pid']}.html", "precio": 0.0,
+             "vendidos": p["fijo"]["tiendas"]} for k, p in out.items()]
 
 
 def cerrar(o, v, p, tok, cj_get, cj_post, envio=None, unidades=None):
