@@ -110,6 +110,45 @@ def camino(p, marcas=None):
     return {**t, "paso": paso, "sin_rastro": bool(p.get("enviado")) and not p.get("marcas")}
 
 
+TIPOS = ["ready", "ship", "size", "trust", "price", "returns"]
+
+
+def tipos(personas, marcas=None):
+    """{tipo de persona: {"personas", "entraron", "carrito", "pago", "compraron", "ingresos", "productos": {producto: n}}} de los leads de Emma.
+    "" = todavía no se sabe. Cada persona cuenta una sola vez, en el paso más lejano al que llegó."""
+    out = {}
+    for p in personas or []:
+        if p.get("prueba"):
+            continue
+        t = p.get("tema") if p.get("tema") in TIPOS else ""
+        x, c = out.setdefault(t, {"personas": 0, "entraron": 0, "carrito": 0, "pago": 0, "compraron": 0, "ingresos": 0.0, "productos": {}}), camino(p, marcas)
+        x["personas"] += 1
+        for k, paso in (("entraron", 2), ("carrito", 3), ("pago", 4), ("compraron", 5)):
+            x[k] += c["paso"] >= paso
+        x["ingresos"] = round(x["ingresos"] + c["ingresos"], 2)
+        if p.get("producto"):
+            x["productos"][p["producto"]] = x["productos"].get(p["producto"], 0) + 1
+    return out
+
+
+def que_frena(ts):
+    """Qué conviene arreglar según las dudas. Con menos de 10 personas con duda no se concluye."""
+    dudas = {t: x for t, x in (ts or {}).items() if t not in ("", "ready")}
+    n = sum(x["personas"] for x in dudas.values())
+    if n < 10:
+        return ("Todavía nadie llega" if not n else "Va 1 persona" if n == 1 else f"Van {n} personas") + " con una duda clara. Desde 10 te digo qué conviene arreglar primero."
+    t = max(dudas, key=lambda k: dudas[k]["personas"])
+    arreglo = {"size": "pon las medidas en las fotos y en los videos", "ship": "di en el video en cuánto llega", "trust": "muestra más cómo se protege el pedido",
+               "price": "explica mejor qué incluye el precio y el Buy 2", "returns": "di más temprano cómo es la devolución"}[t]
+    pr = max(dudas[t]["productos"].items(), key=lambda kv: kv[1], default=None)
+    return (f"Lo que más frena: {TIPO_ES[t].lower()} ({dudas[t]['personas']} de {n} personas con dudas). Conviene: {arreglo}"
+            + (f", empezando por {pr[0]}" if pr else "") + ".")
+
+
+TIPO_ES = {"ready": "Ya lo quiere", "ship": "Duda de la entrega", "size": "Duda de la medida", "trust": "Duda si es confiable", "price": "Duda del precio",
+           "returns": "Duda de la devolución", "": "Todavía no se sabe"}
+
+
 def leads_emma(url=None, clave=None):
     """[{red, fecha, producto, estado, nombre, prueba}] de quien le escribió a Emma. None si no se pudo leer."""
     url, clave = url or os.environ.get("VENTAS_URL", ""), clave or os.environ.get("REVISAR_CLAVE", "")

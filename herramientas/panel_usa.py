@@ -1003,6 +1003,12 @@ VIA_INFO = {
     "directo": ("#5B6B82", ("automático", "ok"), ["Escribe la dirección o llega sin rastro", "8 % por su correo"]),
     "tiktok": ("#111111", ("sin cuenta de EE. UU.", "no"), []), "otra": ("#8FA1BC", ("", ""), []), "nada": ("#B6C0CF", ("", ""), []),
 }
+TIPO_INFO = {  # tipo: (color, icono, qué ve primero en la página)
+    "ready": ("#1F9D55", "🟢", "«Este es el que pediste» y cómo comprarlo"), "ship": ("#3B6FD8", "🚚", "De dónde sale y en cuánto llega"),
+    "size": ("#8A4FD0", "📏", "Las medidas del producto"), "trust": ("#C07A00", "🛡️", "Cómo paga y qué pasa si no llega o llega dañado"),
+    "price": ("#C13584", "💲", "Qué incluye el precio y a cómo sale con Buy 2"), "returns": ("#5B6B82", "↩️", "Las reglas exactas de la devolución"),
+    "": ("#B6C0CF", "💬", "La página normal")}
+POR_VIA = [("Pinterest", "¿Me cabe? (o la entrega, si no hay medidas)"), ("Google o directo", "¿Primera vez aquí? Cómo se protege su pedido"), ("Instagram o Facebook", "¿Cuándo llega?")]
 TEMA_ES = {k: f"<br><small>{t}</small>" for k, t in {"ready": "🟢 Ya lo quería: sin dudas", "ship": "❓ Preguntó por la entrega", "size": "❓ Preguntó por la medida",
            "trust": "❓ Quería saber si es confiable", "returns": "❓ Preguntó por devoluciones", "price": "❓ Preguntó por el precio"}.items()}
 VIAS_CSS = """<style>
@@ -1069,6 +1075,28 @@ def _persona(p):
             f"<p><b>{vias.PASOS[paso]}.</b> {txt}</p><small>{_e(p.get('producto') or 'Sin producto todavía')}</small>{TEMA_ES.get(p.get('tema'), '')}{'<br>' + chip if chip else ''}</article>")
 
 
+def _tipos(ps, marcas):
+    """Qué tipo de persona llega, qué ve primero y cuántas compran."""
+    from trabajador import vias
+    ts = vias.tipos(ps, marcas)
+    out = ["<section class='card' style='margin-bottom:16px'><div class='cab'><div><h2>Qué tipo de persona llega</h2><p class='sub'>Emma le dice a la página qué frena a cada una, "
+           f"y eso es lo primero que ve.</p></div></div><p style='font-weight:700;margin:0 0 14px'>➡️ {_e(vias.que_frena(ts))}</p><div class='vg' style='margin:0'>"]
+    for t in vias.TIPOS + ([""] if "" in ts else []):
+        color, ico, ve = TIPO_INFO[t]
+        x = ts.get(t) or {"personas": 0, "entraron": 0, "carrito": 0, "pago": 0, "compraron": 0, "ingresos": 0, "productos": {}}
+        n = x["personas"]
+        pr = sorted(x["productos"].items(), key=lambda kv: -kv[1])[:2]
+        out.append(f"<article class='vc {'' if n else 'cero'}' style='--c:{color}'><header><span style='font-size:20px' aria-hidden='true'>{ico}</span><h3>{_e(vias.TIPO_ES[t])}</h3><b style='font-size:22px'>{n}</b></header>"
+                   + ("".join(f"<div class='f'><span>{a}</span><u><i style='width:{max(4, 100 * m / n) if m else 0:.0f}%'></i></u><b>{m}</b></div>"
+                              for a, m in (("Entraron", x["entraron"]), ("Al carrito", x["carrito"]), ("Al pago", x["pago"]), ("Compraron", x["compraron"])))
+                      if n else "<p class='sub' style='margin:0'>Todavía ninguna.</p>")
+                   + (f"<p style='margin:8px 0 0;font-size:12.5px'>Más por: <b>{_e(' · '.join(f'{a} ({m})' for a, m in pr))}</b></p>" if pr else "")
+                   + f"<ol><li>Ve primero: {_e(ve)}</li></ol></article>")
+    out.append("</div><p class='sub' style='margin:14px 0 0'>Las que no hablan con Emma ven lo que más suele preguntar la gente de su vía. "
+               + " · ".join(f"<b>{_e(a)}</b>: {_e(b)}" for a, b in POR_VIA) + "</p></section>")
+    return "".join(out)
+
+
 def _vias(d):
     from zoneinfo import ZoneInfo
     from trabajador import vias
@@ -1091,7 +1119,8 @@ def _vias(d):
                    f"<div><b>{t['leads']}</b><span>leads</span></div><div><b>{t['compras']}</b><span>compras · ${t['ingresos']:,.2f}</span></div></div>"
                    f"<div class='vg'>{''.join(_via_tarjeta(k, vs[k]) for k in ver)}</div></div>")
     x = todo[dias[-1]]
-    out.append(f"</section><section class='card'><div class='cab'><div><h2>Qué pasó con cada persona</h2><p class='sub'>Las que le escribieron a Emma. "
+    out.append("</section>" + (_tipos(d["personas"], x.get("marcas")) if d.get("personas") is not None else ""))
+    out.append(f"<section class='card'><div class='cab'><div><h2>Qué pasó con cada persona</h2><p class='sub'>Las que le escribieron a Emma. "
                f"Su paso en la tienda se actualiza cada 3 horas (última: {x['medido'].astimezone(ZoneInfo(CO)):%d/%m %I:%M %p}).</p></div></div>")
     if d.get("personas") is None:
         out.append("<div class='aviso'>No pude leer los leads de Emma en este momento.</div>")
