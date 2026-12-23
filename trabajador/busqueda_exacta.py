@@ -279,6 +279,11 @@ def fase1(p, tok, version="x", f=None, anotar=None):
         r.update(precio=p["precio"], url=p["url"], vendidos=p["vendidos"])
     if (p.get("precio") or 0) < PRECIO_MIN:
         return fin(f"en otras tiendas vale ${p.get('precio') or 0:.2f}: menos de ${PRECIO_MIN:.0f}", "ticket")
+    # equilibrio (23-dic 15:27): sin ningún tope entraron cajas que nos cuestan 204 USD y otros venden a 34
+    caben = [x for x in ops if (x.get("puesto") or 0) <= p["precio"]]
+    if not caben:
+        return fin(f"nos cuesta ${min(x.get('puesto') or 0 for x in ops):.2f} y en otras tiendas lo venden a ${p['precio']:.2f}", "caro")
+    ops, n = caben, proveedores.distintos(caben)
     o = ops[0]
     r["ops"] = [{**x, "vs": x["vs"][:15]} for x in ops[:6]]
     r["p"] = {k: x for k, x in p.items() if k not in ("parecidos", "ops")}
@@ -488,7 +493,7 @@ def lecciones(db):
             continue
         t = out.setdefault(x["consulta"], {"vistos": 0, "proveedor": 0, "validados": 0, "videos": 0, "motivos": {}})
         t["vistos"] += 1
-        t["proveedor"] += x.get("paso") not in ("proveedor", "respaldos", "error")
+        t["proveedor"] += x.get("paso") not in ("proveedor", "respaldos", "caro", "error")
         t["validados"] += bool(x.get("valido"))
         t["videos"] += int(x.get("sirven") or 0)
         if not x.get("valido"):
@@ -929,7 +934,7 @@ def activar(db, version, producto):
     return True, nombre
 
 
-PASOS = {"respaldos": "ningún vendedor con el producto exacto", "ticket": "ticket bajo (menos de 25 USD en otras tiendas)", "con_proveedor": "con proveedor, esperando sus videos", "proveedor": "sin proveedor que cumpla (gratis, sin gastar créditos)", "videos": "sin 3 videos ganadores", "variante": "ningún proveedor tiene el mismo modelo o color", "cuentas": "no dan las cuentas (stock, envío o precio)",
+PASOS = {"caro": "nos cuesta más de lo que otros lo venden", "respaldos": "ningún vendedor con el producto exacto", "ticket": "ticket bajo (menos de 25 USD en otras tiendas)", "con_proveedor": "con proveedor, esperando sus videos", "proveedor": "sin proveedor que cumpla (gratis, sin gastar créditos)", "videos": "sin 3 videos ganadores", "variante": "ningún proveedor tiene el mismo modelo o color", "cuentas": "no dan las cuentas (stock, envío o precio)",
          "riesgo": "las compradoras dicen que se daña", "final": "no quedaron 3 videos exactos", "error": "error"}
 
 
