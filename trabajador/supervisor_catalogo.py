@@ -33,7 +33,7 @@ CONSULTA = """query($c: String) {
     nodes { id handle title descriptionHtml onlineStoreUrl
       media(first: 10) { nodes { id ... on MediaImage { image { url } } } }
       variants(first: 5) { nodes { title price compareAtPrice } }
-      metafields(first: 30, namespace: "hogariva") { nodes { key value } } }
+      metafields(first: 50, namespace: "hogariva") { nodes { key value } } }
     pageInfo { hasNextPage endCursor } } }"""
 
 
