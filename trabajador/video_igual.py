@@ -261,8 +261,9 @@ def es_la_misma_foto(p, d, v=None):
     if len(vs) == 1:
         otras = d.get("productImageSet") or []
         suyas = [vs[0].get("variantImage"), d.get("bigImage")] + (otras if isinstance(otras, list) else [])
-    a = usa.huella(p["fotos"][0])
-    return any(usa.parecidas(a, usa.huella(u), 3) for u in dict.fromkeys(u for u in suyas if u)) if a else False
+    mias = [usa.huella(u) for u in p["fotos"][:3 if len(vs) == 1 else 1]]
+    suyas = [usa.huella(u) for u in dict.fromkeys(u for u in suyas if u)]
+    return any(usa.parecidas(a, b, 3) for a in mias for b in suyas)
 
 
 def fijar_variante(gql, tok, producto_id, v):
