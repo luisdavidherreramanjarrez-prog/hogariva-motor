@@ -45,6 +45,10 @@ CREATE TABLE IF NOT EXISTS bm.propios (
   id serial PRIMARY KEY, producto text NOT NULL, titulo text NOT NULL, formato text NOT NULL, gancho text NOT NULL,
   texto text DEFAULT '', duracion numeric DEFAULT 0, ia boolean DEFAULT true, bytes bigint DEFAULT 0,
   estado text NOT NULL DEFAULT 'subiendo', carpeta text, franja text, publicado timestamptz, creado timestamptz DEFAULT now());
+ALTER TABLE bm.propios ADD COLUMN IF NOT EXISTS igual text;
+ALTER TABLE bm.propios ADD COLUMN IF NOT EXISTS igual_firma text;
+ALTER TABLE bm.propios ADD COLUMN IF NOT EXISTS igual_motivo text;
+ALTER TABLE bm.propios ADD COLUMN IF NOT EXISTS igual_visto timestamptz;
 CREATE TABLE IF NOT EXISTS bm.propios_archivo (
   propio int NOT NULL REFERENCES bm.propios(id) ON DELETE CASCADE, n int NOT NULL, datos bytea NOT NULL, PRIMARY KEY (propio, n));
 CREATE TABLE IF NOT EXISTS bm.propios_medidas (
@@ -99,7 +103,7 @@ def siguiente(db, hay_stock=None):
     for pid, producto, titulo, url, tprod in db.execute(
             "SELECT o.id, o.producto, o.titulo, p.url, p.titulo FROM bm.propios o JOIN bm.usa_productos p ON p.producto = o.producto "
             "AND p.handle IS NOT NULL AND NOT coalesce((p.datos->>'archivado')::boolean, false) "
-            "AND NOT coalesce((p.datos->>'agotado')::boolean, false) WHERE o.estado = 'en fila' ORDER BY o.id").fetchall():
+            "AND NOT coalesce((p.datos->>'agotado')::boolean, false) WHERE o.estado = 'en fila' AND o.igual = 'si' ORDER BY o.id").fetchall():  # 23-dic: también los nuestros se comprueban
         if hay_stock is None or hay_stock(db, producto) is not False:
             return {"id": pid, "producto": producto, "titulo": titulo, "url": url, "nombre": tprod}
     return None
@@ -152,7 +156,9 @@ def publicar(db, marca, cuentas, hay_stock=None, palabras=None, medios=None, tex
     o = siguiente(db, hay_stock)
     if not o:
         return None
-    from trabajador import cola
+    from trabajador import cola, video_igual
+    if not video_igual.vigente(db, "propios", o["id"]):
+        return None
     try:
         carpeta = armar(db, o, (palabras or {}).get(o["producto"]) or "", medios, textos)
     except Exception as e:  # un video dañado no puede dejar el horario vacío: sale uno normal y se avisa
@@ -244,10 +250,10 @@ def lista(db):
     """Los videos propios con su medida más reciente (7 días si ya la tiene; si no, 48 horas)."""
     db.execute(SQL)
     cols = ("id", "producto", "titulo", "formato", "gancho", "duracion", "estado", "carpeta", "franja", "nombre", "imagen", "ia",
-            "hito", "vistas", "alcance", "comentarios", "compartidos", "guardados", "piden", "nota")
+            "hito", "vistas", "alcance", "comentarios", "compartidos", "guardados", "piden", "nota", "igual", "igual_motivo")
     return [dict(zip(cols, f)) for f in db.execute(
         "SELECT o.id, o.producto, o.titulo, o.formato, o.gancho, o.duracion, o.estado, o.carpeta, o.franja, coalesce(p.titulo, o.producto), "
-        "coalesce(p.datos->>'imagen', ''), o.ia, m.hito, m.vistas, m.alcance, m.comentarios, m.compartidos, m.guardados, m.piden, m.nota "
+        "coalesce(p.datos->>'imagen', ''), o.ia, m.hito, m.vistas, m.alcance, m.comentarios, m.compartidos, m.guardados, m.piden, m.nota, o.igual, o.igual_motivo "
         "FROM bm.propios o LEFT JOIN bm.usa_productos p ON p.producto = o.producto LEFT JOIN LATERAL (SELECT * FROM bm.propios_medidas x "
         "WHERE x.propio = o.id ORDER BY (x.hito = '7d') DESC LIMIT 1) m ON true WHERE o.estado <> 'subiendo' ORDER BY o.id").fetchall()]
 

@@ -99,6 +99,13 @@ def test_publicar_turno_reparte_a_y_b_sin_repetir(monkeypatch):
                    (p, p.lower(), f"https://hogariva.shop/products/{p.lower()}", f"Title {p}", json.dumps({"cover": "x"})))
     monkeypatch.setattr(pub, "cuenta_usa", lambda letra, sesion=None: ("instagram", "id" + letra))
     t = dt.datetime(2026, 12, 21, 8, 5, tzinfo=ZoneInfo(usa.ET))
+    from trabajador import video_igual
+    monkeypatch.setattr(video_igual, "vigente", lambda *a, **k: True)
+    assert usa.publicar(t)["nota"] == "no hay videos comprobados del producto exacto"  # 23-dic: sin comprobar no sale
+    db.execute("UPDATE bm.usa_videos SET igual='si'")
+    monkeypatch.setattr(video_igual, "vigente", lambda *a, **k: False)
+    assert usa.publicar(t)["nota"] == "no hay videos comprobados del producto exacto"  # la página cambió: tampoco
+    monkeypatch.setattr(video_igual, "vigente", lambda *a, **k: True)
     # 21-dic: una sola fila con los videos de A y B; cada video va a Instagram y Facebook
     r = usa.publicar(t)
     assert r["nota"] == "Title P1 → Instagram + Facebook"
@@ -108,7 +115,7 @@ def test_publicar_turno_reparte_a_y_b_sin_repetir(monkeypatch):
     assert len(d0) == 1 and d0[0]["usa"] and d0[0]["cuenta"] == "AB"
     assert usa.publicar(t.replace(hour=11))["nota"].startswith("Title P2")  # el de la cuenta B no se perdió
     assert usa.publicar(t.replace(hour=14))["nota"].startswith("Title P2")
-    assert usa.publicar(t.replace(hour=19))["nota"] == "no hay videos con producto en la tienda"
+    assert usa.publicar(t.replace(hour=19))["nota"] == "no hay videos comprobados del producto exacto"
     assert db.execute("SELECT count(*) FROM bm.usa_videos").fetchone()[0] == 3
 
 
@@ -221,8 +228,12 @@ def test_producto_archivado_no_publica(monkeypatch):
     monkeypatch.setattr(pub, "cuenta_usa", lambda letra, sesion=None: ("instagram", "id" + letra))
     monkeypatch.setattr(usa, "activos", lambda tok=None: {"p2"})
     t = dt.datetime(2026, 12, 21, 8, 5, tzinfo=ZoneInfo(usa.ET))
+    from trabajador import video_igual
+    monkeypatch.setattr(video_igual, "vigente", lambda *a, **k: True)
+    usa.cargar(db)
+    db.execute("UPDATE bm.usa_videos SET igual='si'")
     assert usa.publicar(t)["nota"].startswith("Title P2")
-    assert usa.publicar(t.replace(hour=11))["nota"] == "no hay videos con producto en la tienda"
+    assert usa.publicar(t.replace(hour=11))["nota"] == "no hay videos comprobados del producto exacto"
     monkeypatch.setattr(usa, "activos", lambda tok=None: {"p1", "p2"})  # lo reactivó
     assert usa.publicar(t.replace(hour=14))["nota"].startswith("Title P1")
 

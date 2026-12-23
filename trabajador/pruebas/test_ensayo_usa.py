@@ -45,7 +45,7 @@ def _vid(i, vistas, titulo="this changed my kitchen"):
 
 
 def _probar_con(monkeypatch, vids, proveedor_ok=True, stock=5000, comentarios=None, numeros=None, seguidores=1000, demo=True,
-                coherente=True, promesa=None, respaldos=()):
+                coherente=True, promesa=None, respaldos=(), igual=None):
     import ia
     from trabajador import promesa_video as pvid
     import ojos
@@ -66,7 +66,9 @@ def _probar_con(monkeypatch, vids, proveedor_ok=True, stock=5000, comentarios=No
     monkeypatch.setattr(nv, "numeros", numeros or (lambda url: {"compartidos": 6000, "guardados": 12000, "duracion": 15, "hd": True}))
     monkeypatch.setattr(nv, "seguidores", lambda a: seguidores)
     monkeypatch.setattr(nv, "demo", lambda mp4, ref, prod: demo)
-    monkeypatch.setattr(simulacro, "_mp4", lambda url: b"mp4")
+    monkeypatch.setattr(simulacro, "_mp4", lambda url: url.encode())
+    from trabajador import video_igual
+    monkeypatch.setattr(video_igual, "juzgar", lambda mp4, f, t, v="": (igual or (lambda u: ("si", "")))(mp4.decode()))
     uno = [{"pieza": "brush", "es": "cepillo", "cantidad": 1, "principal": True}]
     monkeypatch.setattr(pvid, "promesa", lambda mp4, prod, voz, texto, dur: promesa(texto) if promesa else uno)
     monkeypatch.setattr(pvid, "paquete", lambda pv: pv.get("trae") or "brush")
@@ -119,6 +121,17 @@ def test_lo_que_dice_el_video_lo_manda_el_proveedor(monkeypatch):
     r, _ = _probar_con(monkeypatch, vids, promesa=lambda t: [b, d])  # todos prometen el kit y nadie lo manda
     assert not r["valido"] and r["sirven"] == 0
     r, _ = _probar_con(monkeypatch, vids, promesa=lambda t: None)  # la IA no respondió: no se da por bueno
+    assert not r["valido"]
+
+
+def test_video_de_otro_modelo_no_valida(monkeypatch):
+    """23-dic (Luis: "en automático antes de validar"): el video muestra 5 niveles y el proveedor manda 4."""
+    vids = [_vid(0, 900_000), _vid(3, 400_000), _vid(5, 800_000), _vid(6, 700_000)]
+    r, _ = _probar_con(monkeypatch, vids, igual=lambda u: ("no", "5 niveles; manda 4") if u.endswith("/6") else ("si", ""))
+    assert r["valido"] and r["sirven"] == 3 and any("5 niveles" in (v["motivo"] or "") for v in r["videos"])
+    r, _ = _probar_con(monkeypatch, vids, igual=lambda u: ("no", "otro color") if u[-1] in "56" else ("si", ""))
+    assert not r["valido"] and r["sirven"] == 0  # solo 2 del producto exacto: no se sube
+    r, _ = _probar_con(monkeypatch, vids, igual=lambda u: (None, "sin IA"))
     assert not r["valido"]
 
 

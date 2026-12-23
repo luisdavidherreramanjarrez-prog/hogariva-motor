@@ -591,6 +591,18 @@ def probar(p, tok=None):
                 de_mas = limpieza_en.promesas_de_mas(v["voz"], datos, (v.get("medidas") or {}).get("duracion"), ia)
                 if de_mas:
                     v["ganador"], v["motivo"] = False, "hace demasiadas promesas que no cumplimos: " + "; ".join(de_mas[:3])
+    # 23-dic (Luis: "en automático, antes de validar, para no arreglar sobre el camino"): el video tiene que mostrar
+    # EXACTAMENTE lo que manda el proveedor (el definitivo: arriba pudo cambiar). Sin 3 videos así, no se valida.
+    con_nota = [v for v in vids if v.get("ganador")]
+    if len(con_nota) >= nv.MIN_GANADORES:
+        from trabajador import video_igual
+        pv = r["proveedor"]
+        suyas = [b for b in (ia.bajar_imagen(u) for u in dict.fromkeys([pv.get("variante_img") or pv.get("img")]) if u) if b]
+        for v in con_nota:
+            v["igual"], por_que = video_igual.juzgar(simulacro._mp4(v["url"]), suyas, p.get("en") or p["nombre"], pv.get("variante") or "")
+            if v["igual"] != "si":
+                v["ganador"] = False
+                v["motivo"] = ("no es exactamente lo que manda el proveedor: " if v["igual"] else "no se pudo comprobar que sea el mismo: ") + por_que
     simulacro.MP4S.clear()
     ganadores = [v for v in vids if v.get("ganador")]
     st = r["proveedor"].get("stock")
@@ -753,7 +765,7 @@ def dias_en_fila(db):
     """Días de publicaciones que quedan: videos pendientes (de productos no archivados) + los ganadores de corridas
     terminadas que todavía no entraron a la fila, a 4 por día."""
     pend = db.execute("SELECT count(*) FROM bm.usa_videos v LEFT JOIN bm.usa_productos p ON p.producto = v.producto "
-                      "WHERE v.estado = 'pendiente' AND NOT coalesce((p.datos->>'archivado')::boolean, false) "
+                      "WHERE v.estado = 'pendiente' AND v.igual IS DISTINCT FROM 'no' AND NOT coalesce((p.datos->>'archivado')::boolean, false) "
                       "AND NOT coalesce((p.datos->>'agotado')::boolean, false)").fetchone()[0]
     # lo que ya encontró una búsqueda terminada y todavía no pasó a la fila (usa.cargar corre cada 5 min)
     cargados = {u for (u,) in db.execute("SELECT video FROM bm.usa_videos").fetchall()}
