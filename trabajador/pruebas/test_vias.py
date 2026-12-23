@@ -25,6 +25,10 @@ def test_cada_visita_en_su_via():
 
 
 def _gql(tok, q, v):
+    if "landing_page_path" in q:
+        f = lambda h, n, u: {"landing_page_path": h, "sessions": str(n), "utm_source": u, "sessions_with_cart_additions": "1", "sessions_that_reached_checkout": "0"}
+        return {"shopifyqlQuery": {"parseErrors": [], "tableData": {"rows": [f("/products/cart", 2, "pinterest")] if "United States" in q
+                else [f("/products/cart", 5, "pinterest"), f("/products/cart", 3, "emma-ig"), f("/collections/x/products/otto", 1, "ig")]}}}
     if "shopifyql" in q:
         f = lambda n, *a: dict(zip(("referrer_source", "referrer_name", "utm_source", "utm_medium"), a), sessions=str(n),
                                sessions_with_cart_additions="1", sessions_that_reached_checkout="0")
@@ -35,6 +39,7 @@ def _gql(tok, q, v):
         return {"customers": {"nodes": [c(["guia-closet", "via-pinterest"], "1"), c(["guia-closet"], "0"), c(["guia-closet", "via-pinterest"], "0", "2026-12-10T00:00:00Z")],
                               "pageInfo": {"hasNextPage": False}}}
     o = lambda src, usd, i=1, **k: {"createdAt": "2026-12-26T00:00:00Z", "displayFinancialStatus": "PAID", "totalPriceSet": {"shopMoney": {"amount": usd}},
+                                    "lineItems": {"nodes": [{"quantity": 2, "product": {"handle": "cart"}, "discountedTotalSet": {"shopMoney": {"amount": usd}}}, {"quantity": 1, "product": None}]},
                                     "customerJourneySummary": {"customerOrderIndex": i, "firstVisit": {"source": "Instagram"},
                                                                "lastVisit": {"source": "x", "utmParameters": {"source": src}}}, **k}
     return {"orders": {"nodes": [o("pinterest", "50.10"), o("emma-ig", "20", 2), o("emma-ig", "99", cancelledAt="2026-12-26"), o("emma-ig", "99", test=True),
@@ -54,6 +59,13 @@ def test_medir_solo_cuenta_lo_real():
     assert x["correos"] == {"total": 2, "compraron": 1, "suscritas": 2} and x["faltan"] == []
     c = vias.conclusion(x)
     assert "Pinterest (1 compras, $50.10)" in c and "4 de 16 (25 %)" in c and "Son pocas visitas" in c
+    c, o = x["productos"]["cart"], x["productos"]["otto"]
+    assert (c["visitas"], c["usa"], c["vias"], c["compras"], c["unidades"], c["ingresos"]) == (8, 2, {"pinterest": 5, "emma_ig": 3}, 2, 4, 70.1)
+    assert o["visitas"] == 1 and o["compras"] == 0
+    from herramientas import panel_usa
+    h = panel_usa._tienda({**c, "falla": []})
+    assert "8 visitas · 2 de EE. UU." in h and "2 ventas · $70.10 · compra 1 de cada 4 visitas" in h and "Pinterest 5 · Emma en Instagram 3" in h
+    assert "próximas 3 horas" in panel_usa._tienda(None) and "No pude leer" in panel_usa._tienda({**c, "falla": ["entradas por producto (X)"]})
     assert vias.medir(30, _gql, "t", EMMA, AHORA)["vias"]["emma_fb"]["leads"] == 1
 
 
@@ -61,7 +73,7 @@ def test_si_algo_falla_se_dice_y_no_se_concluye():
     def roto(tok, q, v):
         raise RuntimeError("403")
     x = vias.medir(7, roto, "t", None, AHORA)
-    assert len(x["faltan"]) == 4 and x["vias"] == {} and "Faltan datos" in vias.conclusion(x)
+    assert len(x["faltan"]) == 5 and x["vias"] == {} and "Faltan datos" in vias.conclusion(x)
 
 
 @pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")

@@ -126,6 +126,21 @@ def _rend(r):
             + "</div>")
 
 
+def _tienda(t):
+    """Ficha del producto: quién entró por su página y cuánto vendió (30 días)."""
+    from trabajador import vias
+    if t is None:
+        return "<div class='oido vac'>🛍️ Visitas a su página: se miden en las próximas 3 horas</div>"
+    if any(f.startswith("entradas") for f in t["falla"]):
+        return "<div class='oido vac'>🛍️ No pude leer las visitas a su página</div>"
+    v = t["visitas"]
+    por = " · ".join(f"{_e(vias.NOMBRES.get(k, k))} {n}" for k, n in sorted(t["vias"].items(), key=lambda kv: -kv[1]))
+    venta = (f"{t['compras']} venta{'' if t['compras'] == 1 else 's'} · ${t['ingresos']:,.2f}" + (f" · compra 1 de cada {max(1, round(v / t['compras']))} visitas" if v and t["compras"] else "")
+             if not t["falla"] else "ventas: no las pude leer")
+    return (f"<div class='oido'><b>🛍️ Su página, últimos 30 días</b><br>{v} visita{'' if v == 1 else 's'} · {t['usa']} de EE. UU. · {t['carrito']} al carrito · {t['pago']} llegaron al pago"
+            f"<br><b>{venta}</b>" + (f"<br><small>Llegaron por: {por}</small>" if por else "") + "</div>")
+
+
 def _escucha(e):
     """Ficha del producto: qué dice el mercado (social listening), en español y con cuántos comentarios lo respaldan."""
     if not e:
@@ -207,6 +222,16 @@ def leer(db=None, medios=None, ahora=None, conversaciones=None):
     for pr in prods.values():
         pr["rend"] = {"vistas": 0, "alcance": 0, "likes": 0, "comentarios": 0, "compartidos": 0, "guardados": 0,
                       "leads": 0, "personas": 0, **(ventas_h.get(pr["handle"]) or {"pedidos": 0, "unidades": 0, "ingresos": 0.0})}
+    from trabajador import vias
+    med_vias = vias.leer(db)
+    m30 = med_vias.get(30) or {}
+    for pr in prods.values():  # 22-dic (Luis): visitas a la página y ventas de cada producto, últimos 30 días
+        if "productos" not in m30:
+            continue
+        pr["tienda"] = {**vias.PROD0, "vias": {}, **(m30["productos"].get(pr["handle"]) or {}),
+                        "falla": [f for f in m30.get("faltan") or [] if f.startswith(("entradas", "compras"))]}
+        if not any(f.startswith("compras") for f in pr["tienda"]["falla"]):  # las mismas ventas en toda la ficha
+            pr["rend"].update(pedidos=pr["tienda"]["compras"], unidades=pr["tienda"]["unidades"], ingresos=pr["tienda"]["ingresos"])
     titulo_a_prod = {}
     cal = []
     for vid, orden, producto, video, estado, franja, publicado in db.execute(
@@ -272,7 +297,6 @@ def leer(db=None, medios=None, ahora=None, conversaciones=None):
     cuentas = {letra: ":" in os.environ.get(f"USA_CUENTA_{letra}", "") for letra in ("A", "B")}
     from trabajador import pinterest
     pines = pinterest.resumen(db)
-    from trabajador import vias
     gasto = None
     try:
         # 21-dic: el panel no trae motor/ia.py (por eso mostraba "—"): se lee directo de la base
@@ -296,7 +320,7 @@ def leer(db=None, medios=None, ahora=None, conversaciones=None):
         pass
     return {"cuentas": cuentas, "productos": prods, "calendario": cal, "fila": fila, "enviados": enviados,
             "semana": semana, "barras": barras, "proximos": proximos(ahora, horas, n=4), "gasto": gasto, "tope": tope, "pines": pines, "horas": horas,
-            "conversaciones": convs, "propios": mios, "vias": vias.leer(db),
+            "conversaciones": convs, "propios": mios, "vias": med_vias,
             "personas": vias.leads_emma() if conversaciones is None else [], "problema_mensajes": problema, "ahora": ahora, "supervision": supervision}
 
 
@@ -789,9 +813,9 @@ def _productos(d):
     tabla = ["<section class='card' style='margin-bottom:16px'><div class='cab'><div><h2>Videos por producto</h2>"
              f"<p class='sub'>{sum(p['fila'] + p['salieron'] for p in filas)} videos en total entre {len(filas)} productos activos. "
              "Un producto con 0 en fila deja de salir.</p></div><div class='leg'><span><i style='background:#1F9D55'></i>ya salieron</span>"
-             "<span><i style='background:#3B6FD8'></i>en fila</span></div></div><table class='tabla'><thead><tr><th>Producto</th>"
+             "<span><i style='background:#3B6FD8'></i>en fila</span></div></div><div style='overflow-x:auto'><table class='tabla'><thead><tr><th>Producto</th>"
              "<th style='text-align:center'>Total</th><th style='text-align:center'>Salieron</th><th style='text-align:center'>En fila</th>"
-             "<th style='text-align:center'>Stock</th><th style='text-align:center'>Vistas</th>"
+             "<th style='text-align:center'>Stock</th><th style='text-align:center'>Vistas</th><th style='text-align:center'>Visitas</th>"
              "<th style='text-align:center'>Leads</th><th style='text-align:center'>Ventas</th>"
              "<th class='col-bar'></th></tr></thead><tbody>"]
     for p in filas:
@@ -801,12 +825,12 @@ def _productos(d):
                      f"<td class='n'>{p['salieron']}</td><td class='n {'cero' if not p['fila'] else ''}'>{p['fila']}</td>"
                      f"<td class='n'><span class='pill {_stock(p['stock'])[1]}'>{_e(_stock(p['stock'])[0].replace(' en el proveedor', ''))}</span>"
                      f"<br><small style='font-weight:500;color:#64748B'>{_e(_respaldos(p.get('respaldos')))}</small></td>"
-                     f"<td class='n'>{_k((p.get('rend') or {}).get('vistas'))}</td><td class='n'>{_k((p.get('rend') or {}).get('leads'))}</td>"
+                     f"<td class='n'>{_k((p.get('rend') or {}).get('vistas'))}</td><td class='n'>{'—' if p.get('tienda') is None or any(f.startswith('entradas') for f in p['tienda']['falla']) else _k(p['tienda']['visitas'])}</td><td class='n'>{_k((p.get('rend') or {}).get('leads'))}</td>"
                      f"<td class='n'>{_k((p.get('rend') or {}).get('pedidos'))}</td>"
                      f"<td class='col-bar'><div class='bar' style='width:{max(8, 100 * tot / mx):.0f}%'>"
                      f"<i style='width:{100 * p['salieron'] / max(tot, 1):.0f}%;background:#1F9D55'></i>"
                      f"<i style='width:{100 * p['fila'] / max(tot, 1):.0f}%;background:#3B6FD8'></i></div></td></tr>")
-    tabla.append("</tbody></table></section>")
+    tabla.append("</tbody></table></div></section>")
     out = ["".join(tabla) + "<section class='card' style='margin-bottom:16px'><div class='resumen'>"
            f"<div><b>{len(activos)}</b><span>activos</span></div><div><b>{len(ps) - len(activos)}</b><span>en pausa o fuera</span></div>"
            f"<div><b>${prom:.2f}</b><span>ganancia promedio (Buy 1)</span></div>"
@@ -822,7 +846,7 @@ def _productos(d):
                    + f"<span class='or'>{origen}</span></div></a><div class='tx'><h4>{_e(p['titulo'])}</h4>"
                    f"<div class='vtot'><b>{p['fila'] + p['salieron']}</b><span>videos · {p['salieron']} salieron · {p['fila']} en fila</span></div>"
                    + (f"<div class='vtot'><span>🔑 Palabra: <b>{_e(p['d']['palabra'])}</b></span></div>" if p["d"].get("palabra") else "")
-                   + _rend(p.get("rend")) + _escucha(p.get("escucha")) +
+                   + _rend(p.get("rend")) + _tienda(p.get("tienda")) + _escucha(p.get("escucha")) +
                    f"<div class='precios'><div><small>Buy 1</small><b>{_m(b1)}</b></div><div><small>Buy 2</small><b>{_m(b2)}</b></div>"
                    f"<div class='g'><small>Ganas</small><b>{_m(pr.get('ganancia1'))}</b></div></div>"
                    f"<div class='pie'><span class='pill {_stock(p['stock'])[1]}'>📦 {_e(_stock(p['stock'])[0])}</span>"
