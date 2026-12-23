@@ -95,3 +95,14 @@ def test_fija_la_variante_exacta():
     assert vi.fotos_del_proveedor(p(), cj, _foto, lambda q, b: r.pop(0), fijas.append)[0] == [] and len(fijas) == 1
     assert vi.fotos_del_proveedor(p(), cj, _foto, lambda q, b: {"n": None}, fijas.append)[0] == []
     assert vi.fotos_del_proveedor(p(cj_vid="1"), cj, _foto, None, fijas.append) == (["g"], "") and len(fijas) == 1
+
+
+def test_misma_foto_sin_ia(monkeypatch):
+    from trabajador import usa
+    monkeypatch.setattr(usa, "huella", lambda u: {"a": "ff00", "a2": "ff01", "z": "00ff"}.get(u))
+    p = {"fotos": ["a"]}
+    una = {"variants": [{"vid": "1", "variantImage": "z"}], "productImageSet": ["z", "a2"]}
+    assert vi.es_la_misma_foto(p, una)
+    dos = {"variants": [{"vid": "1", "variantImage": "z"}, {"vid": "2", "variantImage": "a2"}], "productImageSet": ["a"]}
+    assert not vi.es_la_misma_foto(p, dos, dos["variants"][0])  # con varias variantes solo vale la foto de la elegida
+    assert vi.es_la_misma_foto(p, dos, dos["variants"][1])

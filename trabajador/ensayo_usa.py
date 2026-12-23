@@ -476,8 +476,9 @@ def unidades_proveedor(pv):
         return None
 
 
-def probar(p, tok=None):
-    """22-dic (Luis): PRIMERO el proveedor (lo básico: bodega en EE. UU.; si no, desde China en 7 días o menos). Sin
+def probar(p, tok=None, proveedor=None):
+    """proveedor: el ya comprobado de un producto que está a la venta (ver videos_exactos): no se busca otro.
+    22-dic (Luis): PRIMERO el proveedor (lo básico: bodega en EE. UU.; si no, desde China en 7 días o menos). Sin
     proveedor no se gasta nada en videos. Con proveedor (ya sabemos exactamente qué producto es), se buscan sus videos
     y cada uno saca su nota (trabajador/nota_video.py). El producto queda VALIDADO con al menos 3 videos ganadores."""
     import ia
@@ -488,7 +489,7 @@ def probar(p, tok=None):
     r = {"producto": p["nombre"], "titulo": p["titulo"], "region": REGION, "vendidos": p["vendidos"], "url": p["url"],
          "img": p["img"], "precio": p.get("precio"), "videos_total": 0, "sirven": 0, "venden": 0, "ganadores": 0,
          "valido": False, "videos": [], "motivos": {}}
-    r["proveedor"] = proveedor_cj(p, tok)
+    r["proveedor"] = proveedor or proveedor_cj(p, tok)
     if not r["proveedor"].get("ok"):
         r["motivo"] = "sin proveedor: " + str(r["proveedor"].get("motivo") or "?")
         r["minutos"] = round((time.time() - t0) / 60, 1)
@@ -512,7 +513,7 @@ def probar(p, tok=None):
                        else f"el proveedor tiene solo {u} unidades (mínimo {STOCK_MIN_ENTRADA})")
         r["minutos"] = round((time.time() - t0) / 60, 1)
         return r
-    if not r["proveedor"].get("respaldos") and u < STOCK_SIN_RESPALDO:
+    if not proveedor and not r["proveedor"].get("respaldos") and u < STOCK_SIN_RESPALDO:
         r["proveedor"] = {**r["proveedor"], "ok": False}
         r["motivo"] = f"un solo proveedor, sin respaldo, y con {u} unidades (sin respaldo pedimos {STOCK_SIN_RESPALDO})"
         r["minutos"] = round((time.time() - t0) / 60, 1)
@@ -606,7 +607,7 @@ def probar(p, tok=None):
     simulacro.MP4S.clear()
     ganadores = [v for v in vids if v.get("ganador")]
     st = r["proveedor"].get("stock")
-    if ganadores and not r["proveedor"].get("respaldos") and st is not None and st < STOCK_SIN_RESPALDO:
+    if ganadores and not proveedor and not r["proveedor"].get("respaldos") and st is not None and st < STOCK_SIN_RESPALDO:
         for v in ganadores:  # los otros proveedores no mandan lo que dicen los videos: vuelve a contar como uno solo
             v["ganador"], v["motivo"] = False, "un solo proveedor manda lo que dice el video, y con poco stock"
         ganadores = []
