@@ -32,7 +32,9 @@ def _ae(det, envio):
     return pr.de_aliexpress(P, b"x", lambda p, r: c, lambda pid: det, envio)
 
 
-def test_eeuu_primero_y_china_solo_en_7_dias():
+def test_eeuu_primero_y_china_solo_en_7_dias(monkeypatch):
+    from trabajador import ensayo_usa as eu
+    monkeypatch.setattr(pr, "AE_CN_MINIMO", 5)
     d = _det(_sku("1", 9, 499, "United States"), _sku("2", 8, 900, "China"))
     e = lambda dias_cn: lambda pid, vid, o: ({"envio": 5.0, "dias": "x", "dias_max": 13 if o == "US" else dias_cn}, o)
     ops, _ = _ae(d, e(7))
@@ -46,7 +48,6 @@ def test_eeuu_primero_y_china_solo_en_7_dias():
 @pytest.mark.parametrize("det,envio,dice", [
     (_det(_sku("1", 9, 12, "United States")), 5.0, "stock"),
     (_det(_sku("1", 9, 0, "United States")), 5.0, "stock"),
-    (_det(_sku("1", 60, 499, "United States")), 5.0, "habría que venderlo"),
     (_det(_sku("1", 9, 499, "United States")), None, "no envía"),
 ])
 def test_lo_que_no_cumple_no_pasa(det, envio, dice):
@@ -69,6 +70,19 @@ def test_aliexpress_principal_cj_auxiliar_y_uno_caido_no_frena():
     ops, _ = pr.opciones(P, "t", lambda p, t: [{"pid": "C", "img": "x", "tiendas": 4}], cj_get,
                          lambda *a: {"data": [{"logisticPrice": 4, "logisticAging": "3-6"}]}, bajar=lambda u: b"x", ae=caido)
     assert [(x["fuente"], x["origen"]) for x in ops] == [("CJ", "US")]
+
+
+def test_ruta_de_la_orden_5():
+    """EE. UU. a buen costo total; si sale caro, el que llega de China en 7 días; de último, EE. UU. caro. El precio ajeno no descarta."""
+    o = lambda f, w, p: {"fuente": f, "origen": w, "nota": 50, "puesto": p}
+    xs = sorted([o("AliExpress", "US", 48), o("CJ", "CN", 17), o("AliExpress", "US", 21)], key=pr.orden)
+    assert [x["puesto"] for x in xs] == [21, 17, 48]
+    pv, m = pr.cuentas({"fuente": "AliExpress", "origen": "US", "costo": 60, "envio": 5.0, "dias_max": 13, "stock": 400}, P)
+    assert pv and not m and pv["puesto"] == 65 and pv["ganancia"] >= 20
+    llamadas = []
+    d = _det(_sku("2", 8, 900, "China"))
+    ops, por = pr.de_aliexpress(P, b"x", lambda p, r: [{"pid": "77", "img": "i", "nombre": "C", "tiendas": 3, "resenas": 9}], lambda pid: d, lambda *a: llamadas.append(a))
+    assert not ops and not llamadas and "7 días" in por[0]  # no gasta la consulta de envío
 
 
 def test_cerrar_deja_la_variante_exacta():
