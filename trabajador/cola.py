@@ -94,7 +94,12 @@ PROGRAMADAS = [("vigilante", 11, 7), ("aprender", 10, 30), ("retro", 10, 45),
                ]
 PRIMERA = {("vigilante", 11), ("aprender", 10), ("retro", 10)}
 # Trabajos cada N minutos
-PERIODICAS = [("semana_preparar", 30), ("medir_videos", 360), ("memoria_visual", 360), ("finanzas", 60), ("pedidos_ae", 15), ("vigilancia", 5), ("avisar_fichas", 3), ("publicar_tienda", 5), ("ficha_producto", 60), ("panel_tienda", 180), ("busqueda_exacta", 30), ("usa_subir", 60), ("usa_publicar", 5), ("renovar_token_ig", 10080), ("subnichos", 60), ("seguimiento", 60), ("especialistas", 15), ("supervisor_catalogo", 360), ("stock_usa", 60), ("rescate", 1440), ("rendimiento_usa", 180), ("historias_usa", 10), ("escucha_usa", 60), ("pinterest", 240), ("respaldos", 180), ("vias", 180), ("medidas", 30), ("tres_d", 60), ("costos_usa", 60), ("video_igual", 10)]
+PERIODICAS = [("finanzas", 60), ("pedidos_ae", 15), ("vigilancia", 5), ("busqueda_exacta", 10), ("usa_subir", 60), ("usa_publicar", 5), ("renovar_token_ig", 10080), ("subnichos", 60), ("seguimiento", 60), ("especialistas", 15), ("supervisor_catalogo", 360), ("stock_usa", 60), ("rescate", 1440), ("rendimiento_usa", 180), ("historias_usa", 10), ("escucha_usa", 60), ("pinterest", 240), ("respaldos", 180), ("vias", 180), ("medidas", 30), ("tres_d", 60), ("costos_usa", 60), ("video_igual", 10)]
+# 23-dic: en pausa los trabajos de la tienda en español (no se borran: se pueden pedir a mano). Miraban productos que ya no
+# existen y le quitaban turno y cupo de IA gratis a la búsqueda y a los videos de Estados Unidos.
+EN_PAUSA = ["semana_preparar", "medir_videos", "memoria_visual", "avisar_fichas", "publicar_tienda", "ficha_producto", "panel_tienda"]
+# Van antes que lo demás cuando hay fila: si un trabajo largo atrasa la vuelta, lo que tiene hora no espera detrás de otros diez
+URGENTES = ["vigilancia", "usa_publicar", "preparar_video", "publicar_video", "historias_usa", "pedidos_ae", "seguimiento", "usa_subir", "busqueda_exacta"]
 
 
 def conectar():
@@ -179,8 +184,11 @@ def reintentos_google(tipo, datos, resultado):
 
 def una_vuelta(db):
     """Toma y procesa una tarea. Devuelve True si había algo que hacer."""
-    t = db.execute("SELECT id, tipo, datos FROM tomar_tarea(%s, %s, %s)",
-                   (WORKER, list(TIPOS), 100)).fetchone()
+    t = None
+    for tipos in ([x for x in URGENTES if x in TIPOS], list(TIPOS)):
+        t = db.execute("SELECT id, tipo, datos FROM tomar_tarea(%s, %s, %s)", (WORKER, tipos, 100)).fetchone()
+        if t:
+            break
     if not t:
         return False
     tid, tipo, datos = t

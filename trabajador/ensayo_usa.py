@@ -179,19 +179,34 @@ def idioma_audio(v):
 
 
 # ---------- 1. productos ----------
-def productos(excluir=frozenset()):
+def productos(excluir=frozenset(), consultas=None, tope=None):
     import ojos
     from trabajador import video_del_producto as vdp
     todos = {}
-    for q in CONSULTAS:
+    for q in consultas or CONSULTAS:
         for p in vdp.shop_buscar(q, REGION):
             if str(p["id"]) not in excluir:
-                todos.setdefault(p["id"], p)
-    lista = sorted(todos.values(), key=lambda p: -p["vendidos"])[:80]
-    if not lista:
-        return []
+                todos.setdefault(p["id"], {**p, "consulta": q})
+    tope = tope or MAX_PRODUCTOS
+    lista = sorted(todos.values(), key=lambda p: -p["vendidos"])[:max(80, 2 * tope)]
+    out = []
+    for k in range(0, len(lista), 80):  # de a 80: con listas más largas la IA se salta números
+        out += _filtrar(ojos, lista[k:k + 80])
+        if len(out) >= tope:
+            break
+    vistos, unicos = set(), []
+    for p in out:  # dos publicaciones con el mismo nombre no se pisan: cada una se revisa y guarda aparte
+        n = p["nombre"]
+        while p["nombre"].lower() in vistos:
+            p["nombre"] = f"{n} ({len(vistos) + 1})"
+        vistos.add(p["nombre"].lower())
+        unicos.append(p)
+    return [p for p in unicos if p["nombre"].lower() not in excluir][:tope]
+
+
+def _filtrar(ojos, lista):
     o = ojos.ver(PROMPT_FILTRO.format(lista="\n".join(f"{i + 1}. {p['titulo'][:90]}" for i, p in enumerate(lista))),
-                 [], max_tokens=2500)
+                 [], max_tokens=4000)
     sirven, nombres, en = set(), {}, {}
     if isinstance(o, dict):
         for x in o.get("sirven") or []:
@@ -201,10 +216,8 @@ def productos(excluir=frozenset()):
                 pass
         nombres = {str(k): str(v) for k, v in (o.get("nombres") or {}).items()}
         en = {str(k): str(v) for k, v in (o.get("en") or {}).items()}
-    out = [{**p, "nombre": nombres.get(str(i + 1)) or p["titulo"][:50], "en": en.get(str(i + 1)) or p["titulo"][:40]}
-           for i, p in enumerate(lista) if i in sirven]
-    out = [p for p in out if p["nombre"].lower() not in excluir]
-    return out[:MAX_PRODUCTOS]
+    return [{**p, "nombre": nombres.get(str(i + 1)) or p["titulo"][:50], "en": en.get(str(i + 1)) or p["titulo"][:40]}
+            for i, p in enumerate(lista) if i in sirven]
 
 
 # ---------- 2. proveedor en CJ con bodega en EE. UU. ----------
@@ -323,47 +336,24 @@ def _dias_max(txt):
 
 
 def _aliexpress(p, cn):
-    """AliExpress por foto: si algún vendedor envía desde EE. UU., lo devuelve; los de China van a cn (opciones)."""
-    import aliexpress
+    """Vendedores de AliExpress del mismo producto (respaldos y reemplazos). 23-dic: usa la búsqueda corregida; la de antes mandaba la
+    foto mal y preguntaba el envío sin variante, así que nunca encontró ninguno."""
     import ia
+    from trabajador import proveedores
     ref = ia.bajar_imagen(p["img"])
+    if not ref:
+        return
     try:
-        lista, _ = aliexpress.buscar_imagen(p["img"], pais="US", n=10)
-    except Exception:
-        return None
-    precio = float(p.get("precio") or 0)
-    revisados = 0
-    for x in lista:
-        if revisados >= 8:
-            break
-        pid = aliexpress._primero(x, "product_id", "productId", "itemId")
-        img = aliexpress._primero(x, "product_main_image_url", "image_url", "imageUrl", "pic")
-        if not pid or not img:
-            continue
-        b = ia.bajar_imagen(img)
-        revisados += 1
-        if not (ref and b) or ia.comparar_fotos(b, ref).get("mismo") != "igual":
-            continue
-        try:
-            costo = float(aliexpress._primero(x, "target_sale_price", "sale_price", "app_sale_price", "salePrice") or 0)
-        except (TypeError, ValueError):
-            costo = 0.0
-        if costo <= 0:
-            continue
-        base = {"fuente": "AliExpress", "pid": str(pid), "img": img, "link": f"https://www.aliexpress.com/item/{pid}.html",
-                "costo": round(costo, 2), "nombre": aliexpress._primero(x, "product_title", "subject", "title") or "",
-                "pedidos": _num(aliexpress._primero(x, "lastest_volume", "orders", "volume")),
-                "resenas": _num(str(aliexpress._primero(x, "evaluate_rate", "evaluateRate") or "").replace("%", ""))}
-        us, _ = aliexpress.envio(pid, "", "US", desde="US", rapido=True)
-        if us and us[1] <= 10:  # 21-dic (Luis): se juntan TODOS los proveedores del mismo producto y se califican
-            r = {**base, "origen": "US", "envio": us[0], "dias": f"hasta {us[1]}", "dias_max": us[1]}
-            cn.append(_ganancia(r, precio, costo, us[0], False))
-            continue
-        chn, _ = aliexpress.envio(pid, "", "US", desde="CN", rapido=True)
-        if chn:
-            r = {**base, "origen": "CN", "envio": chn[0], "dias": f"hasta {chn[1]}", "dias_max": chn[1]}
-            cn.append(_ganancia(r, precio, costo, chn[0], True))
-    return None
+        ops, _ = proveedores.de_aliexpress(p, ref)
+    except Exception as e:
+        print("AliExpress:", str(e)[:120], flush=True)
+        return
+    for o in ops:
+        v = max(o["vs"], key=lambda v: v["stock"] or 0)
+        pv, _ = proveedores.cuentas({**{k: x for k, x in o.items() if k not in ("vs", "nota")}, "vid": v["vid"], "variante": v["variantKey"], "variante_img": v["variantImage"],
+                                     "img": v["variantImage"] or o["img"], "costo": v["variantSellPrice"], "stock": v["stock"]}, p)
+        if pv:
+            cn.append(pv)
 
 
 def _variante(v):
@@ -463,7 +453,7 @@ STOCK_SIN_RESPALDO = int(os.environ.get("USA_STOCK_SIN_RESPALDO", "300"))
 def unidades_proveedor(pv):
     """Unidades del proveedor elegido (mismo cálculo que el vigilante de stock). None si no se sabe."""
     from trabajador import stock_usa
-    mf = ({"ae_pid": pv.get("pid")} if pv.get("fuente") == "AliExpress" else
+    mf = ({"ae_pid": pv.get("pid"), "ae_sku": pv.get("vid")} if pv.get("fuente") == "AliExpress" else
           {"cj_pid": pv.get("pid"), "cj_vid": pv.get("vid"), "origen_envio": pv.get("origen")})
     try:
         import radar
@@ -476,8 +466,14 @@ def unidades_proveedor(pv):
         return None
 
 
-def medir_videos(p, r, vids=None):
-    """Los videos de afiliadas de p["url"], cada uno con su motivo de descarte o su nota. (videos, comentarios leídos)."""
+A_MEDIAS = "no se gastó más"
+
+
+def medir_videos(p, r, vids=None, minimo=0, portada=True):
+    """Los videos de afiliadas de p["url"], cada uno con su motivo de descarte o su nota. (videos, comentarios leídos).
+    23-dic, en dos vueltas: primero lo GRATIS de todos (números, seguidores, idioma escrito); si no quedan `minimo` que puedan
+    ganar, ahí para y no gasta ni un crédito en comentarios. portada=False: no descarta por la portada (muchas afiliadas ponen
+    su cara); quien decide si es el mismo producto es el juez que mira el video entero."""
     import ia
     from trabajador import nota_video as nv
     from trabajador import semana, simulacro
@@ -496,7 +492,7 @@ def medir_videos(p, r, vids=None):
         # obligatorios (los baratos primero)
         if v["play_count"] < MIN_VISTAS:
             motivo = f"menos de {MIN_VISTAS // 1000} mil vistas"
-        elif v.get("mismo") is False:
+        elif portada and v.get("mismo") is False:
             motivo = "otro producto"
         elif v.get("negocio"):
             motivo = "de un negocio"
@@ -507,14 +503,25 @@ def medir_videos(p, r, vids=None):
         if not motivo:
             m.update(nv.numeros(v["url"]))
             m["seguidores"] = nv.seguidores((v.get("author") or {}).get("unique_id"))
-            if nv.techo(m) < nv.GANADOR:
+            motivo = nv.piso(m)
+            if not motivo and nv.techo(m) < nv.GANADOR:
                 motivo = f"no puede llegar a ganador (máximo {nv.techo(m)})"
-        if not motivo:
-            v["idioma"] = idioma_audio(v)
-            if v["idioma"] == "otro":
-                motivo = "habla en otro idioma"
-            elif v["idioma"] is None:
-                motivo = "no se pudo escuchar"
+        v["motivo"], v["medidas"] = motivo, m
+    vivos = [v for v in vids if not v["motivo"]]
+    if len(vivos) < minimo:
+        for v in vivos:
+            v["motivo"] = f"{A_MEDIAS}: solo {len(vivos)} con números para ganar"
+        return vids, voces
+    for i, v in enumerate(vivos):
+        motivo, m = None, v["medidas"]
+        if sum(1 for x in vivos[:i] if not x["motivo"]) + len(vivos) - i < minimo:
+            v["motivo"] = f"{A_MEDIAS}: ya no alcanzan"
+            continue
+        v["idioma"] = idioma_audio(v)
+        if v["idioma"] == "otro":
+            motivo = "habla en otro idioma"
+        elif v["idioma"] is None:
+            motivo = "no se pudo escuchar"
         if not motivo:
             textos = semana.comentarios(v)
             voces.extend(textos)  # 21-dic (Luis): escucha del mercado: ya no se botan, sirven para vender el producto
@@ -525,13 +532,14 @@ def medir_videos(p, r, vids=None):
             if nv.techo(m) < nv.GANADOR:
                 motivo = f"no puede llegar a ganador (máximo {nv.techo(m)})"
         if not motivo:
-            m["demo"] = nv.demo(simulacro._mp4(v["url"]), ref, p.get("en") or p["nombre"])
-        if not motivo:
+            m["demo"], m["calidad_visual"], por_que = nv.mirar(simulacro._mp4(v["url"]), ref, p.get("en") or p["nombre"])
             m["nota"] = nv.nota(m)
-            v["ganador"] = m["nota"] >= nv.GANADOR
-            if not v["ganador"]:
+            if m["nota"] < nv.GANADOR:
                 motivo = f"nota {m['nota']} (ganador desde {nv.GANADOR})"
-        v["motivo"], v["medidas"] = motivo, m
+            elif m["calidad_visual"] is None or m["calidad_visual"] < nv.PISO_CALIDAD:  # buenos números no bastan: tiene que verse bien
+                motivo = f"calidad visual {m['calidad_visual'] if m['calidad_visual'] is not None else 'sin revisar'}: {por_que}"
+        v["ganador"] = not motivo
+        v["motivo"] = motivo
     return vids, voces
 
 

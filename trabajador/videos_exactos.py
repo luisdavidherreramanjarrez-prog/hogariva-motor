@@ -70,7 +70,7 @@ def proveedor_de(p, foto):
         resp = json.loads(mf.get("proveedores_respaldo") or "[]")
     except ValueError:
         resp = []
-    return {"ok": True, "coherente_ok": True, "fuente": mf.get("proveedor") or "CJ", "pid": mf.get("cj_pid") or mf.get("ae_pid"), "vid": mf.get("cj_vid"),
+    return {"ok": True, "coherente_ok": True, "fuente": mf.get("proveedor") or "CJ", "pid": mf.get("cj_pid") or mf.get("ae_pid"), "vid": mf.get("cj_vid") or mf.get("ae_sku"),
             "variante": mf.get("variante") or "", "variante_img": foto, "img": foto, "origen": mf.get("origen_envio") or "US", "nombre": p["titulo"],
             # los videos se comparan contra ESTE proveedor: no se cambia por otro a mitad de camino
             "respaldos": [], "_tiene_respaldo": bool(resp)}

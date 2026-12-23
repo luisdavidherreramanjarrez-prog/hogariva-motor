@@ -94,7 +94,7 @@ def calcular_ae(p, detalle=None, envio=None):
     import aliexpress
     mf, us, pid = p["mf"], p["mf"].get("origen_envio", "US") == "US", p["mf"]["ae_pid"]
     det = (detalle or (lambda x: aliexpress.detalle(x, pais="US")))(pid)
-    sku = next((s for s in (vp._sku_id(x, pid) for x in p.get("skus") or []) if s), None)
+    sku = mf.get("ae_sku") or next((s for s in (vp._sku_id(x, pid) for x in p.get("skus") or []) if s), None)
     skus = ae_principal._skus(det)  # precio normal de cada variante con stock (nunca el de promoción)
     if not skus:
         return None
@@ -106,7 +106,7 @@ def calcular_ae(p, detalle=None, envio=None):
             return None
         dias = dias or str(m[1])
         ofertas.append(cuentas(precio, i, costo, _n(m[0]), us))
-    return {"us": us, "ofertas": ofertas, "dias": dias, "estimado": not us, "fuente": "AliExpress", "variante": "",
+    return {"us": us, "ofertas": ofertas, "dias": dias, "estimado": not us, "fuente": "AliExpress", "variante": (mf.get("variante") or "")[:80],
             "variante_segura": bool(sku)}
 
 
@@ -121,7 +121,7 @@ def leer(db):
 
 def firma(p):
     m = p["mf"]
-    return "|".join(str(x or "") for x in (m.get("cj_pid"), m.get("cj_vid"), m.get("ae_pid"), m.get("variante"), m.get("origen_envio"),
+    return "|".join(str(x or "") for x in (m.get("cj_pid"), m.get("cj_vid"), m.get("ae_pid"), m.get("ae_sku"), m.get("variante"), m.get("origen_envio"),
                                           ",".join(f"{x:.2f}" for x in p["precios"])))[:400]
 
 

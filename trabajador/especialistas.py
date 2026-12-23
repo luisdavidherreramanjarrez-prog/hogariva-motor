@@ -58,24 +58,21 @@ def _reintentar(db, tipos, horas=6):
 # Cada uno: revisar(db) -> (ok, detalle, arreglo_hecho). Si arregló algo, cuenta como ok con nota.
 
 def buscador(db):
-    """16-dic: sin día fijo. La búsqueda la lanza semana_vigilar cuando la cola baja de 12 videos; aquí se revisa que
-    los productos elegidos queden listos (Instagram revisado + en la tienda) y que la cola no esté vacía."""
-    from trabajador import semana
-    try:
-        e = semana.estado()
-    except Exception as ex:
-        return False, f"no pude leer el sistema de la semana: {str(ex)[:80]}", ""
-    t = semana.ahora_co()
-    cola_n = int((e.get("programa") or {}).get("en_cola") or 0)
-    hoy = _uno(db, "SELECT count(*) FROM bm.semana_videos WHERE franja LIKE %s", (f"{t:%Y-%m-%d}:%",)) or 0
-    det = f"{cola_n} video(s) en la cola · {hoy} reel(s) hoy"
-    if e.get("lista_pendiente"):
-        det += f" · lista de {len(e['propuestos'])} productos esperando que Luis elija"
-    preparando = [p for p in e["elegidos"] if p["estado"] not in ("listo", "sin_proveedor")]
-    if preparando:
-        n = _reintentar(db, ["semana_preparar", "validar_links"])
-        return True, det + f" · {len(preparando)} producto(s) preparándose", (f"reintenté {n} tarea(s)" if n else "")
-    return cola_n > 0 or bool(e.get("lista_pendiente")), det, ""
+    """23-dic: la búsqueda exacta de Estados Unidos. Avisa si se quedó parada a mitad o si no quedan videos comprobados."""
+    from trabajador import busqueda_exacta as be
+    listos = _uno(db, "SELECT count(*) FROM bm.usa_videos v JOIN bm.usa_productos p ON p.producto = v.producto WHERE v.estado = 'pendiente' "
+                      "AND v.igual = 'si' AND p.handle IS NOT NULL AND NOT coalesce((p.datos->>'archivado')::boolean, false) "
+                      "AND NOT coalesce((p.datos->>'agotado')::boolean, false)") or 0
+    det = f"{listos} video(s) del producto exacto listos para salir ({listos / 4:.0f} días)"
+    v = be._version(db)
+    if v and not be.terminada(db, v):
+        n, hace = db.execute("SELECT count(*) FILTER (WHERE clave NOT LIKE '\\_\\_%%'), extract(epoch FROM now() - max(creado)) / 60 "
+                             "FROM bm.ensayo_shop WHERE version = %s", (v,)).fetchone()
+        det += f" · búsqueda en curso: {n} productos revisados"
+        if hace > 120:
+            return False, det + f", pero lleva {hace:.0f} min sin avanzar", ""
+        return True, det, ""
+    return listos > 0, det + ("" if be.activa(db) else " · lo validado espera aprobación"), ""
 
 
 def validador(db):
@@ -100,11 +97,7 @@ def tienda(db):
         return False, "el token de Shopify no deja leer productos", ""
     if not activos:  # 20-dic: sin productos activos el panel no tiene nada que poner al día (antes avisaba cada 15 min)
         return True, "0 productos activos (nada que poner al día)", ""
-    viejo = _uno(db, "SELECT extract(epoch FROM now() - max(revisado)) / 3600 FROM bm.precios_tienda")
-    if viejo is None or viejo > 7:
-        cola.encolar(db, "panel_tienda", {}, clave=f"especialista:panel:{int(__import__('time').time() // 3600)}")
-        return True, f"{activos} productos activos · panel desactualizado", "puse al día el panel (precios, stock, ventas)"
-    return True, f"{activos} productos activos · panel al día", ""
+    return True, f"{activos} productos activos", ""
 
 
 def editor(db):
@@ -179,7 +172,7 @@ def stock(db):
 
 
 EQUIPO = [
-    ("Buscador de productos", "semana.py · TikTok · productos ganadores", buscador, ["semana_proponer", "semana_preparar", "semana_publicar"]),
+    ("Buscador de productos", "busqueda_exacta.py · TikTok Shop · CJ · juez de videos", buscador, ["busqueda_exacta", "video_igual"]),
     ("Validador", "gestor.py · Instagram · IA de video", validador, ["validar_links"]),
     ("Tienda Shopify", "Shopify · precios · stock · panel", tienda, ["verificar_precios", "panel_tienda", "publicar_tienda"]),
     ("Editor de videos", "preparar.py · ffmpeg · rótulos", editor, ["preparar_video"]),

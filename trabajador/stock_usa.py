@@ -182,7 +182,8 @@ def consultar(cj_get, tok_cj, p, ae_detalle=None):
             det = ae_detalle(mf["ae_pid"])
         except Exception:
             det = None
-        return unidades_ae(det, mf["ae_pid"], p.get("skus") or ())
+        # 23-dic: la variante exacta fijada en el producto manda sobre el SKU de la tienda (que no cambia al cambiar de proveedor)
+        return unidades_ae(det, mf["ae_pid"], [f"AE-{mf['ae_pid']}-{mf['ae_sku']}"] if mf.get("ae_sku") else p.get("skus") or ())
     if not cj_get:
         return None
     if mf.get("cj_vid"):

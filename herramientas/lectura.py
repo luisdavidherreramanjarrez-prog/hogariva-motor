@@ -196,10 +196,31 @@ if len(REVISAR) >= 32:
             return _html(f"<p>No pude leer el ensayo: {html_escape(str(e)[:200])}</p>", 500)
         try:  # 23-dic: la búsqueda nueva, con la foto del proveedor al lado de cada video
             from trabajador import busqueda_exacta
-            nueva = await asyncio.to_thread(lambda: busqueda_exacta.pagina(ensayo_usa.conectar()))
+            nueva = await asyncio.to_thread(lambda: busqueda_exacta.pagina(
+                ensayo_usa.conectar(), activar_url=f"/revisar/{REVISAR}/usa/activar"))
         except Exception:
             nueva = ""
         return _html(ensayo_usa.pagina(datos).replace("<h2>", nueva + "<h2>", 1) if nueva else ensayo_usa.pagina(datos))
+
+    @lectura.custom_route(f"/revisar/{REVISAR}/usa/activar", methods=["POST"], include_in_schema=False)
+    async def activar_producto(request):
+        """23-dic: Luis aprueba un producto validado y entra de una vez a la tienda y a la fila."""
+        import asyncio
+        from urllib.parse import parse_qs
+        from starlette.responses import RedirectResponse
+        from trabajador import busqueda_exacta, ensayo_usa
+        q = parse_qs((await request.body()).decode("utf-8", "replace"))
+        if q.get("auto"):
+            await asyncio.to_thread(lambda: busqueda_exacta.encender(ensayo_usa.conectar(), q["auto"][0] == "si"))
+            return RedirectResponse(f"/revisar/{REVISAR}/usa", status_code=303)
+        try:
+            ok, que = await asyncio.to_thread(lambda: busqueda_exacta.activar(
+                ensayo_usa.conectar(), q.get("version", [""])[0], q.get("producto", [""])[0]))
+        except Exception as e:
+            ok, que = False, str(e)[:160]
+        if not ok:
+            return _html(f"<p>No lo activé: {html_escape(que)}</p><p><a href='/revisar/{REVISAR}/usa'>Volver</a></p>", 409)
+        return RedirectResponse(f"/revisar/{REVISAR}/usa", status_code=303)
 
     @lectura.custom_route(f"/revisar/{REVISAR}/colombia/accion", methods=["GET"], include_in_schema=False)
     @lectura.custom_route(f"/revisar/{REVISAR}/accion", methods=["GET"], include_in_schema=False)

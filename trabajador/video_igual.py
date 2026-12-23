@@ -194,7 +194,13 @@ def fotos_del_proveedor(p, cj, bajar_foto, ver=None, guardar=None):
     mf = p["mf"]
     if mf.get("ae_pid"):
         import aliexpress
-        u = str(aliexpress._primero(aliexpress.detalle(mf["ae_pid"], pais="US") or {}, "image_urls") or "")
+        det = aliexpress.detalle(mf["ae_pid"], pais="US") or {}
+        if mf.get("ae_sku"):  # la foto de la variante exacta, no el álbum (muestra todos los colores)
+            from trabajador import proveedores
+            v = next((v for vs in proveedores.variantes_ae(det).values() for v in vs if v["vid"] == str(mf["ae_sku"])), None)
+            if v and v["variantImage"]:
+                return [v["variantImage"]], ""
+        u = str(aliexpress._primero(det, "image_urls") or "")
         return [x for x in u.split(";") if x][:3], ""
     cj_get, tok = cj
     d = cj_get(tok, "/product/query", pid=mf["cj_pid"]).get("data") or {}
@@ -220,7 +226,7 @@ def firma(titulo, fotos, variante=""):
 
 def _firma(p):
     mf = p["mf"]
-    return firma(p["titulo"], p["fotos"], "|".join([p["variante"], mf.get("cj_pid") or "", mf.get("cj_vid") or "", mf.get("ae_pid") or ""]))
+    return firma(p["titulo"], p["fotos"], "|".join([p["variante"], mf.get("cj_pid") or "", mf.get("cj_vid") or "", mf.get("ae_pid") or ""] + ([mf["ae_sku"]] if mf.get("ae_sku") else [])))
 
 
 def tienda(gql, tok):
@@ -318,7 +324,7 @@ def apto_reemplazo(pv, titulo, fotos_tienda, cj=None, bajar=None, ver=None, desc
         import ia
         bajar = ia.bajar_imagen
     p = {"titulo": titulo, "fotos": fotos_tienda, "variante": "", "bullets": [html.unescape(b) for b in coherencia.bullets_de(descripcion)],
-         "mf": {"ae_pid" if pv.get("fuente") == "AliExpress" else "cj_pid": str(pv.get("pid") or "")}}  # sin su vid: se elige contra la página
+         "mf": {"ae_pid": str(pv.get("pid") or ""), "ae_sku": str(pv.get("vid") or "")} if pv.get("fuente") == "AliExpress" else {"cj_pid": str(pv.get("pid") or "")}}  # sin su vid: se elige contra la página
     if cj is None and p["mf"].get("cj_pid"):
         import radar
         try:

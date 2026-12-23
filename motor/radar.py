@@ -11,6 +11,7 @@ import sys
 import time
 
 import requests
+import turnos  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(__file__))
 import ia  # noqa: E402
@@ -70,18 +71,26 @@ def palabras(ronda=0):
 
 # ---------- CJ ----------
 def cj_token():
+    """23-dic: CJ deja pedir la llave 1 vez cada 5 minutos (dura 15 días): se comparte entre todos los procesos por 6 horas."""
+    guardada = turnos.leer("cj", 6)
+    if guardada:
+        return guardada
     r = requests.post(CJ + "/authentication/getAccessToken", json={"apiKey": CJ_KEY}, timeout=30).json()
     tok = (r.get("data") or {}).get("accessToken")
     if not tok:
         raise SystemExit("CJ no conectó: " + str(r.get("message")))
+    try:
+        turnos.guardar("cj", tok)
+    except OSError:
+        pass
     return tok
 
 
 def cj_get(tok, ruta, **params):
     for _ in range(3):
+        turnos.esperar("cj")
         try:
             r = requests.get(CJ + ruta, params=params, headers={"CJ-Access-Token": tok}, timeout=30)
-            time.sleep(1.1)
             if r.status_code == 200:
                 return r.json()
         except Exception:
@@ -91,9 +100,9 @@ def cj_get(tok, ruta, **params):
 
 def cj_post(tok, ruta, body):
     for _ in range(3):
+        turnos.esperar("cj")
         try:
             r = requests.post(CJ + ruta, json=body, headers={"CJ-Access-Token": tok}, timeout=30)
-            time.sleep(1.1)
             if r.status_code == 200:
                 return r.json()
         except Exception:
