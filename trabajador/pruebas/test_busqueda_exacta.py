@@ -331,7 +331,7 @@ def test_lo_pendiente_vuelve_primero(monkeypatch):
     monkeypatch.setattr(be, "de_la_tienda", lambda db: [p(20), p(3)])
     lista = lambda: be.armar_lista(None, [], lambda ya, qs: [p(12, precio=15, vendidos=9000), p(7, precio=30), p(8, precio=9)], lambda ya, qs: [p(9), {**p(10), "nombre": "n7"}], 11)
     xs = lista()
-    assert [x["id"] for x in xs] == ["20", "2", "7", "9", "12", "10"] and xs[5]["nombre"] == "n7 bis"  # lo de la casa, lo pendiente y lo de precio cómodo primero
+    assert [x["id"] for x in xs] == ["20", "7", "9", "12", "10", "2"] and xs[4]["nombre"] == "n7 bis"  # lo de la casa y lo de precio cómodo primero; lo pendiente al final
     gira[0] = True
     assert [x["id"] for x in lista()] == ["20", "9", "10", "7", "12", "2"]  # cambio de rumbo: primero los que ya tienen proveedor
 
@@ -354,13 +354,13 @@ def test_sin_cupo_de_cj_la_busqueda_sigue(monkeypatch):
 def test_tercera_puerta_lo_que_ya_tuvo_la_tienda():
     db = _db()
     d = {"producto": "carrito", "titulo": "Rolling Cart 3 Tier", "url": "https://www.tiktok.com/shop/pdp/1729384756102938475", "img": "i", "precio": 39.0, "valido": True}
-    for v, x in (("u209901010000", d), ("u209901020000", {**d, "url": "https://x/1729384756102938999", "valido": False})):
+    for v, x in (("u9prueba", d), ("u209901020000", {**d, "url": "https://x/1729384756102938999", "valido": False})):
         db.execute("INSERT INTO bm.ensayo_shop (version, clave, orden, datos) VALUES (%s,'carrito',1,%s) ON CONFLICT (version, clave) DO UPDATE SET datos=EXCLUDED.datos", (v, json.dumps(x)))
     try:
         ids = [x["id"] for x in be.de_la_tienda(db)]
         assert "1729384756102938475" in ids and "1729384756102938999" not in ids and be.giro(db) is False
     finally:
-        db.execute("DELETE FROM bm.ensayo_shop WHERE version LIKE 'u2099%'")
+        db.execute("DELETE FROM bm.ensayo_shop WHERE version LIKE 'u2099%' OR version = 'u9prueba'")
 
 
 @pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
