@@ -96,6 +96,7 @@ def test_cupo_de_cj_no_repite_ni_se_come_la_reserva(monkeypatch, tmp_path):
     monkeypatch.setattr(turnos, "guardar", lambda n, v: guardado.__setitem__(n, v))
     monkeypatch.setattr(turnos, "leer", lambda n, h: guardado.get(n, ""))
     monkeypatch.setattr(radar, "RESERVA", [0])
+    monkeypatch.setattr(radar, "reserva", lambda ahora=None: radar.RESERVA[0])  # sin depender de la hora
 
     class R:
         status_code = 200

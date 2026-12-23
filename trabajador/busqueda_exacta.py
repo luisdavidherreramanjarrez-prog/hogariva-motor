@@ -938,6 +938,11 @@ def correr(db, version, buscar=None, tok=None, probar_fn=None, enviar=None, pens
         fase2 = len(listos) >= FASE1
         quedan = [] if fase2 else sobrantes(db)
         qs = [] if fase2 or len(quedan) >= SOBRAN_MIN else consultas_nuevas(db, pensar)
+        if qs and buscar is None:  # con pocos puntos, pocas búsquedas: que alcance para confirmar los que sí tengan videos
+            import radar
+            libres = radar.cj_libres()
+            if libres is not None:
+                qs = qs[:max(1, libres // 400)]
         paginas(db, qs)
         ps = listos if fase2 else quedan if not qs else armar_lista(db, qs, buscar or productos, buscar_catalogo or ((lambda ya, qs: []) if buscar else del_catalogo), max(PRECIO_MIN, aj["precio_min"]))
         if aj["primero"] == "videos":  # donde ya hubo ganadores, primero

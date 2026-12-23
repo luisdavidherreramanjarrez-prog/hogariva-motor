@@ -97,3 +97,15 @@ def test_corrida_de_punta_a_punta(monkeypatch):
     assert set(be.PAGINA.values()) == {2}  # la próxima vez, los 40 siguientes
     be.PAGINA.clear()
     borrar()
+
+
+def test_la_reserva_baja_cerca_de_la_renovacion(monkeypatch):
+    import radar
+    monkeypatch.setattr(radar, "RESERVA", [10_000])
+    dia = 86400 * 20000
+    assert radar.reserva(dia + 60) == 10_000 and radar.reserva(dia + 21.5 * 3600) == 1500  # 4:30 p. m. de Colombia
+    monkeypatch.setattr(radar, "cj_quedan", lambda: 3700)
+    monkeypatch.setattr(radar.time, "time", lambda: dia + 21.5 * 3600)
+    assert not radar.cj_sin_cupo() and radar.cj_libres() == 2200
+    monkeypatch.setattr(radar.time, "time", lambda: dia + 12 * 3600)
+    assert radar.cj_sin_cupo()
