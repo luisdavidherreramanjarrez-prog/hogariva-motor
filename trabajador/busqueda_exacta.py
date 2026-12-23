@@ -36,7 +36,7 @@ sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(RAIZ / "motor"))
 
 AUTO = "busqueda_automatica"   # marca en la base: encendida desde el panel, lo validado entra solo a la tienda y a la fila
-META_DIAS = 14            # videos comprobados que siempre debe haber por delante (4 al día)
+META_DIAS = 14            # videos comprobados que siempre debe haber por delante (3 al día)
 OBREROS = int(os.environ.get("BUSQUEDA_OBREROS", "3"))   # productos que se revisan a la vez, cada uno en su propio proceso
 MAX_PRODUCTOS = 120       # mirar un producto es gratis hasta que tiene proveedor; solo ahí empieza a gastar créditos
 QUIERO_VIDEOS = 12        # con menos de estos ganadores se buscan más videos del mismo producto
@@ -430,6 +430,7 @@ CONSULTAS_MAS = ["storage rack", "shoe rack", "over the door organizer", "under 
                  "cat litter mat", "dog bowl stand", "pet stairs", "curtain rods", "throw pillow covers", "wall hooks", "makeup organizer", "jewelry organizer",
                  "toilet paper holder stand", "soap dispenser", "toothbrush holder", "towel rack", "dusting tool", "broom holder", "vacuum storage bags", "door draft stopper"]
 POR_TANDA = 24
+SOBRAN_MIN = 15          # con 15 o más sin revisar se sigue con esos, sin gastar créditos en otra lista
 
 
 def con_proveedor(db):
@@ -442,6 +443,26 @@ def con_proveedor(db):
         elif not c.startswith("__") and (v, c) in ficha:
             ult[ficha[(v, c)]] = (v, x)
     return [{**x["p"], "ops": x["ops"], "intento": 1} for v, x in ult.values() if x.get("paso") == "con_proveedor" and v > hace and x.get("ops")]
+
+
+def sobrantes(db):
+    """Lo que quedó sin revisar en las listas de fase 1 de los últimos 2 días: al completar la fase 1 la lista se corta y no se vuelve a pagar."""
+    hace = max(REVISION, f"x{dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=2):%Y%m%d%H%M%S}")
+    listas, vistos, malas = {}, set(), set()
+    for v, c, x in resultados(db):
+        if c == "__productos__":
+            listas[v] = x
+        elif c == "__fin__":
+            if str(x.get("por_que")).startswith(CAMBIO):
+                malas.add(v)
+        elif not c.startswith("__"):
+            vistos.add((v, c))
+    ids = {str(p.get("id")) for v, ps in listas.items() for p in ps if (v, p["nombre"]) in vistos}
+    out = {}
+    for v, ps in listas.items():
+        if v > hace and v not in malas:
+            out.update({str(p["id"]): p for p in ps if not p.get("ops") and str(p.get("id")) not in ids})
+    return list(out.values())
 
 
 def fase_de(db, version):
@@ -827,8 +848,9 @@ def correr(db, version, buscar=None, tok=None, probar_fn=None, enviar=None, pens
             reacciones.anotar(db, aj["regla"], f"precio mínimo ${aj['precio_min']:.0f}" if aj["regla"] == "falta_proveedor" else "")
         listos = con_proveedor(db)
         fase2 = len(listos) >= FASE1
-        qs = [] if fase2 else consultas_nuevas(db, pensar)
-        ps = listos if fase2 else armar_lista(db, qs, buscar or productos, buscar_catalogo or ((lambda ya, qs: []) if buscar else del_catalogo), max(PRECIO_MIN, aj["precio_min"]))
+        quedan = [] if fase2 else sobrantes(db)
+        qs = [] if fase2 or len(quedan) >= SOBRAN_MIN else consultas_nuevas(db, pensar)
+        ps = listos if fase2 else quedan if not qs else armar_lista(db, qs, buscar or productos, buscar_catalogo or ((lambda ya, qs: []) if buscar else del_catalogo), max(PRECIO_MIN, aj["precio_min"]))
         if aj["primero"] == "videos":  # donde ya hubo ganadores, primero
             buenas = {q for q, t in lecciones(db).items() if t["validados"]}
             ps.sort(key=lambda p: (p.get("intento", 1) < 2, p.get("consulta") not in buenas, -(p.get("vendidos") or 0)))
@@ -941,7 +963,7 @@ def resumen(datos, fin, automatica=False):
     if fin.get("alto"):
         l.append(f"🛑 Paré sola. {fin['por_que']}. No es que los productos no sirvan. Vuelvo a intentar sola; si se repite, te aviso.")
     if fin.get("por_delante") is not None:
-        l.append(f"📅 Videos comprobados por delante: {fin['por_delante']} ({fin['por_delante'] // 4} días).")
+        l.append(f"📅 Videos comprobados por delante: {fin['por_delante']} ({fin['por_delante'] // 3} días).")
     l.append(f"Créditos usados: {fin.get('usados')}.")
     if vs and not automatica:
         l.append("Míralos en el panel (Búsqueda de productos) y toca Aprobar.")
@@ -965,7 +987,7 @@ def pagina(db, medios_url=None, activar_url=""):
     n = videos_por_delante(db)
     boton = lambda ruta, campos, texto, color="#1d7a46": (f"<form method=post action='{e(ruta)}' onsubmit=\"this.querySelector('button').disabled=true\">" + "".join(
         f"<input type=hidden name='{k}' value='{e(x)}'>" for k, x in campos.items()) + f"<button style='background:{color};color:#fff;border:0;border-radius:10px;padding:12px 22px;font-size:16px'>{texto}</button></form>")
-    out = [f"<h2>🎯 Búsqueda de productos</h2><p><b>{n} videos comprobados por delante ({n // 4} días).</b> Meta: {META_DIAS} días. "
+    out = [f"<h2>🎯 Búsqueda de productos</h2><p><b>{n} videos comprobados por delante ({n // 3} días).</b> Meta: {META_DIAS} días. "
            f"{'🟢 Automática: lo validado entra solo.' if auto else '🟡 Lo validado espera tu aprobación.'}</p>"
            + (boton(activar_url, {"auto": "no" if auto else "si"}, "Volver a pedirme aprobación" if auto else "Dejarla en automático", "#777" if auto else "#1f4e79") if activar_url else "")
            + f"<p>{'Última corrida terminada' if fin else 'Corrida en curso'}{': ' + e(fin['por_que']) if fin and fin.get('por_que') else ''} · "

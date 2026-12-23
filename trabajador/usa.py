@@ -26,7 +26,7 @@ sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(RAIZ / "motor"))
 
 ET = "America/New_York"
-HORAS_ET = [8, 11, 14, 19]          # cada cuenta publica 4 al día (8 en total)
+HORAS_ET = [11, 14, 19]             # 23-dic (Luis): 3 videos al día. Se quitó el de las 8: en la costa oeste son las 5 de la mañana
 CUENTAS = ("A", "B")
 MIN_GANANCIA = 20.0
 MIN_FOTOS = 3   # 21-dic: fotos buenas del modelo exacto para que un producto entre

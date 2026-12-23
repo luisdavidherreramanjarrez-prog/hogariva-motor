@@ -56,8 +56,8 @@ def test_armar_producto_en_ingles(monkeypatch):
 def test_turno_solo_en_los_horarios():
     from zoneinfo import ZoneInfo
     z = ZoneInfo(usa.ET)
-    assert usa.turno(dt.datetime(2026, 12, 21, 8, 10, tzinfo=z)) == "2026-12-21:08"
-    assert usa.turno(dt.datetime(2026, 12, 21, 8, 50, tzinfo=z)) is None
+    assert usa.turno(dt.datetime(2026, 12, 21, 11, 10, tzinfo=z)) == "2026-12-21:11"
+    assert usa.turno(dt.datetime(2026, 12, 21, 11, 50, tzinfo=z)) is None and usa.turno(dt.datetime(2026, 12, 21, 8, 10, tzinfo=z)) is None
     assert usa.turno(dt.datetime(2026, 12, 21, 9, 5, tzinfo=z)) is None
 
 
@@ -98,7 +98,7 @@ def test_publicar_turno_reparte_a_y_b_sin_repetir(monkeypatch):
         db.execute("INSERT INTO bm.usa_productos (producto, handle, url, titulo, datos) VALUES (%s,%s,%s,%s,%s)",
                    (p, p.lower(), f"https://hogariva.shop/products/{p.lower()}", f"Title {p}", json.dumps({"cover": "x"})))
     monkeypatch.setattr(pub, "cuenta_usa", lambda letra, sesion=None: ("instagram", "id" + letra))
-    t = dt.datetime(2026, 12, 21, 8, 5, tzinfo=ZoneInfo(usa.ET))
+    t = dt.datetime(2026, 12, 21, 11, 5, tzinfo=ZoneInfo(usa.ET))
     from trabajador import video_igual
     monkeypatch.setattr(video_igual, "vigente", lambda *a, **k: True)
     assert usa.publicar(t)["nota"] == "no hay videos comprobados del producto exacto"  # 23-dic: sin comprobar no sale
@@ -113,9 +113,9 @@ def test_publicar_turno_reparte_a_y_b_sin_repetir(monkeypatch):
     tareas = db.execute("SELECT datos FROM tareas WHERE tipo='preparar_video'").fetchall()
     d0 = [(d if isinstance(d, dict) else json.loads(d)) for (d,) in tareas]
     assert len(d0) == 1 and d0[0]["usa"] and d0[0]["cuenta"] == "AB"
-    assert usa.publicar(t.replace(hour=11))["nota"].startswith("Title P2")  # el de la cuenta B no se perdió
-    assert usa.publicar(t.replace(hour=14))["nota"].startswith("Title P2")
-    assert usa.publicar(t.replace(hour=19))["nota"] == "no hay videos comprobados del producto exacto"
+    assert usa.publicar(t.replace(hour=14))["nota"].startswith("Title P2")  # el de la cuenta B no se perdió
+    assert usa.publicar(t.replace(hour=19))["nota"].startswith("Title P2")
+    assert usa.publicar(t.replace(day=22))["nota"] == "no hay videos comprobados del producto exacto"
     assert db.execute("SELECT count(*) FROM bm.usa_videos").fetchone()[0] == 3
 
 
@@ -227,15 +227,15 @@ def test_producto_archivado_no_publica(monkeypatch):
                    (p, p.lower(), f"https://hogariva.shop/products/{p.lower()}", f"Title {p}", json.dumps({"cover": "x"})))
     monkeypatch.setattr(pub, "cuenta_usa", lambda letra, sesion=None: ("instagram", "id" + letra))
     monkeypatch.setattr(usa, "activos", lambda tok=None: {"p2"})
-    t = dt.datetime(2026, 12, 21, 8, 5, tzinfo=ZoneInfo(usa.ET))
+    t = dt.datetime(2026, 12, 21, 11, 5, tzinfo=ZoneInfo(usa.ET))
     from trabajador import video_igual
     monkeypatch.setattr(video_igual, "vigente", lambda *a, **k: True)
     usa.cargar(db)
     db.execute("UPDATE bm.usa_videos SET igual='si'")
     assert usa.publicar(t)["nota"].startswith("Title P2")
-    assert usa.publicar(t.replace(hour=11))["nota"] == "no hay videos comprobados del producto exacto"
+    assert usa.publicar(t.replace(hour=14))["nota"] == "no hay videos comprobados del producto exacto"
     monkeypatch.setattr(usa, "activos", lambda tok=None: {"p1", "p2"})  # lo reactivó
-    assert usa.publicar(t.replace(hour=14))["nota"].startswith("Title P1")
+    assert usa.publicar(t.replace(hour=19))["nota"].startswith("Title P1")
 
 
 def test_publicado_en_cuenta_vieja_se_republica(tmp_path, monkeypatch):
