@@ -2,24 +2,24 @@ import json, sys
 from pathlib import Path
 R = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(R), str(R / "motor")]
-import aliexpress as ae, ae_colombia
-from trabajador import proveedores as pr
+import radar, turnos, requests
 def ex(*a): print("EX", *a, flush=True)
-P=[0]
-def crudo(d):
-    if P[0] < 2: P[0]+=1; ex("CRUDO", json.dumps(d)[:1500])
-    o = ae._primero(d, "delivery_options") or {}
-    o = ae._primero(o, "delivery_option_d_t_o") if isinstance(o, dict) else o
-    o = [o] if isinstance(o, dict) else o or []
-    return [(z.get("company"), z.get("shipping_fee_cent") or z.get("free_shipping"), z.get("min_delivery_days"), z.get("max_delivery_days"), z.get("ship_from_country"), z.get("delivery_date_desc")) for z in o]
-for q in ("drawer organizer", "microfiber duster", "laundry hamper", "pet hair remover", "shoe rack"):
-  for us in (True, False):
-    l, _ = ae.buscar_texto(q, "US", 20, desde="US" if us else None)
-    for x in l[:3]:
-        c = ae_colombia._normal(x)
-        if not c: continue
-        for o, vs in pr.variantes_ae(ae.detalle(c["pid"], "US")).items():
-            if (o == "US") != us: continue
-            v = min(vs, key=lambda v: v["variantSellPrice"])
-            _, d = ae.envio(c["pid"], v["vid"], "US", desde=o)
-            ex("US" if us else "CN", q, c["pid"], v["variantSellPrice"], crudo(d) or json.dumps(d)[:300])
+tok = radar.cj_token()
+def g(**p):
+    turnos.esperar("cj")
+    r = requests.get(radar.CJ + "/product/listV2", headers={"CJ-Access-Token": tok}, params={"page": 1, "size": 10, **p}, timeout=40).json()
+    d = r.get("data") or {}
+    return r, d
+r, d = g(countryCode="US")
+ex("claves", [k for k in d], {k: v for k, v in d.items() if not isinstance(v, (list, dict))}, r.get("code"), str(r.get("message"))[:80], json.dumps(r.get("pointsInfo")))
+def tot(**p):
+    r, d = g(**p); return d.get("totalRecords", d.get("total")) if r.get("code") == 200 else str(r.get("message"))[:60]
+ex("todo", tot())
+ex("EEUU total", tot(countryCode="US"), "con 50+ unidades", tot(countryCode="US", startWarehouseInventory=50))
+ex("China con 50+", tot(countryCode="CN", startWarehouseInventory=50))
+ex("EEUU 50+ de 5 a 40 USD", tot(countryCode="US", startWarehouseInventory=50, startSellPrice=5, endSellPrice=40))
+for q in ("organizer", "storage", "kitchen", "cleaning", "bathroom", "laundry", "shelf", "pet"):
+    ex(q, "EEUU 50+ 5-40USD", tot(countryCode="US", startWarehouseInventory=50, startSellPrice=5, endSellPrice=40, keyWord=q), "China 50+", tot(countryCode="CN", startWarehouseInventory=50, keyWord=q))
+r, d = g(countryCode="US", startWarehouseInventory=50, startSellPrice=5, endSellPrice=40, keyWord="organizer")
+ex("puntos", json.dumps(r.get("pointsInfo")))
+for x in [x for k in d.get("content") or [] for x in k.get("productList") or []][:8]: ex("ej", x.get("nameEn","")[:60], x.get("sellPrice"), x.get("warehouseInventoryNum"), x.get("listedNum"), x.get("addMarkStatus"))
