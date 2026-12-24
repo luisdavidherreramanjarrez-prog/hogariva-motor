@@ -4,8 +4,8 @@ import re
 
 PASOS = {"caro": "nos cuesta más de lo que otros lo venden (regla ya quitada)", "ticket": "ticket bajo (regla ya quitada)",
          "respaldos": "ningún vendedor con el producto exacto", "con_proveedor": "con proveedor, esperando sus videos",
-         "proveedor": "sin proveedor que cumpla", "videos": "sin 2 videos ganadores en TikTok", "variante": "el proveedor no tiene ese modelo",
-         "cuentas": "falló stock, envío o precio al final", "marca": "marca de otro", "riesgo": "compradoras dicen que se daña", "final": "no quedaron 2 videos exactos",
+         "proveedor": "sin proveedor que cumpla", "videos": "ningún video ganador en TikTok", "variante": "el proveedor no tiene ese modelo",
+         "cuentas": "falló stock, envío o precio al final", "marca": "marca de otro", "riesgo": "compradoras dicen que se daña", "final": "ningún video resultó ser el producto exacto",
          "error": "error del sistema"}
 
 

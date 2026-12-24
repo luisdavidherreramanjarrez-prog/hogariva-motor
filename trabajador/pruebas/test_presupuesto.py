@@ -113,6 +113,6 @@ def test_el_resumen_dice_por_que_caen_los_videos():
     d = {"a": {"titulo": "A", "paso": "videos", "videos": [v("no puede llegar a ganador (máximo 64)"), v("nota 61 (ganador desde 70)", 61), v("menos de 50 mil vistas")]},
          "b": {"titulo": "B", "paso": "videos", "reintentar": "2 videos no se pudieron revisar", "videos": [v("calidad visual sin revisar: la IA no pudo mirarlo", 80)]}}
     m, vara = be.por_que_caen(d)
-    assert vara == {70: 0, 65: 0, 60: 1, 55: 1, 50: 1} and dict(m)["menos de mil vistas"] == 1
+    assert vara == {70: 1, 65: 1, 60: 2, 55: 2, 50: 2} and dict(m)["menos de mil vistas"] == 1
     t = be.resumen(d, {"validos": 0, "vistos": 2, "usados": 9})
-    assert "sin 2 videos ganadores: 1" in t and "1 no se pudieron revisar completos" in t and "nota 60" in t
+    assert "ningún video ganador: 1" in t and "1 no se pudieron revisar completos" in t and "nota 60" in t

@@ -67,10 +67,11 @@ PIDE = re.compile(r"(where (can|do|did) (i|you|u) (get|buy|find|order)|where.{0,
                   r"where('?s| is) it from|is it on (amazon|tiktok shop)|what('?s| is) it called|name of (this|it))", re.I)
 COMPRO = re.compile(r"(i (bought|ordered|have) (this|it|one)|just got (mine|this|it)|mine came|got mine)", re.I)
 
-PROMPT_FILTRO = """We sell HOME products in the United States (kitchen, cleaning, organization, bathroom, laundry,
-bedroom, pets) to adults. These are TikTok Shop US best sellers (title):
+PROMPT_FILTRO = """We sell in the United States to women aged 25 to 55 who run a home: kitchen, cleaning, organization, bathroom, laundry,
+bedroom, pets, and also things close to that life: home decor, garden and patio, hosting, travel and bags, car organization, home office, crafts,
+comfort and exercise accessories. These are TikTok Shop US best sellers (title):
 {lista}
-For each number say if it QUALIFIES: home or very close, generic (not a known brand), and SAFE to sell without legal
+For each number say if it QUALIFIES: something that same woman would buy for herself, her home, her car or her pet, generic (not a known brand), and SAFE to sell without legal
 risk: NOTHING for babies or kids, NO electrical/battery/heating devices, NO cosmetics, supplements, food, chemicals
 or medical/health claims. Easy to ship.
 Answer ONLY JSON: {{"sirven": [numbers], "nombres": {{"number": "nombre común en español, 2 a 5 palabras"}},

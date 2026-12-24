@@ -22,9 +22,11 @@ sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(RAIZ / "motor"))
 
 META_CRUCES = int(os.environ.get("CRUCES_META", "30"))      # productos con cruce esperando: con esto se detiene
-CREDITOS_DIA = int(os.environ.get("CRUCES_CREDITOS_DIA", "160"))   # 40 tipos de producto al día
+CREDITOS_DIA = int(os.environ.get("CRUCES_CREDITOS_DIA", "240"))   # 60 tipos de producto al día
 CREDITOS_MIN = 300
-MIRADAS = 150             # preguntas a la IA por vuelta: primero las parejas que más se parecen
+MIRADAS = 60              # preguntas a la IA por vuelta, de POR_PREGUNTA parejas cada una
+POR_PREGUNTA = 8          # medido el 24-dic: 38 parejas en 5 preguntas, 31 aciertos y ningún falso igual
+CANDIDATOS = 3            # productos de CJ que se comparan con cada video: los que más se parecen
 MIRADAS_DIA = int(os.environ.get("CRUCES_MIRADAS_DIA", "300"))   # el reparto completo está en motor/presupuesto.py
 PAGINAS_TIPO = 5          # hasta 200 productos por tipo
 REPETIR_DIAS = 3          # cada cuánto se vuelven a traer los videos de un tipo
@@ -43,12 +45,11 @@ CREATE TABLE IF NOT EXISTS bm.album_avance (tipo text, lado text, pagina int NOT
 ALTER TABLE bm.album_cj ADD COLUMN IF NOT EXISTS vueltas int NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS bm.cruces (cj text, tt text, igual text NOT NULL, parecido real, creado timestamptz NOT NULL DEFAULT clock_timestamp(), PRIMARY KEY (cj, tt));
 """
-PROMPT = """La imagen 1 es {que}. Las imágenes 2 a {n} son fotos de productos de un proveedor.
-¿Cuáles de esas fotos son EXACTAMENTE el producto que se muestra en la imagen 1 (misma forma, mismo diseño, mismas partes y mismo número de
-niveles o piezas; puede verse en uso, de otro ángulo o en otro color)? Uno que solo hace lo mismo pero se ve distinto NO cuenta. Si en la imagen
-1 no se ve un producto con claridad, no marques ninguno.
-Responde SOLO JSON {{"iguales": [números de imagen], "probables": [números de imagen]}}."""
-QUE = {"p": "la foto de una publicación de una tienda", "v": "un cuadro de un video"}
+PROMPT = """Each image is one numbered PAIR. Left: a TikTok Shop photo or a video frame. Right: a supplier's catalog photo.
+For each pair decide if BOTH sides show exactly the same product model: same shape, same design, same parts, same number of tiers or pieces.
+Different angle, background, light or color is fine. A similar product that does the same job but looks different is NOT the same.
+If the left side does not clearly show a product, it is NOT the same.
+Answer ONLY JSON: {"same": [pair numbers], "unsure": [pair numbers]}"""
 
 
 def _j(x):
@@ -57,7 +58,7 @@ def _j(x):
 
 def tipos():
     from trabajador import busqueda_exacta as be
-    return list(dict.fromkeys(be.CONSULTAS_MAS + be.CONSULTAS_35))
+    return list(dict.fromkeys(be.CONSULTAS_MAS + be.CONSULTAS_35 + be.CONSULTAS_CERCA))
 
 
 # ---------- lado A: productos de CJ ----------
@@ -230,7 +231,6 @@ def cruzar(db, hasta, mismos=None, bajar=None, maximo=MIRADAS, pausa=45):
     """Lo nuevo de cada lado contra todo lo del otro. (miradas, cruces nuevos). Una pareja ya mirada no se vuelve a mirar."""
     import numpy as np
     import ia
-    from trabajador import video_del_producto as vdp
     cj = db.execute("SELECT id, img, vec, extract(epoch FROM creado)::float8 FROM bm.album_cj WHERE estado='' AND vec IS NOT NULL ORDER BY id").fetchall()
     ult = max((c[3] for c in cj), default=0)
     tt = db.execute("SELECT id, clase, vecs, coalesce(extract(epoch FROM mirado)::float8, 0) FROM bm.album_tt WHERE vecs IS NOT NULL AND (mirado IS NULL OR extract(epoch FROM mirado)::float8 < %s)", (ult,)).fetchall()
@@ -246,45 +246,116 @@ def cruzar(db, hasta, mismos=None, bajar=None, maximo=MIRADAS, pausa=45):
             pend.append((float(s[top[0]]), i, clase, top, s))
         else:
             db.execute("UPDATE bm.album_tt SET mirado=clock_timestamp() WHERE id=%s", (i,))
-    miradas = nuevos = seguidas = 0
     maximo = min(maximo, MIRADAS_DIA - miradas_hoy(db))
-    for _, i, clase, top, s in sorted(pend, key=lambda x: -x[0]):
-        if miradas >= maximo or time.time() > hasta or ia.sin_vista():
-            break
-        ya = {r[0] for r in db.execute("SELECT cj FROM bm.cruces WHERE tt=%s", (i,)).fetchall()} if clase == "p" else \
-             {r[0] for r in db.execute("SELECT cj FROM bm.cruces WHERE tt=%s AND igual<>'no'", (i,)).fetchall()}   # con cuadros nuevos sí se mira otra vez
-        top = [k for k in top if cj[k][0] not in ya][:7]
-        fotos = [(bajar or ia.bajar_imagen)(cj[k][1]) for k in top]
-        foto = db.execute("SELECT foto FROM bm.album_tt WHERE id=%s", (i,)).fetchone()[0]
-        for intento in range(3):   # 24-dic: antes, al primer tropiezo de la IA se dejaba de cruzar hasta la otra vuelta
-            ciegas = vdp.DETALLE.get("fotos sin IA", 0)
-            m = (mismos or (lambda a, b, que: vdp.mismos(a, b, que, prompt=PROMPT)))(bytes(foto), fotos, QUE[clase]) if top else {}
-            ciega = vdp.DETALLE.get("fotos sin IA", 0) > ciegas
-            if not ciega or ia.sin_vista() or time.time() + pausa > hasta:
+    cuenta = {"miradas": 0, "nuevos": 0, "fallas": 0}
+    fotos_cj, cola, faltan = {}, [], {}
+
+    def guarda(i, k, igual, s):
+        cuenta["nuevos"] += igual != "no"
+        db.execute("INSERT INTO bm.cruces (cj, tt, igual, parecido) VALUES (%s,%s,%s,%s) ON CONFLICT (cj, tt) DO UPDATE SET igual=EXCLUDED.igual, parecido=EXCLUDED.parecido, creado=clock_timestamp()",
+                   (cj[k][0], i, igual, float(s)))
+
+    def listo(i):
+        db.execute("UPDATE bm.album_tt SET mirado=clock_timestamp() WHERE id=%s", (i,))
+
+    def preguntar():
+        """Las parejas que esperan, en una sola pregunta. False = la IA no contesta: nada se guarda y quedan para después."""
+        grupo = cola[:POR_PREGUNTA]
+        r = None
+        for _ in range(3):
+            r = (mismos or parejas)([(x[2], x[3]) for x in grupo])
+            if r is not None or ia.sin_vista() or time.time() + pausa > hasta:
                 break
             time.sleep(pausa)
-        if ciega:   # sin IA no se guarda ningún cruce: esa pareja queda para después y se sigue con la siguiente
-            seguidas += 1
-            if seguidas >= 3:
-                break
+        if r is None:
+            return False
+        del cola[:POR_PREGUNTA]
+        cuenta["miradas"] += 1
+        db.execute("INSERT INTO bm.album_avance (tipo, lado, creditos) VALUES (%s,'ia',1) ON CONFLICT (tipo, lado) DO UPDATE SET creditos=bm.album_avance.creditos + 1", (_dia_ia(),))
+        for n, (i, k, _, _, sk) in enumerate(grupo):
+            guarda(i, k, r.get(n, "no"), sk)
+            faltan[i] -= 1
+            if not faltan[i]:
+                listo(i)
+        return True
+    vivo = True
+    # primero las publicaciones de tienda (una igual trae todos sus videos de afiliadas) y, en cada clase, las que más se parecen
+    for _, i, clase, top, s in sorted(pend, key=lambda x: (x[2] != "p", -x[0])):
+        if cuenta["miradas"] >= maximo or time.time() > hasta or ia.sin_vista():
+            break
+        ya = {r[0] for r in db.execute("SELECT cj FROM bm.cruces WHERE tt=%s" + ("" if clase == "p" else " AND igual<>'no'"), (i,)).fetchall()}   # con cuadros nuevos sí se mira otra vez
+        top = [k for k in top if cj[k][0] not in ya][:CANDIDATOS]
+        foto = bytes(db.execute("SELECT foto FROM bm.album_tt WHERE id=%s", (i,)).fetchone()[0])
+        for k in top:
+            if k not in fotos_cj:
+                fotos_cj[k] = (bajar or ia.bajar_imagen)(cj[k][1])
+        top = [k for k in top if fotos_cj[k]]
+        gemela = next((k for k in top if misma_foto(foto, fotos_cj[k])), None)
+        if gemela is not None:   # es literalmente la misma foto del fabricante: no hace falta preguntarle a nadie
+            guarda(i, gemela, "igual", s[gemela])
+            top = []
+        if not top:
+            listo(i)
             continue
-        seguidas = 0
-        if top:
-            miradas += 1
-            db.execute("INSERT INTO bm.album_avance (tipo, lado, creditos) VALUES (%s,'ia',1) ON CONFLICT (tipo, lado) DO UPDATE SET creditos=bm.album_avance.creditos + 1", (_dia_ia(),))
-        for j, k in enumerate(top):
-            if fotos[j]:
-                igual = m.get(j, "no")
-                nuevos += igual != "no"
-                db.execute("INSERT INTO bm.cruces (cj, tt, igual, parecido) VALUES (%s,%s,%s,%s) ON CONFLICT (cj, tt) DO UPDATE SET igual=EXCLUDED.igual, parecido=EXCLUDED.parecido, creado=clock_timestamp()",
-                           (cj[k][0], i, igual, float(s[k])))
-        db.execute("UPDATE bm.album_tt SET mirado=clock_timestamp() WHERE id=%s", (i,))
-    return miradas, nuevos
+        faltan[i] = len(top)
+        cola += [(i, k, foto, fotos_cj[k], s[k]) for k in top]
+        while len(cola) >= POR_PREGUNTA and vivo and cuenta["miradas"] < maximo:
+            vivo = preguntar()
+        if not vivo:
+            break
+    while cola and vivo and cuenta["miradas"] < maximo and time.time() < hasta:
+        vivo = preguntar()
+    return cuenta["miradas"], cuenta["nuevos"]
+
+
+def _huella_foto(b):
+    """64 bits de la foto: dos copias de la misma imagen, aunque cambien de tamaño o compresión, dan casi los mismos."""
+    import io
+    import numpy as np
+    from PIL import Image
+    a = np.asarray(Image.open(io.BytesIO(b)).convert("L").resize((9, 8)), dtype=np.int16)
+    return a[:, 1:] > a[:, :-1], float(a.std())
+
+
+def misma_foto(a, b):
+    """¿Es la misma foto? Las tiendas de TikTok suelen usar la del fabricante. Una imagen lisa no cuenta."""
+    try:
+        (x, sx), (y, sy) = _huella_foto(a), _huella_foto(b)
+        return sx > 12 and sy > 12 and int((x != y).sum()) <= 3
+    except Exception:
+        return False
+
+
+def _pareja(a, b, n, lado=384):
+    import io
+    from PIL import Image, ImageDraw
+    c = Image.new("RGB", (lado * 2 + 12, lado + 40), "white")
+    for k, x in enumerate((a, b)):
+        im = Image.open(io.BytesIO(x)).convert("RGB")
+        im.thumbnail((lado, lado))
+        c.paste(im, (k * (lado + 12) + (lado - im.width) // 2, 40 + (lado - im.height) // 2))
+    ImageDraw.Draw(c).text((6, 4), f"PAIR {n}", fill="red", font_size=30)
+    o = io.BytesIO()
+    c.save(o, "JPEG", quality=88)
+    return o.getvalue()
+
+
+def parejas(ps):
+    """{índice: 'igual' | 'probable'} de varias parejas en UNA pregunta; None si ninguna IA contestó."""
+    import base64
+    import ia
+    partes = [{"text": PROMPT}] + [{"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(_pareja(a, b, n + 1)).decode()}} for n, (a, b) in enumerate(ps)]
+    for m in ia.turno(ia.GEMINI_VISION):
+        o = ia.limpiar_json(ia._gemini(m, partes, timeout=90))
+        if isinstance(o, dict) and ("same" in o or "unsure" in o):
+            num = lambda xs: {int(x) - 1 for x in xs or [] if str(x).strip().isdigit() and 0 < int(x) <= len(ps)}
+            return {**{n: "probable" for n in num(o.get("unsure"))}, **{n: "igual" for n in num(o.get("same"))}}
+    return None
 
 
 # ---------- los cruces guardados ----------
 LISTO = ("SELECT x.cj FROM bm.cruces x JOIN bm.album_tt t ON t.id=x.tt JOIN bm.album_cj c ON c.id=x.cj WHERE c.estado='' AND c.envio AND x.igual<>'no' GROUP BY x.cj, c.enviado "
-         "HAVING (count(*) FILTER (WHERE t.clase='p' AND x.igual='igual') >= 1 OR count(*) FILTER (WHERE t.clase='v') >= 2) AND (c.enviado IS NULL OR max(x.creado) > c.enviado)")
+         "HAVING (count(*) FILTER (WHERE t.clase='p' AND x.igual='igual') >= 1 OR count(*) FILTER (WHERE t.clase='v') >= 1) AND (c.enviado IS NULL OR max(x.creado) > c.enviado)")
 
 
 def cuantos(db):
