@@ -252,3 +252,9 @@ def test_stock_segun_los_videos_y_aliexpress_de_respaldo():
     base = {"fuente": "AliExpress", "origen": "US", "costo": 12.0, "envio": 6.0, "dias_max": 13, "stock": 500}
     assert pr.cuentas(base, {"precio": 40})[0] is None  # de principal, 7 días
     assert pr.cuentas(base, {"precio": 40, "plazo_us": pr.RESPALDO_DIAS_US})[0]["ganancia"] >= 20  # de respaldo, sí
+
+
+def test_orden_primero_eeuu_hasta_25_luego_caros_y_china_de_ultimo():
+    p = lambda i, pais, costo=None, intento=1: {"id": i, "intento": intento, "fijo": {"pais": pais, "costo_lista": costo}}
+    xs = [p("china", "CN", 6), p("repetido", "US", 9, 2), p("caro", "US", 44.8), p("viejo", "US"), p("justo", "US", 25), p("barato", "US", 12.5)]
+    assert [x["id"] for x in sorted(xs, key=be.turno_de)] == ["justo", "barato", "caro", "viejo", "china", "repetido"]   # nada se pierde
