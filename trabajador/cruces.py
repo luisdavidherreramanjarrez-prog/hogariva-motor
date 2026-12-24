@@ -24,6 +24,7 @@ sys.path.insert(0, str(RAIZ / "motor"))
 META_CRUCES = int(os.environ.get("CRUCES_META", "30"))      # productos con cruce esperando: con esto se detiene
 CREDITOS_DIA = int(os.environ.get("CRUCES_CREDITOS_DIA", "500"))   # 24-dic: quedaban 23.292 y el día que más se gastó fueron 98: lo que falta es material, no créditos
 CREDITOS_MIN = 300
+DIRECTO_DIA = int(os.environ.get("CRUCES_DIRECTO_DIA", "2000"))   # productos de CJ que se buscan uno por uno en TikTok Shop al día (1 crédito cada uno)
 MIRADAS = 120             # preguntas a la IA por vuelta, de POR_PREGUNTA parejas cada una
 MIRADAS_DIA_BOLSA = 700   # con la bolsa de pago encendida
 POR_PREGUNTA = 8          # medido el 24-dic: 38 parejas en 5 preguntas, 31 aciertos y ningún falso igual
@@ -198,6 +199,98 @@ def llenar_tt(db, hasta, traer=None, huellas=None, bajar=None):
     return nuevos
 
 
+def frase_directa(titulo):
+    """El título de CJ sin relleno: lo que va antes de la primera coma o guion, 8 palabras como mucho."""
+    import re
+    t = re.sub(r"\(.*?\)|\[.*?\]", " ", str(titulo or ""))
+    partes = [x.strip() for x in re.split(r"[,;:|]| - | – ", t) if x.strip()]
+    t = partes[0] if partes and len(partes[0].split()) >= 3 else " ".join(partes[:2])
+    return " ".join(re.sub(r"[^\w\s&'/.-]", " ", t).split()[:8])
+
+
+def directo(db, hasta, buscar=None, huellas=None, bajar=None):
+    """El camino corto (24-dic, Luis: "que busque directamente"): cada producto de CJ se busca por su nombre en TikTok Shop. Allá la publicación ya trae
+    sus videos, así que si la foto es del mismo producto, los videos también. Solo se guardan las publicaciones que se parecen a ESE producto y venden.
+    (productos buscados, publicaciones guardadas)."""
+    import clip_memoria
+    import ia
+    import numpy as np
+    from concurrent.futures import ThreadPoolExecutor
+    from trabajador import video_del_producto as vdp
+    n = entran = 0
+    libres = DIRECTO_DIA - db.execute("SELECT count(*) FROM bm.album_avance WHERE lado='dir' AND visto > now() - interval '24 hours'").fetchone()[0]
+    filas = db.execute("SELECT c.id, c.datos->>'titulo', c.vec FROM bm.album_cj c WHERE c.estado='' AND c.vec IS NOT NULL AND c.envio IS NOT FALSE "
+                       "AND NOT EXISTS (SELECT 1 FROM bm.album_avance a WHERE a.lado='dir' AND a.tipo=c.id) "
+                       "ORDER BY coalesce(c.costo, 99) > 25, coalesce((c.datos->'fijo'->>'tiendas')::int, 0) DESC, c.id LIMIT %s", (max(0, libres),)).fetchall()
+    vistas = set()
+    for cj, titulo, vec in filas:
+        quedan = vdp.DETALLE.get("créditos que quedan")
+        if time.time() > hasta or quedan is not None and quedan < CREDITOS_MIN:
+            break
+        q = frase_directa(titulo)
+        pubs = []
+        if q.lower() not in vistas and len(q.split()) >= 2:   # dos vendedores con el mismo nombre: una sola búsqueda
+            vistas.add(q.lower())
+            try:
+                pubs = (buscar or vdp.shop_buscar)(q, "US")
+            except Exception as e:
+                print("directo:", str(e)[:120], flush=True)
+                break
+        n += 1
+        pubs = [x for x in pubs if (x.get("vendidos") or 0) >= 200]
+        ya = {i for (i,) in db.execute("SELECT id FROM bm.album_tt WHERE id = ANY(%s)", ([f"p:{x['id']}" for x in pubs],)).fetchall()}
+        pubs = [x for x in pubs if f"p:{x['id']}" not in ya]
+        if pubs:
+            with ThreadPoolExecutor(8) as ex:
+                fotos = list(ex.map(lambda x: (bajar or ia.bajar_imagen)(x["img"]), pubs))
+            con = [(x, b) for x, b in zip(pubs, fotos) if b]
+            vs = (huellas or clip_memoria.huellas)([b for _, b in con]) if con else []
+            if vs is None:
+                break
+            for (x, b), v in zip(con, vs):
+                if v and float(np.dot(np.array(v, dtype=np.float32), np.array(vec, dtype=np.float32))) >= SE_PARECE["p"]:
+                    entran += 1
+                    db.execute("INSERT INTO bm.album_tt (id, clase, tipo, url, vistas, datos, foto, vecs) VALUES (%s,'p',%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                               (f"p:{x['id']}", q, x["url"], x.get("vendidos") or 0, json.dumps(x, ensure_ascii=False, default=str), clip_memoria.chica(b, 512), v))
+        db.execute("INSERT INTO bm.album_avance (tipo, lado, creditos) VALUES (%s,'dir',1) ON CONFLICT DO NOTHING", (cj,))
+    return n, entran
+
+
+def rescatar(db, maximo=80):
+    """Una sola vez (24-dic): los productos de CJ de corridas anteriores que cayeron teniendo videos buenos, porque antes se pedían 2 o 3, o calidad 7 aun
+    con más de un millón de vistas. Entran al álbum con esos videos y vuelven al examen."""
+    from trabajador import ensayo_usa as eu, nota_video as nv
+    if not db.execute("INSERT INTO bm.album_avance (tipo, lado) VALUES ('rescate-24dic', 'nota') ON CONFLICT DO NOTHING RETURNING 1").fetchone():
+        return 0
+    hall = {}
+    for (v,) in db.execute("SELECT DISTINCT version FROM bm.ensayo_shop WHERE version LIKE 'x202612%%' AND clave='__productos__'").fetchall():
+        d = {c: _j(x) for c, x in db.execute("SELECT clave, datos FROM bm.ensayo_shop WHERE version=%s", (v,)).fetchall()}
+        for p in d["__productos__"]:
+            x = d.get(p.get("nombre")) or {}
+            if (p.get("fijo") or {}).get("fuente") != "CJ" or x.get("valido") or not isinstance(x, dict):
+                continue
+            for z in x.get("videos") or []:
+                m, vistas, motivo = z.get("medidas") or {}, z.get("vistas") or 0, str(z.get("motivo") or "")
+                calidad = motivo.startswith("calidad visual") and (m.get("calidad_visual") or 0) >= nv.piso_calidad(vistas)
+                if vistas >= nv.PISO_VISTAS and z.get("igual") != "no" and z.get("url") and (z.get("ganador") or not motivo or calidad or motivo.startswith((eu.A_MEDIAS, "no se pudo"))):
+                    hall.setdefault(str(p["id"]), (p, {}))[1][z["url"]] = z
+    n = 0
+    for cj, (p, vs) in sorted(hall.items(), key=lambda h: (-max(z.get("igual") == "si" for z in h[1][1].values()), -max(z.get("vistas") or 0 for z in h[1][1].values())))[:maximo]:
+        f = p["fijo"]
+        db.execute("INSERT INTO bm.album_cj (id, tipo, img, pais, costo, datos) VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                   (cj, p.get("consulta"), p["img"], f.get("pais"), f.get("costo_lista"), json.dumps({k: x for k, x in p.items() if k not in ("ops", "hermanos_tipo", "videos_tipo", "intento")}, ensure_ascii=False, default=str)))
+        n += 1
+        for u, z in vs.items():
+            m = z.get("medidas") or {}
+            vid = u.rstrip("/").rsplit("/", 1)[-1]
+            dato = {"id": vid, "video_id": vid, "url": u, "play_count": z.get("vistas") or 0, "share_count": m.get("compartidos"), "title": z.get("texto") or "", "author": {"unique_id": z.get("autor") or ""},
+                    "create_time": int(time.time() - m["dias"] * 86400) if m.get("dias") is not None else 0}
+            db.execute("INSERT INTO bm.album_tt (id, clase, url, vistas, datos, mirado, cuadros) VALUES (%s,'v',%s,%s,%s,clock_timestamp(),true) ON CONFLICT DO NOTHING",
+                       (f"v:{vid}", u, dato["play_count"], json.dumps(dato, ensure_ascii=False)))
+            db.execute("INSERT INTO bm.cruces (cj, tt, igual) VALUES (%s,%s,'igual') ON CONFLICT (cj, tt) DO UPDATE SET igual='igual', creado=clock_timestamp()", (cj, f"v:{vid}"))
+    return n
+
+
 def mas_cuadros(db, hasta, maximo=15, cuadros=None, huellas=None):
     """Videos cuya portada no cruzó con nada (muchas ponen la cara): 2 cuadros del video. Gratis."""
     import clip_memoria
@@ -303,7 +396,8 @@ def cruzar(db, hasta, mismos=None, bajar=None, maximo=MIRADAS, pausa=45):
     hilos = lambda: HILOS if ia.buenos_agotados() and ia.puede_pagar() else 1
     vivo = True
     # primero los videos, que ya tienen las vistas; después las publicaciones de tienda, y en cada clase las que más se parecen
-    for _, i, clase, top, s in sorted(pend, key=lambda x: (x[2] != "v", -x[0])):
+    for _, i, clase, top, s in sorted(pend, key=lambda x: (not (x[2] == "p" and x[0] >= 0.85), x[2] != "v", -x[0])):   # una publicación casi idéntica trae todos sus videos: va antes
+       
         if cuenta["miradas"] >= maximo or time.time() > hasta or ia.sin_vista():
             break
         ya = {r[0] for r in db.execute("SELECT cj FROM bm.cruces WHERE tt=%s" + ("" if clase == "p" else " AND igual<>'no'"), (i,)).fetchall()}   # con cuadros nuevos sí se mira otra vez
@@ -524,7 +618,7 @@ def estado(db):
             "publicaciones_guardadas": f("SELECT count(*) FROM bm.album_tt WHERE clase='p'"), "parejas_miradas": f("SELECT count(*) FROM bm.cruces"),
             "cruces_encontrados": f("SELECT count(*) FROM bm.cruces WHERE igual<>'no'"), "productos_con_cruce": f("SELECT count(DISTINCT cj) FROM bm.cruces WHERE igual<>'no'"),
             "llegan_en_7_dias": f("SELECT count(*) FROM bm.album_cj WHERE envio"), "miradas_hoy": miradas_hoy(db), "por_mirar": f("SELECT count(*) FROM bm.album_tt WHERE mirado IS NULL AND vecs IS NOT NULL"),
-            "dudosas": f("SELECT count(*) FROM bm.cruces WHERE igual='probable'"), "listos_esperando_revision": cuantos(db), "se_detiene_con": META_CRUCES}
+            "buscados_directo": f("SELECT count(*) FROM bm.album_avance WHERE lado='dir'"), "dudosas": f("SELECT count(*) FROM bm.cruces WHERE igual='probable'"), "listos_esperando_revision": cuantos(db), "se_detiene_con": META_CRUCES}
 
 
 def devolver(db):
@@ -556,9 +650,10 @@ def vuelta(db):
     db.execute(SQL)
     t0 = time.time()
     fin = t0 + MINUTOS * 60
-    comprobar_envio(db, t0 + 240)
     devolver(db)
     soltar(db)
+    rescatar(db)
+    comprobar_envio(db, time.time() + 240)
     r = {"videos_sumados": sumar_videos(db), "miradas": 0, "cruces": 0}
     if _alto(db):
         return {**r, "nota": _alto(db)}
@@ -581,7 +676,7 @@ def llenar(db):
     db.execute(SQL)
     if _alto(db):
         return {"nota": _alto(db)}
-    return {"tiktok": llenar_tt(db, time.time() + 600), "cj": llenar_cj(db, time.time() + 480)}
+    return {"directo": directo(db, time.time() + 900), "tiktok": llenar_tt(db, time.time() + 300), "cj": llenar_cj(db, time.time() + 480)}
 
 
 def fondo(que=None, candado=None):

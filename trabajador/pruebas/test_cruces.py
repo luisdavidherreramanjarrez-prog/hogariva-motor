@@ -228,13 +228,15 @@ def test_mas_temas_para_la_misma_clienta():
     assert len(qs) >= 160 and not any(w in q for q in be.CONSULTAS_CERCA for w in ("baby", "kids", "toy", "electric", "cream", "serum"))
 
 
-def test_primero_los_videos_que_ya_tienen_vistas(db):
+@pytest.mark.parametrize("parecido,clase", [(0.99, "p"), (0.80, "v")])
+def test_primero_la_publicacion_casi_identica_y_luego_los_videos(db, parecido, clase):
     _cj(db, [P(i) for i in range(6)])
     _tt(db, [{"id": "s2", "url": "s2", "img": "pub2", "vendidos": 900, "precio": 20.0}, {"id": "s3", "url": "s3", "img": "cov3", "vendidos": 4, "precio": 20.0}], [V(1)])
+    db.execute("UPDATE bm.album_tt SET vecs = %s WHERE id='p:s2'", ([x * parecido for x in EJE(2)],))
     vistas = []
     CRUZAR(db, lambda ps: vistas.extend(a for a, _ in ps) or {})
     assert len(vistas) == 2                      # la que casi no vende ni se mira
-    primero = db.execute("SELECT foto FROM bm.album_tt WHERE clase='v'").fetchone()[0]
+    primero = db.execute("SELECT foto FROM bm.album_tt WHERE clase=%s AND vistas >= 200", (clase,)).fetchone()[0]
     assert vistas[0] == bytes(primero)
 
 
@@ -311,3 +313,39 @@ def test_seis_preguntas_a_la_vez_y_lo_que_no_contesta_vuelve(db, monkeypatch):
 def test_calidad_6_solo_con_mas_de_un_millon():
     from trabajador import nota_video as nv
     assert nv.piso_calidad(2_915_294) == 6 and nv.piso_calidad(900_000) == 7 and nv.piso_calidad(None) == 7
+
+
+def test_directo_guarda_solo_lo_que_se_parece_y_vende(db, monkeypatch):
+    _cj(db, [P(1), P(2)])
+    pub = lambda i, img, n: {"id": i, "url": i, "img": img, "vendidos": n, "titulo": "x"}
+    pedidas = []
+
+    def buscar(q, region):
+        pedidas.append(q)
+        return [pub("a" + q[-1], "cj" + q[-1], 900), pub("b" + q[-1], "cj" + q[-1], 5), pub("c" + q[-1], "cj9", 900)]
+    assert cr.directo(db, time.time() + 60, buscar=buscar, huellas=_huellas, bajar=FOTO.get) == (2, 2)
+    assert sorted(pedidas) == ["Rack 1", "Rack 2"]
+    assert cr.directo(db, time.time() + 60, buscar=lambda *a: 1 / 0) == (0, 0)      # cada producto se busca una sola vez
+    assert cr.frase_directa("Black Quilted Mattress Pad, Deep Pocket Up To 21 Inches (new)") == "Black Quilted Mattress Pad"
+    monkeypatch.setattr(cr, "DIRECTO_DIA", 2)
+    _cj2 = db.execute("INSERT INTO bm.album_cj (id, tipo, img, datos, vec) VALUES ('cj:7','t','i','{\"titulo\": \"Rack 7\"}',%s)", (EJE(7),))
+    assert cr.directo(db, time.time() + 60, buscar=lambda *a: 1 / 0) == (0, 0)      # tope del día
+
+
+def test_rescata_los_que_cayeron_por_pedir_mas_videos(db):
+    import json
+    pon = lambda c, d: db.execute("INSERT INTO bm.ensayo_shop (version, clave, orden, datos) VALUES ('x20261224000000b',%s,0,%s)", (c, json.dumps(d)))
+    db.execute("DELETE FROM bm.ensayo_shop WHERE version='x20261224000000b'")
+    pon("__productos__", [{**P(i), "nombre": f"r{i}"} for i in range(1, 6)])
+    v = lambda i, **k: {"url": f"https://t/v/{i}", "vistas": 90_000, "autor": "a", "medidas": {"nota": 80, "dias": 5}, **k}
+    pon("r1", {"valido": False, "videos": [v(1, ganador=True, igual="si")]})
+    pon("r2", {"valido": False, "videos": [v(2, motivo="calidad visual 6: x", vistas=2_000_000, medidas={"calidad_visual": 6})]})
+    pon("r3", {"valido": False, "videos": [v(3, motivo="calidad visual 6: x", medidas={"calidad_visual": 6})]})
+    pon("r4", {"valido": False, "videos": [v(4, ganador=False, igual="no", motivo="no es exactamente")]})
+    pon("r5", {"valido": True, "videos": [v(5, ganador=True, igual="si")]})
+    assert cr.rescatar(db) == 2 and cr.rescatar(db) == 0
+    cr.comprobar_envio(db, time.time() + 60, llega=lambda pid: "3-5")
+    assert cr.cuantos(db) == 2
+    ps = cr.listos(db, filtrar=lambda xs: [{**x, "nombre": x["titulo"], "en": x["titulo"]} for x in xs])
+    assert {p["id"] for p in ps} == {"cj:1", "cj:2"} and all(p["videos_tipo"][0]["play_count"] >= 90_000 for p in ps)
+    db.execute("DELETE FROM bm.ensayo_shop WHERE version='x20261224000000b'")
