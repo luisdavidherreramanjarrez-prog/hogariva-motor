@@ -18,6 +18,7 @@ sys.path.insert(0, str(RAIZ / "motor"))
 
 SALE_DE = 200007763      # propiedad "Ships From" de AliExpress
 MAX_DIAS_US = 7          # 23-dic (Luis, 15:50): "lo único, envío de menos de 7 días". CJ en EE. UU. llega en 3 a 7; AliExpress promete 12 o 13 y queda fuera
+RESPALDO_DIAS_US = 14    # 24-dic (Luis: "varios proveedores, como AliExpress"): de respaldo, si el principal se agota, vale AliExpress en EE. UU.; la página cambia el plazo sola
 AE_US_MINIMO = 12        # lo más rápido que promete AliExpress en EE. UU. (87 envíos medidos): con menos días permitidos ni se consulta
 MIRAR = 12               # vendedores del mismo producto a los que se les piden detalle y envío
 RESPALDOS = 1             # 23-dic, 14:57 (Luis: "hay que validar con facilidad"): 1 proveedor de respaldo del mismo producto exacto (antes 2)
@@ -49,8 +50,9 @@ def cuentas(base, p):
         return None, "el proveedor no dice el precio"
     if base.get("stock") is not None and base["stock"] < eu.STOCK_MIN_ENTRADA:
         return None, "sin stock suficiente"
-    if (base.get("dias_max") or 99) > (MAX_DIAS_US if us else eu.MAX_DIAS_CN):
-        return None, f"el envío desde {'EE. UU.' if us else 'China'} tarda más de {MAX_DIAS_US if us else eu.MAX_DIAS_CN} días"
+    plazo = (p.get("plazo_us") or MAX_DIAS_US) if us else eu.MAX_DIAS_CN
+    if (base.get("dias_max") or 99) > plazo:
+        return None, f"el envío desde {'EE. UU.' if us else 'China'} tarda más de {plazo} días"
     pv, tk = dict(base), float(p.get("precio") or 0)
     eu._ganancia(pv, tk, pv["costo"], pv["envio"], not us)
     if not tk:  # sin precio de referencia no se inventa uno: el que deja la ganancia
