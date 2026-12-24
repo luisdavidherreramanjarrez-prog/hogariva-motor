@@ -14,6 +14,8 @@ def _parametros_de_antes(monkeypatch):
     monkeypatch.setattr(nv, "PISO_VISTAS", 100_000)
     monkeypatch.setattr(proveedores, "MAX_DIAS_US", 14)
     monkeypatch.setattr(be, "REVISION", "x20261221000000b")
+    monkeypatch.setattr(be, "PRECIO_MIN", 15.0)
+    monkeypatch.setattr(be, "COMPARAR_COSTO", True)
     monkeypatch.setattr(be, "NO_ANTES", be.dt.datetime(2026, 1, 1, tzinfo=be.dt.timezone.utc))
 
 
