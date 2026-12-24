@@ -77,7 +77,8 @@ def test_kit_incompleto_no_es_el_mismo_producto():
 
 
 @pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="sin Postgres")
-def test_llena_respaldos_sin_tocar_nada_mas():
+def test_llena_respaldos_sin_tocar_nada_mas(monkeypatch):
+    monkeypatch.setattr(rs, "POR_CORRIDA", 2)
     import psycopg
     with psycopg.connect(host="/tmp/pgt", port=55432, dbname="hogariva", user="hogariva", autocommit=True) as db:
         db.execute("CREATE SCHEMA IF NOT EXISTS bm")

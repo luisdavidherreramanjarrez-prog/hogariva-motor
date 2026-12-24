@@ -18,6 +18,28 @@ def _chica(b, lado=336):
     return base64.b64encode(o.getvalue()).decode()
 
 
+def chica(b, lado=336):
+    """La foto achicada, en JPEG."""
+    return base64.b64decode(_chica(b, lado))
+
+
+def huellas(fotos, url=None):
+    """La huella (512 números) de cada foto, None en la que no se pudo; None si el servicio no contesta."""
+    try:
+        out = []
+        for k in range(0, len(fotos), 40):
+            r = requests.post((url or os.environ.get("MEMORIA_URL", "http://memoria:8400")) + "/huellas", timeout=300,
+                              json={"fotos": ["data:image/jpeg;base64," + _chica(b) for b in fotos[k:k + 40]]})
+            if r.status_code != 200:
+                print("comparador propio: HTTP", r.status_code, flush=True)
+                return None
+            out += r.json()["vecs"]
+        return out
+    except Exception as e:
+        print("comparador propio:", str(e)[:100], flush=True)
+        return None
+
+
 def parecido(ref, imgs, url=None):
     """[0 a 1 o None] por foto, o None si el servicio no contesta."""
     try:
@@ -30,6 +52,23 @@ def parecido(ref, imgs, url=None):
                 return None
             out += ps
         return out if any(p is not None for p in out) else None
+    except Exception as e:
+        print("comparador propio:", str(e)[:100], flush=True)
+        return None
+
+
+def matriz(a, b, url=None):
+    """[[0 a 1 o None]]: cada foto de a contra cada una de b; None si el servicio no contesta."""
+    try:
+        d = lambda x: "data:image/jpeg;base64," + _chica(x)
+        cols, out = [d(x) for x in b[:120]], []
+        for k in range(0, len(a), 60):
+            r = requests.post((url or os.environ.get("MEMORIA_URL", "http://memoria:8400")) + "/matriz", timeout=600, json={"a": [d(x) for x in a[k:k + 60]], "b": cols})
+            if r.status_code != 200:
+                print("comparador propio: HTTP", r.status_code, flush=True)
+                return None
+            out += r.json()["matriz"]
+        return out if len(out) == len(a) and any(x is not None for f in out for x in f) else None
     except Exception as e:
         print("comparador propio:", str(e)[:100], flush=True)
         return None

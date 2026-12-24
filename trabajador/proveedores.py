@@ -18,6 +18,7 @@ sys.path.insert(0, str(RAIZ / "motor"))
 
 SALE_DE = 200007763      # propiedad "Ships From" de AliExpress
 MAX_DIAS_US = 7          # 23-dic (Luis, 15:50): "lo único, envío de menos de 7 días". CJ en EE. UU. llega en 3 a 7; AliExpress promete 12 o 13 y queda fuera
+RESPALDO_DIAS_US = 14    # 24-dic (Luis: "varios proveedores, como AliExpress"): de respaldo, si el principal se agota, vale AliExpress en EE. UU.; la página cambia el plazo sola
 AE_US_MINIMO = 12        # lo más rápido que promete AliExpress en EE. UU. (87 envíos medidos): con menos días permitidos ni se consulta
 MIRAR = 12               # vendedores del mismo producto a los que se les piden detalle y envío
 RESPALDOS = 1             # 23-dic, 14:57 (Luis: "hay que validar con facilidad"): 1 proveedor de respaldo del mismo producto exacto (antes 2)
@@ -49,8 +50,9 @@ def cuentas(base, p):
         return None, "el proveedor no dice el precio"
     if base.get("stock") is not None and base["stock"] < eu.STOCK_MIN_ENTRADA:
         return None, "sin stock suficiente"
-    if (base.get("dias_max") or 99) > (MAX_DIAS_US if us else eu.MAX_DIAS_CN):
-        return None, f"el envío desde {'EE. UU.' if us else 'China'} tarda más de {MAX_DIAS_US if us else eu.MAX_DIAS_CN} días"
+    plazo = (p.get("plazo_us") or MAX_DIAS_US) if us else eu.MAX_DIAS_CN
+    if (base.get("dias_max") or 99) > plazo:
+        return None, f"el envío desde {'EE. UU.' if us else 'China'} tarda más de {plazo} días"
     pv, tk = dict(base), float(p.get("precio") or 0)
     eu._ganancia(pv, tk, pv["costo"], pv["envio"], not us)
     if not tk:  # sin precio de referencia no se inventa uno: el que deja la ganancia
@@ -343,7 +345,7 @@ def usa_ae():
     return MAX_DIAS_US >= AE_US_MINIMO or eu.MAX_DIAS_CN >= AE_CN_MINIMO
 
 
-def catalogo(consultas, tok, ya=frozenset(), por_consulta=5, cj_get=None, buscar_ae=None, pagina=None):
+def catalogo(consultas, tok, ya=frozenset(), por_consulta=5, cj_get=None, buscar_ae=None, pagina=None, paises=("US", "CN")):
     """Lo más vendido de cada búsqueda que YA está en bodega de EE. UU. (AliExpress y CJ) o en CJ China (llega en 7 días). Gratis."""
     import ae_colombia
     import aliexpress
@@ -360,9 +362,9 @@ def catalogo(consultas, tok, ya=frozenset(), por_consulta=5, cj_get=None, buscar
                 n += 1
                 out.setdefault(f"ae:{c['pid']}", {"consulta": q, "titulo": c["nombre"], "img": c["img"], "fijo": {**c, "fuente": "AliExpress", "resenas": 0,
                                "tiendas": int(ae_colombia._num(aliexpress._primero(x, "orders")) or 0)}})
-        for pais, tope, cuantos in (("US", 45, 40), ("CN", 20, 15)) if tok else ():
+        for pais, tope, cuantos in [x for x in (("US", 45, 40), ("CN", 20, 15)) if x[0] in paises] if tok else ():
             # 60 puntos traen 40 productos con precio y stock. CJ en EE. UU. va primero: los de nuestra tienda llegan en 3 a 7 días con envío en 0. CJ desde China llega en 7 días (29 de 48 pasaron el 23-dic): es la puerta que más da
-            d = cj_get(tok, "/product/listV2", page=(pagina or {}).get(q, 1), size=40, keyWord=q, countryCode=pais, orderBy=1, startWarehouseInventory=50) or {}
+            d = cj_get(tok, "/product/listV2", page=(pagina or {}).get(q, 1), size=40, keyWord=q, countryCode=pais, orderBy=1, startWarehouseInventory=100) or {}
             n = 0
             for c in [x for g in (d.get("data") or {}).get("content") or [] for x in g.get("productList") or []]:
                 precio = float(str(c.get("sellPrice") or "0").split("-")[0].strip() or 0)
@@ -373,7 +375,7 @@ def catalogo(consultas, tok, ya=frozenset(), por_consulta=5, cj_get=None, buscar
                     titulos.add(t)
                     n += 1
                     out[f"cj:{c['id']}"] = {"consulta": q, "titulo": c.get("nameEn") or "", "img": c["bigImage"], "fijo": {
-                        "fuente": "CJ", "pid": str(c["id"]), "img": c["bigImage"], "nombre": c.get("nameEn"), "tiendas": int(c.get("listedNum") or 0), "pais": pais}}
+                        "fuente": "CJ", "pid": str(c["id"]), "img": c["bigImage"], "nombre": c.get("nameEn"), "tiendas": int(c.get("listedNum") or 0), "pais": pais, "costo_lista": precio}}
     return [{**p, "id": k, "url": p["fijo"].get("link") or f"https://cjdropshipping.com/product/producto-p-{p['fijo']['pid']}.html", "precio": 0.0,
              "vendidos": p["fijo"]["tiendas"]} for k, p in out.items()]
 

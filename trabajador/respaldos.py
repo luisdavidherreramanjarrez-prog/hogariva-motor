@@ -16,7 +16,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(RAIZ / "motor"))
 
-POR_CORRIDA = 2
+POR_CORRIDA = 4     # 24-dic: antes 2
 META = 2            # respaldos que queremos por producto
 CADA_DIAS = 3       # si le faltan, se vuelve a buscar cada 3 días
 REVISAR_DIAS = 14   # si ya los tiene, se renuevan cada 14 días (precios y stock cambian)
@@ -76,9 +76,12 @@ def pendientes(db, ps):
     toca = [p for p in ps if p["img"] and p["precio"] > 0
             and hace.get(p["handle"], 999) >= (REVISAR_DIAS if len(p["respaldos"]) >= META else CADA_DIAS)]
 
-    def orden(p):
-        u = stock.get(p["handle"])
-        return (len(p["respaldos"]), u if u is not None else 0)
+    from trabajador import stock_usa
+    videos = stock_usa.videos_por_handle(db)
+
+    def orden(p):  # primero los que no aguantarían un viral: menos respaldos y menos unidades para los videos que tienen
+        u = (stock.get(p["handle"]) or 0) + sum(int(x.get("stock") or 0) for x in p["respaldos"])
+        return (len(p["respaldos"]), u / stock_usa.minimo(0, videos.get(p["handle"])))
     return sorted(toca, key=orden)
 
 

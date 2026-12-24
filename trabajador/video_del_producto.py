@@ -142,7 +142,7 @@ otro ángulo, con otra luz o en otro color)? Un producto que solo hace lo mismo 
 Responde SOLO JSON {{"iguales": [números de imagen], "probables": [números de imagen]}}."""
 
 
-def mismos(img_prov, imgs, que="portadas de videos de TikTok"):
+def mismos(img_prov, imgs, que="portadas de videos de TikTok", prompt=None):
     """Índices (0..) de imgs que muestran el mismo producto → {i: 'igual'|'probable'}. Si la IA no responde, {}."""
     import ia
     validas = [(i, b) for i, b in enumerate(imgs) if b]
@@ -156,7 +156,7 @@ def mismos(img_prov, imgs, que="portadas de videos de TikTok"):
             validas = [v for _, v in sorted(zip(ps, validas), key=lambda x: -(x[0] or 0))][:8]
     for k in range(0, len(validas), 8):
         grupo = validas[k:k + 8]
-        partes = [{"text": PROMPT_MISMOS.format(n=len(grupo) + 1, que=que)},
+        partes = [{"text": (prompt or PROMPT_MISMOS).format(n=len(grupo) + 1, que=que)},
                   {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(img_prov).decode()}}]
         partes += [{"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(b).decode()}} for _, b in grupo]
         o = None

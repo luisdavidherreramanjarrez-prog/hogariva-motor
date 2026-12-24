@@ -115,10 +115,24 @@ def ritmo(gql, tok, ahora=None):
     return out
 
 
-def minimo(por_dia):
-    """Unidades por debajo de las que ya se busca otro proveedor: 100, o 10 días de ventas si se vende más rápido."""
+POR_VIDEO = 50       # 24-dic (Luis: "si le salen 8 videos ganadores y se viralizan 2 va a tener muchos pedidos"): 8 videos → 400 unidades
+
+
+def minimo(por_dia, videos=0):
+    """Unidades por debajo de las que ya se busca otro proveedor: 100, 10 días de ventas si se vende más rápido, o 50 por cada video."""
     import math
-    return max(POCAS, math.ceil(por_dia * COBERTURA_DIAS))
+    return max(POCAS, math.ceil(por_dia * COBERTURA_DIAS), POR_VIDEO * int(videos or 0))
+
+
+def videos_por_handle(db):
+    """{handle: videos en fila o publicados en los últimos 14 días}: cada uno puede hacerse viral."""
+    try:
+        return {h: int(n) for h, n in db.execute(
+            "SELECT p.handle, count(*) FROM bm.usa_videos v JOIN bm.usa_productos p ON p.producto = v.producto WHERE p.handle IS NOT NULL "
+            "AND (v.estado = 'pendiente' OR v.publicado > now() - interval '14 days') GROUP BY 1").fetchall()}
+    except Exception as e:
+        print("videos por producto:", str(e)[:100], flush=True)
+        return {}
 
 
 def necesita(titulo_variante):
@@ -231,7 +245,7 @@ def correr(db, gql=None, tok=None, cj_get=None, tok_cj=None, enviar=None, ae_det
         def reemplazar(pid, por_que):
             return reemplazo.intentar(db, gql, tok, pid, por_que, quedan=quedan["u"])
     quedan = {"u": 0}
-    ventas = ritmo(gql, tok)
+    ventas, videos = ritmo(gql, tok), videos_por_handle(db)
     msgs, res = [], {"productos": 0, "agotados": 0, "pocas": 0, "sin_datos": 0, "cambiados": 0}
     intentos = 0
     ps = productos(gql, tok)
@@ -254,7 +268,7 @@ def correr(db, gql=None, tok=None, cj_get=None, tok_cj=None, enviar=None, ae_det
         por_dia, sin_enviar = ventas.get(p["handle"], (0.0, 0))
         u = max(0, u - sin_enviar)  # lo ya pagado y sin despachar todavía va a salir de ese mismo stock
         quedan["u"] = u
-        estado = "agotado" if u < CERRAR else "pocas" if u < minimo(por_dia) else "ok"
+        estado = "agotado" if u < CERRAR else "pocas" if u < minimo(por_dia, videos.get(p["handle"])) else "ok"
         txt_r = ""
         if estado != "ok" and intentos < 3:  # 21-dic (Luis): proactivo → con poco stock ya busca otro proveedor
             intentos += 1
