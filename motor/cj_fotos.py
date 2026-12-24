@@ -1,38 +1,38 @@
-import sys, base64, io
+import sys, base64, io, json
 from pathlib import Path
 R = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(R), str(R / "motor")]
 import static_ffmpeg; static_ffmpeg.add_paths()
-import radar, ia, ojos, tiktok
-from PIL import Image, ImageDraw
-from trabajador import proveedores as pr, video_igual as vi
+import radar, ia, ojos, tiktok, aliexpress, requests
+from PIL import Image
 def ex(*a): print("EX", *a, flush=True)
 tok = radar.cj_token()
-C = [("mattress topper", "Black Quilted Mattress Pad, Deep Pocket", ["https://www.tiktok.com/@oooc709/video/7586700563681660215", "https://www.tiktok.com/@homevibeswithmia/video/7615214285068848415"]),
-     ("cutting board set", "Stainless Steel Cutting Board For Kitchen - Large 304", []), ("cutting board", "Stainless Steel Cutting Board With Lip", [])]
-for n, (q, tit, urls) in enumerate(C):
-    p = None
-    for kw in (tit, q):
-        for pag in (1, 2, 3):
-            d = radar.cj_get(tok, "/product/listV2", page=pag, size=40, keyWord=kw, countryCode="US").get("data") or {}
-            for x in [x for k in d.get("content") or [] for x in k.get("productList") or []]:
-                if str(x.get("nameEn") or "").startswith(tit) and not p: p = x
-            if p: break
-        if p: break
-    if not p: ex("no hallado", tit); continue
-    det = radar.cj_get(tok, "/product/query", pid=p["id"]).get("data") or {}
-    vs = det.get("variants") or []; ex(tit, p["id"], len(vs), [v.get("variantKey") for v in vs][:12])
-    ims = [ia.bajar_imagen(u) for u in list(dict.fromkeys([p["bigImage"]] + [v["variantImage"] for v in vs if v.get("variantImage")] + (det.get("productImageSet") or [])))[:6]]
-    filas = [[Image.open(io.BytesIO(b)).convert("RGB") for b in ims if b]]
-    for u in urls:
-        try:
-            mp4 = tiktok.bajar_mp4(u); fs = ojos.frames(mp4) if mp4 else []
-        except Exception as e: ex(u, type(e).__name__, str(e)[:100]); fs = []
-        ex(u, "cuadros", len(fs))
-        if fs: filas.append([Image.open(io.BytesIO(fs[round(i * (len(fs) - 1) / 5)])).convert("RGB") for i in range(6)])
-    W, H = 6 * 210, len(filas) * 300; hoja = Image.new("RGB", (W, H), "white")
-    for y, fila in enumerate(filas):
-        for k, im in enumerate(fila[:6]):
-            im.thumbnail((206, 296)); hoja.paste(im, (k * 210, y * 300))
-    o = io.BytesIO(); hoja.save(o, "JPEG", quality=62); b = base64.b64encode(o.getvalue()).decode()
-    for i in range(0, len(b), 3000): print("EX", f"IMG{n}", b[i:i + 3000], flush=True)
+r = requests.get(radar.CJ + "/setting/get", headers={"CJ-Access-Token": tok}, timeout=30).json()
+ex("ajustes", json.dumps({k: v for k, v in (r.get("data") or {}).get("setting", {}).items()}, default=str)[:800], r.get("message"))
+def por_foto(u):
+    j = requests.post(radar.CJ + "/product/queryProductsByImage", headers={"CJ-Access-Token": tok}, json={"imageUrl": u}, timeout=60)
+    try: return j.status_code, j.json()
+    except Exception: return j.status_code, j.text[:200]
+c, j = por_foto("https://cf.cjdropshipping.com/quick/product/2ff5a5ab-7de2-4f5d-8a4a-4f1b0b4a6a0c.jpg")
+d = radar.cj_get(tok, "/product/listV2", page=1, size=3, keyWord="cutting board", countryCode="US").get("data") or {}
+x = [x for k in d.get("content") or [] for x in k.get("productList") or []][0]
+c, j = por_foto(x["bigImage"])
+ex("PRUEBA CJ FOTO", c, json.dumps(j, ensure_ascii=False)[:900])
+V = ["@dannikafaith/video/7640517472990285069", "@bignick8888/video/7686074629491821838", "@oooc709/video/7586700563681660215", "@amazonfindsian/video/7591127944089586957", "@lauri__b/video/7680555027739446541", "@kayla__tayla/video/7708942654830103815"]
+for n, v in enumerate(V):
+    u = "https://www.tiktok.com/" + v
+    try:
+        mp4 = tiktok.bajar_mp4(u); fs = ojos.frames(mp4)
+        f = fs[len(fs) // 2]
+        cand = aliexpress.buscar_imagen(None, "US", 10, imagen_bytes=f)
+        cand = cand[0] if isinstance(cand, tuple) else cand
+        ex(v, "cuadros", len(fs), "AE", len(cand or []))
+        ims = [f, fs[len(fs) // 4]] + [ia.bajar_imagen(str(aliexpress._primero(c, "product_main_image_url", "itemMainPic", "image") or "")) for c in (cand or [])[:8]]
+        ex("  titulos", [str(aliexpress._primero(c, "product_title", "title"))[:60] for c in (cand or [])[:5]])
+        h = Image.new("RGB", (10 * 180, 240), "white")
+        for k, b in enumerate(ims):
+            if b:
+                im = Image.open(io.BytesIO(b)).convert("RGB"); im.thumbnail((176, 236)); h.paste(im, (k * 180, 0))
+        o = io.BytesIO(); h.save(o, "JPEG", quality=60); b = base64.b64encode(o.getvalue()).decode()
+        for i in range(0, len(b), 3000): print("EX", f"IMG{n}", b[i:i + 3000], flush=True)
+    except Exception as e: ex(v, type(e).__name__, str(e)[:200])
