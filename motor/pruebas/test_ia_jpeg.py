@@ -29,6 +29,7 @@ def test_claude_siempre_da_espacio_para_responder(monkeypatch):
     monkeypatch.setattr(ia.requests, "post", lambda *a, **k: pedido.update(k["json"]) or R())
     assert ia._claude("claude-haiku-5-5", "x", max_tokens=80, diario=False)
     assert pedido["max_tokens"] >= 1024
+    assert ia._claude("claude-haiku-5-5", "x", max_tokens=300, diario=False, bloques=[b"f"]) and pedido["max_tokens"] >= 6000   # con fotos piensa más
 
 
 def test_mismo_video_usa_claude_si_gemini_no_responde(monkeypatch):

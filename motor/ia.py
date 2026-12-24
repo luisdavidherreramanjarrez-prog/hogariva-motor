@@ -414,7 +414,8 @@ def _claude(modelo, prompt, json_mode=True, timeout=90, max_tokens=4000, bloques
         contenido.append({"type": "text", "text": prompt})
     # 16-dic: con 80-150 de espacio el modelo se quedaba sin lugar para responder (cobraba y devolvía vacío: hashtags,
     # variante de AliExpress, etiqueta de IA). El espacio mínimo es 1024; solo se cobra lo que de verdad usa.
-    max_tokens = max(int(max_tokens or 0), 1024)
+    # 24-dic: mirando fotos piensa más y con 1024 volvía vacío (cobrado y sin respuesta): lo que piensa cuenta en este límite.
+    max_tokens = max(int(max_tokens or 0), 6000 if bloques else 1024)
     try:
         r = requests.post("https://api.anthropic.com/v1/messages", timeout=timeout,
                           headers={"x-api-key": ANTHROPIC_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json"},
