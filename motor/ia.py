@@ -12,6 +12,8 @@ import time
 
 import requests
 
+import presupuesto
+
 GEMINI_KEY = os.environ.get("GEMINI_KEY", "")
 GROQ_KEY = os.environ.get("GROQ_KEY", "")
 ANTHROPIC_KEY = os.environ.get("ANTHROPIC_KEY", "")
@@ -27,7 +29,7 @@ TOPE_MES_USD = float(os.environ.get("CLAUDE_TOPE_MES_USD", "10"))  # al llegar a
 GEMINI_TEXTO = [
     "gemini-flash-lite-latest",
     "gemini-3.1-flash-lite",
-    "gemini-2.5-flash-lite",
+    "gemini-3.5-flash-lite",
     "gemma-4-26b-a4b-it",
     "gemma-4-31b-it",
     "gemini-flash-latest",
@@ -35,9 +37,15 @@ GEMINI_TEXTO = [
 GEMINI_VISION = [
     "gemini-flash-lite-latest",
     "gemini-3.1-flash-lite",
-    "gemini-2.5-flash-lite",
+    "gemini-3.5-flash-lite",
     "gemma-4-31b-it",
     "gemma-4-26b-a4b-it",
+    # 24-dic: probados con fotos ese día. Cada uno trae su propio cupo gratis (los "flash" solo 20 al día): son el repuesto
+    "gemini-3-flash-preview",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash",
+    "gemini-4-hydrogen",
+    "gemini-helium",
 ]
 # Groq (9-dic, docs de Groq): texto gratis con gpt-oss-120b, qwen3.8-27b y gpt-oss-20b (1.000 al día cada uno).
 # Groq ya no ofrece modelos de visión: las fotos y los videos los mira Gemini.
@@ -102,7 +110,7 @@ def libre(modelo):
 
 def sin_vista():
     """True si hoy ya no queda ninguna IA gratis que mire fotos."""
-    return all(m in _agotados for m in GEMINI_CONFIRMA + GEMINI_VISION) and not OPENROUTER_KEY
+    return (all(m in _agotados for m in GEMINI_CONFIRMA + GEMINI_VISION) or not presupuesto.puede()) and not OPENROUTER_KEY
 
 
 def turno(lista):
@@ -115,7 +123,7 @@ def turno(lista):
 
 
 def _gemini(modelo, partes, json_mode=True, timeout=60):
-    if not GEMINI_KEY or not libre(modelo):
+    if not GEMINI_KEY or not modelo.startswith("gemma") and not presupuesto.puede() or not libre(modelo):
         return None
     cfg = {"response_mime_type": "application/json"} if json_mode and not modelo.startswith("gemma") else {}
     body = {"contents": [{"parts": partes}]}
@@ -129,6 +137,9 @@ def _gemini(modelo, partes, json_mode=True, timeout=60):
                 json=body,
                 timeout=timeout,
             )
+        except requests.exceptions.Timeout:   # 24-dic: uno colgado se comía 3 minutos; sigue otro y a este se vuelve después
+            ESPERA[modelo] = max(ESPERA.get(modelo, 0), time.time() + 120)
+            return None
         except Exception:
             time.sleep(3)
             continue
@@ -155,6 +166,7 @@ def _gemini(modelo, partes, json_mode=True, timeout=60):
         if r.status_code != 200:
             print(f"  (IA {modelo} respondió error {r.status_code}: {r.text[:120]!r})", flush=True)
             return None
+        presupuesto.anota(modelo)
         try:
             ps = r.json()["candidates"][0]["content"]["parts"]
             return " ".join(p.get("text", "") for p in ps if not p.get("thought"))
@@ -666,7 +678,7 @@ def comparar_fotos(img_prov, img_video):
 
 
 # ---------- Video completo (Gemini ve el video, no solo la portada) ----------
-GEMINI_VIDEO = ["gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemini-flash-latest"]
+GEMINI_VIDEO = ["gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-flash-latest"]
 
 
 def _video_parte(mp4):

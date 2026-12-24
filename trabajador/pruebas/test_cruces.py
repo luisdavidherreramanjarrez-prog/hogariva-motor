@@ -21,7 +21,7 @@ FOTO = {f"cj{i}": _jpg(i) for i in range(12)}
 FOTO.update({f"cov{i}": _jpg(i) for i in range(12)}, pub2=_jpg(2))
 EJE = lambda n: [1.0 if k == n else 0.0 for k in range(512)]
 P = lambda i, q="shoe rack": {"id": f"cj:{i}", "titulo": f"Rack {i}", "img": f"cj{i}", "url": "u", "precio": 0.0, "vendidos": i, "consulta": q, "fijo": {"fuente": "CJ", "pid": str(i), "pais": "US", "costo_lista": 10.0 + i}}
-V = lambda i, foto=None: {"id": str(i), "url": f"https://t/v{i}", "cover": f"cov{foto if foto is not None else i}", "play_count": 60_000 + i, "author": {"unique_id": "a"}, "title": "x"}
+V = lambda i, foto=None: {"id": str(i), "url": f"https://t/v{i}", "cover": f"cov{foto if foto is not None else i}", "play_count": 600_000 + i, "share_count": 900, "author": {"unique_id": "a"}, "title": "x"}
 IGUAL = lambda a, b, que: {j: "igual" for j in range(len(b)) if b[j]}
 
 
@@ -59,7 +59,10 @@ def _tt(db, pubs, vids):
     return cr.llenar_tt(db, time.time() + 60, traer=lambda q: (pubs, vids), huellas=_huellas, bajar=FOTO.get)
 
 
-CRUZAR = lambda db, m=IGUAL: cr.cruzar(db, time.time() + 60, mismos=m, bajar=FOTO.get)
+def CRUZAR(db, m=IGUAL, dias="3-5"):
+    r = cr.cruzar(db, time.time() + 60, mismos=m, bajar=FOTO.get, pausa=0)
+    cr.comprobar_envio(db, time.time() + 60, llega=lambda pid: dias)
+    return r
 
 
 def test_cruza_guarda_y_no_repite(db):
@@ -121,6 +124,7 @@ def test_se_detiene_en_la_meta_y_la_busqueda_usa_los_cruces(db, monkeypatch):
         for k in (0, 1):
             db.execute("INSERT INTO bm.album_tt (id, clase, url, vistas, datos) VALUES (%s,'v',%s,9,%s)", (f"v:{i}{k}", f"https://t/v{i}{k}", __import__("json").dumps(V(i * 10 + k))))
             db.execute("INSERT INTO bm.cruces (cj, tt, igual) VALUES (%s,%s,'igual')", (f"cj:{i}", f"v:{i}{k}"))
+    cr.comprobar_envio(db, time.time() + 60, llega=lambda pid: "2-7")
     assert "me detengo" in cr.vuelta(db)["nota"]
     assert not cr.manda(db)   # con pocos productos en el álbum, la búsqueda sigue como antes
     monkeypatch.setattr(cr, "manda", lambda db: True)
@@ -155,3 +159,41 @@ def test_hermes_ve_los_cruces(db):
     from herramientas import estado_usa
     _cj(db, [P(i) for i in range(4)])
     assert estado_usa.album(db)["productos_cj_guardados"] == 4
+
+
+def test_solo_trabaja_encima_de_los_parametros(db):
+    """Luis: envío de 7 días o menos y video con buenos números; lo demás ni entra ni cuenta."""
+    _cj(db, [P(i) for i in range(4)])
+    flojo, sin_compartir = {**V(1), "play_count": 20_000}, {**V(2), "share_count": 3}
+    assert _tt(db, [], [flojo, sin_compartir, V(3), V(5, 3)]) == 2
+    assert CRUZAR(db, dias="8-15")[1] == 2 and cr.cuantos(db) == 0   # hay cruce, pero llega tarde: no cuenta
+    db.execute("UPDATE bm.album_cj SET envio = NULL")
+    cr.comprobar_envio(db, time.time() + 60, llega=lambda pid: None)
+    assert cr.cuantos(db) == 0                                        # CJ no contestó: todavía no cuenta
+    cr.comprobar_envio(db, time.time() + 60, llega=lambda pid: "2-5")
+    assert cr.cuantos(db) == 1
+
+
+def test_un_tropiezo_de_la_ia_no_frena_los_cruces(db):
+    from trabajador import video_del_producto as vdp
+    _cj(db, [P(i) for i in range(6)])
+    _tt(db, [], [V(1), V(2), V(3)])
+    n = []
+
+    def a_ratos(a, b, que):
+        n.append(1)
+        if len(n) in (1, 2):   # dos fallas seguidas y luego contesta
+            vdp.DETALLE["fotos sin IA"] = vdp.DETALLE.get("fotos sin IA", 0) + 1
+            return {}
+        return IGUAL(a, b, que)
+    assert CRUZAR(db, a_ratos) == (3, 3) and len(n) == 5
+
+
+def test_guarda_cupo_para_el_juez(db, monkeypatch):
+    monkeypatch.setattr(cr, "MIRADAS_DIA", 2)
+    _cj(db, [P(i) for i in range(6)])
+    _tt(db, [], [V(1), V(2), V(3)])
+    assert CRUZAR(db)[0] == 2 and cr.miradas_hoy(db) == 2
+    assert CRUZAR(db)[0] == 0
+    monkeypatch.setattr(cr, "_dia_ia", lambda: "2099-01-01")   # a las 3 a. m. se renueva
+    assert CRUZAR(db)[0] == 1

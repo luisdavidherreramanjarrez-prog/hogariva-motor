@@ -14,7 +14,7 @@ from pathlib import Path
 import requests
 
 GROQ = ["openai/gpt-oss-120b", "llama-3.3-70b-versatile", "openai/gpt-oss-20b"]
-GEMINI = ["gemini-flash-lite-latest", "gemini-2.5-flash-lite"]
+GEMINI = ["gemini-flash-lite-latest", "gemini-3.5-flash-lite"]
 
 REGLAS = """Eres Vale, asesora de Hogariva (tienda online hogariva.shop): productos prácticos para la casa que resuelven
 problemas del día a día (cocina, limpieza, orden, baño, lavandería). Atiendes por mensaje directo de Instagram y TikTok
