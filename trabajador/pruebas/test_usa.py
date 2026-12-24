@@ -14,19 +14,14 @@ sys.path.insert(0, str(RAIZ)); sys.path.insert(0, str(RAIZ / "motor")); sys.path
 from trabajador import usa  # noqa: E402
 
 
-def test_precios_buy2_parece_una_locura_pero_gana_igual():
-    pv = {"costo": 5.0, "envio": 4.0, "arancel": 0, "venta": 19.99}
-    pr = usa.precios3(pv, 19.99)
-    p1, p2, p3 = pr["buy1"], pr["buy2"], pr["buy3"]
-    assert str(p1).endswith(".99") and pr["g1"] >= 20
-    assert p2 < p1 * 1.5           # la 2.ª unidad sale casi regalada
-    assert pr["g2"] >= pr["g1"]    # pero se gana igual o más
-    assert p3 / 3 > p2 / 2         # Buy 3 por unidad es peor: Buy 2 resalta
-    p1_, p2_, antes, g1, g2 = usa.precios(pv, 19.99)
-    assert antes == round(2 * p1_, 2) and g2 >= g1
-    # desde China: el arancel entra en la cuenta
-    p1c, *_ , g1c, _ = usa.precios({"costo": 5.0, "envio": 6.0, "arancel": 4.0}, 0)
-    assert g1c >= 20 and p1c > p1
+def test_precios_de_la_orden_2():
+    """Buy 1 deja 25, Buy 2 deja 20 en total, Buy 3 = 3 veces el Buy 1. El precio de otras tiendas no mueve nada."""
+    for costo, envio, arancel in ((5, 4, 0), (26.4, 0, 0), (41, 0, 6), (250, 30, 0)):
+        pv = {"costo": costo, "envio": envio, "arancel": arancel, "venta": 999}
+        pr = usa.precios3(pv, 500)
+        assert 25 <= pr["g1"] < 26 and 20 <= pr["g2"] < 21 and pr["buy3"] == round(3 * pr["buy1"], 2) and pr["buy2"] < 2 * pr["buy1"]
+    p1, p2, antes, g1, g2 = usa.precios({"costo": 26.4, "envio": 0}, 0)
+    assert (p1, p2) == (55.99, 79.99) and antes == 111.98
 
 
 def test_entrega_honesta():
@@ -119,17 +114,16 @@ def test_publicar_turno_reparte_a_y_b_sin_repetir(monkeypatch):
     assert db.execute("SELECT count(*) FROM bm.usa_videos").fetchone()[0] == 3
 
 
-def test_armar_rechaza_si_el_buy2_no_es_ganga_real(monkeypatch):
-    """20-dic: un producto caro (costo alto) no deja hacer un Buy 2 con 20%+ de ahorro sin perder la ganancia: no se sube,
-    y la descripción ya no promete "2 por casi el precio de 1"."""
+def test_un_producto_caro_entra_con_su_ahorro_real(monkeypatch):
     monkeypatch.setattr(usa, "textos_en", lambda t: {"title": "Deck Box", "hook": "", "bullets": [], "cover": "x"})
     monkeypatch.setattr(usa, "fotos", lambda pv, img: ["https://x/1.jpg"])
     monkeypatch.setattr(usa, "revisar_coherencia", lambda r, pv, tx, imgs: (imgs, ""))
-    a, motivo = usa.armar({"producto": "Caja", "titulo": "Deck box", "precio": 0, "img": "i",
-                           "proveedor": {"ok": True, "fuente": "CJ", "pid": "P2", "origen": "US", "costo": 250, "envio": 30}})
-    assert a is None and "Buy 2" in motivo
-    a, _ = usa.armar({"producto": "Org", "titulo": "Sink caddy", "precio": 14.99, "img": "i",
-                      "proveedor": {"ok": True, "fuente": "CJ", "pid": "P1", "origen": "US", "costo": 5, "envio": 4}})
+    a, _ = usa.armar({"producto": "Caja", "titulo": "Deck box", "precio": 0, "img": "i",
+                      "proveedor": {"ok": True, "fuente": "CJ", "pid": "P2", "origen": "US", "costo": 250, "envio": 30}})
+    vs, pr = a["entrada"]["variants"], a["precios"]
+    ahorro = round(100 * (1 - pr["buy2"] / (2 * pr["buy1"])))
+    assert f"save {ahorro}%" in vs[1]["optionValues"][0]["name"] and 0 < ahorro < 20
+    assert vs[2]["optionValues"][0]["name"] == "Buy 3" and "compareAtPrice" not in vs[2]      # sin descuento no se tacha nada
     assert "barely" not in a["entrada"]["descriptionHtml"]
 
 

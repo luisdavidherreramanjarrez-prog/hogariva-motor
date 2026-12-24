@@ -238,7 +238,7 @@ def _txt(html):
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", str(html or ""))).strip()
 
 
-def promesas(descripcion_html, origen, variantes, min_ahorro2=20):
+def promesas(descripcion_html, origen, variantes, min_ahorro2=1):   # Orden 2: el ahorro es el que resulte, y se muestra el real
     """Problemas de promesas: entrega, precios tachados y ahorro real. variantes: [(titulo, precio, tachado)]."""
     probs = []
     t = _txt(descripcion_html).lower()
