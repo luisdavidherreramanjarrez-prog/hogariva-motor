@@ -8,9 +8,8 @@ from PIL import Image, ImageDraw
 from trabajador import proveedores as pr, video_igual as vi
 def ex(*a): print("EX", *a, flush=True)
 tok = radar.cj_token()
-C = [("shoe rack", "Room-saving 10-Layers 9 Lattices", ["https://www.tiktok.com/@bignick8888/video/7686074629491821838", "https://www.tiktok.com/@coconn094/video/7686456400553184526"]),
-     ("duvet cover set", "White & Pink Extra Large Duvet", ["https://www.tiktok.com/@lauri__b/video/7680555027739446541", "https://www.tiktok.com/@hannahbentley/video/7709674025278082334"]),
-     ("mattress topper", "450g Filled Cotton Mattress", ["https://www.tiktok.com/@amazonfindsian/video/7591127944089586957", "https://www.tiktok.com/@homevibeswithmia/video/7615214285068848415"])]
+C = [("mattress topper", "Black Quilted Mattress Pad, Deep Pocket", ["https://www.tiktok.com/@oooc709/video/7586700563681660215", "https://www.tiktok.com/@homevibeswithmia/video/7615214285068848415"]),
+     ("cutting board set", "Stainless Steel Cutting Board For Kitchen - Large 304", []), ("cutting board", "Stainless Steel Cutting Board With Lip", [])]
 for n, (q, tit, urls) in enumerate(C):
     p = None
     for kw in (tit, q):
