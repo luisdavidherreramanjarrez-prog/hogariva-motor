@@ -72,7 +72,7 @@ def test_cupo_de_hoy_usado_no_llama(monkeypatch):
     monkeypatch.setattr(ia, "ANTHROPIC_KEY", "k")
     monkeypatch.setattr(ia, "_cache", lambda *a, **k: None)
     monkeypatch.setattr(ia, "gasto_mes", lambda: 1.0)
-    monkeypatch.setattr(ia, "gasto_hoy", lambda: 0.9)
+    monkeypatch.setattr(ia, "gasto_hoy", lambda: 9.0)
     monkeypatch.setattr(ia, "TOPE_MES_USD", 4.0)
     llamado = []
     monkeypatch.setattr(ia.requests, "post", lambda *a, **k: llamado.append(1))
