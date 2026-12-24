@@ -5,16 +5,17 @@ sys.path[:0] = [str(R), str(R / "motor")]
 import radar
 def ex(*a): print("EX", *a, flush=True)
 tok = radar.cj_token()
-for q in ("shelf rack", "pet hair remover", "scrub brush"):
+P = {"zapatero 10": "1958730821808918529", "quitapelos": "2118451209763098626", "cepillo": "2054387928486084610"}
+for q in ("bathroom corner shelf", "laundry basket", "pet grooming glove", "vegetable chopper"):
     d = radar.cj_get(tok, "/product/listV2", page=1, size=20, keyWord=q, countryCode="US", startWarehouseInventory=100, orderBy=1, sort="desc").get("data") or {}
-    x = [x for k in d.get("content") or [] for x in k.get("productList") or []][1]
-    ex("LISTA", json.dumps({k: v for k, v in x.items() if k not in ("bigImage", "description", "descriptionEn")})[:1100])
-    p = (radar.cj_get(tok, "/product/query", pid=x["id"]).get("data") or {})
-    ex("FICHA", json.dumps({k: v for k, v in p.items() if any(w in k.lower() for w in ("ship", "price", "free", "weight", "fee", "logist"))})[:700])
+    for x in [x for k in d.get("content") or [] for x in k.get("productList") or []][:2]: P[x["nameEn"][:28]] = x["id"]
+for nom, pid in P.items():
+    p = radar.cj_get(tok, "/product/query", pid=pid).get("data") or {}
     v = (p.get("variants") or [{}])[0]
-    ex("VAR", json.dumps({k: y for k, y in v.items() if k not in ("variantImage",)})[:600])
-    for n in (1, 2):
-        r = radar.cj_post(tok, "/logistic/freightCalculate", {"startCountryCode": "US", "endCountryCode": "US", "products": [{"quantity": n, "vid": v.get("vid")}]})
-        ex("ENVIO US x", n, json.dumps(r.get("data"))[:900])
-    r = radar.cj_post(tok, "/logistic/freightCalculate", {"startCountryCode": "US", "endCountryCode": "US", "zip": "90001", "products": [{"quantity": 1, "vid": v.get("vid")}]})
-    ex("CON ZIP", json.dumps(r.get("data"))[:400])
+    out = []
+    for et, extra in (("hoy", {}), ("tipo1", {"trialCalculationType": "1"}), ("tipo1zip", {"trialCalculationType": "1", "zip": "90001"}), ("tipo1x2", {"trialCalculationType": "1", "_n": 2})):
+        n = extra.pop("_n", 1)
+        r = radar.cj_post(tok, "/logistic/freightCalculate", {"startCountryCode": "US", "endCountryCode": "US", "products": [{"quantity": n, "vid": v.get("vid")}], **extra})
+        ds = r.get("data")
+        out.append((et, [(z.get("logisticName"), z.get("logisticPrice"), z.get("totalPostageFee"), z.get("logisticAging")) for z in ds or []][:3] or str(r.get("message"))[:80]))
+    ex(nom, "tipo", p.get("productType"), "sup", p.get("supplierId"), "costo", v.get("variantSellPrice"), "peso", v.get("variantWeight"), out)
