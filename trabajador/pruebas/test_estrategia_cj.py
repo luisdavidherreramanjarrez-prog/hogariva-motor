@@ -97,7 +97,7 @@ def test_busca_en_tiktok_con_lo_que_se_ve_en_la_foto():
     be.mas_publicaciones({**p, "frases": fs}, buscar=lambda t, r: tienda.append(t) or [], mismos=lambda *a: {}, bajar=lambda u: b"x")
     assert q[:2] == fs[:2] and tienda == fs[:2] and p["titulo"][:50] not in tienda
     con = be.fase1({**FIJO}, "t", f={"opciones": lambda p: 1 / 0, "mas": lambda p, qs=None: 1 / 0, "frases": lambda p: (["a b"], "Sopami")})
-    assert con["paso"] == "riesgo" and "Sopami" in con["motivo"] and con["creditos"] == 0  # con marca ajena ni se busca
+    assert con["paso"] == "marca" and "Sopami" in con["motivo"] and con["creditos"] == 0  # con marca ajena ni se busca
 
 
 def test_sin_precio_de_referencia_se_vende_a_lo_que_deja_la_ganancia():
@@ -210,3 +210,10 @@ def test_sin_ninguna_ia_para_y_vuelve_a_las_3(monkeypatch):
     assert ia.sin_vista()
     monkeypatch.setattr(ia, "_agotados", {ia.GEMINI_VISION[0]})
     assert not ia.sin_vista()
+
+
+def test_el_resumen_se_entiende_sin_abrir_el_panel():
+    datos = {"a": {"titulo": "Rolling Cart", "paso": "final", "sirven": 1, "ganadores": 3, "motivo": "solo 1 video(s) del producto exacto"},
+             "b": {"titulo": "Rack", "paso": "caro", "motivo": "nos cuesta $30.00 y en otras tiendas lo venden a $19.00"}, "c": {"titulo": "X", "paso": "videos", "motivo": "no hay"}}
+    t = be.resumen(datos, {"validos": 0, "vistos": 3, "usados": 9, "fase": 2, "por_delante": 0})
+    assert "Los que estuvieron cerca" in t and "Rolling Cart: 1 video(s)" in t and "$30.00" in t and "X:" not in t

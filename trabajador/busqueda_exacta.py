@@ -175,7 +175,8 @@ PROMPT_FRASES = """Look at this supplier photo. Supplier title (often badly writ
 We need TikTok videos and TikTok Shop listings that show EXACTLY this item. Write 3 search phrases the way an American shopper or creator
 would name it on TikTok (3 to 6 words each): 1) the everyday name of the item; 2) the name plus what makes THIS one different (shape, number of
 tiers or pieces, material, how it folds or attaches); 3) what people say when they show it in use.
-No brands, no sizes in cm, no color unless it defines the item. If a brand name is printed on the product itself, write it in "marca".
+No brands, no sizes in cm, no color unless it defines the item. Write in "marca" ONLY a famous trademark or licensed character on the product (Stanley,
+Disney, Nike, Dyson...). A small unknown seller name, a watermark or text over the photo is NOT a brand: leave "".
 Answer ONLY JSON: {{"frases": ["...", "...", "..."], "marca": ""}}"""
 
 
@@ -296,7 +297,7 @@ def fase1(p, tok, version="x", f=None, anotar=None):
         ciegas = vdp.DETALLE.get("fotos sin IA", 0)
         fs, marca = f["frases"](p)
         if marca:
-            return fin(f"trae la marca {marca} impresa", "riesgo")
+            return fin(f"trae la marca {marca} impresa", "marca")
         if fs:
             p = {**p, "frases": fs, "en": fs[0]}
             r["pasos"].append("buscado en TikTok como: " + " / ".join(fs))
@@ -544,7 +545,7 @@ def lecciones(db):
             continue
         t = out.setdefault(x["consulta"], {"vistos": 0, "proveedor": 0, "validados": 0, "videos": 0, "motivos": {}})
         t["vistos"] += 1
-        t["proveedor"] += x.get("paso") not in ("proveedor", "respaldos", "caro", "error")
+        t["proveedor"] += x.get("paso") not in ("proveedor", "respaldos", "caro", "marca", "error")
         t["validados"] += bool(x.get("valido"))
         t["videos"] += int(x.get("sirven") or 0)
         if not x.get("valido"):
@@ -714,7 +715,7 @@ def ya_vistos(db):
             ps.update({(v, p["nombre"]): str(p.get("id")) for p in x})
         elif not c.startswith("__"):
             vistos.add((v, c))
-            if x.get("paso") == "error" or v < REVISION and x.get("paso") == "proveedor":  # un error nuestro no descarta el producto
+            if x.get("paso") == "error" or v < REVISION and x.get("paso") == "proveedor" or (x.get("paso") == "riesgo" and "trae la marca" in str(x.get("motivo"))):  # un error nuestro no descarta el producto
                 malos.add((v, c))
     return {i for k, i in ps.items() if k in vistos and k not in malos}
 
@@ -978,8 +979,8 @@ def correr(db, version, buscar=None, tok=None, probar_fn=None, enviar=None, pens
         eu.guardar(db, "__consultas__", -2, qs)
         eu.guardar(db, "__productos__", -1, ps)
         enviar(f"🎬 Fase 2: ya hay {len(ps)} productos con proveedor y respaldo. Ahora les busco los videos ganadores, comparados contra las fotos de su proveedor." if fase2 else
-               f"🔎 Fase 1 ({len(listos)} de {FASE1} con proveedor). Empecé una búsqueda{'' if activa(db) else ' (nada entra a la tienda sin tu aprobación)'}: {len(ps)} productos, {OBREROS} a la vez.\n"
-               f"Solo proveedor: stock, envío y respaldos. Los videos se buscan cuando haya {FASE1}.")
+               f"🔎 Empecé una búsqueda{'' if activa(db) else ' (nada entra a la tienda sin tu aprobación)'}: {len(ps)} productos de CJ, {OBREROS} a la vez.\n"
+               "A cada uno le busco sus videos y los comparo con la foto del proveedor.")
     if probar_fn or OBREROS <= 1:
         obrero(db, version, tok, probar_fn, enviar)
     else:
@@ -1050,7 +1051,7 @@ def activar(db, version, producto):
 
 
 PASOS = {"caro": "nos cuesta más de lo que otros lo venden", "respaldos": "ningún vendedor con el producto exacto", "ticket": "ticket bajo (menos de 15 USD en otras tiendas)", "con_proveedor": "con proveedor, esperando sus videos", "proveedor": "sin proveedor que cumpla (gratis, sin gastar créditos)", "videos": "sin 2 videos ganadores", "variante": "ningún proveedor tiene el mismo modelo o color", "cuentas": "no dan las cuentas (stock, envío o precio)",
-         "riesgo": "trae marca de otro o las compradoras dicen que se daña", "final": "no quedaron 2 videos exactos", "error": "error"}
+         "marca": "trae la marca de otro", "riesgo": "las compradoras dicen que se daña", "final": "no quedaron 2 videos exactos", "error": "error"}
 
 
 def resumen(datos, fin, automatica=False):
@@ -1080,6 +1081,13 @@ def resumen(datos, fin, automatica=False):
             m[x.get("paso") or "error"] = m.get(x.get("paso") or "error", 0) + 1
     if m:
         l.append("Descartados: " + " · ".join(f"{PASOS.get(k, k)}: {n}" for k, n in sorted(m.items(), key=lambda z: -z[1])))
+    casi = [x for x in datos.values() if not x.get("valido") and (x.get("paso") in ("final", "modelo", "cuentas") or x.get("ganadores"))]
+    if casi:  # Luis no siempre tiene el panel a mano: lo que estuvo cerca se lee aquí
+        l.append("Los que estuvieron cerca:\n" + "\n".join(
+            f"• {x['titulo'][:45]}: {x.get('sirven') or x.get('ganadores') or 0} video(s) · {str(x.get('motivo') or '')[:110]}" for x in sorted(casi, key=lambda x: -(x.get("sirven") or x.get("ganadores") or 0))[:6]))
+    caros = [str(x.get("motivo")) for x in datos.values() if x.get("paso") == "caro"]
+    if caros:
+        l.append("Ejemplos de caros:\n" + "\n".join("• " + c[:90] for c in caros[:4]))
     if fin.get("alto"):
         l.append(f"🛑 Paré sola. {fin['por_que']}. No es que los productos no sirvan. Vuelvo a intentar sola; si se repite, te aviso.")
     if fin.get("por_delante") is not None:
