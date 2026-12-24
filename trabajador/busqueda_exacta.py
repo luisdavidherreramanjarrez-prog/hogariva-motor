@@ -394,9 +394,11 @@ def probar(p, tok, version="x", f=None, anotar=None):
         vids, voces = f["medir"](p, r, vids=list(suyos.values()), minimo=nv.MIN_GANADORES, portada=False)
     else:
         vids, voces = f["medir"](p, r, minimo=nv.MIN_GANADORES, portada=False)
-    if sum(1 for v in vids if v.get("ganador")) < QUIERO_VIDEOS:  # el mismo producto en otras tiendas y en la búsqueda de TikTok
+    # 24-dic: el que llega del álbum ya trae sus videos y el álbum le irá sumando otros: con uno ganador no se paga por buscar más
+    if sum(1 for v in vids if v.get("ganador")) < (1 if "videos_tipo" in p and p.get("fijo") else QUIERO_VIDEOS):  # el mismo producto en otras tiendas y en la búsqueda de TikTok
         vistos, otros = {v["url"] for v in vids}, []
-        for lote in [lambda x=x: f["videos_de"](x["url"], "US") for x in ([] if p.get("fijo") else f["mas"](p))] + [lambda: p.get("videos_tipo") or [], lambda: f["frase"](p)]:
+        lotes = [lambda x=x: f["videos_de"](x["url"], "US") for x in ([] if p.get("fijo") else f["mas"](p))] + [lambda: p.get("videos_tipo") or []]
+        for lote in lotes + ([] if p.get("fijo") and p.get("videos_tipo") else [lambda: f["frase"](p)]):   # el que viene del álbum no paga otra búsqueda
             nuevos = [v for v in lote() if v["url"] not in vistos]
             vistos |= {v["url"] for v in nuevos}
             otros += nuevos
@@ -490,6 +492,16 @@ CONSULTAS_MAS = ["storage rack", "shoe rack", "over the door organizer", "under 
                  "car trunk organizer", "tool organizer", "garage hooks", "planter pots", "outdoor storage", "patio furniture cover", "bird feeder", "garden hose holder",
                  "cat litter mat", "dog bowl stand", "pet stairs", "curtain rods", "throw pillow covers", "wall hooks", "makeup organizer", "jewelry organizer",
                  "toilet paper holder stand", "soap dispenser", "toothbrush holder", "towel rack", "dusting tool", "broom holder", "vacuum storage bags", "door draft stopper"]
+# 24-dic (Luis): "añade muchos que tengan algo de conexión con el hogar… que tengan el ICP de siempre". Misma clienta, más temas. Siguen fuera
+# químicos, cosméticos, comida, bebés y niños, aparatos eléctricos y marcas (PROMPT_FILTRO).
+CONSULTAS_CERCA = ["travel organizer bags", "packing cubes", "tote bag large", "crossbody bag women", "toiletry bag hanging", "jewelry box", "car seat gap organizer", "car back seat organizer",
+                   "car cup holder expander", "desk organizer", "laptop stand", "monitor stand riser", "cable organizer", "notebook planner organizer", "bookshelf small", "picture frames set",
+                   "wall art decor", "artificial plants", "vases for flowers", "candle holders", "string light hooks outdoor", "throw pillows", "table runner", "placemats set", "coffee mug holder", "coffee bar accessories",
+                   "glass cups with lids and straws", "tumbler with handle", "water bottle", "lunch box adults", "salad container to go", "baking tools set", "silicone baking mat", "measuring cups set", "garlic press",
+                   "can opener manual", "meal prep containers", "charcuterie board", "cake stand", "party serving tray", "gift wrapping organizer", "christmas tree storage bag", "craft storage organizer", "sewing kit box",
+                   "yoga mat", "resistance bands set", "foam roller", "silk pillowcase", "hair towel wrap", "shower cap", "bath pillow", "foot scrubber shower", "slippers for women house", "robe women plush",
+                   "dog leash hands free", "dog car seat cover", "cat scratching post", "cat tree", "pet carrier", "slow feeder dog bowl", "pet hair remover", "raised garden bed", "plant stand", "watering can", "garden kneeler",
+                   "beach towel", "picnic blanket", "camping chair", "cooler bag", "umbrella windproof", "shoe cleaning kit brush", "reusable grocery bags", "medicine organizer box", "luggage tags"]
 POR_TANDA = 24
 SOBRAN_MIN = 15          # con 15 o más sin revisar se sigue con esos, sin gastar créditos en otra lista
 
@@ -1074,7 +1086,7 @@ def correr(db, version, buscar=None, tok=None, probar_fn=None, enviar=None, pens
         from trabajador import cruces
         album = buscar is None and cruces.manda(db)
         import presupuesto
-        cupo = presupuesto.quedan("busqueda_exacta") if album else None
+        cupo = presupuesto.quedan("busqueda_exacta") if album and not presupuesto.puede_pagar("busqueda_exacta") else None
         if cupo is not None and cupo < 25:   # un examen gasta unas 20 miradas: no se empieza sin con qué terminar
             return {"nota": "sin cupo de IA para el examen final: sigue a las 3 a. m."}
         cruzados = cruces.listos(db, maximo=cruces.LOTE if cupo is None else max(1, cupo // 20)) if album and cruces.cuantos(db) >= cruces.MIN_LOTE else []
@@ -1177,8 +1189,25 @@ def activar(db, version, producto):
     return True, nombre
 
 
-PASOS = {"caro": "nos cuesta más de lo que otros lo venden", "respaldos": "ningún vendedor con el producto exacto", "ticket": "ticket bajo (menos de 15 USD en otras tiendas)", "con_proveedor": "con proveedor, esperando sus videos", "proveedor": "sin proveedor que cumpla (gratis, sin gastar créditos)", "videos": "sin 2 videos ganadores", "variante": "ningún proveedor tiene el mismo modelo o color", "cuentas": "no dan las cuentas (stock, envío o precio)",
-         "marca": "trae la marca de otro", "riesgo": "las compradoras dicen que se daña", "final": "no quedaron 2 videos exactos", "error": "error"}
+PASOS = {"caro": "nos cuesta más de lo que otros lo venden", "respaldos": "ningún vendedor con el producto exacto", "ticket": "ticket bajo (menos de 15 USD en otras tiendas)", "con_proveedor": "con proveedor, esperando sus videos", "proveedor": "sin proveedor que cumpla (gratis, sin gastar créditos)", "videos": "ningún video ganador", "variante": "ningún proveedor tiene el mismo modelo o color", "cuentas": "no dan las cuentas (stock, envío o precio)",
+         "marca": "trae la marca de otro", "riesgo": "las compradoras dicen que se daña", "final": "ningún video resultó ser el producto exacto", "error": "error"}
+
+
+def por_que_caen(datos):
+    """[(motivo, cuántos videos)] de los que no ganaron, y con qué nota mínima habría cuántos productos con video (como mucho: a los que
+    no llegaban ni con todo perfecto no se les midió lo demás)."""
+    from trabajador import nota_video as nv
+    m, vara = {}, {}
+    for x in datos.values():
+        vs = x.get("videos") or []
+        for v in vs:
+            if v.get("motivo"):
+                k = re.sub(r"\(.*?\)|:.*", "", re.sub(r"nota \d+", "nota baja", str(v["motivo"]))).strip()
+                m[k] = m.get(k, 0) + 1
+        tope = [float((v.get("medidas") or {}).get("nota") or (re.findall(r"máximo (\d+)", str(v.get("motivo"))) or [100 if v.get("ganador") else 0])[0]) for v in vs]
+        for n in (70, 65, 60, 55, 50):
+            vara[n] = vara.get(n, 0) + (sum(1 for t in tope if t >= n) >= nv.MIN_GANADORES)
+    return sorted(m.items(), key=lambda z: -z[1]), vara
 
 
 def resumen(datos, fin, automatica=False):
@@ -1202,12 +1231,19 @@ def resumen(datos, fin, automatica=False):
     for x in sorted(vs, key=lambda x: -x["sirven"])[:12]:
         pv = x["proveedor"]
         l.append(f"✅ {x['titulo'][:55]}: {x['sirven']} videos exactos · {pv['variante'][:40]} · se vende a ${pv['venta']:.2f} y ganas ${pv['ganancia']:.2f}")
-    m = {}
+    m, sin_ver = {}, sum(1 for x in datos.values() if not x.get("valido") and x.get("reintentar"))
     for x in datos.values():
-        if not x.get("valido"):
+        if not x.get("valido") and not x.get("reintentar"):
             m[x.get("paso") or "error"] = m.get(x.get("paso") or "error", 0) + 1
     if m:
         l.append("Descartados: " + " · ".join(f"{PASOS.get(k, k)}: {n}" for k, n in sorted(m.items(), key=lambda z: -z[1])))
+    if sin_ver:
+        l.append(f"⏳ {sin_ver} no se pudieron revisar completos (IA sin cupo): no se descartan, vuelven solos.")
+    motivos, vara = por_que_caen(datos)
+    if motivos:
+        l.append("Por qué no ganaron los videos: " + " · ".join(f"{k}: {n}" for k, n in motivos[:5]))
+        if vara[60] > vara[70]:
+            l.append(f"Con nota 60 en vez de 70 tendrían video ganador hasta {vara[60]} productos (hoy {vara[70]}).")
     casi = [x for x in datos.values() if not x.get("valido") and (x.get("paso") in ("final", "modelo", "cuentas") or x.get("ganadores"))]
     if casi:  # Luis no siempre tiene el panel a mano: lo que estuvo cerca se lee aquí
         l.append("Los que estuvieron cerca:\n" + "\n".join(

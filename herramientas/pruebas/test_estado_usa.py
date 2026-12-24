@@ -18,7 +18,7 @@ def test_busqueda_para_telegram():
     x = eu.busqueda(DB())[0]
     assert (x["en_lista"], x["revisados"], x["terminada"]) == (3, 3, False)
     assert x["validados"][0]["producto"] == "Brush" and x["estuvieron_cerca"][0]["producto"] == "Glove"
-    assert x["descartados"]["sin 2 videos ganadores en TikTok"] == 1
+    assert x["descartados"]["ningún video ganador en TikTok"] == 1
     assert eu.videos(DB())["en_cola"] == 7
 
 

@@ -110,7 +110,22 @@ def libre(modelo):
 
 def sin_vista():
     """True si hoy ya no queda ninguna IA gratis que mire fotos."""
-    return (all(m in _agotados for m in GEMINI_CONFIRMA + GEMINI_VISION) or not presupuesto.puede()) and not OPENROUTER_KEY
+    return (all(m in _agotados for m in GEMINI_CONFIRMA + GEMINI_VISION) or not presupuesto.puede()) and not OPENROUTER_KEY and not puede_pagar()
+
+
+def puede_pagar():
+    """¿Queda bolsa de pago para esta parte y Anthropic tiene saldo?"""
+    return bool(ANTHROPIC_KEY) and 1 not in _SIN_SALDO and presupuesto.puede_pagar()
+
+
+def ver_pagando(prompt, fotos, max_tokens=300):
+    """Claude Haiku mira las fotos con la bolsa de Luis. None si no se puede o no contesta."""
+    if not puede_pagar():
+        return None
+    o = limpiar_json(_claude(CLAUDE_BARATO[0], prompt, timeout=120, max_tokens=max_tokens, bloques=fotos, diario=False, bolsa=True))
+    if o is not None:
+        _anotar("ver", "bolsa")
+    return o
 
 
 def turno(lista):
@@ -360,10 +375,10 @@ def _cache(clave, texto=None):
 _SIN_SALDO = []  # 20-dic: si Anthropic dice que no hay saldo, no se insiste en esta corrida (cada intento es tiempo perdido)
 
 
-def _claude(modelo, prompt, json_mode=True, timeout=90, max_tokens=4000, bloques=None, diario=True):
+def _claude(modelo, prompt, json_mode=True, timeout=90, max_tokens=4000, bloques=None, diario=True, bolsa=False):
     """bloques (15-dic): lista de textos y fotos (bytes JPG) en orden, para que Claude VEA. diario=False: la búsqueda
     semanal gasta de una vez lo de la semana (solo respeta el tope del mes, no el reparto por día)."""
-    if not ANTHROPIC_KEY or _SIN_SALDO:
+    if not ANTHROPIC_KEY or (1 in _SIN_SALDO if bolsa else _SIN_SALDO):   # "…_solo_gratis" frena a Claude, menos lo que sale de la bolsa
         return None
     import hashlib
     h = hashlib.sha256(f"{modelo}|{json_mode}|{prompt}".encode())
@@ -404,6 +419,8 @@ def _claude(modelo, prompt, json_mode=True, timeout=90, max_tokens=4000, bloques
             if "credit balance" in r.text.lower() or r.status_code in (401, 402):
                 _SIN_SALDO.append(1)
                 print("  Claude sin saldo: el resto de esta corrida usa solo las IA gratis", flush=True)
+                if bolsa:
+                    presupuesto.avisar_una_vez("saldo", "💳 Anthropic dice que no hay saldo: la búsqueda sigue solo con la IA gratis (más lenta). Se recarga en console.anthropic.com → Billing.")
             return None
         j = r.json()
         _anotar_gasto(modelo, j.get("usage") or {})
@@ -484,6 +501,9 @@ def ver_json(prompt, bloques, max_tokens=2000, modelo=None, gemini=None):
         if o is not None:
             _anotar("ver", "openrouter:" + m)
             return o
+    o = ver_pagando(prompt, bloques, max_tokens)
+    if o is not None:
+        return o
     modelo = modelo or CLAUDE_BARATO[0]
     t = _claude(modelo, prompt, json_mode=True, timeout=120, max_tokens=max_tokens, bloques=bloques, diario=False)
     o = limpiar_json(t) if t else None

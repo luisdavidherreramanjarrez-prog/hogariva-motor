@@ -9,6 +9,12 @@ from trabajador import busqueda_exacta as be, nota_video as nv, proveedores as p
 
 
 @pytest.fixture(autouse=True)
+def _dos_ganadores(monkeypatch, request):
+    if "parametros" not in request.node.name:   # las demás prueban la mecánica con 2; desde el 24-dic el valor real es 1
+        monkeypatch.setattr(nv, "MIN_GANADORES", 2)
+
+
+@pytest.fixture(autouse=True)
 def _ya_es_hora(monkeypatch):
     monkeypatch.setattr(be, "NO_ANTES", be.dt.datetime(2026, 1, 1, tzinfo=be.dt.timezone.utc))
     be.YA_PEDIDO.clear()
@@ -55,7 +61,7 @@ def test_no_paga_dos_veces_la_misma_busqueda(monkeypatch):
 
 def test_parametros_de_hoy():
     from trabajador import ensayo_usa as eu
-    assert (nv.MIN_GANADORES, pr.MAX_DIAS_US, eu.MAX_DIAS_CN, pr.RESPALDO_OBLIGATORIO, be.PRECIO_MIN, be.COMPARAR_COSTO) == (2, 7, 7, 0, 0.0, False)
+    assert (nv.MIN_GANADORES, pr.MAX_DIAS_US, eu.MAX_DIAS_CN, pr.RESPALDO_OBLIGATORIO, be.PRECIO_MIN, be.COMPARAR_COSTO) == (1, 7, 7, 0, 0.0, False)
     assert be.META_DIAS * eu.POR_DIA_REAL == 42 and nv.GANADOR == 70 and not pr.usa_ae()
 
 
