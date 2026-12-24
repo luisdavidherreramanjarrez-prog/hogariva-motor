@@ -25,6 +25,7 @@ META_CRUCES = int(os.environ.get("CRUCES_META", "30"))      # productos con cruc
 CREDITOS_DIA = int(os.environ.get("CRUCES_CREDITOS_DIA", "240"))   # 60 tipos de producto al día
 CREDITOS_MIN = 300
 MIRADAS = 60              # preguntas a la IA por vuelta, de POR_PREGUNTA parejas cada una
+MIRADAS_DIA_BOLSA = 700   # con la bolsa de pago encendida
 POR_PREGUNTA = 8          # medido el 24-dic: 38 parejas en 5 preguntas, 31 aciertos y ningún falso igual
 CANDIDATOS = 3            # productos de CJ que se comparan con cada video: los que más se parecen
 MIRADAS_DIA = int(os.environ.get("CRUCES_MIRADAS_DIA", "300"))   # el reparto completo está en motor/presupuesto.py
@@ -246,7 +247,7 @@ def cruzar(db, hasta, mismos=None, bajar=None, maximo=MIRADAS, pausa=45):
             pend.append((float(s[top[0]]), i, clase, top, s))
         else:
             db.execute("UPDATE bm.album_tt SET mirado=clock_timestamp() WHERE id=%s", (i,))
-    maximo = min(maximo, MIRADAS_DIA - miradas_hoy(db))
+    maximo = min(maximo, (MIRADAS_DIA_BOLSA if ia.puede_pagar() else MIRADAS_DIA) - miradas_hoy(db))
     cuenta = {"miradas": 0, "nuevos": 0, "fallas": 0}
     fotos_cj, cola, faltan = {}, [], {}
 
@@ -344,9 +345,13 @@ def parejas(ps):
     """{índice: 'igual' | 'probable'} de varias parejas en UNA pregunta; None si ninguna IA contestó."""
     import base64
     import ia
-    partes = [{"text": PROMPT}] + [{"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(_pareja(a, b, n + 1)).decode()}} for n, (a, b) in enumerate(ps)]
-    for m in ia.turno(ia.GEMINI_VISION):
-        o = ia.limpiar_json(ia._gemini(m, partes, timeout=90))
+    fotos = [_pareja(a, b, n + 1) for n, (a, b) in enumerate(ps)]
+    partes = [{"text": PROMPT}] + [{"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(f).decode()}} for f in fotos]
+    def gratis_y_luego_bolsa():
+        for m in ia.turno(ia.GEMINI_VISION):
+            yield ia.limpiar_json(ia._gemini(m, partes, timeout=90))
+        yield ia.ver_pagando(PROMPT, fotos)
+    for o in gratis_y_luego_bolsa():
         if isinstance(o, dict) and ("same" in o or "unsure" in o):
             num = lambda xs: {int(x) - 1 for x in xs or [] if str(x).strip().isdigit() and 0 < int(x) <= len(ps)}
             return {**{n: "probable" for n in num(o.get("unsure"))}, **{n: "igual" for n in num(o.get("same"))}}

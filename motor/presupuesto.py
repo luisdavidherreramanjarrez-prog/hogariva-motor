@@ -67,6 +67,58 @@ def puede():
     return q is None or q > 0
 
 
+# La bolsa de pago (Luis, 24-dic 12:22: "5 USD… gestiónalo para que rinda bastante"): Claude Haiku 5.5, 0,10 USD por millón de tokens de entrada.
+# Solo entra cuando lo gratis no contesta, solo en estas partes, y con tope por día para que dure por lo menos 20 días.
+BOLSA_USD = float(os.environ.get("BOLSA_IA_USD", "5"))
+BOLSA_DIA_USD = float(os.environ.get("BOLSA_IA_DIA_USD", "0.25"))
+BOLSA_DESDE = "2026-12-24 17:00+00"
+PAGAN = ["busqueda_exacta", "cruces", "video_igual"]
+
+
+def bolsa(db):
+    """(USD gastados de la bolsa, USD gastados hoy). None si no se puede medir."""
+    try:
+        return tuple(float(x) for x in db.execute(
+            "SELECT coalesce(sum(usd), 0), coalesce(sum(usd) FILTER (WHERE (fecha AT TIME ZONE 'America/Los_Angeles')::date::text = %s), 0) FROM bm.gasto_ia "
+            "WHERE origen = ANY(%s) AND fecha >= %s", (dia(), PAGAN, BOLSA_DESDE)).fetchone())
+    except Exception:
+        return None
+
+
+def puede_pagar(t=None):
+    """¿Esta parte puede usar la bolsa ahora? Sin poder medir lo gastado, no se gasta."""
+    t = t or tarea()
+    if t not in PAGAN:
+        return False
+    v = _cache.get("bolsa")
+    if not v or time.time() - v[0] > 20:
+        db = _db()
+        b = None
+        if db is not None:
+            try:
+                with db:
+                    b = bolsa(db)
+            except Exception:
+                b = None
+        v = _cache["bolsa"] = (time.time(), b)
+    return bool(v[1]) and v[1][0] < BOLSA_USD and v[1][1] < BOLSA_DIA_USD
+
+
+def avisar_una_vez(clave, texto):
+    """Un aviso por Telegram como mucho una vez al día por tema."""
+    db = _db()
+    if db is None:
+        return
+    try:
+        with db:
+            nuevo = db.execute("INSERT INTO bm.recursos (nombre, dia, queda, mas, avisado) VALUES (%s,%s,0,0,true) ON CONFLICT DO NOTHING RETURNING 1", ("aviso:" + clave, dia())).fetchone()
+        if nuevo:
+            from trabajador import avisar
+            avisar.enviar(texto)
+    except Exception:
+        pass
+
+
 def anota(modelo):
     db = _db()
     if db is None:
@@ -105,6 +157,9 @@ def dias_que_alcanza(db, nombre):
 
 def avisar_si_no_alcanza(db, enviar):
     """ScrapeCreators es lo único que se acaba y hay que recargar: se avisa con una semana de tiempo, una vez al día."""
+    b = bolsa(db)
+    if b and b[0] >= 0.9 * BOLSA_USD:
+        avisar_una_vez("bolsa", f"💳 La IA de pago de la búsqueda lleva {b[0]:.2f} de {BOLSA_USD:.0f} USD. Al llegar al tope sigue sola con la IA gratis.")
     r = dias_que_alcanza(db, "scrapecreators")
     if not r or r[2] is None or r[2] >= 7:
         return False

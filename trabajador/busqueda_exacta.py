@@ -1085,7 +1085,7 @@ def correr(db, version, buscar=None, tok=None, probar_fn=None, enviar=None, pens
         from trabajador import cruces
         album = buscar is None and cruces.manda(db)
         import presupuesto
-        cupo = presupuesto.quedan("busqueda_exacta") if album else None
+        cupo = presupuesto.quedan("busqueda_exacta") if album and not presupuesto.puede_pagar("busqueda_exacta") else None
         if cupo is not None and cupo < 25:   # un examen gasta unas 20 miradas: no se empieza sin con qué terminar
             return {"nota": "sin cupo de IA para el examen final: sigue a las 3 a. m."}
         cruzados = cruces.listos(db, maximo=cruces.LOTE if cupo is None else max(1, cupo // 20)) if album and cruces.cuantos(db) >= cruces.MIN_LOTE else []

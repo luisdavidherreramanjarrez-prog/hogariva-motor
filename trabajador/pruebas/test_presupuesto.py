@@ -116,3 +116,45 @@ def test_el_resumen_dice_por_que_caen_los_videos():
     assert vara == {70: 1, 65: 1, 60: 2, 55: 2, 50: 2} and dict(m)["menos de mil vistas"] == 1
     t = be.resumen(d, {"validos": 0, "vistos": 2, "usados": 9})
     assert "ningún video ganador: 1" in t and "1 no se pudieron revisar completos" in t and "nota 60" in t
+
+
+@pg
+def test_la_bolsa_entra_solo_cuando_lo_gratis_no_contesta_y_respeta_los_topes(base, monkeypatch):
+    import ia
+    ia._gasto_db().close()
+    base.execute("DELETE FROM bm.gasto_ia WHERE origen='cruces'")
+    monkeypatch.setattr(ia, "ANTHROPIC_KEY", "k")
+    monkeypatch.setattr(ia, "GEMINI_KEY", "k")
+    monkeypatch.setattr(ia, "OPENROUTER_KEY", "")
+    monkeypatch.setattr(ia, "_SIN_SALDO", ["cruces_solo_gratis"])
+    monkeypatch.setattr(ia, "_cache", lambda *a: None)
+    monkeypatch.setattr(ia, "AGUANTE", [0])
+    monkeypatch.setenv("TIPO_TAREA", "cruces")
+    monkeypatch.setattr(pp, "BOLSA_DESDE", "2020-01-01")
+    pagadas = []
+
+    class R:
+        status_code, text = 200, ""
+        json = staticmethod(lambda: {"usage": {"input_tokens": 1_000_000, "output_tokens": 0}, "content": [{"type": "text", "text": '{"same": [1]}'}]})
+    monkeypatch.setattr(ia.requests, "post", lambda url, **k: pagadas.append(url) or R())
+    monkeypatch.setattr(ia, "_gemini", lambda *a, **k: '{"same": [2]}')
+    assert ia.ver_json("x", [b"f"]) == {"same": [2]} and not pagadas          # lo gratis contestó: no se paga
+    monkeypatch.setattr(ia, "_gemini", lambda *a, **k: None)
+    pp._cache.clear()
+    assert ia.ver_json("x", [b"f"]) == {"same": [1]} and len(pagadas) == 1    # 0,10 USD según el precio
+    assert ia._claude(ia.CLAUDE_BARATO[0], "otra cosa") is None               # lo que no es de la bolsa sigue sin gastar
+    for _ in range(5):
+        pp._cache.clear()
+        ia.ver_json("x", [b"f"])
+    assert len(pagadas) == 3                                                  # tope del día: 0,25 USD
+    base.execute("UPDATE bm.gasto_ia SET fecha = now() - interval '3 days' WHERE origen='cruces'")
+    pp._cache.clear()
+    assert ia.puede_pagar()                                                   # al otro día vuelve
+    monkeypatch.setattr(pp, "BOLSA_USD", 0.2)
+    pp._cache.clear()
+    assert not ia.puede_pagar()                                               # se acabó la bolsa
+    monkeypatch.setenv("TIPO_TAREA", "pinterest")
+    monkeypatch.setattr(pp, "BOLSA_USD", 5)
+    pp._cache.clear()
+    assert not ia.puede_pagar()                                               # las demás partes no la usan
+    base.execute("DELETE FROM bm.gasto_ia WHERE origen='cruces'")

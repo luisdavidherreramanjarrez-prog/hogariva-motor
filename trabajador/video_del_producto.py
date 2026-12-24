@@ -167,6 +167,9 @@ def mismos(img_prov, imgs, que="portadas de videos de TikTok", prompt=None):
             if isinstance(o, dict) and ("iguales" in o or "probables" in o):
                 break
             o = None
+        if o is None:
+            o = ia.ver_pagando((prompt or PROMPT_MISMOS).format(n=len(grupo) + 1, que=que), [img_prov] + [b for _, b in grupo])
+            o = o if isinstance(o, dict) and ("iguales" in o or "probables" in o) else None
         if o is None:  # sin IA de visión: el comparador propio, que solo dice "se parece". Una por una con la IA tardaba minutos y se caía
             import clip_memoria
             DETALLE["fotos sin IA"] = DETALLE.get("fotos sin IA", 0) + 1

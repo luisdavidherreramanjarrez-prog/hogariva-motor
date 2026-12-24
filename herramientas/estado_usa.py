@@ -62,7 +62,13 @@ def recursos(db):
     g = dict(db.execute(f"SELECT tarea, sum(n)::int FROM bm.gasto_gratis WHERE dia={hoy} AND modelo NOT LIKE 'gemma%' GROUP BY 1").fetchall())
     ia = {n: f"{g.get(t, 0)} de {c}" for t, (n, c) in cupo.items()}
     ia["todo lo demás"] = f"{sum(n for t, n in g.items() if t not in cupo)} de 100"
-    out = {"ia_que_mira_fotos_hoy": ia, "se_renueva": "3 a. m. de Colombia"}
+    try:
+        g5 = db.execute("SELECT coalesce(sum(usd), 0)::float, coalesce(sum(usd) FILTER (WHERE (fecha AT TIME ZONE 'America/Los_Angeles')::date = (now() AT TIME ZONE 'America/Los_Angeles')::date), 0)::float, count(*) "
+                        "FROM bm.gasto_ia WHERE origen IN ('busqueda_exacta', 'cruces', 'video_igual') AND fecha >= '2026-12-24 17:00+00'").fetchone()
+        pago = {"gastado_usd": round(g5[0], 3), "de_usd": 5, "hoy_usd": round(g5[1], 3), "tope_por_dia_usd": 0.25, "miradas_pagadas": g5[2]}
+    except Exception:
+        pago = {"nota": "sin gasto todavía"}
+    out = {"ia_que_mira_fotos_hoy": ia, "ia_de_pago_bolsa": pago, "se_renueva": "3 a. m. de Colombia"}
     for nombre, texto in (("scrapecreators", "creditos_para_buscar_videos"), ("cj", "puntos_de_cj_hoy")):
         fs = db.execute("SELECT queda, mas - queda FROM bm.recursos WHERE nombre=%s ORDER BY dia DESC LIMIT 4", (nombre,)).fetchall()
         if fs:
