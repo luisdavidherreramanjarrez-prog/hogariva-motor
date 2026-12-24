@@ -117,6 +117,23 @@ class Comparar(BaseModel):
     candidatos: list[str]       # urls de las fotos de proveedores
 
 
+class Matriz(BaseModel):
+    a: list[str]
+    b: list[str]
+
+
+@app.post("/matriz")
+def matriz(x: Matriz):
+    """24-dic: cada foto de `a` contra cada foto de `b` (0 a 1). Una huella por foto: 40 × 60 comparaciones cuestan 100 huellas, no 2.400."""
+    def h(u):
+        try:
+            return huella_de_bytes(bajar(u))
+        except Exception:
+            return None
+    a, b = [h(u) for u in x.a[:60]], [h(u) for u in x.b[:120]]
+    return {"matriz": [[round(sum(p * q for p, q in zip(v, w)), 3) if v and w else None for w in b] for v in a]}
+
+
 @app.post("/comparar")
 def comparar(x: Comparar):
     """Qué tanto se parece cada foto de proveedor al producto del video (máximo entre los fotogramas). 0 a 1.

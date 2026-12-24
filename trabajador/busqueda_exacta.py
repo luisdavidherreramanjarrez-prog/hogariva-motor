@@ -304,9 +304,12 @@ def fase1(p, tok, version="x", f=None, anotar=None):
             r["pasos"].append("buscado en TikTok como: " + " / ".join(fs))
         # por etapas (Luis: "optimiza los gastos sin perder potencia"): 1 crédito; si no basta, otro; y el tercero solo si algo se pareció
         qs = list(dict.fromkeys((fs or [p.get("en") or p["titulo"][:50]]) + [p["titulo"][:50]]))[:2]
-        hermanos, videos = f["mas"](p, qs[:1]), 0
-        if not hermanos:
-            videos = len(f["frase"](p))
+        hermanos, videos = p.get("hermanos_tipo") or [], len(p.get("videos_tipo") or [])   # lo que ya encontró la búsqueda por tipo
+        if not hermanos and videos < nv.MIN_GANADORES:
+            hermanos = f["mas"](p, qs[:1])
+        if not hermanos and videos < nv.MIN_GANADORES:
+            ya = {v["url"] for v in p.get("videos_tipo") or []}
+            videos += sum(1 for v in f["frase"](p) if not isinstance(v, dict) or v.get("url") not in ya)
             if videos < nv.MIN_GANADORES and (videos or p.get("parecidos")) and qs[1:]:
                 hermanos = f["mas"](p, qs[1:])
         if not hermanos and videos < nv.MIN_GANADORES:
@@ -393,7 +396,7 @@ def probar(p, tok, version="x", f=None, anotar=None):
         vids, voces = f["medir"](p, r, minimo=nv.MIN_GANADORES, portada=False)
     if sum(1 for v in vids if v.get("ganador")) < QUIERO_VIDEOS:  # el mismo producto en otras tiendas y en la búsqueda de TikTok
         vistos, otros = {v["url"] for v in vids}, []
-        for lote in [lambda x=x: f["videos_de"](x["url"], "US") for x in ([] if p.get("fijo") else f["mas"](p))] + [lambda: f["frase"](p)]:
+        for lote in [lambda x=x: f["videos_de"](x["url"], "US") for x in ([] if p.get("fijo") else f["mas"](p))] + [lambda: p.get("videos_tipo") or [], lambda: f["frase"](p)]:
             nuevos = [v for v in lote() if v["url"] not in vistos]
             vistos |= {v["url"] for v in nuevos}
             otros += nuevos
@@ -929,6 +932,51 @@ def por_que_parar(db, datos):
     return ""
 
 
+TIPO = "__tipo__"
+SIN_TIPO = "no aparece en los videos virales de su tipo"
+
+
+def tipos_de(db, version, d):
+    """{tipo: productos de CJ de esa búsqueda que nadie ha mirado}. No entran los que ya se sabe que están en TikTok (cayeron por una regla quitada)."""
+    ya, out = {str(p.get("id")) for p in perdonados(db)}, {}
+    for p in d.get("__productos__") or []:
+        if (p.get("fijo") or {}).get("pais") and p.get("consulta") and not p.get("ops") and (p.get("intento") or 1) < 2 and p["nombre"] not in d and str(p.get("id")) not in ya:
+            out.setdefault(p["consulta"], []).append(p)
+    return out
+
+
+def mirar_tipos(db, version, redada=None):
+    """Cada obrero toma tipos hasta que no quede ninguno. Lo que no aparece en los videos de su tipo se descarta sin gastar un crédito más."""
+    from trabajador import ensayo_usa as eu, por_tipo
+    orden = {p["nombre"]: i for i, p in enumerate(eu.leer_version(db, version).get("__productos__") or [])}
+    for q in list(tipos_de(db, version, eu.leer_version(db, version))):
+        d = eu.leer_version(db, version)
+        if TIPO + q in d or not tomar(db, version, TIPO + q):
+            continue
+        if por_que_parar(db, _limpios(db, version)):
+            db.execute("DELETE FROM bm.busqueda_turnos WHERE version=%s AND producto=%s", (version, TIPO + q))
+            return
+        ps = tipos_de(db, version, d).get(q) or []
+        r = (redada or por_tipo.redada)(q, ps) if len(ps) >= 4 else {"q": q, "ciego": True, "hallados": {}, "creditos": 0, "vistos": len(ps)}   # para 3 o menos sale mejor uno por uno
+        gasto = r.get("creditos") or 0
+        for p in ps:
+            if not r["ciego"] and str(p.get("id")) not in r["hallados"]:
+                eu.guardar(db, p["nombre"], orden.get(p["nombre"], 0), {"producto": p["nombre"], "titulo": p["titulo"], "consulta": q, "url": p.get("url"), "img": p.get("img"), "paso": "videos", "motivo": SIN_TIPO,
+                           "valido": False, "sirven": 0, "venden": 0, "ganadores": 0, "videos": [], "creditos": gasto, "proveedor": {"ok": False, "motivo": "sin revisar"}})
+                gasto = 0   # los créditos del tipo se anotan una sola vez
+        eu.guardar(db, TIPO + q, 9000, r)
+        print(f"= {q}: {len(r['hallados'])} de {len(ps)} aparecen en TikTok · {r.get('creditos')} créditos", flush=True)
+
+
+def con_tipo(p, d):
+    """El producto con lo que ya le encontró la búsqueda de su tipo."""
+    q = p.get("consulta")
+    if not (p.get("fijo") or {}).get("pais") or not q or p.get("ops") or (p.get("intento") or 1) >= 2:
+        return p
+    h = ((d.get(TIPO + q) or {}).get("hallados") or {}).get(str(p.get("id")))
+    return {**p, "hermanos_tipo": h["hermanos"], "videos_tipo": h["videos"]} if h else p
+
+
 def obrero(db, version, tok=None, probar_fn=None, enviar=None):
     """Toma productos uno por uno hasta que no queden o se cumpla la meta. Varios a la vez no se pisan."""
     from trabajador import ensayo_usa as eu
@@ -948,7 +996,16 @@ def obrero(db, version, tok=None, probar_fn=None, enviar=None):
     from trabajador import reacciones
     anota = lambda regla, det="", ok=None: reacciones.anotar(db, regla, det, ok)
     ps = eu.leer_version(db, version)["__productos__"]
+    if not probar_fn:
+        mirar_tipos(db, version)
+        for _ in range(60):   # los tipos que tiene otro obrero: se espera a que termine, hasta 15 minutos
+            d = eu.leer_version(db, version)
+            if all(TIPO + q in d for q in tipos_de(db, version, d)) or por_que_parar(db, _limpios(db, version)):
+                break
+            time.sleep(15)
+    hechos_tipo = eu.leer_version(db, version)
     for i, p in enumerate(ps):
+        p = con_tipo(p, hechos_tipo)
         datos = _limpios(db, version)
         if p["nombre"] in datos or not tomar(db, version, p["nombre"]):
             continue

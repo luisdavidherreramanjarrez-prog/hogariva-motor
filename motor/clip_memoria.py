@@ -33,3 +33,20 @@ def parecido(ref, imgs, url=None):
     except Exception as e:
         print("comparador propio:", str(e)[:100], flush=True)
         return None
+
+
+def matriz(a, b, url=None):
+    """[[0 a 1 o None]]: cada foto de a contra cada una de b; None si el servicio no contesta."""
+    try:
+        d = lambda x: "data:image/jpeg;base64," + _chica(x)
+        cols, out = [d(x) for x in b[:120]], []
+        for k in range(0, len(a), 60):
+            r = requests.post((url or os.environ.get("MEMORIA_URL", "http://memoria:8400")) + "/matriz", timeout=600, json={"a": [d(x) for x in a[k:k + 60]], "b": cols})
+            if r.status_code != 200:
+                print("comparador propio: HTTP", r.status_code, flush=True)
+                return None
+            out += r.json()["matriz"]
+        return out if len(out) == len(a) and any(x is not None for f in out for x in f) else None
+    except Exception as e:
+        print("comparador propio:", str(e)[:100], flush=True)
+        return None
