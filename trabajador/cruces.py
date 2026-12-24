@@ -366,13 +366,14 @@ def devolver(db):
     """Un producto cruzado cuyo examen no se pudo hacer (sin IA, error nuestro) vuelve al álbum: no se pierde el cruce. Máximo 3 veces."""
     n = 0
     for v, fin in db.execute("SELECT a.version, f.version IS NOT NULL FROM bm.ensayo_shop a LEFT JOIN bm.ensayo_shop f ON f.version=a.version AND f.clave='__fin__' WHERE a.clave='__album__' "
-                             "AND NOT EXISTS (SELECT 1 FROM bm.ensayo_shop d WHERE d.version=a.version AND d.clave='__devueltos__')").fetchall():
+                             "AND NOT EXISTS (SELECT 1 FROM bm.ensayo_shop d WHERE d.version=a.version AND d.clave='__devueltos2__')").fetchall():
         if not fin:
             continue
         d = {c: _j(x) for c, x in db.execute("SELECT clave, datos FROM bm.ensayo_shop WHERE version=%s", (v,)).fetchall()}
-        ids = [str(p["id"]) for p in d.get("__productos__") or [] if (d.get(p["nombre"]) or {"paso": "error"}).get("paso") == "error"]
+        no_se_supo = lambda x: not x or x.get("paso") in (None, "error") or not x.get("valido") and x.get("reintentar")   # sin IA para mirar sus videos no es "no sirve"
+        ids = [str(p["id"]) for p in d.get("__productos__") or [] if no_se_supo(d.get(p["nombre"]))]
         n += len(db.execute("UPDATE bm.album_cj SET enviado=NULL, vueltas=vueltas + 1 WHERE id = ANY(%s) AND vueltas < 3 RETURNING 1", (ids,)).fetchall())
-        db.execute("INSERT INTO bm.ensayo_shop (version, clave, orden, datos) VALUES (%s,'__devueltos__',9998,%s) ON CONFLICT DO NOTHING", (v, json.dumps(ids)))
+        db.execute("INSERT INTO bm.ensayo_shop (version, clave, orden, datos) VALUES (%s,'__devueltos2__',9998,%s) ON CONFLICT DO NOTHING", (v, json.dumps(ids)))
     return n
 
 

@@ -1,5 +1,6 @@
 """Lo que Luis pregunta por Telegram cuando no tiene computador (24-dic): cómo va la búsqueda de Estados Unidos. Solo lee."""
 import json
+import re
 
 PASOS = {"caro": "nos cuesta más de lo que otros lo venden (regla ya quitada)", "ticket": "ticket bajo (regla ya quitada)",
          "respaldos": "ningún vendedor con el producto exacto", "con_proveedor": "con proveedor, esperando sus videos",
@@ -15,7 +16,12 @@ def busqueda(db, corridas=3):
         d = {c: (json.loads(x) if isinstance(x, str) else x) for c, x in db.execute("SELECT clave, datos FROM bm.ensayo_shop WHERE version = %s", (v,)).fetchall()}
         ps, fin = d.get("__productos__") or [], d.get("__fin__") or {}
         xs = [x for c, x in d.items() if not c.startswith("__") and isinstance(x, dict)]
-        cuenta = {}
+        cuenta, por_video = {}, {}
+        for x in xs:
+            for z in x.get("videos") or []:
+                if z.get("motivo"):
+                    k = re.sub(r"\(.*?\)|:.*|\d+", "", str(z["motivo"])).strip()
+                    por_video[k] = por_video.get(k, 0) + 1
         for x in xs:
             if not x.get("valido"):
                 mot = str(x.get("motivo") or "")
@@ -30,7 +36,8 @@ def busqueda(db, corridas=3):
                                    "gana_usd": (x.get("proveedor") or {}).get("ganancia"), "en_la_tienda": bool(x.get("activado"))} for x in xs if x.get("valido")],
                     "descartados": dict(sorted(cuenta.items(), key=lambda z: -z[1])),
                     "estuvieron_cerca": [{"producto": x.get("titulo", "")[:50], "videos": x.get("sirven") or x.get("ganadores"), "motivo": str(x.get("motivo") or "")[:120]} for x in cerca[:5]],
-                    "creditos": sum(int(x.get("creditos") or 0) for x in xs)})
+                    "por_que_no_ganaron_los_videos": dict(sorted(por_video.items(), key=lambda z: -z[1])[:7]),
+                    "sin_revisar_por_falta_de_ia_vuelven_solos": sum(1 for x in xs if not x.get("valido") and x.get("reintentar")), "creditos": sum(int(x.get("creditos") or 0) for x in xs)})
     return out
 
 

@@ -97,7 +97,7 @@ def test_el_cruce_que_no_se_pudo_examinar_vuelve(base):
     for p in ps:
         base.execute("INSERT INTO bm.album_cj (id, datos, enviado) VALUES (%s,'{}',now())", (p["id"],))
     pon = lambda c, d: base.execute("INSERT INTO bm.ensayo_shop (version, clave, orden, datos) VALUES (%s,%s,0,%s)", (v, c, json.dumps(d)))
-    pon("__album__", {}), pon("__productos__", ps), pon("p0", {"paso": "final"}), pon("p1", {"paso": "error"})
+    pon("__album__", {}), pon("__productos__", ps), pon("p0", {"paso": "final"}), pon("p1", {"paso": "videos", "reintentar": "2 videos no se pudieron revisar"})
     assert cr.devolver(base) == 0            # todavía va por la mitad
     pon("__fin__", {})
     assert cr.devolver(base) == 2 and cr.devolver(base) == 0   # el que falló y el que no alcanzó a mirarse, una sola vez
@@ -105,3 +105,14 @@ def test_el_cruce_que_no_se_pudo_examinar_vuelve(base):
     base.execute("DELETE FROM bm.ensayo_shop WHERE version=%s", (v,))
     for t in ("album_cj", "album_tt", "album_avance", "cruces"):
         base.execute(f"DROP TABLE bm.{t}")
+
+
+def test_el_resumen_dice_por_que_caen_los_videos():
+    from trabajador import busqueda_exacta as be
+    v = lambda mot, nota=None: {"url": "u", "motivo": mot, "medidas": {"nota": nota}, "ganador": False}
+    d = {"a": {"titulo": "A", "paso": "videos", "videos": [v("no puede llegar a ganador (máximo 64)"), v("nota 61 (ganador desde 70)", 61), v("menos de 50 mil vistas")]},
+         "b": {"titulo": "B", "paso": "videos", "reintentar": "2 videos no se pudieron revisar", "videos": [v("calidad visual sin revisar: la IA no pudo mirarlo", 80)]}}
+    m, vara = be.por_que_caen(d)
+    assert vara == {70: 0, 65: 0, 60: 1, 55: 1, 50: 1} and dict(m)["menos de mil vistas"] == 1
+    t = be.resumen(d, {"validos": 0, "vistos": 2, "usados": 9})
+    assert "sin 2 videos ganadores: 1" in t and "1 no se pudieron revisar completos" in t and "nota 60" in t

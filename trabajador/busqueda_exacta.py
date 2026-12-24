@@ -1181,6 +1181,22 @@ PASOS = {"caro": "nos cuesta más de lo que otros lo venden", "respaldos": "ning
          "marca": "trae la marca de otro", "riesgo": "las compradoras dicen que se daña", "final": "no quedaron 2 videos exactos", "error": "error"}
 
 
+def por_que_caen(datos):
+    """[(motivo, cuántos videos)] de los que no ganaron, y con qué nota mínima habría cuántos productos con 2 videos (como mucho: a los que
+    no llegaban ni con todo perfecto no se les midió lo demás)."""
+    m, vara = {}, {}
+    for x in datos.values():
+        vs = x.get("videos") or []
+        for v in vs:
+            if v.get("motivo"):
+                k = re.sub(r"\s+", " ", re.sub(r"\(.*?\)|:.*|\d+", "", str(v["motivo"]))).strip()
+                m[k] = m.get(k, 0) + 1
+        tope = [float((v.get("medidas") or {}).get("nota") or (re.findall(r"máximo (\d+)", str(v.get("motivo"))) or [100 if v.get("ganador") else 0])[0]) for v in vs]
+        for n in (70, 65, 60, 55, 50):
+            vara[n] = vara.get(n, 0) + (sum(1 for t in tope if t >= n) >= 2)
+    return sorted(m.items(), key=lambda z: -z[1]), vara
+
+
 def resumen(datos, fin, automatica=False):
     vs = [x for x in datos.values() if x.get("valido")]
     if fin.get("fase") == 1:  # Orden 4: por qué se cae cada uno
@@ -1202,12 +1218,19 @@ def resumen(datos, fin, automatica=False):
     for x in sorted(vs, key=lambda x: -x["sirven"])[:12]:
         pv = x["proveedor"]
         l.append(f"✅ {x['titulo'][:55]}: {x['sirven']} videos exactos · {pv['variante'][:40]} · se vende a ${pv['venta']:.2f} y ganas ${pv['ganancia']:.2f}")
-    m = {}
+    m, sin_ver = {}, sum(1 for x in datos.values() if not x.get("valido") and x.get("reintentar"))
     for x in datos.values():
-        if not x.get("valido"):
+        if not x.get("valido") and not x.get("reintentar"):
             m[x.get("paso") or "error"] = m.get(x.get("paso") or "error", 0) + 1
     if m:
         l.append("Descartados: " + " · ".join(f"{PASOS.get(k, k)}: {n}" for k, n in sorted(m.items(), key=lambda z: -z[1])))
+    if sin_ver:
+        l.append(f"⏳ {sin_ver} no se pudieron revisar completos (IA sin cupo): no se descartan, vuelven solos.")
+    motivos, vara = por_que_caen(datos)
+    if motivos:
+        l.append("Por qué no ganaron los videos: " + " · ".join(f"{k}: {n}" for k, n in motivos[:5]))
+        if vara[60] > vara[70]:
+            l.append(f"Con nota 60 en vez de 70 tendrían 2 videos hasta {vara[60]} productos (hoy {vara[70]}).")
     casi = [x for x in datos.values() if not x.get("valido") and (x.get("paso") in ("final", "modelo", "cuentas") or x.get("ganadores"))]
     if casi:  # Luis no siempre tiene el panel a mano: lo que estuvo cerca se lee aquí
         l.append("Los que estuvieron cerca:\n" + "\n".join(
