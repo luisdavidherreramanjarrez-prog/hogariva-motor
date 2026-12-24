@@ -447,6 +447,8 @@ def fondo():
     import ia
     if "video_igual_solo_gratis" not in ia._SIN_SALDO:  # nunca gasta el saldo de Anthropic
         ia._SIN_SALDO.append("video_igual_solo_gratis")
+    import signal
+    signal.alarm(40 * 60)   # 24-dic: si algo se queda pegado, se cierra solo y suelta el turno; la siguiente revisión sigue desde ahí
     from trabajador import cola
     with cola.conectar() as db:
         if db.execute("SELECT pg_try_advisory_lock(%s)", (CANDADO,)).fetchone()[0]:
