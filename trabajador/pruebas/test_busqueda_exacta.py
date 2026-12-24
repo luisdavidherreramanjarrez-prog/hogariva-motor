@@ -6,6 +6,18 @@ import pytest
 
 from trabajador import busqueda_exacta as be
 
+@pytest.fixture(autouse=True)
+def _parametros_de_antes(monkeypatch):
+    """Estas pruebas cuidan la LÓGICA con los parámetros con que se escribieron; los de hoy se prueban en test_estrategia_cj.py."""
+    from trabajador import nota_video as nv, proveedores
+    monkeypatch.setattr(nv, "MIN_GANADORES", 3)
+    monkeypatch.setattr(nv, "PISO_VISTAS", 100_000)
+    monkeypatch.setattr(proveedores, "MAX_DIAS_US", 14)
+    monkeypatch.setattr(be, "REVISION", "x20261221000000b")
+    monkeypatch.setattr(be, "PRECIO_MIN", 15.0)
+    monkeypatch.setattr(be, "COMPARAR_COSTO", True)
+    monkeypatch.setattr(be, "NO_ANTES", be.dt.datetime(2026, 1, 1, tzinfo=be.dt.timezone.utc))
+
 
 def _jpg(u=""):
     from PIL import Image
@@ -72,7 +84,6 @@ def test_los_videos_eligen_la_variante(monkeypatch):
     (dict(vids=[_vid(i, "rojo") for i in range(5)]), "variante"),
     (dict(vids=[_vid(0, "w5"), _vid(1, "w5"), _vid(2, "k4"), _vid(3, "k4")]), "variante"),
     (dict(vids=[_vid(i, "w5") for i in range(4)], falla="sin stock suficiente"), "cuentas"),
-    (dict(vids=[_vid(i, "w5") for i in range(4)], p={**P, "precio": 6.0}), "cuentas"),
     (dict(vids=[_vid(i, "w5") for i in range(4)], juez=lambda *a: (None, "la IA no respondió")), "final"),
 ])
 def test_trampas_ninguna_entra(monkeypatch, caso, paso):
@@ -94,10 +105,23 @@ def test_si_faltan_videos_busca_en_otras_tiendas(monkeypatch):
     vids = [_vid(0, "w5"), {**_vid(1, "w5", ganador=False), "motivo": "no se gastó más: solo 1 con números para ganar"}]
     r, ll = _probar(monkeypatch, vids, mas=[{"url": "otra", "id": "9"}], mas_vids=[_vid(7, "w5"), _vid(8, "w5")])
     assert ll == {"medir": 2, "mas": 1} and r["valido"] and r["sirven"] == 3
-    r, ll = _probar(monkeypatch, [_vid(i, "w5") for i in range(6)])
-    assert ll["mas"] == 0 and r["valido"]  # con 6 no se gasta en buscar más
+    r, ll = _probar(monkeypatch, [_vid(i, "w5") for i in range(be.QUIERO_VIDEOS)])
+    assert ll["mas"] == 0 and r["valido"]  # con 12 no se gasta en buscar más
     r, _ = _probar(monkeypatch, [_vid(0, "w5")], frase=[_vid(5, "w5"), _vid(6, "w5"), _vid(7, "k4")])
     assert r["valido"] and r["sirven"] == 3  # los de la búsqueda de TikTok también pasan por el juez
+
+
+def test_busca_videos_a_fondo_sin_repetir():
+    pedidos = []
+
+    def pedir(ruta, **k):
+        pedidos.append((k["query"], k["sort_by"]))
+        if len(pedidos) == 2:
+            raise RuntimeError("caído")
+        a = lambda i, n: {"aweme_info": {"aweme_id": str(i), "desc": "love", "author": {"unique_id": "ana"}, "statistics": {"play_count": n}, "video": {"cover": {"url_list": ["c"]}}}}
+        return {"search_item_list": [a(1, 900_000), a(2, 5_000)] + ([a(3, 300_000)] if len(pedidos) == 3 else [])}
+    vs = be.videos_por_frase({**P, "en": "laundry hamper"}, pedir, lambda ref, imgs, que: {i: "igual" for i in range(len(imgs))}, lambda u: b"x")
+    assert len(pedidos) == 3 and sorted(v["id"] for v in vs) == ["1", "3"]
 
 
 def test_promesa_que_no_se_cumple(monkeypatch):
@@ -152,7 +176,7 @@ def test_corrida_completa(monkeypatch):
     monkeypatch.setattr(be, "META_DIAS", 99)
     base = be.videos_por_delante(db)
     v, _ = be.pendiente(db)
-    ps = [{**P, "id": str(i), "nombre": f"p{i}", "consulta": "cart"} for i in range(4)]
+    ps = [{**P, "id": str(i), "nombre": f"p{i}", "consulta": "cart", "ops": [1]} for i in range(4)]
     r1, _ = _probar(monkeypatch, [_vid(i, "w5") for i in range(4)], p={**P, "consulta": "cart"})
     av, hechos, pedidas = [], [], []
 
@@ -215,7 +239,7 @@ def test_varios_obreros_no_se_pisan(monkeypatch):
 
 
 def test_aprende_de_lo_que_valido(monkeypatch):
-    filas = [("v", "__consultas__", ["mop"])] + [("v", f"p{i}", {"consulta": "shoe rack", "paso": "final", "valido": True, "sirven": 4}) for i in range(20)]
+    filas = [("x2099", "__consultas__", ["mop"])] + [("v", f"p{i}", {"consulta": "shoe rack", "paso": "final", "valido": True, "sirven": 4}) for i in range(20)]
     monkeypatch.setattr(be, "resultados", lambda db: filas)
     monkeypatch.setattr(be, "_propios", lambda db: ["Rolling Cart"])
     visto = []
@@ -287,12 +311,9 @@ def test_segunda_puerta_del_proveedor_al_video(monkeypatch):
     assert r["valido"] and r["precio"] == 39.99 and r["url"] == "s1" and r["proveedor"]["ganancia"] >= 20
     r, ll = _probar(monkeypatch, [], p=fijo)
     assert r["paso"] == "videos" and "nadie vende" in r["motivo"] and ll["medir"] == 0
-    r, ll = _probar(monkeypatch, [], p=fijo, mas=[{"url": "s1", "id": "1", "precio": 6.0}], mas_vids=vids)
     cerca = {**fijo, "parecidos": [{"url": "s2", "id": "2", "precio": 41.0}]}
     r, _ = _probar(monkeypatch, [], p=cerca, frase=vids)
     assert r["valido"] and r["precio"] == 41.0  # sin publicación idéntica, valen los videos exactos que salen por la frase
-    r, ll = _probar(monkeypatch, [], p=fijo, mas=[{"url": "s1", "id": "1", "precio": 6.0}], mas_vids=vids)
-    assert r["paso"] == "cuentas" and ll["medir"] == 0  # a ese precio no se gana: ni se piden los videos
 
 
 def test_no_poder_mirar_no_es_descartar(monkeypatch):
@@ -316,9 +337,9 @@ def test_lo_pendiente_vuelve_primero(monkeypatch):
     gira = [False]
     monkeypatch.setattr(be, "giro", lambda db: gira[0])
     monkeypatch.setattr(be, "de_la_tienda", lambda db: [p(20), p(3)])
-    lista = lambda: be.armar_lista(None, [], lambda ya, qs: [p(12, precio=15, vendidos=9000), p(7, precio=30), p(8, precio=9)], lambda ya, qs: [p(9), {**p(10), "nombre": "n7"}], 11)
+    lista = lambda: be.armar_lista(None, [], lambda ya, qs: [p(12, precio=15, vendidos=9000), p(7, precio=45), p(8, precio=9)], lambda ya, qs: [p(9), {**p(10), "nombre": "n7"}], 11)
     xs = lista()
-    assert [x["id"] for x in xs] == ["20", "2", "7", "9", "12", "10"] and xs[5]["nombre"] == "n7 bis"  # lo de la casa, lo pendiente y lo de precio cómodo primero
+    assert [x["id"] for x in xs] == ["20", "7", "9", "12", "10", "2"] and xs[4]["nombre"] == "n7 bis"  # lo de la casa y lo de precio cómodo primero; lo pendiente al final
     gira[0] = True
     assert [x["id"] for x in lista()] == ["20", "9", "10", "7", "12", "2"]  # cambio de rumbo: primero los que ya tienen proveedor
 
@@ -341,13 +362,13 @@ def test_sin_cupo_de_cj_la_busqueda_sigue(monkeypatch):
 def test_tercera_puerta_lo_que_ya_tuvo_la_tienda():
     db = _db()
     d = {"producto": "carrito", "titulo": "Rolling Cart 3 Tier", "url": "https://www.tiktok.com/shop/pdp/1729384756102938475", "img": "i", "precio": 39.0, "valido": True}
-    for v, x in (("u209901010000", d), ("u209901020000", {**d, "url": "https://x/1729384756102938999", "valido": False})):
+    for v, x in (("u9prueba", d), ("u209901020000", {**d, "url": "https://x/1729384756102938999", "valido": False})):
         db.execute("INSERT INTO bm.ensayo_shop (version, clave, orden, datos) VALUES (%s,'carrito',1,%s) ON CONFLICT (version, clave) DO UPDATE SET datos=EXCLUDED.datos", (v, json.dumps(x)))
     try:
         ids = [x["id"] for x in be.de_la_tienda(db)]
         assert "1729384756102938475" in ids and "1729384756102938999" not in ids and be.giro(db) is False
     finally:
-        db.execute("DELETE FROM bm.ensayo_shop WHERE version LIKE 'u2099%'")
+        db.execute("DELETE FROM bm.ensayo_shop WHERE version LIKE 'u2099%' OR version = 'u9prueba'")
 
 
 @pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
@@ -369,4 +390,86 @@ def test_cambia_de_rumbo_en_vez_de_terminar_una_lista_mala(monkeypatch):
     v = be.pendiente(db)[0]
     r = be.correr(db, v, lambda ya, qs: ps[:20], "t", uno, av.append, buscar_catalogo=lambda ya, qs: [{**ps[30], "fijo": {"pid": "1"}}])
     assert r["vistos"] == 21  # si la lista ya trae la segunda puerta, se termina
+    _db()
+
+
+def _ops(n, **k):
+    return [_op("CJ", "CN", pid=f"S{i}", puesto=17.0, stock=400, **k) for i in range(n)]
+
+
+def test_fase1_solo_proveedor_y_su_respaldo(monkeypatch):
+    f1 = lambda ops, por="", p=None, mas=(): be.fase1(p or {**P, "precio": 49.0}, "t", f={"opciones": lambda q: (ops, por), "mas": lambda q, qs=None: list(mas), "frase": lambda q: [], "frases": lambda q: ([], "")})
+    r = f1(_ops(3))
+    assert r["paso"] == "con_proveedor" and len(r["ops"]) == 3 and r["resumen1"]["respaldos"] == 2 and not r["valido"]
+    assert f1(_ops(2))["paso"] == "con_proveedor" and f1(_ops(1))["paso"] == "con_proveedor"  # el respaldo se busca, no se exige
+    assert f1(_ops(4, igual=False))["paso"] == "respaldos"  # "parecido" no es respaldo
+    r = f1([], "sin stock suficiente · falta mirar en CJ (sin cupo de CJ hoy)")
+    assert r["paso"] == "proveedor" and r["reintentar"]
+    assert f1(_ops(3), p={**P, "precio": 9.0})["paso"] == "ticket"
+    caro = [{**x, "puesto": 204.18} for x in _ops(2)]
+    r = f1(caro)
+    assert r["paso"] == "caro" and "204.18" in r["motivo"]  # las cajas Lifewit: 204 USD contra 34 en otras tiendas
+    r = f1(caro + [_op("CJ", "US", pid="B", puesto=20.0)])
+    assert [x["pid"] for x in r["ops"]] == ["B"] and r["resumen1"]["respaldos"] == 0
+    fijo = {**P, "precio": 0.0, "fijo": {"fuente": "CJ", "pid": "S0"}}
+    r = f1(_ops(3), p=fijo, mas=[{"url": "s1", "id": "1", "precio": 52.0}])
+    assert r["paso"] == "con_proveedor" and r["p"]["hermanos"] == [{"url": "s1"}] and r["precio"] == 52.0
+    assert f1(_ops(3), p=fijo)["paso"] == "videos"
+
+
+@pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
+def test_orden5_dos_fases(monkeypatch):
+    """Primero N productos con proveedor, en las corridas que hagan falta; solo entonces los videos. Lo que ya pasó no se pierde."""
+    from trabajador import ensayo_usa as eu
+    db = _db()
+    monkeypatch.setattr(eu, "_EN_CORRIDA", [False])
+    monkeypatch.setattr(be, "META_DIAS", 99)
+    monkeypatch.setattr(be, "FASE1", 3)
+    ps = [{**P, "id": f"f{i}", "nombre": f"f{i}", "precio": 49.0} for i in range(6)]
+    av, vistos = [], []
+
+    def uno(p, t, w):
+        vistos.append((p["nombre"], bool(p.get("ops"))))
+        if p.get("ops"):
+            return {"producto": p["nombre"], "titulo": "x", "valido": False, "paso": "videos", "motivo": "solo 1", "videos": [], "proveedor": {"ok": False}}
+        r = be.fase1(p, t, w, f={"opciones": lambda q: (_ops(3), "") if p["nombre"] != "f1" else ([], "sin stock suficiente")})
+        return r
+    v = be.pendiente(db)[0]
+    r = be.correr(db, v, lambda ya, qs: ps[:2], "t", uno, av.append)
+    assert r["fase"] == 1 and r["con_proveedor"] == 1 and "1 de 3" in av[-1] and "sin stock" in av[-1]
+    assert "Fase 1: 1 de 3" in be.pagina(db, "", "/a")
+    be.time.sleep(1.1)  # la versión lleva la hora con segundos
+    v = be.pendiente(db)[0]
+    assert v  # sigue enseguida
+    r = be.correr(db, v, lambda ya, qs: ps[2:], "t", uno, av.append)
+    assert r["con_proveedor"] == 3 and r["vistos"] == 2 and "fase 1 lista" in r["por_que"]  # al llegar a 3 para
+    be.time.sleep(1.1)
+    v = be.pendiente(db)[0]
+    r = be.correr(db, v, lambda ya, qs: 1 / 0, "t", uno, av.append)
+    assert r["fase"] == 2 and r["vistos"] == 3 and any("Fase 2" in x for x in av)
+    assert [x for x in vistos if x[1]] == [("f0", True), ("f2", True), ("f3", True)] and not be.con_proveedor(db)
+    _db()
+
+
+@pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
+def test_sigue_la_misma_lista_sin_volver_a_pagarla(monkeypatch):
+    """3 con proveedor, sus videos, y sigue con lo que faltaba de la lista sin volver a pagarla ni repetir."""
+    from trabajador import ensayo_usa as eu
+    db = _db()
+    monkeypatch.setattr(eu, "_EN_CORRIDA", [False])
+    monkeypatch.setattr(be, "META_DIAS", 99)
+    monkeypatch.setattr(be, "REVISION", "x20000101000000b")
+    monkeypatch.setattr(be, "FASE1", 3)
+    ps = [{**P, "id": f"s{i}", "nombre": f"s{i}", "precio": 49.0} for i in range(30)]
+    vistos, pagadas = [], []
+
+    def uno(p, t, w):
+        vistos.append((p["nombre"], bool(p.get("ops"))))
+        if p.get("ops"):
+            return {"producto": p["nombre"], "titulo": "x", "valido": False, "paso": "videos", "motivo": "solo 1", "videos": [], "proveedor": {"ok": False}}
+        return be.fase1(p, t, w, f={"opciones": lambda q: (_ops(3), "")})
+    for n in range(4):
+        v = f"x2099010100000{n}b"
+        be.correr(db, v, lambda ya, qs: pagadas.append(1) or ps, "t", uno, lambda x: None)
+    assert [x for x, f2 in vistos if not f2] == [f"s{i}" for i in range(6)] and len([x for x in vistos if x[1]]) == 6 and len(pagadas) == 1
     _db()

@@ -1,4 +1,5 @@
 """18-dic: ensayo Estados Unidos. Simulados: ScrapeCreators, Whisper, la IA y CJ."""
+import pytest
 import os
 import sys
 from pathlib import Path
@@ -8,6 +9,14 @@ RAIZ = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(RAIZ)); sys.path.insert(0, str(RAIZ / "motor"))
 
 from trabajador import ensayo_usa as eu  # noqa: E402
+
+@pytest.fixture(autouse=True)
+def _parametros_de_antes(monkeypatch):
+    """Estas pruebas cuidan la LÓGICA con los parámetros con que se escribieron; los de hoy se prueban en test_estrategia_cj.py."""
+    from trabajador import nota_video as nv, proveedores
+    monkeypatch.setattr(nv, "MIN_GANADORES", 3)
+    monkeypatch.setattr(nv, "PISO_VISTAS", 100_000)
+    monkeypatch.setattr(proveedores, "MAX_DIAS_US", 14)
 
 
 def test_pide_en_ingles():
@@ -292,11 +301,11 @@ def test_busca_solo_cuando_falta_y_para_al_pasar_una_semana(monkeypatch):
     for i in range(40):
         db.execute("INSERT INTO bm.usa_videos (orden, cuenta, producto, video) VALUES (%s,'A','X',%s)", (i, f"v{i}"))
     assert "no hace falta" in eu.main()["nota"] and probados == []
-    # queda 1 semana o menos (28 videos = 7 días): busca y para al pasar 1 semana (29 videos = 3 productos de 10)
-    db.execute("DELETE FROM bm.usa_videos WHERE orden >= 28")
+    # queda 1 semana o menos (21 videos = 7 días): busca y para al pasar 1 semana (22 videos = 3 productos de 10)
+    db.execute("DELETE FROM bm.usa_videos WHERE orden >= 21")
     db.execute("SELECT pg_advisory_unlock_all()")
     r = eu.main(_dt.datetime(2026, 12, 22, 12, tzinfo=_dt.timezone.utc))
-    assert probados == ["P0", "P1", "P2"] and r["nuevos"] == 30 and r["meta"] == 29
+    assert probados == ["P0", "P1", "P2"] and r["nuevos"] == 30 and r["meta"] == 22
     assert "Búsqueda Estados Unidos terminada" in avisos[-1]
     cal = eu.leer_todo(db)["__calendarios__"]
     assert len([c for c in cal if c["url"].startswith("https://t/P")]) == 30

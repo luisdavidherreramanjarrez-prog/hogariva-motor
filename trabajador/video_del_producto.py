@@ -124,7 +124,7 @@ def consultas(img, nombre):
     if img:
         partes = [{"text": PROMPT_CONSULTAS.format(nombre=str(nombre)[:100])},
                   {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(img).decode()}}]
-        for m in ia.GEMINI_VISION:
+        for m in ia.turno(ia.GEMINI_VISION):
             o = ia.limpiar_json(ia._gemini(m, partes))
             if isinstance(o, dict) and o.get("es"):
                 return {"en": [str(x)[:70] for x in o.get("en") or []][:2], "es": [str(x)[:60] for x in o["es"]][:3]}
@@ -149,22 +149,28 @@ def mismos(img_prov, imgs, que="portadas de videos de TikTok"):
     if not img_prov or not validas:
         return {}
     out = {}
+    if len(validas) > 8:  # la IA gratis tiene cupo: el comparador propio deja las 8 que más se parecen
+        import clip_memoria
+        ps = clip_memoria.parecido(img_prov, [b for _, b in validas])
+        if ps:
+            validas = [v for _, v in sorted(zip(ps, validas), key=lambda x: -(x[0] or 0))][:8]
     for k in range(0, len(validas), 8):
         grupo = validas[k:k + 8]
         partes = [{"text": PROMPT_MISMOS.format(n=len(grupo) + 1, que=que)},
                   {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(img_prov).decode()}}]
         partes += [{"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(b).decode()}} for _, b in grupo]
         o = None
-        for m in ia.GEMINI_VISION:
+        for m in ia.turno(ia.GEMINI_VISION):
             o = ia.limpiar_json(ia._gemini(m, partes))
             if isinstance(o, dict) and ("iguales" in o or "probables" in o):
                 break
             o = None
-        if o is None:  # sin IA de visión: una por una (termina en CLIP local)
-            for i, b in grupo:
-                r = ia.comparar_fotos(img_prov, b) or {}
-                if r.get("mismo") in ("igual", "probable"):
-                    out[i] = r["mismo"]
+        if o is None:  # sin IA de visión: el comparador propio, que solo dice "se parece". Una por una con la IA tardaba minutos y se caía
+            import clip_memoria
+            DETALLE["fotos sin IA"] = DETALLE.get("fotos sin IA", 0) + 1
+            for (i, _), s in zip(grupo, clip_memoria.parecido(img_prov, [b for _, b in grupo]) or []):
+                if (s or 0) >= clip_memoria.PARECE:
+                    out[i] = "probable"
             continue
         for tipo, lista in (("probable", o.get("probables")), ("igual", o.get("iguales"))):
             for x in lista or []:

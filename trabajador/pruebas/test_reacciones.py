@@ -7,6 +7,14 @@ from trabajador import proveedores as pr, reacciones as re_
 
 UTC = dt.timezone.utc
 
+@pytest.fixture(autouse=True)
+def _parametros_de_antes(monkeypatch):
+    """Estas pruebas cuidan la LÓGICA con los parámetros con que se escribieron; los de hoy se prueban en test_estrategia_cj.py."""
+    from trabajador import nota_video as nv, proveedores
+    monkeypatch.setattr(nv, "MIN_GANADORES", 3)
+    monkeypatch.setattr(nv, "PISO_VISTAS", 100_000)
+    monkeypatch.setattr(proveedores, "MAX_DIAS_US", 14)
+
 
 def test_cuando_vuelve_segun_la_falla():
     t = dt.datetime(2026, 12, 23, 18, 0, tzinfo=UTC)
@@ -17,10 +25,10 @@ def test_cuando_vuelve_segun_la_falla():
 
 
 def test_ajusta_solo_lo_ajustable():
-    assert re_.ajustes([]) == re_.ajustes([{"proveedor": 5}]) == {"precio_min": 11.0, "primero": "", "regla": ""}
+    assert re_.ajustes([]) == re_.ajustes([{"proveedor": 5}]) == {"precio_min": 25.0, "primero": "", "regla": ""}
     assert re_.ajustes([{"proveedor": 30, "valido": 10}])["regla"] == ""  # va bien: no se toca
     a = [{"proveedor": 40, "videos": 5}]
-    assert re_.ajustes(a)["precio_min"] == 16 and re_.ajustes(a * 2)["precio_min"] == 21 and re_.ajustes(a * 9)["precio_min"] == 25
+    assert re_.ajustes(a)["regla"] == "falta_proveedor" and re_.ajustes(a * 9)["precio_min"] == 25
     assert re_.ajustes([{"videos": 40, "proveedor": 10}])["primero"] == "videos"
 
 
@@ -72,7 +80,7 @@ def test_reacciona_cuando_solo_hay_en_china(monkeypatch):
 
 
 def test_catalogo_solo_lo_que_puede_dar_cuentas():
-    ae = [{"itemId": "5", "itemMainPic": "u", "title": "Shelf", "targetSalePrice": "12", "orders": "90"}, {"itemId": "6", "itemMainPic": "u", "title": "Caro", "targetSalePrice": "90"},
+    ae = [{"itemId": "5", "itemMainPic": "u", "title": "Shelf", "targetSalePrice": "12", "orders": "90"}, {"itemId": "6", "itemMainPic": "u", "title": "Caro", "targetSalePrice": "900"},
           {"itemId": "7", "itemMainPic": "u", "title": "Visto", "targetSalePrice": "9"}]
     cj = {"data": {"content": [{"productList": [{"id": "C1", "nameEn": "Rack", "bigImage": "b", "sellPrice": "8.5 -- 12", "listedNum": 40}, {"id": "C2", "nameEn": "Sofa", "bigImage": "b", "sellPrice": "300"}]}]}}
     xs = pr.catalogo(["shelf"], "t", {"ae:7"}, cj_get=lambda *a, **k: cj, buscar_ae=lambda q: ae)
@@ -88,6 +96,7 @@ def test_cupo_de_cj_no_repite_ni_se_come_la_reserva(monkeypatch, tmp_path):
     monkeypatch.setattr(turnos, "guardar", lambda n, v: guardado.__setitem__(n, v))
     monkeypatch.setattr(turnos, "leer", lambda n, h: guardado.get(n, ""))
     monkeypatch.setattr(radar, "RESERVA", [0])
+    monkeypatch.setattr(radar, "reserva", lambda ahora=None: radar.RESERVA[0])  # sin depender de la hora
 
     class R:
         status_code = 200

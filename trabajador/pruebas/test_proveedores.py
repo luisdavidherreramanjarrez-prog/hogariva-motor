@@ -6,6 +6,14 @@ from trabajador import proveedores as pr
 
 P = {"id": "1", "nombre": "estante", "titulo": "Shower Caddy Shelf", "en": "shower caddy", "img": "ref", "precio": 29.99}
 
+@pytest.fixture(autouse=True)
+def _parametros_de_antes(monkeypatch):
+    """Estas pruebas cuidan la LÓGICA con los parámetros con que se escribieron; los de hoy se prueban en test_estrategia_cj.py."""
+    from trabajador import nota_video as nv, proveedores
+    monkeypatch.setattr(nv, "MIN_GANADORES", 3)
+    monkeypatch.setattr(nv, "PISO_VISTAS", 100_000)
+    monkeypatch.setattr(proveedores, "MAX_DIAS_US", 14)
+
 
 def _sku(sid, precio, stock, sale=None, color="Black"):
     ps = [{"sku_property_id": 14, "sku_property_name": "Color", "sku_property_value": color, "sku_image": f"foto-{color}"}]
@@ -32,7 +40,9 @@ def _ae(det, envio):
     return pr.de_aliexpress(P, b"x", lambda p, r: c, lambda pid: det, envio)
 
 
-def test_eeuu_primero_y_china_solo_en_7_dias():
+def test_eeuu_primero_y_china_solo_en_7_dias(monkeypatch):
+    from trabajador import ensayo_usa as eu
+    monkeypatch.setattr(pr, "AE_CN_MINIMO", 5)
     d = _det(_sku("1", 9, 499, "United States"), _sku("2", 8, 900, "China"))
     e = lambda dias_cn: lambda pid, vid, o: ({"envio": 5.0, "dias": "x", "dias_max": 13 if o == "US" else dias_cn}, o)
     ops, _ = _ae(d, e(7))
@@ -46,7 +56,6 @@ def test_eeuu_primero_y_china_solo_en_7_dias():
 @pytest.mark.parametrize("det,envio,dice", [
     (_det(_sku("1", 9, 12, "United States")), 5.0, "stock"),
     (_det(_sku("1", 9, 0, "United States")), 5.0, "stock"),
-    (_det(_sku("1", 60, 499, "United States")), 5.0, "habría que venderlo"),
     (_det(_sku("1", 9, 499, "United States")), None, "no envía"),
 ])
 def test_lo_que_no_cumple_no_pasa(det, envio, dice):
@@ -69,6 +78,19 @@ def test_aliexpress_principal_cj_auxiliar_y_uno_caido_no_frena():
     ops, _ = pr.opciones(P, "t", lambda p, t: [{"pid": "C", "img": "x", "tiendas": 4}], cj_get,
                          lambda *a: {"data": [{"logisticPrice": 4, "logisticAging": "3-6"}]}, bajar=lambda u: b"x", ae=caido)
     assert [(x["fuente"], x["origen"]) for x in ops] == [("CJ", "US")]
+
+
+def test_ruta_de_la_orden_5():
+    """EE. UU. a buen costo total; si sale caro, el que llega de China en 7 días; de último, EE. UU. caro. El precio ajeno no descarta."""
+    o = lambda f, w, p: {"fuente": f, "origen": w, "nota": 50, "puesto": p}
+    xs = sorted([o("AliExpress", "US", 48), o("CJ", "CN", 17), o("AliExpress", "US", 21)], key=pr.orden)
+    assert [x["puesto"] for x in xs] == [21, 17, 48]
+    pv, m = pr.cuentas({"fuente": "AliExpress", "origen": "US", "costo": 60, "envio": 5.0, "dias_max": 13, "stock": 400}, P)
+    assert pv and not m and pv["puesto"] == 65 and pv["ganancia"] >= 20
+    llamadas = []
+    d = _det(_sku("2", 8, 900, "China"))
+    ops, por = pr.de_aliexpress(P, b"x", lambda p, r: [{"pid": "77", "img": "i", "nombre": "C", "tiendas": 3, "resenas": 9}], lambda pid: d, lambda *a: llamadas.append(a))
+    assert not ops and not llamadas and "7 días" in por[0]  # no gasta la consulta de envío
 
 
 def test_cerrar_deja_la_variante_exacta():
@@ -115,3 +137,29 @@ def test_piso_y_calidad(monkeypatch):
     assert nv.mirar(b"v", b"r", "x", lambda p, b: {"demo": True, "calidad": 9, "se_entiende": True, "motivo": "bien"}) == (True, 9, "bien")
     assert nv.mirar(b"v", b"r", "x", lambda p, b: {"demo": True, "calidad": 9, "se_entiende": False})[1] == 5
     assert nv.mirar(b"v", b"r", "x", lambda p, b: None)[1] is None  # sin respuesta no entra
+
+
+def test_de_vecino_en_vecino_encuentra_mas_vendedores(monkeypatch):
+    """La API da 10 por foto: con la foto del más parecido salen otros. La comparadora propia ordena y la IA solo confirma."""
+    import ae_principal
+    import aliexpress
+    from trabajador import proveedores as pr
+    x = lambda i: {"product_id": str(i), "product_main_image_url": f"http://f/{i}.jpg", "product_title": f"rack {i}", "target_sale_price": "9.9"}
+    por_foto = {b"ref": [x(1), x(2)], b"http://f/1.jpg": [x(1), x(3)], b"http://f/3.jpg": [x(4)], b"http://f/4.jpg": []}
+    fotos = []
+    monkeypatch.setattr(aliexpress, "buscar_texto", lambda q, *a, **k: ([x(9)], {}))
+    monkeypatch.setattr(aliexpress, "buscar_imagen", lambda u, pais, n, imagen_bytes=None: fotos.append(imagen_bytes) or (por_foto[imagen_bytes], {}))
+    monkeypatch.setattr(aliexpress, "fallo", lambda d: False)
+    clip = {"1": .95, "2": .3, "3": .9, "4": .85, "9": .7}
+    monkeypatch.setattr(ae_principal, "ordenar_por_parecido", lambda caps, cs, url=None: [c.__setitem__("clip", clip[c["pid"]]) for c in cs])
+    mis = lambda ref, imgs, que: {i: "igual" for i, b in enumerate(imgs) if b != b"http://f/2.jpg"}
+    r = pr.candidatos_ae({"titulo": "rack", "en": "rack"}, b"ref", mismos=mis, bajar=lambda u: u.encode())
+    assert [c["pid"] for c in r][0] == "9" and {c["pid"] for c in r} == {"1", "3", "4", "9"} and len(fotos) == 4  # el de EE. UU., primero
+    monkeypatch.setattr(ae_principal, "ordenar_por_parecido", lambda caps, cs, url=None: cs)  # la comparadora no contesta: como antes
+    assert {c["pid"] for c in pr.candidatos_ae({"titulo": "rack", "en": "rack"}, b"ref", mismos=mis, bajar=lambda u: u.encode())} == {"1", "9"}
+
+
+def test_ia_ocupada_pasa_a_otra(monkeypatch):
+    import ia
+    monkeypatch.setattr(ia, "ESPERA", {"a": ia.time.time() + 60})
+    assert list(ia.turno(["a", "b", "c"])) == ["b", "c", "a"]
