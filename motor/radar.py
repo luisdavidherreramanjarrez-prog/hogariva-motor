@@ -134,8 +134,15 @@ def _cj(metodo, tok, ruta, datos):
         turnos.esperar("cj")
         try:
             r = requests.request(metodo, CJ + ruta, headers={"CJ-Access-Token": tok}, timeout=30, **({"params": datos} if metodo == "GET" else {"json": datos}))
+            if r.status_code == 429:
+                time.sleep(2)
+                continue
             if r.status_code == 200:
                 j = r.json()
+                # 24-dic: "demasiadas consultas" llega con 200 y sin datos. Se tomaba como "CJ no lo tiene" y tumbaba productos buenos
+                if isinstance(j, dict) and not j.get("data") and re.search(r"too many|qps|frequen|rate limit", str(j.get("message") or ""), re.I):
+                    time.sleep(2)
+                    continue
                 q = ((j.get("pointsInfo") or {}) if isinstance(j, dict) else {}).get("remaining")
                 if q is not None:
                     turnos.guardar("cj_puntos", str(int(q)))

@@ -13,7 +13,7 @@ OPCIONALES = {"open_clip", "torch", "mcp", "transformers", "playwright"}  # try/
 
 def test_el_trabajador_tiene_todas_sus_librerias():
     reqs = ((RAIZ / "requirements.txt").read_text() + (RAIZ / "trabajador/requisitos.txt").read_text()).lower()
-    locales = {p.stem for d in ("contenido", "motor", "trabajador") for p in (RAIZ / d).glob("*.py")} | {"trabajador", "contenido", "motor"}
+    locales = {p.stem for d in ("contenido", "motor", "trabajador") for p in (RAIZ / d).glob("*.py")} | {"trabajador", "contenido", "motor", "herramientas"}
     usados = set()
     for d in ("contenido", "motor", "trabajador"):
         for p in (RAIZ / d).glob("*.py"):

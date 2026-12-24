@@ -220,6 +220,9 @@ def de_cj(p, tok, en_cj, cj_get, cj_post):
         raise SinCupo(FALTA_CJ)
     for c in en_cj(p, tok):
         d = cj_get(tok, "/product/query", pid=c["pid"]).get("data") or {}
+        if not d and p.get("fijo"):   # el producto salió de su propio catálogo: si no lo muestra, es que no contestó
+            porque.append("CJ " + NO_CONTESTA)
+            continue
         vs = [{**v, "variantKey": str(v.get("variantKey") or v.get("variantNameEn") or ""), "stock": None} for v in d.get("variants") or []
               if v.get("vid") and v.get("variantImage") and costos_usa._n(v.get("variantSellPrice"))][:30]
         if not vs:
@@ -233,8 +236,11 @@ def de_cj(p, tok, en_cj, cj_get, cj_post):
                 porque.append("sin stock suficiente")
                 continue
             v0 = min(vs, key=lambda v: costos_usa._n(v["variantSellPrice"]))
-            env = costos_usa.mejor_envio((cj_post(tok, "/logistic/freightCalculate", {"startCountryCode": origen, "endCountryCode": "US", "products": [
-                {"quantity": 1, "vid": v0["vid"]}]}) or {}).get("data"), origen == "US")
+            fl = (cj_post(tok, "/logistic/freightCalculate", {"startCountryCode": origen, "endCountryCode": "US", "products": [{"quantity": 1, "vid": v0["vid"]}]}) or {}).get("data")
+            if fl is None and p.get("fijo"):
+                porque.append("CJ " + NO_CONTESTA + " cuánto cuesta el envío")
+                continue
+            env = costos_usa.mejor_envio(fl, origen == "US")
             if not env:
                 porque.append("no envía a EE. UU.")
                 continue
