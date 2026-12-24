@@ -236,3 +236,27 @@ def test_primero_los_videos_que_ya_tienen_vistas(db):
     assert len(vistas) == 2                      # la que casi no vende ni se mira
     primero = db.execute("SELECT foto FROM bm.album_tt WHERE clase='v'").fetchone()[0]
     assert vistas[0] == bytes(primero)
+
+
+def test_cj_que_no_contesta_no_es_que_no_lo_tenga():
+    from trabajador import proveedores as pr
+    p = {**P(1), "nombre": "rack"}
+    ops, por = pr.opciones(p, "t", lambda *a: [], lambda *a, **k: {"code": 1, "message": "x", "data": None}, lambda *a: {}, bajar=lambda u: b"x")
+    assert not ops and pr.NO_CONTESTA in por
+
+
+def test_cj_saturado_espera_y_vuelve(monkeypatch):
+    import radar
+    n = []
+
+    class R:
+        status_code = 200
+
+        def json(self):
+            n.append(1)
+            return {"message": "Too Many Requests, QPS limit", "data": None} if len(n) < 2 else {"data": {"ok": 1}}
+    monkeypatch.setattr(radar.requests, "request", lambda *a, **k: R())
+    monkeypatch.setattr(radar.time, "sleep", lambda s: None)
+    monkeypatch.setattr(radar, "cj_sin_cupo", lambda: False)
+    monkeypatch.setattr(radar.turnos, "esperar", lambda *a: None)
+    assert radar._cj("GET", "t", "/otra", {})["data"] == {"ok": 1}

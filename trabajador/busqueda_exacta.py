@@ -1239,6 +1239,13 @@ def resumen(datos, fin, automatica=False):
         l.append("Descartados: " + " · ".join(f"{PASOS.get(k, k)}: {n}" for k, n in sorted(m.items(), key=lambda z: -z[1])))
     if sin_ver:
         l.append(f"⏳ {sin_ver} no se pudieron revisar completos (IA sin cupo): no se descartan, vuelven solos.")
+    prov = {}
+    for x in datos.values():
+        if x.get("paso") == "proveedor" and not x.get("valido"):
+            k = re.sub(r"[$]?[\d.,]+", "N", str(x.get("motivo") or "").replace("sin proveedor: ", ""))[:80]
+            prov[k] = prov.get(k, 0) + 1
+    if prov:
+        l.append("Por qué cayó el proveedor: " + " · ".join(f"{k}: {n}" for k, n in sorted(prov.items(), key=lambda z: -z[1])[:3]))
     motivos, vara = por_que_caen(datos)
     if motivos:
         l.append("Por qué no ganaron los videos: " + " · ".join(f"{k}: {n}" for k, n in motivos[:5]))
