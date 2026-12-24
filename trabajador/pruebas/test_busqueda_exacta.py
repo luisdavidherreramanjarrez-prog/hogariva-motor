@@ -75,7 +75,7 @@ def test_los_videos_eligen_la_variante(monkeypatch):
     r, _ = _probar(monkeypatch, [_vid(i, "w5") for i in range(4)] + [_vid(9, "k4")])
     assert r["valido"] and r["sirven"] == 4 and r["proveedor"]["vid"] == "w5" and r["proveedor"]["variante_img"] == "w5"
     assert next(v for v in r["videos"] if v["url"].endswith("/9"))["motivo"].startswith("no es exactamente lo que manda el proveedor: muestra otra")
-    assert r["proveedor"]["ganancia"] >= 20 and r["proveedor"]["venta"] >= 39.99
+    assert 25 <= r["proveedor"]["ganancia"] < 26.5   # Orden 2: el precio de otras tiendas no cuenta
 
 
 @pytest.mark.parametrize("caso,paso", [

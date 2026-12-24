@@ -29,10 +29,8 @@ ET = "America/New_York"
 HORAS_ET = [11, 14, 19]             # 23-dic (Luis): 3 videos al día. Se quitó el de las 8: en la costa oeste son las 5 de la mañana
 CUENTAS = ("A", "B")
 MIN_GANANCIA = 20.0
+GANANCIA1, GANANCIA2 = 25.0, 20.0   # Orden 2
 MIN_FOTOS = 3   # 21-dic: fotos buenas del modelo exacto para que un producto entre
-# 20-dic (Luis): el Buy 2 tiene que ser una ganga DE VERDAD. Si con la ganancia mínima no alcanza a ahorrar
-# al menos esto frente a comprar 2 sueltos, el producto no se sube (la oferta no sería creíble).
-MIN_AHORRO2 = 20
 COMISIONES = 0.08
 OPCION = "Bundle"
 
@@ -70,25 +68,17 @@ def redondear99(x):
 
 
 def precios3(pv, precio_tiktok=0.0):
-    """18-dic (Luis): 3 ofertas, y "el lleva 2 debe verse como que me estoy estafando a mí mismo".
-    - Buy 1: deja al menos MIN_GANANCIA (20 USD).
-    - Buy 2: la oferta "loca": cuesta apenas un poco más que 1 (la 2.ª unidad sale casi a costo) y deja AL MENOS la
-      misma ganancia que Buy 1 (se gana igual o más, pero la clienta siente que se llevó una ganga).
-    - Buy 3: el señuelo: por unidad sale PEOR que Buy 2, para que Buy 2 resalte.
-    El precio tachado es siempre el real de comprarlas sueltas (no inventado)."""
+    """Orden 2 (Luis, 23-dic): Buy 1 deja GANANCIA1, Buy 2 deja GANANCIA2 en total (la 2.ª unidad sale casi a costo: la ganga) y Buy 3 vale
+    3 veces el Buy 1, sin descuento, para que resalte el Buy 2. El % de ahorro es el que resulte. El precio de otras tiendas no cuenta
+    ("no competimos con nadie"). El precio tachado es siempre el real de comprarlas sueltas."""
     costo = float(pv.get("costo") or 0) + float(pv.get("arancel") or 0)
     envio = float(pv.get("envio") or 0)
     neto = 1 - COMISIONES
-    minimo1 = (MIN_GANANCIA + costo + envio) / neto
-    p1 = redondear99(max(minimo1, float(precio_tiktok or 0), float(pv.get("venta") or 0)))
-    g1 = round(p1 * neto - costo - envio, 2)
-    # 2 unidades: el envío de 2 en un paquete ≈ 1,5 envíos; ganar al menos lo mismo que con 1
-    minimo2 = (g1 + 2 * costo + envio * 1.5) / neto
-    p2 = redondear99(minimo2)
-    p3 = redondear99(p2 + p1 * 0.85)  # la 3.ª casi a precio completo: por unidad, peor que Buy 2
-    g2 = round(p2 * neto - 2 * costo - envio * 1.5, 2)
-    g3 = round(p3 * neto - 3 * costo - envio * 2, 2)
-    return {"buy1": p1, "buy2": p2, "buy3": p3, "g1": g1, "g2": g2, "g3": g3}
+    p1 = redondear99((GANANCIA1 + costo + envio) / neto)
+    p2 = redondear99((GANANCIA2 + 2 * costo + envio * 1.5) / neto)   # 2 en un paquete ≈ 1,5 envíos
+    p3 = round(3 * p1, 2)
+    return {"buy1": p1, "buy2": p2, "buy3": p3, "g1": round(p1 * neto - costo - envio, 2), "g2": round(p2 * neto - 2 * costo - envio * 1.5, 2),
+            "g3": round(p3 * neto - 3 * costo - envio * 2, 2)}
 
 
 def precios(pv, precio_tiktok=0.0):
@@ -224,15 +214,14 @@ def armar(r):
         "inventoryPolicy": "CONTINUE", "inventoryItem": {"tracked": False},
         **({"compareAtPrice": f"{compara:.2f}"} if compara else {})}
     a2 = round(100 * (1 - p2 / (2 * p1)))
-    a3 = round(100 * (1 - p3 / (3 * p1)))
-    if a2 < MIN_AHORRO2:
-        return None, f"el Buy 2 solo ahorra {a2}% (mínimo {MIN_AHORRO2}%): no sería una ganga real"
+    if a2 < 1 or pr["g1"] < GANANCIA1 or pr["g2"] < GANANCIA2:   # comprobación de la Orden 2 antes de publicar
+        return None, f"los precios no cuadran: Buy 1 deja {pr['g1']}, Buy 2 deja {pr['g2']} y ahorra {a2}%"
     imgs, motivo = revisar_coherencia(r, pv, tx, imgs)
     if not imgs:
         return None, motivo
     # el "antes" es el precio real de comprarlos sueltos (no inventado)
     variantes = [v("Buy 1", p1, ""), v(f"Buy 2 · BEST DEAL (save {a2}%)", p2, "-X2", round(2 * p1, 2)),
-                 v(f"Buy 3 (save {a3}%)", p3, "-X3", round(3 * p1, 2))]
+                 v("Buy 3", p3, "-X3")]
     mf = [{"namespace": "hogariva", "key": k, "type": "single_line_text_field", "value": str(val)[:250]}
           for k, val in (("proveedor", pv.get("fuente") or "CJ"), ("proveedor_link", pv.get("link") or ""),
                          ("ae_pid" if pv.get("fuente") == "AliExpress" else "cj_pid", pid),
@@ -385,6 +374,8 @@ def subir():
     db.execute(SQL)
     hechos |= {a for (a,) in db.execute("SELECT producto FROM bm.usa_alias").fetchall()}
     rs = [x for x in rs if (x.get("proveedor") or {}).get("ok") and x.get("sirven") and x.get("producto") not in hechos]
+    # 24-dic: solo sube lo que pasó el examen exacto (video = proveedor). Los de las listas viejas nunca se compararon así
+    rs = [x for x in rs if any(v.get("igual") == "si" for v in x.get("videos") or [] if isinstance(v, dict))]
     if not rs:
         escribir_catalogo(db)
         return {"nota": "no hay productos nuevos del ensayo por subir"}

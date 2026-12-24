@@ -39,9 +39,9 @@ def corriendo():
     for p in os.listdir("/proc"):
         try:
             c = open(f"/proc/{p}/cmdline").read().split("\0") if p.isdigit() else []
-            if "--fondo" in c or "--obrero" in c:
+            if "--llenar" in c or "--fondo" in c or "--obrero" in c:
                 t = int(open(f"/proc/{p}/stat").read().rsplit(")", 1)[1].split()[19]) / os.sysconf("SC_CLK_TCK")
-                out.append([Path(c[1]).stem + (" obrero" if "--obrero" in c else ""), round((time.time() - arranque - t) / 60)])
+                out.append([Path(c[1]).stem + (" obrero" if "--obrero" in c else " llenar" if "--llenar" in c else ""), round((time.time() - arranque - t) / 60)])
         except (OSError, IndexError, ValueError):
             pass
     return sorted(out)

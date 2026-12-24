@@ -187,6 +187,11 @@ PISO_VISTAS = 50_000      # 23-dic (Luis: "menos exigente"): antes 100 mil. La n
 PISO_CALIDAD = 7
 
 
+def piso_calidad(vistas):
+    """24-dic: un video con más de un millón de vistas entra desde 6 (uno de 2,9 millones cayó por "la tabla azul rompe la coherencia")."""
+    return PISO_CALIDAD - (1 if (vistas or 0) >= 1_000_000 else 0)
+
+
 def piso(m):
     """Motivo por el que NO puede ser ganador aunque la nota le alcance, o None."""
     v = m.get("vistas") or 0
