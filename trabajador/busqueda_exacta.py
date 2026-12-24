@@ -397,7 +397,8 @@ def probar(p, tok, version="x", f=None, anotar=None):
     # 24-dic: el que llega del álbum ya trae sus videos y el álbum le irá sumando otros: con uno ganador no se paga por buscar más
     if sum(1 for v in vids if v.get("ganador")) < (1 if "videos_tipo" in p and p.get("fijo") else QUIERO_VIDEOS):  # el mismo producto en otras tiendas y en la búsqueda de TikTok
         vistos, otros = {v["url"] for v in vids}, []
-        for lote in [lambda x=x: f["videos_de"](x["url"], "US") for x in ([] if p.get("fijo") else f["mas"](p))] + [lambda: p.get("videos_tipo") or [], lambda: f["frase"](p)]:
+        lotes = [lambda x=x: f["videos_de"](x["url"], "US") for x in ([] if p.get("fijo") else f["mas"](p))] + [lambda: p.get("videos_tipo") or []]
+        for lote in lotes + ([] if p.get("fijo") and p.get("videos_tipo") else [lambda: f["frase"](p)]):   # el que viene del álbum no paga otra búsqueda
             nuevos = [v for v in lote() if v["url"] not in vistos]
             vistos |= {v["url"] for v in nuevos}
             otros += nuevos
@@ -1201,7 +1202,7 @@ def por_que_caen(datos):
         vs = x.get("videos") or []
         for v in vs:
             if v.get("motivo"):
-                k = re.sub(r"\s+", " ", re.sub(r"\(.*?\)|:.*|\d+", "", str(v["motivo"]))).strip()
+                k = re.sub(r"\(.*?\)|:.*", "", re.sub(r"nota \d+", "nota baja", str(v["motivo"]))).strip()
                 m[k] = m.get(k, 0) + 1
         tope = [float((v.get("medidas") or {}).get("nota") or (re.findall(r"máximo (\d+)", str(v.get("motivo"))) or [100 if v.get("ganador") else 0])[0]) for v in vs]
         for n in (70, 65, 60, 55, 50):

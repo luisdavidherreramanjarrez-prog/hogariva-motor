@@ -67,13 +67,18 @@ def CRUZAR(db, m=IGUAL, dias="3-5"):
 
 def test_cruza_guarda_y_no_repite(db):
     assert _cj(db, [P(i) for i in range(6)]) == 6
-    pub = {"id": "s2", "url": "s2", "img": "pub2", "vendidos": 9, "precio": 20.0}
+    pub = {"id": "s2", "url": "s2", "img": "pub2", "vendidos": 900, "precio": 20.0}
     assert _tt(db, [pub], [V(1), V(3, 3), V(4, 3), V(9)]) == 5
     assert CRUZAR(db) == (1, 4)          # 4 parejas en una sola pregunta; el 9 no se parece a nada: ni se le pregunta a la IA
     assert CRUZAR(db, lambda *a: 1 / 0) == (0, 0)   # nada nuevo: no se mira otra vez
-    assert cr.cuantos(db) == 3           # con un cruce exacto basta (Luis, 24-dic)
+    assert cr.cuantos(db) == 2           # con un video exacto basta (Luis, 24-dic); la publicación igual todavía no dice si sus videos tienen vistas
+    pedidas = []
+    de_tienda = [{**V(50), "share_count": 0}, {**V(51), "play_count": 900, "share_count": 0}]
+    assert cr.expandir(db, time.time() + 60, videos_de=lambda u, reg: pedidas.append(u) or de_tienda) == 1   # solo entra el que tiene vistas
+    assert cr.expandir(db, time.time() + 60, videos_de=lambda u, reg: 1 / 0) == 0 and pedidas == ["s2"]      # y se paga una sola vez
+    assert cr.cuantos(db) == 3
     ps = cr.listos(db, filtrar=lambda xs: [{**x, "nombre": "rack", "en": "rack"} for x in xs])
-    assert [(p["id"], p["nombre"], len(p["hermanos_tipo"]), len(p["videos_tipo"])) for p in ps] == [("cj:1", "rack", 0, 1), ("cj:2", "rack bis", 1, 0), ("cj:3", "rack bis bis", 0, 2)]
+    assert [(p["id"], p["nombre"], len(p["hermanos_tipo"]), len(p["videos_tipo"])) for p in ps] == [("cj:1", "rack", 0, 1), ("cj:2", "rack bis", 0, 1), ("cj:3", "rack bis bis", 0, 2)]
     assert cr.cuantos(db) == 0           # ya se entregaron: no vuelven…
     assert _tt(db, [], [V(5, 3), V(6, 1)]) == 2 and CRUZAR(db)[1] == 2
     assert cr.cuantos(db) == 2           # …hasta que aparecen con OTRO video
@@ -203,7 +208,7 @@ def test_la_misma_foto_del_fabricante_no_gasta_ia(db):
     a, b = grande.getvalue(), chica.getvalue()
     assert cr.misma_foto(a, b) and not cr.misma_foto(a, FOTO["cj1"]) and not cr.misma_foto(FOTO["cj1"], FOTO["cj2"])
     _cj(db, [P(i) for i in range(1, 5)])
-    pub = {"id": "s1", "url": "s1", "img": "cov1", "vendidos": 9, "precio": 20.0}
+    pub = {"id": "s1", "url": "s1", "img": "cov1", "vendidos": 900, "precio": 20.0}
     _tt(db, [pub], [])
     db.execute("UPDATE bm.album_tt SET foto=%s", (b,))
     assert cr.cruzar(db, time.time() + 60, mismos=lambda ps: 1 / 0, bajar=lambda u: a, pausa=0) == (0, 1)
@@ -221,3 +226,13 @@ def test_una_pregunta_revisa_ocho_parejas(monkeypatch):
 def test_mas_temas_para_la_misma_clienta():
     qs = list(dict.fromkeys(be.CONSULTAS_MAS + be.CONSULTAS_35 + be.CONSULTAS_CERCA))
     assert len(qs) >= 160 and not any(w in q for q in be.CONSULTAS_CERCA for w in ("baby", "kids", "toy", "electric", "cream", "serum"))
+
+
+def test_primero_los_videos_que_ya_tienen_vistas(db):
+    _cj(db, [P(i) for i in range(6)])
+    _tt(db, [{"id": "s2", "url": "s2", "img": "pub2", "vendidos": 900, "precio": 20.0}, {"id": "s3", "url": "s3", "img": "cov3", "vendidos": 4, "precio": 20.0}], [V(1)])
+    vistas = []
+    CRUZAR(db, lambda ps: vistas.extend(a for a, _ in ps) or {})
+    assert len(vistas) == 2                      # la que casi no vende ni se mira
+    primero = db.execute("SELECT foto FROM bm.album_tt WHERE clase='v'").fetchone()[0]
+    assert vistas[0] == bytes(primero)
