@@ -684,7 +684,7 @@ def pendiente(db):
 
 INTENTOS, ESPERA_REINTENTO_MIN = 3, 20
 NO_ANTES = dt.datetime(2026, 12, 24, 9, 0, tzinfo=dt.timezone.utc)   # Luis, 23-dic: "que la haga a las 4 a. m.", con la IA (3 a. m.) y CJ (7 p. m.) renovados
-REVISION = "x20261223205500b"    # lo que se cayó en el proveedor ANTES se vuelve a mirar: ahora se encuentran 3 veces más vendedores. Una lista a medias de antes, se cierra
+REVISION = "x20261224160000b"    # lo que se cayó en el proveedor ANTES se vuelve a mirar: ahora se encuentran 3 veces más vendedores. Una lista a medias de antes, se cierra
 
 
 def de_antes(db):
@@ -1074,7 +1074,7 @@ def correr(db, version, buscar=None, tok=None, probar_fn=None, enviar=None, pens
         from trabajador import cruces
         album = buscar is None and cruces.manda(db)
         cruzados = cruces.listos(db) if album and cruces.cuantos(db) >= cruces.MIN_LOTE else []
-        if album and not cruzados and not perdonados(db):
+        if album and not cruzados:
             return {"nota": "esperando cruces: el especialista sigue buscando parejas"}   # no se gasta en revisar productos sin video
         listos = [] if album else con_proveedor(db)
         fase2 = len(listos) >= FASE1
@@ -1086,7 +1086,7 @@ def correr(db, version, buscar=None, tok=None, probar_fn=None, enviar=None, pens
             if libres is not None:
                 qs = qs[:max(1, libres // 400)]
         paginas(db, qs)
-        ps = cruzados or perdonados(db)[:40] if album else listos if fase2 else quedan if not qs else armar_lista(db, qs, buscar or productos, buscar_catalogo or ((lambda ya, qs: []) if buscar else del_catalogo), max(PRECIO_MIN, aj["precio_min"]))
+        ps = cruzados if album else listos if fase2 else quedan if not qs else armar_lista(db, qs, buscar or productos, buscar_catalogo or ((lambda ya, qs: []) if buscar else del_catalogo), max(PRECIO_MIN, aj["precio_min"]))
         if aj["primero"] == "videos":  # donde ya hubo ganadores, primero
             buenas = {q for q, t in lecciones(db).items() if t["validados"]}
             ps.sort(key=lambda p: (p.get("intento", 1) < 2, p.get("consulta") not in buenas, -(p.get("vendidos") or 0)))
@@ -1096,10 +1096,13 @@ def correr(db, version, buscar=None, tok=None, probar_fn=None, enviar=None, pens
             return {"nota": "ScrapeCreators no devolvió productos"}
         eu.guardar(db, "__consultas__", -2, qs)
         eu.guardar(db, "__productos__", -1, ps)
-        enviar(f"🎬 Fase 2: ya hay {len(ps)} productos con proveedor y respaldo. Ahora les busco los videos ganadores, comparados contra las fotos de su proveedor." if fase2 else
+        if album:
+            eu.guardar(db, "__album__", -3, {"cruzados": len(ps)})
+        enviar(f"🔗 {len(ps)} productos ya cruzados con sus videos pasan al examen final: videos ganadores, proveedor y juez estricto." if album else
+               f"🎬 Fase 2: ya hay {len(ps)} productos con proveedor y respaldo. Ahora les busco los videos ganadores, comparados contra las fotos de su proveedor." if fase2 else
                f"🔎 Empecé una búsqueda{'' if activa(db) else ' (nada entra a la tienda sin tu aprobación)'}: {len(ps)} productos de CJ, {OBREROS} a la vez.\n"
                "A cada uno le busco sus videos y los comparo con la foto del proveedor.")
-    if fase_de(db, version) == 1 and poner_perdonados(db, version):
+    if fase_de(db, version) == 1 and not (eu.leer_version(db, version).get("__album__")) and poner_perdonados(db, version):
         print("vuelven a mirarse los que tumbó una regla que ya no existe", flush=True)
     if probar_fn or OBREROS <= 1:
         obrero(db, version, tok, probar_fn, enviar)

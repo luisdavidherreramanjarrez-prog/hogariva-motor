@@ -27,7 +27,7 @@ TOPE_MES_USD = float(os.environ.get("CLAUDE_TOPE_MES_USD", "10"))  # al llegar a
 GEMINI_TEXTO = [
     "gemini-flash-lite-latest",
     "gemini-3.1-flash-lite",
-    "gemini-2.5-flash-lite",
+    "gemini-3.5-flash-lite",
     "gemma-4-26b-a4b-it",
     "gemma-4-31b-it",
     "gemini-flash-latest",
@@ -35,9 +35,15 @@ GEMINI_TEXTO = [
 GEMINI_VISION = [
     "gemini-flash-lite-latest",
     "gemini-3.1-flash-lite",
-    "gemini-2.5-flash-lite",
+    "gemini-3.5-flash-lite",
     "gemma-4-31b-it",
     "gemma-4-26b-a4b-it",
+    # 24-dic: probados con fotos ese día. Cada uno trae su propio cupo gratis (los "flash" solo 20 al día): son el repuesto
+    "gemini-3-flash-preview",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash",
+    "gemini-4-hydrogen",
+    "gemini-helium",
 ]
 # Groq (9-dic, docs de Groq): texto gratis con gpt-oss-120b, qwen3.8-27b y gpt-oss-20b (1.000 al día cada uno).
 # Groq ya no ofrece modelos de visión: las fotos y los videos los mira Gemini.
@@ -129,6 +135,9 @@ def _gemini(modelo, partes, json_mode=True, timeout=60):
                 json=body,
                 timeout=timeout,
             )
+        except requests.exceptions.Timeout:   # 24-dic: uno colgado se comía 3 minutos; sigue otro y a este se vuelve después
+            ESPERA[modelo] = max(ESPERA.get(modelo, 0), time.time() + 120)
+            return None
         except Exception:
             time.sleep(3)
             continue
@@ -666,7 +675,7 @@ def comparar_fotos(img_prov, img_video):
 
 
 # ---------- Video completo (Gemini ve el video, no solo la portada) ----------
-GEMINI_VIDEO = ["gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemini-flash-latest"]
+GEMINI_VIDEO = ["gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-flash-latest"]
 
 
 def _video_parte(mp4):

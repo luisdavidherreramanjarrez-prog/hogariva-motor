@@ -60,7 +60,7 @@ def _tt(db, pubs, vids):
 
 
 def CRUZAR(db, m=IGUAL, dias="3-5"):
-    r = cr.cruzar(db, time.time() + 60, mismos=m, bajar=FOTO.get)
+    r = cr.cruzar(db, time.time() + 60, mismos=m, bajar=FOTO.get, pausa=0)
     cr.comprobar_envio(db, time.time() + 60, llega=lambda pid: dias)
     return r
 
@@ -172,3 +172,28 @@ def test_solo_trabaja_encima_de_los_parametros(db):
     assert cr.cuantos(db) == 0                                        # CJ no contestó: todavía no cuenta
     cr.comprobar_envio(db, time.time() + 60, llega=lambda pid: "2-5")
     assert cr.cuantos(db) == 1
+
+
+def test_un_tropiezo_de_la_ia_no_frena_los_cruces(db):
+    from trabajador import video_del_producto as vdp
+    _cj(db, [P(i) for i in range(6)])
+    _tt(db, [], [V(1), V(2), V(3)])
+    n = []
+
+    def a_ratos(a, b, que):
+        n.append(1)
+        if len(n) in (1, 2):   # dos fallas seguidas y luego contesta
+            vdp.DETALLE["fotos sin IA"] = vdp.DETALLE.get("fotos sin IA", 0) + 1
+            return {}
+        return IGUAL(a, b, que)
+    assert CRUZAR(db, a_ratos) == (3, 3) and len(n) == 5
+
+
+def test_guarda_cupo_para_el_juez(db, monkeypatch):
+    monkeypatch.setattr(cr, "MIRADAS_DIA", 2)
+    _cj(db, [P(i) for i in range(6)])
+    _tt(db, [], [V(1), V(2), V(3)])
+    assert CRUZAR(db)[0] == 2 and cr.miradas_hoy(db) == 2
+    assert CRUZAR(db)[0] == 0
+    monkeypatch.setattr(cr, "_dia_ia", lambda: "2099-01-01")   # a las 3 a. m. se renueva
+    assert CRUZAR(db)[0] == 1
