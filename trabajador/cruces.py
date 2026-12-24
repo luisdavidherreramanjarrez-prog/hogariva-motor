@@ -2,8 +2,9 @@
 esos cruces… que no sean el mismo; lo que pueda cambiar es el mismo producto pero cruzado con otro video").
 
 Un álbum con memoria, de dos lados, que crece cada día:
-  A. bm.album_cj: productos de CJ que ya cumplen (bodega de EE. UU., 100 unidades o más), cada uno con la huella de su foto.
-  B. bm.album_tt: videos virales y publicaciones de TikTok, con la huella de su portada (y de 2 cuadros si la portada no muestra el producto).
+Todo trabaja encima de las condiciones de Luis: envío de 7 días o menos y videos con buenos números. Lo que no cumple no entra ni cuenta.
+  A. bm.album_cj: productos de CJ en bodega de EE. UU. con 100 unidades o más, cada uno con la huella de su foto.
+  B. bm.album_tt: videos virales que pueden llegar a la nota de ganador y publicaciones de TikTok, con la huella de su portada (y de 2 cuadros si la portada no muestra el producto).
   C. bm.cruces: cada pareja (producto, video) se mira UNA sola vez y se guarda: igual, probable o no.
 Lo nuevo de un lado se compara con TODO lo que ya hay del otro, así que no importa cuál apareció primero. Con META_CRUCES productos listos se
 detiene y los guarda; cuando la búsqueda los usa, sigue. Un producto ya aprobado que aparece en otro video suma ese video a la fila.
@@ -33,7 +34,7 @@ CANDADO = 771224
 
 SQL = """
 CREATE TABLE IF NOT EXISTS bm.album_cj (id text PRIMARY KEY, tipo text, img text, pais text, costo real, datos jsonb NOT NULL, vec real[],
-  estado text NOT NULL DEFAULT '', enviado timestamptz, creado timestamptz NOT NULL DEFAULT clock_timestamp());
+  estado text NOT NULL DEFAULT '', envio boolean, dias text, enviado timestamptz, creado timestamptz NOT NULL DEFAULT clock_timestamp());
 CREATE TABLE IF NOT EXISTS bm.album_tt (id text PRIMARY KEY, clase text NOT NULL, tipo text, url text, vistas bigint, datos jsonb NOT NULL, foto bytea, vecs real[],
   mirado timestamptz, cuadros boolean NOT NULL DEFAULT false, creado timestamptz NOT NULL DEFAULT clock_timestamp());
 CREATE TABLE IF NOT EXISTS bm.album_avance (tipo text, lado text, pagina int NOT NULL DEFAULT 0, fin boolean NOT NULL DEFAULT false, creditos int NOT NULL DEFAULT 0,
@@ -95,6 +96,48 @@ def llenar_cj(db, hasta, catalogo=None, huellas=None, bajar=None, libres=None):
     return nuevos
 
 
+def puede_ganar(v):
+    """Regla de Luis (24-dic): el álbum trabaja ENCIMA de los parámetros. Un video entra solo si, con lo que ya se sabe gratis (vistas,
+    compartidos, fecha), todavía puede llegar a la nota de ganador; lo que falta por medir se supone perfecto."""
+    from trabajador import nota_video as nv
+    m = {"vistas": v.get("play_count") or 0, "compartidos": v.get("share_count"), "seguidores": 100, "guardados": 10**9, "duracion": 15, "hd": True,
+         "dias": round((time.time() - v["create_time"]) / 86400) if v.get("create_time") else None}
+    return not nv.piso(m) and nv.techo(m) >= nv.GANADOR
+
+
+def comprobar_envio(db, hasta, llega=None, maximo=60):
+    """Llega en 7 días o menos, o su cruce no cuenta. Se pregunta a CJ solo por los que ya tienen pareja (40 puntos cada uno)."""
+    import radar
+    n = 0
+    for (cj,) in db.execute("SELECT id FROM bm.album_cj c WHERE envio IS NULL AND estado='' AND EXISTS (SELECT 1 FROM bm.cruces x WHERE x.cj=c.id AND x.igual<>'no') LIMIT %s", (maximo,)).fetchall():
+        if time.time() > hasta or llega is None and radar.cj_sin_cupo():
+            break
+        dias = (llega or _dias_de)(cj.split(":", 1)[1])
+        if dias is None:
+            continue   # CJ no contestó: se pregunta en la otra vuelta
+        n += 1
+        db.execute("UPDATE bm.album_cj SET envio=%s, dias=%s WHERE id=%s", (bool(dias) and _max(dias) <= 7, dias, cj))
+    return n
+
+
+def _max(dias):
+    from trabajador import ensayo_usa as eu
+    return eu._dias_max(dias)
+
+
+def _dias_de(pid):
+    """"3-5": el envío más rápido de CJ dentro de EE. UU. "" si no envía; None si no se supo."""
+    import radar
+    tok = radar.cj_token()
+    vs = ((radar.cj_get(tok, "/product/query", pid=pid) or {}).get("data") or {}).get("variants") or []
+    if not vs:
+        return None
+    d = (radar.cj_post(tok, "/logistic/freightCalculate", {"startCountryCode": "US", "endCountryCode": "US", "products": [{"quantity": 1, "vid": vs[0].get("vid")}]}) or {}).get("data")
+    if d is None:
+        return None
+    return min((str(m["logisticAging"]) for m in d if m.get("logisticAging")), key=_max, default="")
+
+
 # ---------- lado B: videos y publicaciones de TikTok ----------
 def tipo_que_toca(db):
     """Un tipo con productos en el álbum. Primero los que nunca se han traído; luego, donde más cruces han salido."""
@@ -121,6 +164,7 @@ def llenar_tt(db, hasta, traer=None, huellas=None, bajar=None):
             break
         antes = vdp.DETALLE.get("créditos usados", 0)
         pubs, vids = (traer or por_tipo.traer)(q)
+        vids = [v for v in vids if puede_ganar(v)]
         gasto = vdp.DETALLE.get("créditos usados", 0) - antes if traer is None else 4
         cosas = [("p", f"p:{x['id']}", x["url"], x["img"], x.get("vendidos") or 0, x) for x in pubs] + \
                 [("v", f"v:{x.get('id') or x.get('video_id') or x['url']}", x["url"], x.get("cover"), x["play_count"], x) for x in vids]
@@ -213,7 +257,7 @@ def cruzar(db, hasta, mismos=None, bajar=None, maximo=MIRADAS):
 
 
 # ---------- los cruces guardados ----------
-LISTO = ("SELECT x.cj FROM bm.cruces x JOIN bm.album_tt t ON t.id=x.tt JOIN bm.album_cj c ON c.id=x.cj WHERE c.estado='' AND x.igual<>'no' GROUP BY x.cj, c.enviado "
+LISTO = ("SELECT x.cj FROM bm.cruces x JOIN bm.album_tt t ON t.id=x.tt JOIN bm.album_cj c ON c.id=x.cj WHERE c.estado='' AND c.envio AND x.igual<>'no' GROUP BY x.cj, c.enviado "
          "HAVING (count(*) FILTER (WHERE t.clase='p' AND x.igual='igual') >= 1 OR count(*) FILTER (WHERE t.clase='v') >= 2) AND (c.enviado IS NULL OR max(x.creado) > c.enviado)")
 
 
@@ -289,16 +333,18 @@ def estado(db):
     return {"productos_cj_guardados": f("SELECT count(*) FROM bm.album_cj"), "videos_guardados": f("SELECT count(*) FROM bm.album_tt WHERE clase='v'"),
             "publicaciones_guardadas": f("SELECT count(*) FROM bm.album_tt WHERE clase='p'"), "parejas_miradas": f("SELECT count(*) FROM bm.cruces"),
             "cruces_encontrados": f("SELECT count(*) FROM bm.cruces WHERE igual<>'no'"), "productos_con_cruce": f("SELECT count(DISTINCT cj) FROM bm.cruces WHERE igual<>'no'"),
-            "listos_esperando_revision": cuantos(db), "se_detiene_con": META_CRUCES}
+            "llegan_en_7_dias": f("SELECT count(*) FROM bm.album_cj WHERE envio"), "listos_esperando_revision": cuantos(db), "se_detiene_con": META_CRUCES}
 
 
 def vuelta(db):
     """Una vuelta del especialista. Todo queda guardado: si el servidor se reinicia, sigue desde ahí."""
     from trabajador import busqueda_exacta as be, ensayo_usa as eu
     db.execute(SQL)
-    fin = time.time() + MINUTOS * 60
+    t0 = time.time()
+    fin = t0 + MINUTOS * 60
+    comprobar_envio(db, t0 + 240)
     r = {"videos_sumados": sumar_videos(db)}
-    n = cuantos(db)
+    n = cuantos(db)   # solo cuentan los que ya tienen el envío confirmado
     if n >= META_CRUCES:
         return {**r, "nota": f"{n} productos con cruce guardados: me detengo hasta que la búsqueda los use"}
     if be.videos_por_delante(db) >= be.META_DIAS * eu.POR_DIA_REAL:
@@ -310,6 +356,8 @@ def vuelta(db):
         r["cuadros"] = mas_cuadros(db, min(fin, time.time() + 240))
         a, b = cruzar(db, fin, maximo=MIRADAS - r["miradas"])
         r["miradas"], r["cruces"] = r["miradas"] + a, r["cruces"] + b
+    r["envios"] = comprobar_envio(db, time.time() + 240)
+    r["minutos"] = round((time.time() - t0) / 60, 1)
     return {**r, **estado(db)}
 
 
