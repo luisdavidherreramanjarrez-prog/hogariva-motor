@@ -539,7 +539,7 @@ def medir_videos(p, r, vids=None, minimo=0, portada=True):
             m["nota"] = nv.nota(m)
             if m["nota"] < nv.GANADOR:
                 motivo = f"nota {m['nota']} (ganador desde {nv.GANADOR})"
-            elif m["calidad_visual"] is None or m["calidad_visual"] < nv.PISO_CALIDAD:  # buenos números no bastan: tiene que verse bien
+            elif m["calidad_visual"] is None or m["calidad_visual"] < nv.piso_calidad(m.get("vistas")):  # buenos números no bastan: tiene que verse bien
                 motivo = f"calidad visual {m['calidad_visual'] if m['calidad_visual'] is not None else 'sin revisar'}: {por_que}"
         v["ganador"] = not motivo
         v["motivo"] = motivo

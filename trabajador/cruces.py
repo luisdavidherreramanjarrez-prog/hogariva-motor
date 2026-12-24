@@ -24,7 +24,7 @@ sys.path.insert(0, str(RAIZ / "motor"))
 META_CRUCES = int(os.environ.get("CRUCES_META", "30"))      # productos con cruce esperando: con esto se detiene
 CREDITOS_DIA = int(os.environ.get("CRUCES_CREDITOS_DIA", "500"))   # 24-dic: quedaban 23.292 y el día que más se gastó fueron 98: lo que falta es material, no créditos
 CREDITOS_MIN = 300
-MIRADAS = 60              # preguntas a la IA por vuelta, de POR_PREGUNTA parejas cada una
+MIRADAS = 120             # preguntas a la IA por vuelta, de POR_PREGUNTA parejas cada una
 MIRADAS_DIA_BOLSA = 700   # con la bolsa de pago encendida
 POR_PREGUNTA = 8          # medido el 24-dic: 38 parejas en 5 preguntas, 31 aciertos y ningún falso igual
 CANDIDATOS = 5            # productos de CJ que se comparan con cada video: los que más se parecen
@@ -35,6 +35,8 @@ MINUTOS = 32
 SE_PARECE = {"p": 0.72, "v": 0.57}
 DUDAS = 24                # parejas dudosas que se miran otra vez por vuelta, de a una y en grande
 MIN_LOTE, LOTE = 3, 40
+HILOS = 6                 # preguntas a la vez cuando contesta la IA de pago (la gratis tiene tope por minuto: de a una)
+CANDADO_LLENAR = 771227   # traer material corre aparte: antes gastaba 8 minutos de cada vuelta con 1.500 fotos esperando
 CANDADO = 771226   # uno propio: con el del juez de videos (771224) se frenaban entre los dos
 
 SQL = """
@@ -239,6 +241,7 @@ def cruzar(db, hasta, mismos=None, bajar=None, maximo=MIRADAS, pausa=45):
     """Lo nuevo de cada lado contra todo lo del otro. (miradas, cruces nuevos). Una pareja ya mirada no se vuelve a mirar."""
     import numpy as np
     import ia
+    from concurrent.futures import ThreadPoolExecutor
     cj = db.execute("SELECT id, img, vec, extract(epoch FROM creado)::float8 FROM bm.album_cj WHERE estado='' AND vec IS NOT NULL ORDER BY id").fetchall()
     ult = max((c[3] for c in cj), default=0)
     tt = db.execute("SELECT id, clase, vecs, coalesce(extract(epoch FROM mirado)::float8, 0) FROM bm.album_tt WHERE vecs IS NOT NULL AND (clase='v' OR vistas >= 200) AND (mirado IS NULL OR extract(epoch FROM mirado)::float8 < %s)", (ult,)).fetchall()
@@ -266,26 +269,38 @@ def cruzar(db, hasta, mismos=None, bajar=None, maximo=MIRADAS, pausa=45):
     def listo(i):
         db.execute("UPDATE bm.album_tt SET mirado=clock_timestamp() WHERE id=%s", (i,))
 
-    def preguntar():
-        """Las parejas que esperan, en una sola pregunta. False = la IA no contesta: nada se guarda y quedan para después."""
-        grupo = cola[:POR_PREGUNTA]
-        r = None
+    def una(grupo):
         for _ in range(3):
             r = (mismos or parejas)([(x[2], x[3]) for x in grupo])
             if r is not None or ia.sin_vista() or time.time() + pausa > hasta:
-                break
+                return r
             time.sleep(pausa)
-        if r is None:
-            return False
-        del cola[:POR_PREGUNTA]
-        cuenta["miradas"] += 1
-        db.execute("INSERT INTO bm.album_avance (tipo, lado, creditos) VALUES (%s,'ia',1) ON CONFLICT (tipo, lado) DO UPDATE SET creditos=bm.album_avance.creditos + 1", (_dia_ia(),))
-        for n, (i, k, _, _, sk) in enumerate(grupo):
-            guarda(i, k, r.get(n, "no"), sk)
-            faltan[i] -= 1
-            if not faltan[i]:
-                listo(i)
-        return True
+        return None
+
+    def preguntar():
+        """Las parejas que esperan, de a POR_PREGUNTA (varias preguntas a la vez si paga la bolsa). Lo que la IA no contesta no se guarda: queda para
+        después. False = ninguna contestó."""
+        n = max(1, min(hilos(), maximo - cuenta["miradas"]))
+        grupos = [cola[k:k + POR_PREGUNTA] for k in range(0, min(len(cola), n * POR_PREGUNTA), POR_PREGUNTA)]
+        del cola[:sum(len(g) for g in grupos)]
+        if len(grupos) == 1:
+            rs = [una(grupos[0])]
+        else:
+            with ThreadPoolExecutor(len(grupos)) as ex:
+                rs = list(ex.map(una, grupos))
+        for grupo, r in zip(grupos, rs):
+            if r is None:
+                cola.extend(grupo)
+                continue
+            cuenta["miradas"] += 1
+            db.execute("INSERT INTO bm.album_avance (tipo, lado, creditos) VALUES (%s,'ia',1) ON CONFLICT (tipo, lado) DO UPDATE SET creditos=bm.album_avance.creditos + 1", (_dia_ia(),))
+            for n, (i, k, _, _, sk) in enumerate(grupo):
+                guarda(i, k, r.get(n, "no"), sk)
+                faltan[i] -= 1
+                if not faltan[i]:
+                    listo(i)
+        return any(r is not None for r in rs)
+    hilos = lambda: HILOS if ia.buenos_agotados() and ia.puede_pagar() else 1
     vivo = True
     # primero los videos, que ya tienen las vistas; después las publicaciones de tienda, y en cada clase las que más se parecen
     for _, i, clase, top, s in sorted(pend, key=lambda x: (x[2] != "v", -x[0])):
@@ -294,9 +309,10 @@ def cruzar(db, hasta, mismos=None, bajar=None, maximo=MIRADAS, pausa=45):
         ya = {r[0] for r in db.execute("SELECT cj FROM bm.cruces WHERE tt=%s" + ("" if clase == "p" else " AND igual<>'no'"), (i,)).fetchall()}   # con cuadros nuevos sí se mira otra vez
         top = [k for k in top if cj[k][0] not in ya][:CANDIDATOS]
         foto = bytes(db.execute("SELECT foto FROM bm.album_tt WHERE id=%s", (i,)).fetchone()[0])
-        for k in top:
-            if k not in fotos_cj:
-                fotos_cj[k] = (bajar or ia.bajar_imagen)(cj[k][1])
+        sin = [k for k in top if k not in fotos_cj]
+        if sin:
+            with ThreadPoolExecutor(len(sin)) as ex:
+                fotos_cj.update(zip(sin, ex.map(lambda k: (bajar or ia.bajar_imagen)(cj[k][1]), sin)))
         top = [k for k in top if fotos_cj[k]]
         gemela = next((k for k in top if misma_foto(foto, fotos_cj[k])), None)
         if gemela is not None:   # es literalmente la misma foto del fabricante: no hace falta preguntarle a nadie
@@ -307,7 +323,7 @@ def cruzar(db, hasta, mismos=None, bajar=None, maximo=MIRADAS, pausa=45):
             continue
         faltan[i] = len(top)
         cola += [(i, k, foto, fotos_cj[k], s[k]) for k in top]
-        while len(cola) >= POR_PREGUNTA and vivo and cuenta["miradas"] < maximo:
+        while len(cola) >= POR_PREGUNTA * hilos() and vivo and cuenta["miradas"] < maximo:
             vivo = preguntar()
         if not vivo:
             break
@@ -526,61 +542,81 @@ def devolver(db):
     return n
 
 
-def vuelta(db):
-    """Una vuelta del especialista. Todo queda guardado: si el servidor se reinicia, sigue desde ahí."""
+def _alto(db):
+    """Por qué no hace falta seguir buscando, o ""."""
     from trabajador import busqueda_exacta as be, ensayo_usa as eu
+    n = cuantos(db)   # solo cuentan los que ya tienen el envío confirmado
+    if n >= META_CRUCES:
+        return f"{n} productos con cruce guardados: me detengo hasta que la búsqueda los use"
+    return "la fila está llena: me detengo" if be.videos_por_delante(db) >= be.META_DIAS * eu.POR_DIA_REAL else ""
+
+
+def vuelta(db):
+    """Una vuelta mirando parejas. Todo queda guardado: si el servidor se reinicia, sigue desde ahí."""
     db.execute(SQL)
     t0 = time.time()
     fin = t0 + MINUTOS * 60
     comprobar_envio(db, t0 + 240)
     devolver(db)
     soltar(db)
-    r = {"videos_sumados": sumar_videos(db)}
-    n = cuantos(db)   # solo cuentan los que ya tienen el envío confirmado
-    if n >= META_CRUCES:
-        return {**r, "nota": f"{n} productos con cruce guardados: me detengo hasta que la búsqueda los use"}
-    if be.videos_por_delante(db) >= be.META_DIAS * eu.POR_DIA_REAL:
-        return {**r, "nota": "la fila está llena: me detengo"}
-    r["cj"] = llenar_cj(db, time.time() + 480)
-    r["miradas"], r["cruces"] = cruzar(db, fin)
+    r = {"videos_sumados": sumar_videos(db), "miradas": 0, "cruces": 0}
+    if _alto(db):
+        return {**r, "nota": _alto(db)}
     r["dudas"] = aclarar(db, min(fin, time.time() + 300))
-    r["videos_de_publicaciones"] = expandir(db, min(fin, time.time() + 240))
-    if cuantos(db) < META_CRUCES and r["miradas"] < MIRADAS:   # si quedaron parejas por mirar, no se paga por más videos
-        r["tiktok"] = llenar_tt(db, min(fin, time.time() + 600))
-        r["cuadros"] = mas_cuadros(db, min(fin, time.time() + 240))
-        a, b = cruzar(db, fin, maximo=MIRADAS - r["miradas"])
+    while time.time() < fin and not _alto(db):
+        a, b = cruzar(db, fin)
         r["miradas"], r["cruces"] = r["miradas"] + a, r["cruces"] + b
-    r["envios"] = comprobar_envio(db, time.time() + 240)
+        r["videos_de_publicaciones"] = expandir(db, min(fin, time.time() + 240))
+        r["envios"] = comprobar_envio(db, time.time() + 240)
+        cuadros = mas_cuadros(db, min(fin, time.time() + 240))
+        if not a and not cuadros:
+            break   # nada nuevo que mirar, o la IA no contesta
+    r["dudas2"] = aclarar(db, min(fin, time.time() + 300))
     r["minutos"] = round((time.time() - t0) / 60, 1)
     return {**r, **estado(db)}
 
 
-def fondo():
+def llenar(db):
+    """Traer material nuevo de TikTok y de CJ, sin frenar al que mira."""
+    db.execute(SQL)
+    if _alto(db):
+        return {"nota": _alto(db)}
+    return {"tiktok": llenar_tt(db, time.time() + 600), "cj": llenar_cj(db, time.time() + 480)}
+
+
+def fondo(que=None, candado=None):
     from trabajador import busqueda_exacta as be, ensayo_usa as eu
     be._solo_gratis()
     db = eu.conectar()
-    if db.execute("SELECT pg_try_advisory_lock(%s)", (CANDADO,)).fetchone()[0]:
-        print(vuelta(db), flush=True)
+    if db.execute("SELECT pg_try_advisory_lock(%s)", (candado or CANDADO,)).fetchone()[0]:
+        print((que or vuelta)(db), flush=True)
 
 
 def lanzar():
     from trabajador import ensayo_usa as eu
     db = eu.conectar()
-    if not db.execute("SELECT pg_try_advisory_lock(%s)", (CANDADO,)).fetchone()[0]:
+    libres = []
+    for modo, candado in (("--fondo", CANDADO), ("--llenar", CANDADO_LLENAR)):
+        if db.execute("SELECT pg_try_advisory_lock(%s)", (candado,)).fetchone()[0]:
+            db.execute("SELECT pg_advisory_unlock(%s)", (candado,))
+            libres.append(modo)
+    if not libres:
         return {"nota": "el especialista en cruces ya está trabajando"}
-    db.execute("SELECT pg_advisory_unlock(%s)", (CANDADO,))
     try:
         import presupuesto
         from trabajador import avisar
         presupuesto.avisar_si_no_alcanza(db, avisar.enviar)
     except Exception as e:
         print("recursos:", str(e)[:100], flush=True)
-    subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--fondo"], cwd=str(RAIZ), stdout=open("/tmp/cruces.log", "a"), stderr=subprocess.STDOUT, start_new_session=True)
+    for modo in libres:
+        subprocess.Popen([sys.executable, str(Path(__file__).resolve()), modo], cwd=str(RAIZ), stdout=open("/tmp/cruces.log", "a"), stderr=subprocess.STDOUT, start_new_session=True)
     return {"nota": "cruces lanzados aparte", **estado(db)}
 
 
 if __name__ == "__main__":
     if "--fondo" in sys.argv:
         fondo()
+    elif "--llenar" in sys.argv:
+        fondo(llenar, CANDADO_LLENAR)
     else:
         json.dump(lanzar(), open("resultado.json", "w"), ensure_ascii=False, default=str)

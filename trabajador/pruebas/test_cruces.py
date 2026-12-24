@@ -287,3 +287,27 @@ def test_vuelven_una_vez_los_que_cayeron_por_errores_ya_corregidos(db):
     pon("r4", {"valido": True, "motivo": ""})
     assert cr.soltar(db) == 3 and cr.soltar(db) == 0
     assert {r[0] for r in db.execute("SELECT id FROM bm.album_cj WHERE enviado IS NULL").fetchall()} == {"cj:1", "cj:2", "cj:3"}
+
+
+def test_seis_preguntas_a_la_vez_y_lo_que_no_contesta_vuelve(db, monkeypatch):
+    import threading
+    monkeypatch.setattr("ia.buenos_agotados", lambda: True)
+    monkeypatch.setattr("ia.puede_pagar", lambda: True)
+    monkeypatch.setattr(cr, "POR_PREGUNTA", 1)
+    _cj(db, [P(i) for i in range(1, 9)])
+    _tt(db, [], [V(i) for i in range(1, 9)])
+    hilos, n = set(), [0]
+
+    def mira(ps):
+        hilos.add(threading.get_ident())
+        n[0] += 1
+        time.sleep(0.05)
+        return None if n[0] == 2 else {0: "igual"}
+    a, b = cr.cruzar(db, time.time() + 60, mismos=mira, bajar=FOTO.get, pausa=10**6)
+    assert len(hilos) > 1 and a == b == 8                       # la que no contestó se preguntó otra vez en la tanda siguiente
+    assert db.execute("SELECT count(*) FROM bm.album_tt WHERE mirado IS NULL").fetchone()[0] == 0
+
+
+def test_calidad_6_solo_con_mas_de_un_millon():
+    from trabajador import nota_video as nv
+    assert nv.piso_calidad(2_915_294) == 6 and nv.piso_calidad(900_000) == 7 and nv.piso_calidad(None) == 7
