@@ -790,6 +790,22 @@ def de_la_tienda(db):
     return list(out.values())
 
 
+COSTO_COMODO = 25.0   # Luis, 24 dic: CJ es para ticket bajo y medio
+
+
+def turno_de(p):
+    """Orden de Luis (24 dic): primero EE. UU. hasta 25 USD de costo, luego EE. UU. más caros y China de último. Solo ordena, no descarta.
+    Lo que ya se intentó una vez sigue al final."""
+    f = p.get("fijo") or {}
+    if (p.get("intento") or 1) >= 2:
+        return 3
+    if f.get("pais") == "CN":
+        return 2
+    if f.get("pais") == "US":
+        return 0 if (f.get("costo_lista") or 999) <= COSTO_COMODO else 1
+    return 0
+
+
 def armar_lista(db, qs, buscar, buscar_catalogo, precio_min):
     """Las dos puertas juntas: de lo más vendido al proveedor, y del proveedor a lo más vendido. Lo que quedó pendiente va al final: ya se
     miró una vez, y lo nuevo tiene más probabilidad."""
@@ -842,7 +858,7 @@ def del_catalogo(ya, qs):
             raise
         tok = ""
     radar.RESERVA[0] = radar.CUPO_TIENDA
-    xs, out = sorted(proveedores.catalogo(qs, tok, ya, cj_get=radar.cj_get, pagina=PAGINA), key=lambda p: (p["fijo"].get("pais") == "CN", -p["vendidos"]))[:2 * MAX_PRODUCTOS], []
+    xs, out = sorted(proveedores.catalogo(qs, tok, ya, cj_get=radar.cj_get, pagina=PAGINA), key=lambda p: (turno_de(p), -p["vendidos"]))[:2 * MAX_PRODUCTOS], []
     for k in range(0, len(xs), 80):
         out += eu._filtrar(ojos, xs[k:k + 80])
     return out
@@ -1012,6 +1028,8 @@ def correr(db, version, buscar=None, tok=None, probar_fn=None, enviar=None, pens
         if aj["primero"] == "videos":  # donde ya hubo ganadores, primero
             buenas = {q for q, t in lecciones(db).items() if t["validados"]}
             ps.sort(key=lambda p: (p.get("intento", 1) < 2, p.get("consulta") not in buenas, -(p.get("vendidos") or 0)))
+        if not fase2:
+            ps.sort(key=turno_de)
         if not ps:
             return {"nota": "ScrapeCreators no devolvió productos"}
         eu.guardar(db, "__consultas__", -2, qs)

@@ -364,7 +364,7 @@ def catalogo(consultas, tok, ya=frozenset(), por_consulta=5, cj_get=None, buscar
                                "tiendas": int(ae_colombia._num(aliexpress._primero(x, "orders")) or 0)}})
         for pais, tope, cuantos in (("US", 45, 40), ("CN", 20, 15)) if tok else ():
             # 60 puntos traen 40 productos con precio y stock. CJ en EE. UU. va primero: los de nuestra tienda llegan en 3 a 7 días con envío en 0. CJ desde China llega en 7 días (29 de 48 pasaron el 23-dic): es la puerta que más da
-            d = cj_get(tok, "/product/listV2", page=(pagina or {}).get(q, 1), size=40, keyWord=q, countryCode=pais, orderBy=1, startWarehouseInventory=50) or {}
+            d = cj_get(tok, "/product/listV2", page=(pagina or {}).get(q, 1), size=40, keyWord=q, countryCode=pais, orderBy=1, startWarehouseInventory=100) or {}
             n = 0
             for c in [x for g in (d.get("data") or {}).get("content") or [] for x in g.get("productList") or []]:
                 precio = float(str(c.get("sellPrice") or "0").split("-")[0].strip() or 0)
@@ -375,7 +375,7 @@ def catalogo(consultas, tok, ya=frozenset(), por_consulta=5, cj_get=None, buscar
                     titulos.add(t)
                     n += 1
                     out[f"cj:{c['id']}"] = {"consulta": q, "titulo": c.get("nameEn") or "", "img": c["bigImage"], "fijo": {
-                        "fuente": "CJ", "pid": str(c["id"]), "img": c["bigImage"], "nombre": c.get("nameEn"), "tiendas": int(c.get("listedNum") or 0), "pais": pais}}
+                        "fuente": "CJ", "pid": str(c["id"]), "img": c["bigImage"], "nombre": c.get("nameEn"), "tiendas": int(c.get("listedNum") or 0), "pais": pais, "costo_lista": precio}}
     return [{**p, "id": k, "url": p["fijo"].get("link") or f"https://cjdropshipping.com/product/producto-p-{p['fijo']['pid']}.html", "precio": 0.0,
              "vendidos": p["fijo"]["tiendas"]} for k, p in out.items()]
 
