@@ -65,7 +65,7 @@ def recursos(db):
     try:
         g5 = db.execute("SELECT coalesce(sum(usd), 0)::float, coalesce(sum(usd) FILTER (WHERE (fecha AT TIME ZONE 'America/Los_Angeles')::date = (now() AT TIME ZONE 'America/Los_Angeles')::date), 0)::float, count(*) "
                         "FROM bm.gasto_ia WHERE origen IN ('busqueda_exacta', 'cruces', 'video_igual') AND fecha >= '2026-12-24 17:00+00'").fetchone()
-        pago = {"gastado_usd": round(g5[0], 3), "de_usd": 5, "hoy_usd": round(g5[1], 3), "tope_por_dia_usd": 0.25, "miradas_pagadas": g5[2]}
+        pago = {"gastado_usd": round(g5[0], 3), "de_usd": 5, "hoy_usd": round(g5[1], 3), "tope_por_dia_usd": 0.5, "miradas_pagadas": g5[2]}
     except Exception:
         pago = {"nota": "sin gasto todavía"}
     out = {"ia_que_mira_fotos_hoy": ia, "ia_de_pago_bolsa": pago, "se_renueva": "3 a. m. de Colombia"}

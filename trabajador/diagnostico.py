@@ -79,6 +79,8 @@ def armar(db):
          "corriendo": _seguro(corriendo),
          "claude": _seguro(lambda: filas("SELECT coalesce(origen, ''), count(*), round(sum(usd)::numeric, 3)::float, to_char(max(fecha) AT TIME ZONE 'America/Bogota', 'DD HH24:MI') FROM bm.gasto_ia WHERE fecha >= date_trunc('month', now()) GROUP BY 1 ORDER BY 3 DESC LIMIT 12")),
          "errores_claude": _seguro(lambda: [limpio(l, 200) for n in ("cruces", "busqueda_exacta", "video_igual") if Path(f"/tmp/{n}.log").exists() for l in open(f"/tmp/{n}.log", errors="ignore").read().splitlines() if "Claude" in l][-6:]),
+         "ultima_nota": _seguro(lambda: filas("SELECT DISTINCT ON (tipo) tipo, to_char(creada AT TIME ZONE 'America/Bogota', 'HH24:MI'), left(coalesce(resultado->>'error', resultado->>'nota', ''), 200) FROM bm.tareas "
+                                              "WHERE tipo IN ('busqueda_exacta', 'cruces', 'usa_subir', 'usa_publicar', 'video_igual') AND estado::text = 'hecha' ORDER BY tipo, creada DESC")),
          "busquedas": _seguro(lambda: busquedas(db))}
     for nombre in ("cruces", "busqueda_exacta", "video_igual"):
         d["log_" + nombre] = _seguro(lambda nombre=nombre: [limpio(l, 200) for l in open(f"/tmp/{nombre}.log", errors="ignore").read()[-9000:].splitlines()[-25:]])

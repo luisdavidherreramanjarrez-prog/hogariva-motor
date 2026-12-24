@@ -70,7 +70,8 @@ def puede():
 # La bolsa de pago (Luis, 24-dic 12:22: "5 USD… gestiónalo para que rinda bastante"): Claude Haiku 5.5, 0,10 USD por millón de tokens de entrada.
 # Solo entra cuando lo gratis no contesta, solo en estas partes, y con tope por día para que dure por lo menos 20 días.
 BOLSA_USD = float(os.environ.get("BOLSA_IA_USD", "5"))
-BOLSA_DIA_USD = float(os.environ.get("BOLSA_IA_DIA_USD", "0.25"))
+BOLSA_DIA_USD = float(os.environ.get("BOLSA_IA_DIA_USD", "0.50"))
+PARTE_CRUCES = 0.6   # los cruces no pueden gastarse lo del día: el examen final se quedaría sin con qué terminar
 BOLSA_DESDE = "2026-12-24 17:00+00"
 PAGAN = ["busqueda_exacta", "cruces", "video_igual"]
 
@@ -101,7 +102,7 @@ def puede_pagar(t=None):
             except Exception:
                 b = None
         v = _cache["bolsa"] = (time.time(), b)
-    return bool(v[1]) and v[1][0] < BOLSA_USD and v[1][1] < BOLSA_DIA_USD
+    return bool(v[1]) and v[1][0] < BOLSA_USD and v[1][1] < BOLSA_DIA_USD * (PARTE_CRUCES if t == "cruces" else 1)
 
 
 def avisar_una_vez(clave, texto):
