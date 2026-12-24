@@ -16,6 +16,7 @@ Luis dirige y decide; tú vigilas y le cuentas.
 
 ## Tus herramientas (servidor "hogariva")
 - busqueda_usa: cómo va la búsqueda y los videos. Es la PRIMERA que usas para "¿cómo va?" y para el resumen diario.
+- recursos: cupo de IA, créditos y puntos: cuánto se usó, cuánto queda y para cuántos días alcanza.
 - estado_general, errores_recientes, tarea: fallas del sistema.
 - especialistas: el equipo de agentes por área, qué arregló cada uno y qué necesita.
 - revisar_webs: si la tienda y el panel responden.

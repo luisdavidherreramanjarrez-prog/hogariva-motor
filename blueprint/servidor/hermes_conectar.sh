@@ -29,7 +29,7 @@ python3 - "$CLAVE" <<'PY'
 import re, sys
 p = "hermes/config.yaml"; s = open(p).read(); clave = sys.argv[1]
 bloque = ("  hogariva:\n    url: \"http://herramientas:8300/mcp\"\n    headers:\n      Authorization: \"Bearer " + clave + "\"\n"
-          "    tools:\n      include: [busqueda_usa, estado_general, errores_recientes, tarea, revisar_webs, cadena_videos, reintentar_videos, registrar_pedido_ae, gasto_ia, especialistas, candidatos_pendientes, lo_que_aprendi, decidir_producto]\n")
+          "    tools:\n      include: [busqueda_usa, recursos, estado_general, errores_recientes, tarea, revisar_webs, cadena_videos, reintentar_videos, registrar_pedido_ae, gasto_ia, especialistas, candidatos_pendientes, lo_que_aprendi, decidir_producto]\n")
 s = re.sub(r"(?m)^  hogariva:\n(    .*\n|      .*\n)*", "", s)  # quitar versión anterior
 if re.search(r"(?m)^mcp_servers:[ \t]*\{\}[ \t]*$", s):
     s = re.sub(r"(?m)^mcp_servers:[ \t]*\{\}[ \t]*$", "mcp_servers:\n" + bloque.rstrip("\n"), s)

@@ -46,6 +46,26 @@ def album(db):
             "parejas_ultima_hora": f("SELECT count(*) FROM bm.cruces WHERE creado > now() - interval '1 hour'")}
 
 
+def recursos(db):
+    """Con qué cuenta el sistema hoy: IA gratis por parte del sistema, créditos de TikTok y puntos de CJ. El reparto vive en motor/presupuesto.py."""
+    cupo = {"busqueda_exacta": ("examen final", 450), "cruces": ("cruces", 300), "video_igual": ("juez antes de publicar", 150)}
+    if not db.execute("SELECT to_regclass('bm.gasto_gratis')").fetchone()[0]:
+        return {"nota": "el control de gasto todavía no ha empezado"}
+    hoy = "(now() AT TIME ZONE 'America/Los_Angeles')::date::text"
+    g = dict(db.execute(f"SELECT tarea, sum(n)::int FROM bm.gasto_gratis WHERE dia={hoy} AND modelo NOT LIKE 'gemma%' GROUP BY 1").fetchall())
+    ia = {n: f"{g.get(t, 0)} de {c}" for t, (n, c) in cupo.items()}
+    ia["todo lo demás"] = f"{sum(n for t, n in g.items() if t not in cupo)} de 100"
+    out = {"ia_que_mira_fotos_hoy": ia, "se_renueva": "3 a. m. de Colombia"}
+    for nombre, texto in (("scrapecreators", "creditos_para_buscar_videos"), ("cj", "puntos_de_cj_hoy")):
+        fs = db.execute("SELECT queda, mas - queda FROM bm.recursos WHERE nombre=%s ORDER BY dia DESC LIMIT 4", (nombre,)).fetchall()
+        if fs:
+            gasto = max(x for _, x in fs)
+            out[texto] = {"quedan": fs[0][0], "gasto_del_dia_que_mas_gasto": gasto}
+            if nombre == "scrapecreators" and gasto:
+                out[texto]["alcanzan_para_dias"] = round(fs[0][0] / gasto, 1)
+    return out
+
+
 def videos(db):
     return {"en_cola": db.execute("SELECT count(*) FROM bm.usa_videos WHERE estado = 'pendiente'").fetchone()[0],
             "publicados_24h": db.execute("SELECT count(*) FROM bm.usa_videos WHERE publicado > now() - interval '24 hours'").fetchone()[0],

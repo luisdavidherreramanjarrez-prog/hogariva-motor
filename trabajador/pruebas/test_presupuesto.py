@@ -1,0 +1,107 @@
+"""24-dic: cada recurso con cupo se reparte antes de gastarlo."""
+import glob
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "motor"))
+import presupuesto as pp  # noqa: E402
+
+
+def test_ningun_candado_se_repite():
+    """El juez de videos y los cruces compartían número: mientras uno trabajaba, el otro no podía."""
+    vistos = {}
+    for f in glob.glob(str(Path(__file__).resolve().parents[1] / "*.py")):
+        for n in re.findall(r"^CANDADO *= *(\d+)", open(f).read(), re.M):
+            assert n not in vistos, f"{f} y {vistos[n]} usan el mismo candado"
+            vistos[n] = f
+
+
+def test_el_reparto_cabe_en_lo_gratis():
+    assert pp.TOTAL <= 1000
+
+
+def test_sin_base_no_frena_nada(monkeypatch):
+    monkeypatch.setattr(pp, "_db", lambda: None)
+    pp._cache.clear()
+    assert pp.puede() and pp.quedan("cruces") is None
+    pp.anota("x"), pp.queda("cj", 5)
+
+
+pg = pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
+
+
+@pytest.fixture
+def base(monkeypatch):
+    import psycopg
+    con = lambda: psycopg.connect(host="/tmp/pgt", port=55432, dbname="hogariva", user="hogariva", autocommit=True, options="-c search_path=bm,public")
+    from trabajador import cola
+    monkeypatch.setattr(cola, "conectar", con)
+    pp._cache.clear()
+    d = con()
+    pp._db()
+    d.execute("DELETE FROM bm.gasto_gratis"), d.execute("DELETE FROM bm.recursos")
+    yield d
+    d.execute("DROP TABLE bm.gasto_gratis, bm.recursos")
+    pp._cache.clear()
+
+
+@pg
+def test_una_parte_no_deja_sin_nada_a_las_demas(base, monkeypatch):
+    import ia
+    monkeypatch.setattr(ia, "GEMINI_KEY", "k")
+    monkeypatch.setitem(pp.REPARTO, "cruces", 2)
+    monkeypatch.setenv("TIPO_TAREA", "cruces")
+    llamadas = []
+
+    class R:
+        status_code, text = 200, ""
+        json = staticmethod(lambda: {"candidates": [{"content": {"parts": [{"text": "{}"}]}}]})
+    monkeypatch.setattr(ia.requests, "post", lambda *a, **k: llamadas.append(1) or R())
+    for _ in range(4):
+        pp._cache.clear()
+        ia._gemini("gemini-3.1-flash-lite", [])
+    assert len(llamadas) == 2 and ia.sin_vista()      # cruces ya usó lo suyo
+    ia._gemini("gemma-4-31b-it", [])
+    assert len(llamadas) == 3                         # gemma no sale de ese cupo
+    monkeypatch.setenv("TIPO_TAREA", "video_igual")
+    pp._cache.clear()
+    assert ia._gemini("gemini-3.1-flash-lite", []) == "{}"   # el juez sigue teniendo el suyo
+    from herramientas import estado_usa
+    assert estado_usa.recursos(base)["ia_que_mira_fotos_hoy"]["cruces"] == "2 de 300"
+
+
+@pg
+def test_avisa_una_vez_si_los_creditos_no_alcanzan(base):
+    for v in (900, 700):
+        pp._cache.clear()
+        pp.queda("scrapecreators", v)
+    av = []
+    assert pp.avisar_si_no_alcanza(base, av.append) and "3.5 días" in av[0]
+    assert not pp.avisar_si_no_alcanza(base, av.append)
+    from herramientas import estado_usa
+    assert estado_usa.recursos(base)["creditos_para_buscar_videos"]["alcanzan_para_dias"] == 3.5
+
+
+@pg
+def test_el_cruce_que_no_se_pudo_examinar_vuelve(base):
+    from trabajador import cruces as cr, ensayo_usa as eu
+    base.execute(eu.SQL), base.execute(cr.SQL)
+    v = "x20990404000000b"
+    base.execute("DELETE FROM bm.ensayo_shop WHERE version=%s", (v,))
+    ps = [{"id": f"cj:{i}", "nombre": f"p{i}"} for i in range(3)]
+    for p in ps:
+        base.execute("INSERT INTO bm.album_cj (id, datos, enviado) VALUES (%s,'{}',now())", (p["id"],))
+    pon = lambda c, d: base.execute("INSERT INTO bm.ensayo_shop (version, clave, orden, datos) VALUES (%s,%s,0,%s)", (v, c, json.dumps(d)))
+    pon("__album__", {}), pon("__productos__", ps), pon("p0", {"paso": "final"}), pon("p1", {"paso": "error"})
+    assert cr.devolver(base) == 0            # todavía va por la mitad
+    pon("__fin__", {})
+    assert cr.devolver(base) == 2 and cr.devolver(base) == 0   # el que falló y el que no alcanzó a mirarse, una sola vez
+    assert [r[0] for r in base.execute("SELECT id FROM bm.album_cj WHERE enviado IS NOT NULL")] == ["cj:0"]
+    base.execute("DELETE FROM bm.ensayo_shop WHERE version=%s", (v,))
+    for t in ("album_cj", "album_tt", "album_avance", "cruces"):
+        base.execute(f"DROP TABLE bm.{t}")
