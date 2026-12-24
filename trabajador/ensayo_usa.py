@@ -298,7 +298,8 @@ def proveedor_cj(p, tok=None, unidades=None, coherente=None):
     r = _cj(p, tok, cn)
     unidades = unidades or unidades_proveedor
     coherente = coherente or coherencia_proveedor
-    cands = [x for x in cn if (x.get("origen") == "US" and (x.get("dias_max") or 99) <= 10)
+    from trabajador import proveedores
+    cands = [x for x in cn if (x.get("origen") == "US" and (x.get("dias_max") or 99) <= proveedores.RESPALDO_DIAS_US)
              or (x.get("origen") != "US" and (x.get("dias_max") or 99) <= MAX_DIAS_CN)]
     cands = [x for x in cands if float(x.get("ganancia") or 0) >= MIN_GANANCIA]
     if not cands:
@@ -343,6 +344,7 @@ def _aliexpress(p, cn):
     ref = ia.bajar_imagen(p["img"])
     if not ref:
         return
+    p = {**p, "plazo_us": proveedores.RESPALDO_DIAS_US}
     try:
         ops, _ = proveedores.de_aliexpress(p, ref)
     except Exception as e:
@@ -443,7 +445,7 @@ def coherencia_proveedor(p, pv):
 
 # 21-dic (Luis: "siempre hay stock en productos ganadores… no seamos tan exigentes"): mínimo razonable para entrar;
 # si baja, el vigilante busca otro proveedor del mismo producto antes de que se acabe
-STOCK_MIN_ENTRADA = int(os.environ.get("USA_STOCK_MIN", "50"))
+STOCK_MIN_ENTRADA = int(os.environ.get("USA_STOCK_MIN", "100"))
 
 
 # 22-dic (Luis: "que tenga varios proveedores"): con un solo proveedor y sin respaldo, tiene que tener stock de sobra

@@ -244,3 +244,11 @@ def test_los_que_tumbo_el_precio_vuelven_de_primeros():
     finally:
         eu.VERSION = antes
         db.execute("DELETE FROM bm.ensayo_shop WHERE version LIKE 'x20%'")
+
+
+def test_stock_segun_los_videos_y_aliexpress_de_respaldo():
+    from trabajador import ensayo_usa as eu, stock_usa as su
+    assert eu.STOCK_MIN_ENTRADA == 100 and su.minimo(0, 2) == 100 and su.minimo(0, 8) == 400 and su.minimo(60, 8) == 600
+    base = {"fuente": "AliExpress", "origen": "US", "costo": 12.0, "envio": 6.0, "dias_max": 13, "stock": 500}
+    assert pr.cuentas(base, {"precio": 40})[0] is None  # de principal, 7 días
+    assert pr.cuentas(base, {"precio": 40, "plazo_us": pr.RESPALDO_DIAS_US})[0]["ganancia"] >= 20  # de respaldo, sí
