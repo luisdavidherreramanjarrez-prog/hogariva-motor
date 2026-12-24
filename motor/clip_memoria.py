@@ -18,6 +18,28 @@ def _chica(b, lado=336):
     return base64.b64encode(o.getvalue()).decode()
 
 
+def chica(b, lado=336):
+    """La foto achicada, en JPEG."""
+    return base64.b64decode(_chica(b, lado))
+
+
+def huellas(fotos, url=None):
+    """La huella (512 números) de cada foto, None en la que no se pudo; None si el servicio no contesta."""
+    try:
+        out = []
+        for k in range(0, len(fotos), 40):
+            r = requests.post((url or os.environ.get("MEMORIA_URL", "http://memoria:8400")) + "/huellas", timeout=300,
+                              json={"fotos": ["data:image/jpeg;base64," + _chica(b) for b in fotos[k:k + 40]]})
+            if r.status_code != 200:
+                print("comparador propio: HTTP", r.status_code, flush=True)
+                return None
+            out += r.json()["vecs"]
+        return out
+    except Exception as e:
+        print("comparador propio:", str(e)[:100], flush=True)
+        return None
+
+
 def parecido(ref, imgs, url=None):
     """[0 a 1 o None] por foto, o None si el servicio no contesta."""
     try:

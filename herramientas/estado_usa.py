@@ -34,6 +34,16 @@ def busqueda(db, corridas=3):
     return out
 
 
+def album(db):
+    """El especialista en cruces: lo guardado de cada lado y las parejas que encontró."""
+    if not db.execute("SELECT to_regclass('bm.cruces')").fetchone()[0]:
+        return {"nota": "todavía no ha empezado"}
+    f = lambda q: db.execute(q).fetchone()[0]
+    return {"productos_cj_guardados": f("SELECT count(*) FROM bm.album_cj"), "videos_guardados": f("SELECT count(*) FROM bm.album_tt WHERE clase='v'"),
+            "parejas_miradas": f("SELECT count(*) FROM bm.cruces"), "cruces_encontrados": f("SELECT count(*) FROM bm.cruces WHERE igual<>'no'"),
+            "productos_con_cruce": f("SELECT count(DISTINCT cj) FROM bm.cruces WHERE igual<>'no'"), "se_detiene_con_productos_listos": 30}
+
+
 def videos(db):
     return {"en_cola": db.execute("SELECT count(*) FROM bm.usa_videos WHERE estado = 'pendiente'").fetchone()[0],
             "publicados_24h": db.execute("SELECT count(*) FROM bm.usa_videos WHERE publicado > now() - interval '24 hours'").fetchone()[0],

@@ -117,6 +117,21 @@ class Comparar(BaseModel):
     candidatos: list[str]       # urls de las fotos de proveedores
 
 
+class Fotos(BaseModel):
+    fotos: list[str]
+
+
+@app.post("/huellas")
+def huellas(x: Fotos):
+    out = []
+    for u in x.fotos[:60]:
+        try:
+            out.append(huella_de_bytes(bajar(u)))
+        except Exception:
+            out.append(None)
+    return {"vecs": out}
+
+
 class Matriz(BaseModel):
     a: list[str]
     b: list[str]

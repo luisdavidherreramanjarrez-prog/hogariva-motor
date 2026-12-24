@@ -940,7 +940,7 @@ def tipos_de(db, version, d):
     """{tipo: productos de CJ de esa búsqueda que nadie ha mirado}. No entran los que ya se sabe que están en TikTok (cayeron por una regla quitada)."""
     ya, out = {str(p.get("id")) for p in perdonados(db)}, {}
     for p in d.get("__productos__") or []:
-        if (p.get("fijo") or {}).get("pais") and p.get("consulta") and not p.get("ops") and (p.get("intento") or 1) < 2 and p["nombre"] not in d and str(p.get("id")) not in ya:
+        if (p.get("fijo") or {}).get("pais") and p.get("consulta") and not p.get("ops") and (p.get("intento") or 1) < 2 and "videos_tipo" not in p and p["nombre"] not in d and str(p.get("id")) not in ya:
             out.setdefault(p["consulta"], []).append(p)
     return out
 
@@ -1071,17 +1071,22 @@ def correr(db, version, buscar=None, tok=None, probar_fn=None, enviar=None, pens
             reacciones.anotar(db, aj["regla"], f"precio mínimo ${aj['precio_min']:.0f}" if aj["regla"] == "falta_proveedor" else "")
         if buscar is None and not hay_cupo_cj():
             return {"nota": "CJ sin cupo: sigue sola cuando se renueve"}   # no gasta créditos ni da por usadas estas búsquedas
-        listos = con_proveedor(db)
+        from trabajador import cruces
+        album = buscar is None and cruces.manda(db)
+        cruzados = cruces.listos(db) if album and cruces.cuantos(db) >= cruces.MIN_LOTE else []
+        if album and not cruzados and not perdonados(db):
+            return {"nota": "esperando cruces: el especialista sigue buscando parejas"}   # no se gasta en revisar productos sin video
+        listos = [] if album else con_proveedor(db)
         fase2 = len(listos) >= FASE1
-        quedan = [] if fase2 else sobrantes(db)
-        qs = [] if fase2 or len(quedan) >= SOBRAN_MIN else consultas_nuevas(db, pensar)
+        quedan = [] if fase2 or album else sobrantes(db)
+        qs = [] if fase2 or album or len(quedan) >= SOBRAN_MIN else consultas_nuevas(db, pensar)
         if qs and buscar is None:  # con pocos puntos, pocas búsquedas: que alcance para confirmar los que sí tengan videos
             import radar
             libres = radar.cj_libres()
             if libres is not None:
                 qs = qs[:max(1, libres // 400)]
         paginas(db, qs)
-        ps = listos if fase2 else quedan if not qs else armar_lista(db, qs, buscar or productos, buscar_catalogo or ((lambda ya, qs: []) if buscar else del_catalogo), max(PRECIO_MIN, aj["precio_min"]))
+        ps = cruzados or perdonados(db)[:40] if album else listos if fase2 else quedan if not qs else armar_lista(db, qs, buscar or productos, buscar_catalogo or ((lambda ya, qs: []) if buscar else del_catalogo), max(PRECIO_MIN, aj["precio_min"]))
         if aj["primero"] == "videos":  # donde ya hubo ganadores, primero
             buenas = {q for q, t in lecciones(db).items() if t["validados"]}
             ps.sort(key=lambda p: (p.get("intento", 1) < 2, p.get("consulta") not in buenas, -(p.get("vendidos") or 0)))
