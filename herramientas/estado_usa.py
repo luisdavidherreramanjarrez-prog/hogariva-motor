@@ -20,7 +20,7 @@ def busqueda(db, corridas=3):
         for x in xs:
             for z in x.get("videos") or []:
                 if z.get("motivo"):
-                    k = re.sub(r"\(.*?\)|:.*|\d+", "", str(z["motivo"])).strip()
+                    k = re.sub(r"\(.*?\)|:.*", "", re.sub(r"nota \d+", "nota baja", str(z["motivo"]))).strip()
                     por_video[k] = por_video.get(k, 0) + 1
         for x in xs:
             if not x.get("valido"):

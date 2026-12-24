@@ -29,7 +29,7 @@ MIRADAS_DIA_BOLSA = 700   # con la bolsa de pago encendida
 POR_PREGUNTA = 8          # medido el 24-dic: 38 parejas en 5 preguntas, 31 aciertos y ningún falso igual
 CANDIDATOS = 3            # productos de CJ que se comparan con cada video: los que más se parecen
 MIRADAS_DIA = int(os.environ.get("CRUCES_MIRADAS_DIA", "300"))   # el reparto completo está en motor/presupuesto.py
-PAGINAS_TIPO = 5          # hasta 200 productos por tipo
+PAGINAS_TIPO = 25         # todo lo que CJ tenga del tipo: se sigue hasta que una página venga vacía (24-dic, antes paraba en 5)
 REPETIR_DIAS = 3          # cada cuánto se vuelven a traer los videos de un tipo
 MINUTOS = 22
 SE_PARECE = {"p": 0.72, "v": 0.60}
@@ -73,6 +73,7 @@ def llenar_cj(db, hasta, catalogo=None, huellas=None, bajar=None, libres=None):
     if catalogo is None:
         tok = radar.cj_token()
         catalogo = lambda q, pag: proveedores.catalogo([q], tok, cj_get=radar.cj_get, pagina={q: pag}, paises=("US",))
+    db.execute("UPDATE bm.album_avance SET fin=false WHERE lado='cj' AND fin AND pagina=5")   # los que pararon en el tope viejo siguen
     av = {t: (p, f) for t, p, f in db.execute("SELECT tipo, pagina, fin FROM bm.album_avance WHERE lado='cj'").fetchall()}
     nuevos = 0
     for q in sorted((t for t in tipos() if not av.get(t, (0, False))[1]), key=lambda t: av.get(t, (0, False))[0]):
@@ -152,7 +153,7 @@ def tipo_que_toca(db):
 
 
 def creditos_hoy(db):
-    return db.execute("SELECT coalesce(sum(creditos), 0) FROM bm.album_avance WHERE lado='tt' AND visto > now() - interval '24 hours'").fetchone()[0]
+    return db.execute("SELECT coalesce(sum(creditos), 0) FROM bm.album_avance WHERE lado IN ('tt', 'pub') AND visto > now() - interval '24 hours'").fetchone()[0]
 
 
 def llenar_tt(db, hasta, traer=None, huellas=None, bajar=None):
@@ -234,7 +235,7 @@ def cruzar(db, hasta, mismos=None, bajar=None, maximo=MIRADAS, pausa=45):
     import ia
     cj = db.execute("SELECT id, img, vec, extract(epoch FROM creado)::float8 FROM bm.album_cj WHERE estado='' AND vec IS NOT NULL ORDER BY id").fetchall()
     ult = max((c[3] for c in cj), default=0)
-    tt = db.execute("SELECT id, clase, vecs, coalesce(extract(epoch FROM mirado)::float8, 0) FROM bm.album_tt WHERE vecs IS NOT NULL AND (mirado IS NULL OR extract(epoch FROM mirado)::float8 < %s)", (ult,)).fetchall()
+    tt = db.execute("SELECT id, clase, vecs, coalesce(extract(epoch FROM mirado)::float8, 0) FROM bm.album_tt WHERE vecs IS NOT NULL AND (clase='v' OR vistas >= 200) AND (mirado IS NULL OR extract(epoch FROM mirado)::float8 < %s)", (ult,)).fetchall()
     if not cj or not tt:
         return 0, 0
     A, creado = np.array([c[2] for c in cj], dtype=np.float32), np.array([c[3] for c in cj])
@@ -280,8 +281,8 @@ def cruzar(db, hasta, mismos=None, bajar=None, maximo=MIRADAS, pausa=45):
                 listo(i)
         return True
     vivo = True
-    # primero las publicaciones de tienda (una igual trae todos sus videos de afiliadas) y, en cada clase, las que más se parecen
-    for _, i, clase, top, s in sorted(pend, key=lambda x: (x[2] != "p", -x[0])):
+    # primero los videos, que ya tienen las vistas; después las publicaciones de tienda, y en cada clase las que más se parecen
+    for _, i, clase, top, s in sorted(pend, key=lambda x: (x[2] != "v", -x[0])):
         if cuenta["miradas"] >= maximo or time.time() > hasta or ia.sin_vista():
             break
         ya = {r[0] for r in db.execute("SELECT cj FROM bm.cruces WHERE tt=%s" + ("" if clase == "p" else " AND igual<>'no'"), (i,)).fetchall()}   # con cuadros nuevos sí se mira otra vez
@@ -307,6 +308,28 @@ def cruzar(db, hasta, mismos=None, bajar=None, maximo=MIRADAS, pausa=45):
     while cola and vivo and cuenta["miradas"] < maximo and time.time() < hasta:
         vivo = preguntar()
     return cuenta["miradas"], cuenta["nuevos"]
+
+
+def expandir(db, hasta, videos_de=None, maximo=40):
+    """Una publicación de tienda igual a un producto de CJ: se traen sus videos (1 crédito) y solo quedan guardados, ya cruzados, los que tienen
+    números para ganar. Primero las que más venden. Cuántos videos entraron."""
+    from trabajador import producto_primero as pp, video_del_producto as vdp
+    n = 0
+    for i, url in db.execute("SELECT t.id, t.url FROM bm.album_tt t WHERE t.clase='p' AND NOT t.cuadros AND EXISTS (SELECT 1 FROM bm.cruces x JOIN bm.album_cj c ON c.id=x.cj "
+                             "WHERE x.tt=t.id AND x.igual='igual' AND c.estado='' AND c.envio IS NOT FALSE) ORDER BY t.vistas DESC NULLS LAST LIMIT %s", (maximo,)).fetchall():
+        if time.time() > hasta or creditos_hoy(db) >= CREDITOS_DIA:
+            break
+        vs = (videos_de or vdp.shop_videos)(url, "US")
+        db.execute("INSERT INTO bm.album_avance (tipo, lado, creditos) VALUES (%s,'pub',1) ON CONFLICT (tipo, lado) DO UPDATE SET creditos=bm.album_avance.creditos + 1, visto=clock_timestamp()", (_dia_ia(),))
+        for v in vs:
+            if not puede_ganar({**v, "share_count": v.get("share_count") or None}) or pp.es_negocio(v):   # la tienda no dice los compartidos: se miden en el examen
+                continue
+            vid = f"v:{v['id']}"
+            n += bool(db.execute("INSERT INTO bm.album_tt (id, clase, url, vistas, datos, mirado, cuadros) VALUES (%s,'v',%s,%s,%s,clock_timestamp(),true) ON CONFLICT DO NOTHING RETURNING 1",
+                                 (vid, v["url"], v["play_count"], json.dumps(v, ensure_ascii=False, default=str))).fetchone())
+            db.execute("INSERT INTO bm.cruces (cj, tt, igual) SELECT cj, %s, 'igual' FROM bm.cruces WHERE tt=%s AND igual='igual' ON CONFLICT DO NOTHING", (vid, i))
+        db.execute("UPDATE bm.album_tt SET cuadros=true WHERE id=%s", (i,))
+    return n
 
 
 def _huella_foto(b):
@@ -359,8 +382,10 @@ def parejas(ps):
 
 
 # ---------- los cruces guardados ----------
+# Solo cuenta el cruce que YA tiene un video con vistas (24-dic: 19 de 20 videos del examen tenían menos de 50 mil; venían de publicaciones
+# iguales cuyos videos nadie había mirado)
 LISTO = ("SELECT x.cj FROM bm.cruces x JOIN bm.album_tt t ON t.id=x.tt JOIN bm.album_cj c ON c.id=x.cj WHERE c.estado='' AND c.envio AND x.igual<>'no' GROUP BY x.cj, c.enviado "
-         "HAVING (count(*) FILTER (WHERE t.clase='p' AND x.igual='igual') >= 1 OR count(*) FILTER (WHERE t.clase='v') >= 1) AND (c.enviado IS NULL OR max(x.creado) > c.enviado)")
+         "HAVING count(*) FILTER (WHERE t.clase='v') >= 1 AND (c.enviado IS NULL OR max(x.creado) > c.enviado)")
 
 
 def cuantos(db):
@@ -391,11 +416,11 @@ def listos(db, filtrar=None, maximo=LOTE):
     db.execute("UPDATE bm.album_cj SET enviado=clock_timestamp() WHERE id = ANY(%s)", (list(quedan),))
     out, nombres = [], set()
     for p in pasan:
-        h, v = _con_que(db, p["id"])
+        _, v = _con_que(db, p["id"])
         while p["nombre"].lower() in nombres:
             p = {**p, "nombre": p["nombre"] + " bis"}
         nombres.add(p["nombre"].lower())
-        out.append({**p, "hermanos_tipo": h, "videos_tipo": v})
+        out.append({**p, "hermanos_tipo": [], "videos_tipo": v})   # los de sus publicaciones ya se trajeron y se filtraron (expandir)
     return out
 
 
@@ -469,6 +494,7 @@ def vuelta(db):
         return {**r, "nota": "la fila está llena: me detengo"}
     r["cj"] = llenar_cj(db, time.time() + 480)
     r["miradas"], r["cruces"] = cruzar(db, fin)
+    r["videos_de_publicaciones"] = expandir(db, min(fin, time.time() + 240))
     if cuantos(db) < META_CRUCES and r["miradas"] < MIRADAS:   # si quedaron parejas por mirar, no se paga por más videos
         r["tiktok"] = llenar_tt(db, min(fin, time.time() + 300))
         r["cuadros"] = mas_cuadros(db, min(fin, time.time() + 240))
