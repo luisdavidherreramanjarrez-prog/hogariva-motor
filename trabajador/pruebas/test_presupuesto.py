@@ -131,6 +131,7 @@ def test_la_bolsa_entra_solo_cuando_lo_gratis_no_contesta_y_respeta_los_topes(ba
     monkeypatch.setattr(ia, "AGUANTE", [0])
     monkeypatch.setenv("TIPO_TAREA", "cruces")
     monkeypatch.setattr(pp, "BOLSA_DESDE", "2020-01-01")
+    monkeypatch.setattr(ia, "TOPE_MES_USD", 0.0)   # el tope del mes, lleno, no deja muda a la bolsa
     pagadas = []
 
     class R:

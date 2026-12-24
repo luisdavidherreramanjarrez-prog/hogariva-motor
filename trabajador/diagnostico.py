@@ -77,6 +77,8 @@ def armar(db):
          "subir": _seguro(lambda: filas("SELECT left(resultado->>'problemas', 900) FROM bm.tareas WHERE tipo='usa_subir' AND resultado ? 'problemas' ORDER BY creada DESC LIMIT 1")),
          "si_sin_salir": _seguro(lambda: filas("SELECT v.producto, p.handle, p.datos->>'archivado', v.igual_motivo FROM bm.usa_videos v LEFT JOIN bm.usa_productos p ON p.producto=v.producto WHERE v.estado='pendiente' AND v.igual='si' LIMIT 8")),
          "corriendo": _seguro(corriendo),
+         "claude": _seguro(lambda: filas("SELECT coalesce(origen, ''), count(*), round(sum(usd)::numeric, 3)::float, to_char(max(fecha) AT TIME ZONE 'America/Bogota', 'DD HH24:MI') FROM bm.gasto_ia WHERE fecha >= date_trunc('month', now()) GROUP BY 1 ORDER BY 3 DESC LIMIT 12")),
+         "errores_claude": _seguro(lambda: [limpio(l, 200) for n in ("cruces", "busqueda_exacta", "video_igual") if Path(f"/tmp/{n}.log").exists() for l in open(f"/tmp/{n}.log", errors="ignore").read().splitlines() if "Claude" in l][-6:]),
          "busquedas": _seguro(lambda: busquedas(db))}
     for nombre in ("cruces", "busqueda_exacta", "video_igual"):
         d["log_" + nombre] = _seguro(lambda nombre=nombre: [limpio(l, 200) for l in open(f"/tmp/{nombre}.log", errors="ignore").read()[-9000:].splitlines()[-25:]])

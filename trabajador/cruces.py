@@ -415,6 +415,8 @@ def parejas(ps, prompt=PROMPT, lado=384):
     fotos = [_pareja(a, b, n + 1, lado) for n, (a, b) in enumerate(ps)]
     partes = [{"text": prompt}] + [{"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(f).decode()}} for f in fotos]
     def gratis_y_luego_bolsa():
+        if ia.buenos_agotados():
+            yield ia.ver_pagando(prompt, fotos)
         for m in ia.turno(ia.GEMINI_VISION):
             yield ia.limpiar_json(ia._gemini(m, partes, timeout=90))
         yield ia.ver_pagando(prompt, fotos)

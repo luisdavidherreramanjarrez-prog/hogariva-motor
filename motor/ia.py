@@ -118,6 +118,11 @@ def puede_pagar():
     return bool(ANTHROPIC_KEY) and 1 not in _SIN_SALDO and presupuesto.puede_pagar()
 
 
+def buenos_agotados():
+    """¿Ya no queda cupo hoy en los modelos gratis que rinden (500 al día cada uno)?"""
+    return all(m in _agotados for m in ("gemini-3.1-flash-lite", "gemini-3.5-flash-lite")) or not presupuesto.puede()
+
+
 def ver_pagando(prompt, fotos, max_tokens=300):
     """Claude Haiku mira las fotos con la bolsa de Luis. None si no se puede o no contesta."""
     if not puede_pagar():
@@ -388,8 +393,8 @@ def _claude(modelo, prompt, json_mode=True, timeout=90, max_tokens=4000, bloques
     guardado = _cache(clave)
     if guardado:
         return guardado
-    g = gasto_mes()
-    if g is None or g >= TOPE_MES_USD:  # tope del mes alcanzado (o sin forma de medirlo): IA gratis
+    g = None if bolsa else gasto_mes()   # la bolsa tiene sus propios topes (total y por día): el del mes la dejaba muda sin avisar
+    if not bolsa and (g is None or g >= TOPE_MES_USD):  # tope del mes alcanzado (o sin forma de medirlo): IA gratis
         return None
     if diario:
         gh = gasto_hoy()
@@ -487,6 +492,10 @@ def ver_json(prompt, bloques, max_tokens=2000, modelo=None, gemini=None):
             partes.append({"text": str(b)})
     partes.append({"text": prompt})
     lista = gemini or GEMINI_VISION
+    if buenos_agotados():   # 24-dic: sin cupo en los dos que rinden, los demás casi nunca contestan y se iban minutos por foto
+        o = ver_pagando(prompt, bloques, max_tokens)
+        if o is not None:
+            return o
     for vuelta in range(2 if AGUANTE[0] else 1):
         for m in turno(lista):
             o = limpiar_json(_gemini(m, partes, timeout=120))
