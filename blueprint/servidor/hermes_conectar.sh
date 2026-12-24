@@ -29,7 +29,7 @@ python3 - "$CLAVE" <<'PY'
 import re, sys
 p = "hermes/config.yaml"; s = open(p).read(); clave = sys.argv[1]
 bloque = ("  hogariva:\n    url: \"http://herramientas:8300/mcp\"\n    headers:\n      Authorization: \"Bearer " + clave + "\"\n"
-          "    tools:\n      include: [estado_general, errores_recientes, tarea, encolar_tarea, revisar_webs, lo_que_aprendi, cadena_videos, reintentar_videos, reintentar_publicacion, productos_semana, elegir_productos_semana, proponer_productos_semana, chequeo_semana, registrar_pedido_ae, candidatos_pendientes, paquete_venta, decidir_producto, gasto_ia, finanzas_productos, ensenar_busqueda, especialistas]\n")
+          "    tools:\n      include: [busqueda_usa, estado_general, errores_recientes, tarea, revisar_webs, cadena_videos, reintentar_videos, registrar_pedido_ae, gasto_ia, especialistas, candidatos_pendientes, lo_que_aprendi, decidir_producto]\n")
 s = re.sub(r"(?m)^  hogariva:\n(    .*\n|      .*\n)*", "", s)  # quitar versión anterior
 if re.search(r"(?m)^mcp_servers:[ \t]*\{\}[ \t]*$", s):
     s = re.sub(r"(?m)^mcp_servers:[ \t]*\{\}[ \t]*$", "mcp_servers:\n" + bloque.rstrip("\n"), s)
@@ -79,7 +79,7 @@ if grep -q '^TELEGRAM_BOT_TOKEN=.' .env; then
   # "alerta-errores" ya no se crea: la vigilancia del servidor revisa todo cada 5 minutos gratis y avisa sola.
   $H cron list </dev/null 2>&1 | grep -qi "resumen" && touch .hermes_resumen_creado  # ya existe: no crear otro
   if [ ! -f .hermes_resumen_creado ]; then
-    $H cron create "0 12 * * *" "Usa estado_general (24 horas), errores_recientes, revisar_webs, cadena_videos, lo_que_aprendi y candidatos_pendientes (di cuántos productos esperan su decisión y los 3 mejores). Escribe el resumen diario para Luis con el formato de tu SOUL." --deliver telegram --name "resumen-diario" </dev/null && touch .hermes_resumen_creado || true
+    $H cron create "0 12 * * *" "Usa busqueda_usa, estado_general (24 horas), errores_recientes, revisar_webs y especialistas. Escribe el resumen diario para Luis con el formato de tu SOUL." --deliver telegram --name "resumen-diario" </dev/null && touch .hermes_resumen_creado || true
   fi
 fi
 # Cerebro de Hermes: Claude Haiku si hay llave de Anthropic (aprobado por Luis 10-dic). El modelo anterior queda de
