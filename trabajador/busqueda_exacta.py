@@ -41,7 +41,7 @@ OBREROS = int(os.environ.get("BUSQUEDA_OBREROS", "3"))   # productos que se revi
 MAX_PRODUCTOS = 400       # mirar un producto es gratis hasta que tiene proveedor; solo ahí empieza a gastar créditos
 QUIERO_VIDEOS = 12        # con menos de estos ganadores se buscan más videos del mismo producto
 CREDITOS_CORRIDA = 3000   # tope por corrida
-CREDITOS_DIA = int(os.environ.get("BUSQUEDA_CREDITOS_DIA", "600"))
+CREDITOS_DIA = int(os.environ.get("BUSQUEDA_CREDITOS_DIA", "2000"))   # 24-dic: con 600 (y 24 de más por corrida) el examen paró a las 5 p. m. con 15 productos listos y 23.264 créditos
 CREDITOS_MIN = int(os.environ.get("BUSQUEDA_CREDITOS_MIN", "1500"))   # reserva que nunca se toca
 CANDADO = 771225
 OLVIDO_DIAS = 21          # un producto ya revisado se puede volver a mirar después (aparecen proveedores y videos nuevos)
@@ -715,7 +715,7 @@ def pendiente(db):
             str(fines[0][0].get("por_que")).startswith(CAMBIO) and not (len(fines) > 1 and str(fines[1][0].get("por_que")).startswith(CAMBIO))):
         return None, "la última no validó nada: espero diez minutos antes de otra"
     if sum(int(d.get("usados") or 0) for d, _ in fines) >= CREDITOS_DIA:
-        return None, "se llegó al tope de créditos del día"
+        return None, f"se llegó al tope de {CREDITOS_DIA} créditos del día"
     return f"x{dt.datetime.now(dt.timezone.utc):%Y%m%d%H%M%S}b", None  # b: proveedor primero (las del 23-dic en la mañana, solo con CJ, no cuentan)
 
 
@@ -1156,7 +1156,7 @@ def correr(db, version, buscar=None, tok=None, probar_fn=None, enviar=None, pens
     if not datos:
         return {"nota": "ningún obrero pudo trabajar"}
     fin = {"validos": sum(1 for x in datos.values() if x.get("valido")), "vistos": len(datos), "creditos": vdp.DETALLE.get("créditos que quedan"),
-           "usados": sum(int(x.get("creditos") or 0) for x in datos.values()) + POR_TANDA, "por_que": alto, "alto": alto.startswith("FALLA"),
+           "usados": sum(int(x.get("creditos") or 0) for x in datos.values()) + (0 if "__album__" in eu.leer_version(db, version) else POR_TANDA), "por_que": alto, "alto": alto.startswith("FALLA"),
            "por_delante": videos_por_delante(db), "fase": 1 if any(x.get("paso") == "con_proveedor" for x in datos.values()) else 2, "con_proveedor": len(con_proveedor(db))}
     eu.guardar(db, "__fin__", 9999, fin)
     if alto.startswith(CAMBIO):
