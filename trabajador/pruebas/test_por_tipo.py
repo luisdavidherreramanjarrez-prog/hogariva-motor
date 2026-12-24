@@ -45,13 +45,14 @@ def test_traer_pide_cuatro_veces_y_filtra_vistas(monkeypatch):
     assert len(pedidos) == 3 and [v["url"] for v in vids] == ["v1"] and len(pubs) == 1
 
 
-def test_fase1_usa_lo_que_ya_encontro_el_tipo():
+def test_fase1_usa_lo_que_ya_encontro_el_tipo(monkeypatch):
     op = {"fuente": "CJ", "pid": "9", "origen": "US", "img": "i", "envio": 0.0, "dias": "3-5", "dias_max": 5, "stock": 300, "puesto": 13.5, "nota": 60, "vs": []}
     f = lambda frase=1 / 1: {"opciones": lambda p: ([op], ""), "mas": lambda p, qs=None: 1 / 0, "frase": lambda p: 1 / 0, "frases": lambda p: (["shoe rack"], "")}
     r = be.fase1({**_p(1), "precio": 0.0, "hermanos_tipo": [PUB(1)], "videos_tipo": []}, "t", f=f())
     assert r["paso"] == "con_proveedor" and r["p"]["hermanos"] == [{"url": "s1"}]
     r = be.fase1({**_p(1), "precio": 0.0, "videos_tipo": [VID(1), VID(2)]}, "t", f=f())
     assert r["paso"] == "con_proveedor" and len(r["p"]["videos_tipo"]) == 2
+    monkeypatch.setattr("trabajador.nota_video.MIN_GANADORES", 2)
     # con un solo video sí busca más, y el mismo video no cuenta dos veces
     g = {**f(), "mas": lambda p, qs=None: [], "frase": lambda p: [VID(1)]}
     assert be.fase1({**_p(1), "precio": 0.0, "videos_tipo": [VID(1)]}, "t", f=g)["paso"] == "videos"
