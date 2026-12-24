@@ -285,5 +285,5 @@ def test_vuelven_una_vez_los_que_cayeron_por_errores_ya_corregidos(db):
     pon("r2", {"motivo": "solo 0 video(s) con nota de ganador; hacen falta 1", "videos": [{"motivo": "no se gastó más: solo 1 con números para ganar"}]})
     pon("r3", {"motivo": "ningún proveedor tiene exactamente el de los videos"})
     pon("r4", {"valido": True, "motivo": ""})
-    assert cr.soltar(db) == 2 and cr.soltar(db) == 0
-    assert {r[0] for r in db.execute("SELECT id FROM bm.album_cj WHERE enviado IS NULL").fetchall()} == {"cj:1", "cj:2"}
+    assert cr.soltar(db) == 3 and cr.soltar(db) == 0
+    assert {r[0] for r in db.execute("SELECT id FROM bm.album_cj WHERE enviado IS NULL").fetchall()} == {"cj:1", "cj:2", "cj:3"}

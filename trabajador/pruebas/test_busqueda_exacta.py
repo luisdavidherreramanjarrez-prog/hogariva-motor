@@ -140,6 +140,10 @@ def test_variante_del_video(monkeypatch):
     assert be.variante_del_video(b"v", VS, imgs, lambda p, b: {"n": None, "motivo": "otro color"}) == (None, "otro color")
     assert be.variante_del_video(b"v", VS, imgs, lambda p, b: {"n": 7})[0] is None
     assert be.variante_del_video(b"v", VS, imgs, lambda p, b: None)[0] is None
+    assert be.variante_del_video(b"v", VS, imgs, lambda p, b: None) == (None, be.SIN_VER)      # sin IA no es "no es"
+    m = lambda k: be._modelo({"variantKey": k})
+    assert m("450g Queen 60x80in") == m("450g California King 72x84in") == m("450g Twin XL 39x80in") and m("30cm40cm") == m("40CM60CM")
+    assert m("White-Q-Queen") != m("Pink-Q-Queen") and m("Black-3PCS") != m("Black") and m("Gray-King") != m("White-King") and m("4 layer white") != m("5 layer white") and m("White-Q") == m("White-K")
     assert be._unidades({"variantKey": "Black-3PCS"}) == 3 and be._unidades({"variantKey": "4layer"}) == 1
 
 
@@ -473,3 +477,17 @@ def test_sigue_la_misma_lista_sin_volver_a_pagarla(monkeypatch):
         be.correr(db, v, lambda ya, qs: pagadas.append(1) or ps, "t", uno, lambda x: None)
     assert [x for x, f2 in vistos if not f2] == [f"s{i}" for i in range(6)] and len([x for x in vistos if x[1]]) == 6 and len(pagadas) == 1
     _db()
+
+
+def test_silencio_de_la_ia_y_tallas(monkeypatch):
+    tallas = [{**VS[0], "vid": "q", "variantKey": "450g Queen 60x80in"}, {**VS[0], "vid": "k", "variantKey": "450g King 78x80in"}]
+    cerrar = lambda o, v: ({"vid": v["vid"]}, "")
+    mira = lambda votos: monkeypatch.setattr(be, "variante_del_video", lambda mp4, vs, imgs, ver=None: votos[mp4])
+    vids = lambda: [{"url": u} for u in "abc"]
+    mira({"a": (0, ""), "b": (1, ""), "c": (1, "")})
+    e, _ = be.elegir_con_videos([{"vs": tallas}], vids(), {}, "t", lambda u: u, lambda u: u, cerrar, minimo=3)
+    assert e["variante"]["vid"] == "k" and len(e["videos"]) == 3
+    mira({"a": (None, be.SIN_VER), "b": (None, "otro color"), "c": (None, "otro color")})
+    assert be.elegir_con_videos([{"vs": tallas}], vids(), {}, "t", lambda u: u, lambda u: u, cerrar, minimo=1) == (None, be.SIN_VER)
+    mira({x: (None, "otro color") for x in "abc"})
+    assert be.elegir_con_videos([{"vs": tallas}], vids(), {}, "t", lambda u: u, lambda u: u, cerrar, minimo=1)[1].startswith("ningún")

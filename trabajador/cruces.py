@@ -339,7 +339,8 @@ def expandir(db, hasta, videos_de=None, maximo=40):
 
 
 def soltar(db):
-    """Una sola vez (24-dic): vuelven al examen los que se cayeron por algo que ya se corrigió: CJ no entregó los datos, o la regla vieja de 2 videos."""
+    """Una sola vez (24-dic): vuelven al examen los que se cayeron por algo que ya se corrigió: CJ no entregó los datos, la regla vieja de 2 videos, o el
+    silencio de la IA y las tallas contados como "ningún proveedor tiene el mismo"."""
     if not db.execute("INSERT INTO bm.album_avance (tipo, lado) VALUES ('soltados-24dic', 'nota') ON CONFLICT DO NOTHING RETURNING 1").fetchone():
         return 0
     ids = set()
@@ -348,7 +349,7 @@ def soltar(db):
         for p in d.get("__productos__") or []:
             x = d.get(p["nombre"]) or {}
             motivos = [str(x.get("motivo") or "")] + [str(z.get("motivo") or "") for z in x.get("videos") or []]
-            if not x.get("valido") and any("nadie tiene este producto" in m or "hacen falta 2" in m or "no se gastó más" in m for m in motivos):
+            if not x.get("valido") and any("nadie tiene este producto" in m or "hacen falta 2" in m or "no se gastó más" in m or "tiene exactamente el de los videos" in m for m in motivos):
                 ids.add(str(p["id"]))
     return len(db.execute("UPDATE bm.album_cj SET enviado=NULL WHERE id = ANY(%s) AND estado='' RETURNING 1", (list(ids),)).fetchall())
 
