@@ -45,7 +45,8 @@ CREDITOS_DIA = int(os.environ.get("BUSQUEDA_CREDITOS_DIA", "3000"))
 CREDITOS_MIN = int(os.environ.get("BUSQUEDA_CREDITOS_MIN", "1500"))   # reserva que nunca se toca
 CANDADO = 771225
 OLVIDO_DIAS = 21          # un producto ya revisado se puede volver a mirar después (aparecen proveedores y videos nuevos)
-PRECIO_MIN = 15.0         # precio del mismo producto en otras tiendas (Luis, 15:50: "menos exigente"; antes 25 y 35)
+PRECIO_MIN = 0.0          # 24-dic, 6:31 (Luis: "elimina esos parámetros"): el precio de otras tiendas no descarta nada
+COMPARAR_COSTO = False    # ídem: que nos cueste más de lo que otros lo venden tampoco descarta. True lo vuelve a poner
 FASE1 = int(os.environ.get("BUSQUEDA_FASE1", "3"))   # Orden 5, en tandas: 3 con proveedor y enseguida sus videos (Luis, 23-dic: "ver los resultados ahora"; antes 20)
 
 
@@ -332,7 +333,7 @@ def fase1(p, tok, version="x", f=None, anotar=None):
             r["reintentar"] = por_que
         return fin(f"tiene proveedor, pero ninguno es exactamente el mismo producto", "respaldos")
     # equilibrio (23-dic 15:27): sin ningún tope entraron cajas que nos cuestan 204 USD y otros venden a 34
-    caben = [x for x in ops if not p["precio"] or (x.get("puesto") or 0) <= p["precio"]]
+    caben = [x for x in ops if not COMPARAR_COSTO or not p["precio"] or (x.get("puesto") or 0) <= p["precio"]]
     if not caben:
         return fin(f"nos cuesta ${min(x.get('puesto') or 0 for x in ops):.2f} y en otras tiendas lo venden a ${p['precio']:.2f}", "caro")
     ops, n = caben, proveedores.distintos(caben)
@@ -705,6 +706,43 @@ def de_antes(db):
     return out[:30]
 
 
+def perdonado(x):
+    """¿Se cayó por una regla que Luis ya quitó?"""
+    return x.get("paso") == "ticket" and not PRECIO_MIN or x.get("paso") == "caro" and not COMPARAR_COSTO \
+        or x.get("paso") == "riesgo" and "trae la marca" in str(x.get("motivo"))
+
+
+def perdonados(db):
+    """Los de CJ que se cayeron por una regla que ya no existe y no se han vuelto a mirar. Primero los que tumbó el precio: esos ya se sabe
+    que están en TikTok."""
+    ficha, ult = {}, {}
+    for v, c, x in resultados(db):
+        if c == "__productos__":
+            ficha.update({(v, p["nombre"]): p for p in x})
+        elif not c.startswith("__") and (v, c) in ficha:
+            ult[str(ficha[(v, c)].get("id"))] = (ficha[(v, c)], x)
+    xs = [(p, x) for p, x in ult.values() if perdonado(x) and (p.get("fijo") or {}).get("fuente") == "CJ"]
+    return [p for p, x in sorted(xs, key=lambda z: z[1].get("paso") == "riesgo")]
+
+
+def poner_perdonados(db, version):
+    """Los pone de primeros en la lista de esta corrida."""
+    from trabajador import ensayo_usa as eu
+    d = eu.leer_version(db, version)
+    ps = d.get("__productos__") or []
+    estan = {str(p.get("id")) for p in ps if p["nombre"] in d}   # ya mirados en esta misma corrida: van en la siguiente
+    nuevos = [p for p in perdonados(db) if str(p.get("id")) not in estan]
+    ids, nombres, frente = {str(p.get("id")) for p in nuevos}, {p["nombre"].lower() for p in ps}, []
+    for p in nuevos:
+        while p["nombre"].lower() in nombres:
+            p = {**p, "nombre": p["nombre"] + " bis"}
+        nombres.add(p["nombre"].lower())
+        frente.append(p)
+    if frente:
+        eu.guardar(db, "__productos__", -1, frente + [p for p in ps if str(p.get("id")) not in ids])
+    return len(frente)
+
+
 def ya_vistos(db):
     viejo = f"x{dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=OLVIDO_DIAS):%Y%m%d%H%M%S}"
     ps, malos, vistos = {}, set(), set()   # solo cuenta lo que SÍ se revisó: lo que quedó en lista al parar no se pierde
@@ -715,7 +753,7 @@ def ya_vistos(db):
             ps.update({(v, p["nombre"]): str(p.get("id")) for p in x})
         elif not c.startswith("__"):
             vistos.add((v, c))
-            if x.get("paso") == "error" or v < REVISION and x.get("paso") == "proveedor" or (x.get("paso") == "riesgo" and "trae la marca" in str(x.get("motivo"))):  # un error nuestro no descarta el producto
+            if x.get("paso") == "error" or v < REVISION and x.get("paso") == "proveedor" or perdonado(x):  # un error nuestro no descarta el producto
                 malos.add((v, c))
     return {i for k, i in ps.items() if k in vistos and k not in malos}
 
@@ -981,6 +1019,8 @@ def correr(db, version, buscar=None, tok=None, probar_fn=None, enviar=None, pens
         enviar(f"🎬 Fase 2: ya hay {len(ps)} productos con proveedor y respaldo. Ahora les busco los videos ganadores, comparados contra las fotos de su proveedor." if fase2 else
                f"🔎 Empecé una búsqueda{'' if activa(db) else ' (nada entra a la tienda sin tu aprobación)'}: {len(ps)} productos de CJ, {OBREROS} a la vez.\n"
                "A cada uno le busco sus videos y los comparo con la foto del proveedor.")
+    if fase_de(db, version) == 1 and poner_perdonados(db, version):
+        print("vuelven a mirarse los que tumbó una regla que ya no existe", flush=True)
     if probar_fn or OBREROS <= 1:
         obrero(db, version, tok, probar_fn, enviar)
     else:

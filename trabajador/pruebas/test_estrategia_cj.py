@@ -55,7 +55,7 @@ def test_no_paga_dos_veces_la_misma_busqueda(monkeypatch):
 
 def test_parametros_de_hoy():
     from trabajador import ensayo_usa as eu
-    assert (nv.MIN_GANADORES, pr.MAX_DIAS_US, eu.MAX_DIAS_CN, pr.RESPALDO_OBLIGATORIO, be.PRECIO_MIN) == (2, 7, 7, 0, 15.0)
+    assert (nv.MIN_GANADORES, pr.MAX_DIAS_US, eu.MAX_DIAS_CN, pr.RESPALDO_OBLIGATORIO, be.PRECIO_MIN, be.COMPARAR_COSTO) == (2, 7, 7, 0, 0.0, False)
     assert be.META_DIAS * eu.POR_DIA_REAL == 42 and nv.GANADOR == 70 and not pr.usa_ae()
 
 
@@ -84,7 +84,7 @@ def test_primero_se_mira_si_tiene_videos():
     assert r["paso"] == "con_proveedor" and r["p"]["precio"] == 0.0 and r["resumen1"]["puesto"] == 13.52  # nadie más lo vende igual: no descarta
     r = f(0, [{"url": "s", "id": "1", "precio": 29.0}])
     assert r["paso"] == "con_proveedor" and r["p"]["hermanos"] == [{"url": "s"}]
-    assert f(5, [{"url": "s", "id": "1", "precio": 9.0}])["paso"] == "ticket"
+    assert f(5, [{"url": "s", "id": "1", "precio": 9.0}])["paso"] == "con_proveedor"  # el precio de otras tiendas no descarta (cuesta 13,52 y otros lo venden a 9)
 
 
 def test_busca_en_tiktok_con_lo_que_se_ve_en_la_foto():
@@ -217,3 +217,30 @@ def test_el_resumen_se_entiende_sin_abrir_el_panel():
              "b": {"titulo": "Rack", "paso": "caro", "motivo": "nos cuesta $30.00 y en otras tiendas lo venden a $19.00"}, "c": {"titulo": "X", "paso": "videos", "motivo": "no hay"}}
     t = be.resumen(datos, {"validos": 0, "vistos": 3, "usados": 9, "fase": 2, "por_delante": 0})
     assert "Los que estuvieron cerca" in t and "Rolling Cart: 1 video(s)" in t and "$30.00" in t and "X:" not in t
+
+
+@pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
+def test_los_que_tumbo_el_precio_vuelven_de_primeros():
+    import psycopg
+    from trabajador import ensayo_usa as eu
+    db = psycopg.connect(host="/tmp/pgt", port=55432, dbname="hogariva", user="hogariva", autocommit=True, options="-c search_path=bm,public")
+    db.execute(eu.SQL)
+    db.execute("DELETE FROM bm.ensayo_shop WHERE version LIKE 'x20%'")
+    P = lambda i: {**FIJO, "id": f"cj:{i}", "nombre": f"p{i}"}
+    antes, v1, v2 = eu.VERSION, "x20990101000000b", "x20990102000000b"
+    try:
+        eu.VERSION = v1
+        eu.guardar(db, "__productos__", -1, [P(i) for i in range(5)])
+        for i, paso, m in ((0, "riesgo", "trae la marca Zed impresa"), (1, "caro", "nos cuesta"), (2, "ticket", "vale $9"), (3, "videos", "no hay")):
+            eu.guardar(db, f"p{i}", 1, {"paso": paso, "motivo": m})
+        eu.VERSION = v2
+        eu.guardar(db, "__productos__", -1, [{**P(8), "nombre": "p1"}, P(9)])
+        assert be.poner_perdonados(db, v2) == 3
+        ps = eu.leer_version(db, v2)["__productos__"]
+        assert [p["id"] for p in ps] == ["cj:1", "cj:2", "cj:0", "cj:8", "cj:9"] and ps[0]["nombre"] == "p1 bis"
+        for p in ps[:3]:
+            eu.guardar(db, p["nombre"], 1, {"paso": "videos", "motivo": "solo 1"})
+        assert not be.perdonados(db) and "cj:1" in be.ya_vistos(db)  # se miran una sola vez más
+    finally:
+        eu.VERSION = antes
+        db.execute("DELETE FROM bm.ensayo_shop WHERE version LIKE 'x20%'")
