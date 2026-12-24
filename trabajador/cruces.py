@@ -22,17 +22,18 @@ sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(RAIZ / "motor"))
 
 META_CRUCES = int(os.environ.get("CRUCES_META", "30"))      # productos con cruce esperando: con esto se detiene
-CREDITOS_DIA = int(os.environ.get("CRUCES_CREDITOS_DIA", "240"))   # 60 tipos de producto al día
+CREDITOS_DIA = int(os.environ.get("CRUCES_CREDITOS_DIA", "500"))   # 24-dic: quedaban 23.292 y el día que más se gastó fueron 98: lo que falta es material, no créditos
 CREDITOS_MIN = 300
 MIRADAS = 60              # preguntas a la IA por vuelta, de POR_PREGUNTA parejas cada una
 MIRADAS_DIA_BOLSA = 700   # con la bolsa de pago encendida
 POR_PREGUNTA = 8          # medido el 24-dic: 38 parejas en 5 preguntas, 31 aciertos y ningún falso igual
-CANDIDATOS = 3            # productos de CJ que se comparan con cada video: los que más se parecen
+CANDIDATOS = 5            # productos de CJ que se comparan con cada video: los que más se parecen
 MIRADAS_DIA = int(os.environ.get("CRUCES_MIRADAS_DIA", "300"))   # el reparto completo está en motor/presupuesto.py
 PAGINAS_TIPO = 25         # todo lo que CJ tenga del tipo: se sigue hasta que una página venga vacía (24-dic, antes paraba en 5)
 REPETIR_DIAS = 3          # cada cuánto se vuelven a traer los videos de un tipo
-MINUTOS = 22
-SE_PARECE = {"p": 0.72, "v": 0.60}
+MINUTOS = 32
+SE_PARECE = {"p": 0.72, "v": 0.57}
+DUDAS = 24                # parejas dudosas que se miran otra vez por vuelta, de a una y en grande
 MIN_LOTE, LOTE = 3, 40
 CANDADO = 771226   # uno propio: con el del juez de videos (771224) se frenaban entre los dos
 
@@ -51,6 +52,11 @@ For each pair decide if BOTH sides show exactly the same product model: same sha
 Different angle, background, light or color is fine. A similar product that does the same job but looks different is NOT the same.
 If the left side does not clearly show a product, it is NOT the same.
 Answer ONLY JSON: {"same": [pair numbers], "unsure": [pair numbers]}"""
+
+PROMPT_DUDA = """The image is PAIR 1. Left: a TikTok Shop photo or a video frame. Right: a supplier's catalog photo. A first look was not sure they are the same.
+Look carefully: silhouette, parts, number of tiers or pieces, pattern or print, closures, edges, material. Different angle, light, background or a plain
+color change is fine; a different print, pattern, shape or number of parts is NOT the same. If you cannot tell, it is NOT the same.
+Answer ONLY JSON: {"same": [1]} if both sides are exactly the same product model, otherwise {"same": []}"""
 
 
 def _j(x):
@@ -332,6 +338,44 @@ def expandir(db, hasta, videos_de=None, maximo=40):
     return n
 
 
+def soltar(db):
+    """Una sola vez (24-dic): vuelven al examen los que se cayeron por algo que ya se corrigió: CJ no entregó los datos, o la regla vieja de 2 videos."""
+    if not db.execute("INSERT INTO bm.album_avance (tipo, lado) VALUES ('soltados-24dic', 'nota') ON CONFLICT DO NOTHING RETURNING 1").fetchone():
+        return 0
+    ids = set()
+    for (v,) in db.execute("SELECT version FROM bm.ensayo_shop WHERE clave='__album__'").fetchall():
+        d = {c: _j(x) for c, x in db.execute("SELECT clave, datos FROM bm.ensayo_shop WHERE version=%s", (v,)).fetchall()}
+        for p in d.get("__productos__") or []:
+            x = d.get(p["nombre"]) or {}
+            motivos = [str(x.get("motivo") or "")] + [str(z.get("motivo") or "") for z in x.get("videos") or []]
+            if not x.get("valido") and any("nadie tiene este producto" in m or "hacen falta 2" in m or "no se gastó más" in m for m in motivos):
+                ids.add(str(p["id"]))
+    return len(db.execute("UPDATE bm.album_cj SET enviado=NULL WHERE id = ANY(%s) AND estado='' RETURNING 1", (list(ids),)).fetchall())
+
+
+def aclarar(db, hasta, mirar=None, bajar=None, maximo=DUDAS):
+    """Las parejas dudosas se miran otra vez, solas y en grande: quedan en sí o en no. Con dudas llegaban al examen productos que no eran (un mismo video
+    salía con ganchos, sábanas y edredones). (miradas, cuántas eran iguales)."""
+    import ia
+    n = si = 0
+    maximo = min(maximo, (MIRADAS_DIA_BOLSA if ia.puede_pagar() else MIRADAS_DIA) - miradas_hoy(db))
+    for cj, tt, img, foto in db.execute("SELECT x.cj, x.tt, c.img, t.foto FROM bm.cruces x JOIN bm.album_cj c ON c.id=x.cj JOIN bm.album_tt t ON t.id=x.tt WHERE x.igual='probable' "
+                                        "AND t.foto IS NOT NULL AND c.estado='' AND c.envio IS NOT FALSE ORDER BY t.clase DESC, t.vistas DESC NULLS LAST LIMIT %s", (max(0, maximo),)).fetchall():
+        if time.time() > hasta or ia.sin_vista():
+            break
+        otra = (bajar or ia.bajar_imagen)(img)
+        if not otra:
+            continue
+        r = (mirar or (lambda ps: parejas(ps, PROMPT_DUDA, 640)))([(bytes(foto), otra)])
+        if r is None:
+            break
+        n += 1
+        si += r.get(0) == "igual"
+        db.execute("INSERT INTO bm.album_avance (tipo, lado, creditos) VALUES (%s,'ia',1) ON CONFLICT (tipo, lado) DO UPDATE SET creditos=bm.album_avance.creditos + 1", (_dia_ia(),))
+        db.execute("UPDATE bm.cruces SET igual=%s, creado=clock_timestamp() WHERE cj=%s AND tt=%s", ("igual" if r.get(0) == "igual" else "no", cj, tt))
+    return n, si
+
+
 def _huella_foto(b):
     """64 bits de la foto: dos copias de la misma imagen, aunque cambien de tamaño o compresión, dan casi los mismos."""
     import io
@@ -364,16 +408,16 @@ def _pareja(a, b, n, lado=384):
     return o.getvalue()
 
 
-def parejas(ps):
+def parejas(ps, prompt=PROMPT, lado=384):
     """{índice: 'igual' | 'probable'} de varias parejas en UNA pregunta; None si ninguna IA contestó."""
     import base64
     import ia
-    fotos = [_pareja(a, b, n + 1) for n, (a, b) in enumerate(ps)]
-    partes = [{"text": PROMPT}] + [{"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(f).decode()}} for f in fotos]
+    fotos = [_pareja(a, b, n + 1, lado) for n, (a, b) in enumerate(ps)]
+    partes = [{"text": prompt}] + [{"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(f).decode()}} for f in fotos]
     def gratis_y_luego_bolsa():
         for m in ia.turno(ia.GEMINI_VISION):
             yield ia.limpiar_json(ia._gemini(m, partes, timeout=90))
-        yield ia.ver_pagando(PROMPT, fotos)
+        yield ia.ver_pagando(prompt, fotos)
     for o in gratis_y_luego_bolsa():
         if isinstance(o, dict) and ("same" in o or "unsure" in o):
             num = lambda xs: {int(x) - 1 for x in xs or [] if str(x).strip().isdigit() and 0 < int(x) <= len(ps)}
@@ -384,7 +428,7 @@ def parejas(ps):
 # ---------- los cruces guardados ----------
 # Solo cuenta el cruce que YA tiene un video con vistas (24-dic: 19 de 20 videos del examen tenían menos de 50 mil; venían de publicaciones
 # iguales cuyos videos nadie había mirado)
-LISTO = ("SELECT x.cj FROM bm.cruces x JOIN bm.album_tt t ON t.id=x.tt JOIN bm.album_cj c ON c.id=x.cj WHERE c.estado='' AND c.envio AND x.igual<>'no' GROUP BY x.cj, c.enviado "
+LISTO = ("SELECT x.cj FROM bm.cruces x JOIN bm.album_tt t ON t.id=x.tt JOIN bm.album_cj c ON c.id=x.cj WHERE c.estado='' AND c.envio AND x.igual='igual' GROUP BY x.cj, c.enviado "
          "HAVING count(*) FILTER (WHERE t.clase='v') >= 1 AND (c.enviado IS NULL OR max(x.creado) > c.enviado)")
 
 
@@ -394,7 +438,7 @@ def cuantos(db):
 
 def _con_que(db, cj):
     fs = db.execute("SELECT t.clase, t.datos, x.igual FROM bm.cruces x JOIN bm.album_tt t ON t.id=x.tt WHERE x.cj=%s AND x.igual<>'no' ORDER BY t.vistas DESC", (cj,)).fetchall()
-    return [_j(d) for c, d, i in fs if c == "p" and i == "igual"][:5], [_j(d) for c, d, i in fs if c == "v"][:15]
+    return [_j(d) for c, d, i in fs if c == "p" and i == "igual"][:5], [_j(d) for c, d, i in fs if c == "v" and i == "igual"][:15]
 
 
 def listos(db, filtrar=None, maximo=LOTE):
@@ -440,7 +484,7 @@ def sumar_videos(db, medir=None):
                            "AND NOT coalesce((p.datos->>'archivado')::boolean, false)").fetchall():
         x = _j(d)
         cj = f"cj:{(x.get('proveedor') or {}).get('pid')}"
-        vs = [_j(v) for (v,) in db.execute("SELECT t.datos FROM bm.cruces c JOIN bm.album_tt t ON t.id=c.tt JOIN bm.album_cj a ON a.id=c.cj WHERE c.cj=%s AND c.igual<>'no' AND t.clase='v' "
+        vs = [_j(v) for (v,) in db.execute("SELECT t.datos FROM bm.cruces c JOIN bm.album_tt t ON t.id=c.tt JOIN bm.album_cj a ON a.id=c.cj WHERE c.cj=%s AND c.igual='igual' AND t.clase='v' "
                                            "AND (a.enviado IS NULL OR c.creado > a.enviado) AND NOT EXISTS (SELECT 1 FROM bm.usa_videos u WHERE u.video=t.url)", (cj,)).fetchall()]
         if not vs:
             continue
@@ -460,7 +504,8 @@ def estado(db):
     return {"productos_cj_guardados": f("SELECT count(*) FROM bm.album_cj"), "videos_guardados": f("SELECT count(*) FROM bm.album_tt WHERE clase='v'"),
             "publicaciones_guardadas": f("SELECT count(*) FROM bm.album_tt WHERE clase='p'"), "parejas_miradas": f("SELECT count(*) FROM bm.cruces"),
             "cruces_encontrados": f("SELECT count(*) FROM bm.cruces WHERE igual<>'no'"), "productos_con_cruce": f("SELECT count(DISTINCT cj) FROM bm.cruces WHERE igual<>'no'"),
-            "llegan_en_7_dias": f("SELECT count(*) FROM bm.album_cj WHERE envio"), "miradas_hoy": miradas_hoy(db), "listos_esperando_revision": cuantos(db), "se_detiene_con": META_CRUCES}
+            "llegan_en_7_dias": f("SELECT count(*) FROM bm.album_cj WHERE envio"), "miradas_hoy": miradas_hoy(db), "por_mirar": f("SELECT count(*) FROM bm.album_tt WHERE mirado IS NULL AND vecs IS NOT NULL"),
+            "dudosas": f("SELECT count(*) FROM bm.cruces WHERE igual='probable'"), "listos_esperando_revision": cuantos(db), "se_detiene_con": META_CRUCES}
 
 
 def devolver(db):
@@ -486,6 +531,7 @@ def vuelta(db):
     fin = t0 + MINUTOS * 60
     comprobar_envio(db, t0 + 240)
     devolver(db)
+    soltar(db)
     r = {"videos_sumados": sumar_videos(db)}
     n = cuantos(db)   # solo cuentan los que ya tienen el envío confirmado
     if n >= META_CRUCES:
@@ -494,9 +540,10 @@ def vuelta(db):
         return {**r, "nota": "la fila está llena: me detengo"}
     r["cj"] = llenar_cj(db, time.time() + 480)
     r["miradas"], r["cruces"] = cruzar(db, fin)
+    r["dudas"] = aclarar(db, min(fin, time.time() + 300))
     r["videos_de_publicaciones"] = expandir(db, min(fin, time.time() + 240))
     if cuantos(db) < META_CRUCES and r["miradas"] < MIRADAS:   # si quedaron parejas por mirar, no se paga por más videos
-        r["tiktok"] = llenar_tt(db, min(fin, time.time() + 300))
+        r["tiktok"] = llenar_tt(db, min(fin, time.time() + 600))
         r["cuadros"] = mas_cuadros(db, min(fin, time.time() + 240))
         a, b = cruzar(db, fin, maximo=MIRADAS - r["miradas"])
         r["miradas"], r["cruces"] = r["miradas"] + a, r["cruces"] + b

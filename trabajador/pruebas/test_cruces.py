@@ -260,3 +260,30 @@ def test_cj_saturado_espera_y_vuelve(monkeypatch):
     monkeypatch.setattr(radar, "cj_sin_cupo", lambda: False)
     monkeypatch.setattr(radar.turnos, "esperar", lambda *a: None)
     assert radar._cj("GET", "t", "/otra", {})["data"] == {"ok": 1}
+
+
+def test_una_duda_se_aclara_antes_de_llegar_al_examen(db):
+    """Un mismo video salía "dudoso" con ganchos, sábanas y edredones, y gastaba el examen de los tres."""
+    _cj(db, [P(i) for i in range(1, 6)])
+    _tt(db, [], [V(1), V(2)])
+    CRUZAR(db, lambda ps: {j: "probable" for j in range(len(ps))})
+    assert cr.cuantos(db) == 0
+    assert cr.aclarar(db, time.time() + 60, mirar=lambda ps: None, bajar=FOTO.get) == (0, 0)      # sin IA la duda sigue
+    assert db.execute("SELECT count(*) FROM bm.cruces WHERE igual='probable'").fetchone()[0] == 2
+    r = iter([{0: "igual"}, {}])
+    assert cr.aclarar(db, time.time() + 60, mirar=lambda ps: next(r), bajar=FOTO.get) == (2, 1)
+    assert cr.cuantos(db) == 1 and not db.execute("SELECT 1 FROM bm.cruces WHERE igual='probable'").fetchone()
+
+
+def test_vuelven_una_vez_los_que_cayeron_por_errores_ya_corregidos(db):
+    import json
+    _cj(db, [P(i) for i in range(1, 5)])
+    db.execute("UPDATE bm.album_cj SET enviado=now()")
+    pon = lambda c, d: db.execute("INSERT INTO bm.ensayo_shop (version, clave, orden, datos) VALUES ('x20990606000000b',%s,0,%s)", (c, json.dumps(d)))
+    pon("__album__", {}), pon("__productos__", [{"id": f"cj:{i}", "nombre": f"r{i}"} for i in range(1, 5)])
+    pon("r1", {"motivo": "sin proveedor: nadie tiene este producto"})
+    pon("r2", {"motivo": "solo 0 video(s) con nota de ganador; hacen falta 1", "videos": [{"motivo": "no se gastó más: solo 1 con números para ganar"}]})
+    pon("r3", {"motivo": "ningún proveedor tiene exactamente el de los videos"})
+    pon("r4", {"valido": True, "motivo": ""})
+    assert cr.soltar(db) == 2 and cr.soltar(db) == 0
+    assert {r[0] for r in db.execute("SELECT id FROM bm.album_cj WHERE enviado IS NULL").fetchall()} == {"cj:1", "cj:2"}

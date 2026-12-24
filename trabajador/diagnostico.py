@@ -31,6 +31,22 @@ def _seguro(f):
         return {"error": limpio(f"{type(e).__name__}: {e}")}
 
 
+def corriendo():
+    """Los trabajos largos que están vivos y hace cuántos minutos."""
+    import os
+    import time
+    out, arranque = [], float(next(l for l in open("/proc/stat") if l.startswith("btime")).split()[1])
+    for p in os.listdir("/proc"):
+        try:
+            c = open(f"/proc/{p}/cmdline").read().split("\0") if p.isdigit() else []
+            if "--fondo" in c or "--obrero" in c:
+                t = int(open(f"/proc/{p}/stat").read().rsplit(")", 1)[1].split()[19]) / os.sysconf("SC_CLK_TCK")
+                out.append([Path(c[1]).stem + (" obrero" if "--obrero" in c else ""), round((time.time() - arranque - t) / 60)])
+        except (OSError, IndexError, ValueError):
+            pass
+    return sorted(out)
+
+
 def busquedas(db, n=4):
     out = []
     for (v,) in db.execute("SELECT version FROM bm.ensayo_shop WHERE version LIKE 'x20%%b' GROUP BY 1 ORDER BY 1 DESC LIMIT %s", (n,)).fetchall():
@@ -58,8 +74,11 @@ def armar(db):
          "fila": _seguro(lambda: filas("SELECT estado, coalesce(igual, 'sin mirar'), count(*) FROM bm.usa_videos GROUP BY 1, 2 ORDER BY 3 DESC")),
          "publicados": _seguro(lambda: filas("SELECT producto, to_char(publicado AT TIME ZONE 'America/New_York', 'DD HH24:MI'), estado FROM bm.usa_videos WHERE publicado IS NOT NULL ORDER BY publicado DESC LIMIT 6")),
          "tareas_3h": _seguro(lambda: filas("SELECT tipo, estado::text, count(*), max(left(coalesce(resultado->>'error', resultado->>'nota', ''), 200)) FROM bm.tareas WHERE creada > now() - interval '3 hours' GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 45")),
+         "subir": _seguro(lambda: filas("SELECT left(resultado->>'problemas', 900) FROM bm.tareas WHERE tipo='usa_subir' AND resultado ? 'problemas' ORDER BY creada DESC LIMIT 1")),
+         "si_sin_salir": _seguro(lambda: filas("SELECT v.producto, p.handle, p.datos->>'archivado', v.igual_motivo FROM bm.usa_videos v LEFT JOIN bm.usa_productos p ON p.producto=v.producto WHERE v.estado='pendiente' AND v.igual='si' LIMIT 8")),
+         "corriendo": _seguro(corriendo),
          "busquedas": _seguro(lambda: busquedas(db))}
-    for nombre in ("cruces", "busqueda_exacta"):
+    for nombre in ("cruces", "busqueda_exacta", "video_igual"):
         d["log_" + nombre] = _seguro(lambda nombre=nombre: [limpio(l, 200) for l in open(f"/tmp/{nombre}.log", errors="ignore").read()[-9000:].splitlines()[-25:]])
     while len(json.dumps(d, ensure_ascii=False, default=str)) > MAXIMO and isinstance(d["busquedas"], list) and len(d["busquedas"]) > 1:
         d["busquedas"].pop()
