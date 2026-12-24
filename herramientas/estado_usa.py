@@ -34,6 +34,18 @@ def busqueda(db, corridas=3):
     return out
 
 
+def album(db):
+    """El especialista en cruces: lo guardado de cada lado y las parejas que encontró."""
+    if not db.execute("SELECT to_regclass('bm.cruces')").fetchone()[0]:
+        return {"nota": "todavía no ha empezado"}
+    f = lambda q: db.execute(q).fetchone()[0]
+    return {"productos_cj_guardados": f("SELECT count(*) FROM bm.album_cj"), "videos_guardados": f("SELECT count(*) FROM bm.album_tt WHERE clase='v'"),
+            "parejas_miradas": f("SELECT count(*) FROM bm.cruces"), "cruces_encontrados": f("SELECT count(*) FROM bm.cruces WHERE igual<>'no'"),
+            "productos_con_cruce": f("SELECT count(DISTINCT cj) FROM bm.cruces WHERE igual<>'no'"), "con_cruce_y_llegan_en_7_dias": f("SELECT count(*) FROM bm.album_cj WHERE envio"), "se_detiene_con_productos_listos": 30,
+            "empezo": str(f("SELECT min(creado) FROM bm.album_cj")), "cruces_ultima_hora": f("SELECT count(*) FROM bm.cruces WHERE igual<>'no' AND creado > now() - interval '1 hour'"),
+            "parejas_ultima_hora": f("SELECT count(*) FROM bm.cruces WHERE creado > now() - interval '1 hour'")}
+
+
 def videos(db):
     return {"en_cola": db.execute("SELECT count(*) FROM bm.usa_videos WHERE estado = 'pendiente'").fetchone()[0],
             "publicados_24h": db.execute("SELECT count(*) FROM bm.usa_videos WHERE publicado > now() - interval '24 hours'").fetchone()[0],

@@ -202,7 +202,7 @@ def busqueda_usa() -> dict:
     Úsala siempre que Luis pregunte por la búsqueda, los productos, los videos o "cómo va todo", y en el resumen diario."""
     from herramientas import estado_usa
     with _bm() as db:
-        return {"corridas": estado_usa.busqueda(db), "videos": estado_usa.videos(db)}
+        return {"corridas": estado_usa.busqueda(db), "cruces": estado_usa.album(db), "videos": estado_usa.videos(db)}
 
 
 @mcp.tool()

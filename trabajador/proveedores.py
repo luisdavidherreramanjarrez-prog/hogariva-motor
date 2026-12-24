@@ -345,7 +345,7 @@ def usa_ae():
     return MAX_DIAS_US >= AE_US_MINIMO or eu.MAX_DIAS_CN >= AE_CN_MINIMO
 
 
-def catalogo(consultas, tok, ya=frozenset(), por_consulta=5, cj_get=None, buscar_ae=None, pagina=None):
+def catalogo(consultas, tok, ya=frozenset(), por_consulta=5, cj_get=None, buscar_ae=None, pagina=None, paises=("US", "CN")):
     """Lo más vendido de cada búsqueda que YA está en bodega de EE. UU. (AliExpress y CJ) o en CJ China (llega en 7 días). Gratis."""
     import ae_colombia
     import aliexpress
@@ -362,7 +362,7 @@ def catalogo(consultas, tok, ya=frozenset(), por_consulta=5, cj_get=None, buscar
                 n += 1
                 out.setdefault(f"ae:{c['pid']}", {"consulta": q, "titulo": c["nombre"], "img": c["img"], "fijo": {**c, "fuente": "AliExpress", "resenas": 0,
                                "tiendas": int(ae_colombia._num(aliexpress._primero(x, "orders")) or 0)}})
-        for pais, tope, cuantos in (("US", 45, 40), ("CN", 20, 15)) if tok else ():
+        for pais, tope, cuantos in [x for x in (("US", 45, 40), ("CN", 20, 15)) if x[0] in paises] if tok else ():
             # 60 puntos traen 40 productos con precio y stock. CJ en EE. UU. va primero: los de nuestra tienda llegan en 3 a 7 días con envío en 0. CJ desde China llega en 7 días (29 de 48 pasaron el 23-dic): es la puerta que más da
             d = cj_get(tok, "/product/listV2", page=(pagina or {}).get(q, 1), size=40, keyWord=q, countryCode=pais, orderBy=1, startWarehouseInventory=100) or {}
             n = 0

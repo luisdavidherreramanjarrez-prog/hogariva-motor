@@ -1,0 +1,174 @@
+"""24-dic: el especialista en cruces. Cada pareja se mira una vez, se guarda, se detiene al llegar a la meta y suma videos nuevos."""
+import io
+import os
+import time
+
+import pytest
+
+from trabajador import busqueda_exacta as be, cruces as cr
+
+pytestmark = pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
+
+
+def _jpg(n):
+    from PIL import Image
+    o = io.BytesIO()
+    Image.new("RGB", (40, 40), (n * 20 % 255, 10, 10)).save(o, "JPEG")
+    return o.getvalue()
+
+
+FOTO = {f"cj{i}": _jpg(i) for i in range(12)}
+FOTO.update({f"cov{i}": _jpg(i) for i in range(12)}, pub2=_jpg(2))
+EJE = lambda n: [1.0 if k == n else 0.0 for k in range(512)]
+P = lambda i, q="shoe rack": {"id": f"cj:{i}", "titulo": f"Rack {i}", "img": f"cj{i}", "url": "u", "precio": 0.0, "vendidos": i, "consulta": q, "fijo": {"fuente": "CJ", "pid": str(i), "pais": "US", "costo_lista": 10.0 + i}}
+V = lambda i, foto=None: {"id": str(i), "url": f"https://t/v{i}", "cover": f"cov{foto if foto is not None else i}", "play_count": 600_000 + i, "share_count": 900, "author": {"unique_id": "a"}, "title": "x"}
+IGUAL = lambda a, b, que: {j: "igual" for j in range(len(b)) if b[j]}
+
+
+@pytest.fixture
+def db(monkeypatch):
+    import psycopg
+    from trabajador import ensayo_usa as eu, usa
+    d = psycopg.connect(host="/tmp/pgt", port=55432, dbname="hogariva", user="hogariva", autocommit=True, options="-c search_path=bm,public")
+    d.execute(eu.SQL), d.execute(usa.SQL), d.execute(cr.SQL)
+
+    def limpiar():
+        d.execute("TRUNCATE bm.album_cj, bm.album_tt, bm.album_avance, bm.cruces")
+        d.execute("DELETE FROM bm.ensayo_shop WHERE version LIKE 'x20%' OR version LIKE 'ux20%'")
+        d.execute("DELETE FROM bm.usa_videos WHERE video LIKE 'https://t/v%'")
+        d.execute("DELETE FROM bm.usa_productos WHERE producto = 'rack en venta'")
+    limpiar()
+    monkeypatch.setattr("ia.sin_vista", lambda: False)
+    monkeypatch.setattr(cr, "tipos", lambda: ["shoe rack"])
+    yield d
+    limpiar()
+    for t in ("album_cj", "album_tt", "album_avance", "cruces"):
+        d.execute(f"DROP TABLE bm.{t}")
+
+
+def _huellas(fotos):
+    return [EJE(next(int("".join(c for c in k if c.isdigit())) for k, b in FOTO.items() if len(b) == len(f) and b == f)) for f in fotos]
+
+
+def _cj(db, ps):
+    return cr.llenar_cj(db, time.time() + 60, catalogo=lambda q, pag: ps if pag == 1 else [], huellas=_huellas, bajar=FOTO.get, libres=lambda: None)
+
+
+def _tt(db, pubs, vids):
+    db.execute("UPDATE bm.album_avance SET visto = now() - interval '9 days', creditos = 0 WHERE lado='tt'")
+    return cr.llenar_tt(db, time.time() + 60, traer=lambda q: (pubs, vids), huellas=_huellas, bajar=FOTO.get)
+
+
+def CRUZAR(db, m=IGUAL, dias="3-5"):
+    r = cr.cruzar(db, time.time() + 60, mismos=m, bajar=FOTO.get)
+    cr.comprobar_envio(db, time.time() + 60, llega=lambda pid: dias)
+    return r
+
+
+def test_cruza_guarda_y_no_repite(db):
+    assert _cj(db, [P(i) for i in range(6)]) == 6
+    pub = {"id": "s2", "url": "s2", "img": "pub2", "vendidos": 9, "precio": 20.0}
+    assert _tt(db, [pub], [V(1), V(3, 3), V(4, 3), V(9)]) == 5
+    assert CRUZAR(db) == (4, 4)          # el 9 no se parece a nada: ni se le pregunta a la IA
+    assert CRUZAR(db, lambda *a: 1 / 0) == (0, 0)   # nada nuevo: no se mira otra vez
+    # el 2 sale en una publicación, el 3 en dos videos; el 1 solo en un video: todavía no
+    assert cr.cuantos(db) == 2
+    ps = cr.listos(db, filtrar=lambda xs: [{**x, "nombre": "rack", "en": "rack"} for x in xs])
+    assert [(p["id"], p["nombre"], len(p["hermanos_tipo"]), len(p["videos_tipo"])) for p in ps] == [("cj:2", "rack", 1, 0), ("cj:3", "rack bis", 0, 2)]
+    assert cr.cuantos(db) == 0           # ya se entregaron: no vuelven…
+    assert _tt(db, [], [V(5, 3), V(6, 1)]) == 2 and CRUZAR(db)[1] == 2
+    assert cr.cuantos(db) == 2           # …hasta que el 3 aparece con OTRO video; y el 1 completó sus dos
+    assert not be.tipos_de(db, "x", {"__productos__": [{**ps[0], "intento": 1}]})   # ya trae sus videos: no se paga otra búsqueda
+
+
+def test_no_importa_cual_aparecio_primero(db):
+    _cj(db, [P(i) for i in range(4)])
+    _tt(db, [], [V(7), V(8, 7)])
+    assert CRUZAR(db) == (0, 0)
+    db.execute("DELETE FROM bm.album_avance WHERE lado='cj'")
+    assert _cj(db, [P(7)]) == 1          # el producto llegó después que sus videos
+    assert CRUZAR(db)[1] == 2 and cr.cuantos(db) == 1
+
+
+def test_sin_ia_no_inventa_cruces_y_los_deja_para_despues(db):
+    from trabajador import video_del_producto as vdp
+    _cj(db, [P(i) for i in range(4)])
+    _tt(db, [], [V(1), V(2)])
+
+    def ciega(a, b, que):
+        vdp.DETALLE["fotos sin IA"] = vdp.DETALLE.get("fotos sin IA", 0) + 1
+        return {0: "probable"}
+    assert CRUZAR(db, ciega) == (0, 0) and cr.estado(db)["parejas_miradas"] == 0
+    assert CRUZAR(db)[1] == 2
+
+
+def test_cuadros_cuando_la_portada_no_muestra_el_producto(db):
+    _cj(db, [P(i) for i in range(4)])
+    _tt(db, [], [V(1, 11)])
+    assert CRUZAR(db) == (0, 0)
+    assert cr.mas_cuadros(db, time.time() + 60, cuadros=lambda u: [FOTO["cj2"]] * 4, huellas=_huellas) == 1
+    assert CRUZAR(db)[1] == 1
+    assert cr.mas_cuadros(db, time.time() + 60, cuadros=lambda u: 1 / 0, huellas=_huellas) == 0
+
+
+def test_se_detiene_en_la_meta_y_la_busqueda_usa_los_cruces(db, monkeypatch):
+    from trabajador import ensayo_usa as eu
+    monkeypatch.setattr(be, "videos_por_delante", lambda db: 0)
+    monkeypatch.setattr(cr, "sumar_videos", lambda db: 0)
+    monkeypatch.setattr(cr, "llenar_cj", lambda *a, **k: 1 / 0)
+    monkeypatch.setattr(cr, "META_CRUCES", 1)
+    _cj2 = lambda: [db.execute("INSERT INTO bm.album_cj (id, tipo, img, datos, vec) VALUES (%s,'t','i',%s,%s)", (p["id"], __import__("json").dumps(p), EJE(i))) for i, p in enumerate(P(i) for i in range(3))]
+    _cj2()
+    _tt(db, [], [])
+    for i in range(3):
+        for k in (0, 1):
+            db.execute("INSERT INTO bm.album_tt (id, clase, url, vistas, datos) VALUES (%s,'v',%s,9,%s)", (f"v:{i}{k}", f"https://t/v{i}{k}", __import__("json").dumps(V(i * 10 + k))))
+            db.execute("INSERT INTO bm.cruces (cj, tt, igual) VALUES (%s,%s,'igual')", (f"cj:{i}", f"v:{i}{k}"))
+    cr.comprobar_envio(db, time.time() + 60, llega=lambda pid: "2-7")
+    assert "me detengo" in cr.vuelta(db)["nota"]
+    assert not cr.manda(db)   # con pocos productos en el álbum, la búsqueda sigue como antes
+    monkeypatch.setattr(cr, "manda", lambda db: True)
+    monkeypatch.setattr(be, "hay_cupo_cj", lambda: True)
+    monkeypatch.setattr(be, "armar_lista", lambda *a: 1 / 0)
+    monkeypatch.setattr(eu, "_filtrar", lambda ojos, xs: [{**x, "nombre": x["titulo"], "en": x["titulo"]} for x in xs])
+    monkeypatch.setattr(eu, "_EN_CORRIDA", [False])
+    vistos = []
+    r = be.correr(db, "x20990303000000b", probar_fn=lambda p, t, v: vistos.append(len(p["videos_tipo"])) or {"producto": p["nombre"], "titulo": p["titulo"], "paso": "final", "valido": False, "videos": [], "creditos": 0},
+                  tok="t", enviar=lambda m: None)
+    assert vistos == [2, 2, 2] and r["vistos"] == 3
+    assert "esperando cruces" in be.correr(db, "x20990303000001b", tok="t", enviar=lambda m: None)["nota"]
+
+
+def test_suma_el_video_nuevo_al_producto_que_ya_se_vende(db):
+    import json
+    _cj(db, [P(i) for i in range(4)])
+    db.execute("UPDATE bm.album_cj SET enviado = now() - interval '1 day' WHERE id='cj:1'")
+    db.execute("INSERT INTO bm.ensayo_shop (version, clave, orden, datos) VALUES ('ux20990101-rack','rack en venta',0,%s)",
+               (json.dumps({"producto": "rack en venta", "titulo": "Rack", "proveedor": {"pid": "1", "img": "cj1"}}),))
+    db.execute("INSERT INTO bm.usa_productos (producto, handle, datos) VALUES ('rack en venta','rack','{}')")
+    _tt(db, [], [V(1), V(2, 1)])
+    CRUZAR(db)
+    medidos = []
+    medir = lambda p, r, vids, minimo, portada: medidos.append(len(vids)) or ([{**v, "ganador": v["id"] == "1"} for v in vids], [])
+    assert cr.sumar_videos(db, medir) == 1 and medidos == [2]
+    assert db.execute("SELECT producto, estado, igual FROM bm.usa_videos WHERE video='https://t/v1'").fetchone() == ("rack en venta", "pendiente", None)   # el juez lo mira antes de publicar
+    assert cr.sumar_videos(db, medir) == 0 and medidos == [2]
+
+
+def test_hermes_ve_los_cruces(db):
+    from herramientas import estado_usa
+    _cj(db, [P(i) for i in range(4)])
+    assert estado_usa.album(db)["productos_cj_guardados"] == 4
+
+
+def test_solo_trabaja_encima_de_los_parametros(db):
+    """Luis: envío de 7 días o menos y video con buenos números; lo demás ni entra ni cuenta."""
+    _cj(db, [P(i) for i in range(4)])
+    flojo, sin_compartir = {**V(1), "play_count": 20_000}, {**V(2), "share_count": 3}
+    assert _tt(db, [], [flojo, sin_compartir, V(3), V(5, 3)]) == 2
+    assert CRUZAR(db, dias="8-15")[1] == 2 and cr.cuantos(db) == 0   # hay cruce, pero llega tarde: no cuenta
+    db.execute("UPDATE bm.album_cj SET envio = NULL")
+    cr.comprobar_envio(db, time.time() + 60, llega=lambda pid: None)
+    assert cr.cuantos(db) == 0                                        # CJ no contestó: todavía no cuenta
+    cr.comprobar_envio(db, time.time() + 60, llega=lambda pid: "2-5")
+    assert cr.cuantos(db) == 1
