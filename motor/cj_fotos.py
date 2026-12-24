@@ -2,6 +2,7 @@ import sys, base64, io
 from pathlib import Path
 R = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(R), str(R / "motor")]
+import static_ffmpeg; static_ffmpeg.add_paths()
 import radar, ia, ojos, tiktok
 from PIL import Image, ImageDraw
 from trabajador import proveedores as pr, video_igual as vi
