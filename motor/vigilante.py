@@ -38,7 +38,7 @@ def tablero():
 
 def gemini():
     vivos = []
-    for m in ["gemini-flash-lite-latest", "gemma-4-26b-a4b-it", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite"]:
+    for m in ["gemini-flash-lite-latest", "gemma-4-26b-a4b-it", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite"]:
         r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent",
                           headers={"x-goog-api-key": GEMINI_KEY}, json={"contents": [{"parts": [{"text": "di ok"}]}]}, timeout=60)
         if r.status_code == 200:

@@ -24,7 +24,8 @@ sys.path.insert(0, str(RAIZ / "motor"))
 META_CRUCES = int(os.environ.get("CRUCES_META", "30"))      # productos con cruce esperando: con esto se detiene
 CREDITOS_DIA = int(os.environ.get("CRUCES_CREDITOS_DIA", "160"))   # 40 tipos de producto al día
 CREDITOS_MIN = 300
-MIRADAS = 80              # preguntas a la IA por vuelta: primero las parejas que más se parecen
+MIRADAS = 150             # preguntas a la IA por vuelta: primero las parejas que más se parecen
+MIRADAS_DIA = int(os.environ.get("CRUCES_MIRADAS_DIA", "500"))   # el cupo gratis es de unas 1.000 al día: la otra mitad es para el juez estricto
 PAGINAS_TIPO = 5          # hasta 200 productos por tipo
 REPETIR_DIAS = 3          # cada cuánto se vuelven a traer los videos de un tipo
 MINUTOS = 22
@@ -212,7 +213,19 @@ def mas_cuadros(db, hasta, maximo=15, cuadros=None, huellas=None):
 
 
 # ---------- C: los cruces ----------
-def cruzar(db, hasta, mismos=None, bajar=None, maximo=MIRADAS):
+def _dia_ia():
+    """El día de la IA gratis: Google renueva el cupo a medianoche del Pacífico (3 a. m. en Colombia)."""
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+    return f"{dt.datetime.now(ZoneInfo('America/Los_Angeles')):%Y-%m-%d}"
+
+
+def miradas_hoy(db):
+    r = db.execute("SELECT creditos FROM bm.album_avance WHERE lado='ia' AND tipo=%s", (_dia_ia(),)).fetchone()
+    return r[0] if r else 0
+
+
+def cruzar(db, hasta, mismos=None, bajar=None, maximo=MIRADAS, pausa=45):
     """Lo nuevo de cada lado contra todo lo del otro. (miradas, cruces nuevos). Una pareja ya mirada no se vuelve a mirar."""
     import numpy as np
     import ia
@@ -232,7 +245,8 @@ def cruzar(db, hasta, mismos=None, bajar=None, maximo=MIRADAS):
             pend.append((float(s[top[0]]), i, clase, top, s))
         else:
             db.execute("UPDATE bm.album_tt SET mirado=clock_timestamp() WHERE id=%s", (i,))
-    miradas = nuevos = 0
+    miradas = nuevos = seguidas = 0
+    maximo = min(maximo, MIRADAS_DIA - miradas_hoy(db))
     for _, i, clase, top, s in sorted(pend, key=lambda x: -x[0]):
         if miradas >= maximo or time.time() > hasta or ia.sin_vista():
             break
@@ -241,11 +255,22 @@ def cruzar(db, hasta, mismos=None, bajar=None, maximo=MIRADAS):
         top = [k for k in top if cj[k][0] not in ya][:7]
         fotos = [(bajar or ia.bajar_imagen)(cj[k][1]) for k in top]
         foto = db.execute("SELECT foto FROM bm.album_tt WHERE id=%s", (i,)).fetchone()[0]
-        ciegas = vdp.DETALLE.get("fotos sin IA", 0)
-        m = (mismos or (lambda a, b, que: vdp.mismos(a, b, que, prompt=PROMPT)))(bytes(foto), fotos, QUE[clase]) if top else {}
-        if vdp.DETALLE.get("fotos sin IA", 0) > ciegas:   # sin IA no se guarda ningún cruce: queda para después
-            break
-        miradas += bool(top)
+        for intento in range(3):   # 24-dic: antes, al primer tropiezo de la IA se dejaba de cruzar hasta la otra vuelta
+            ciegas = vdp.DETALLE.get("fotos sin IA", 0)
+            m = (mismos or (lambda a, b, que: vdp.mismos(a, b, que, prompt=PROMPT)))(bytes(foto), fotos, QUE[clase]) if top else {}
+            ciega = vdp.DETALLE.get("fotos sin IA", 0) > ciegas
+            if not ciega or ia.sin_vista() or time.time() + pausa > hasta:
+                break
+            time.sleep(pausa)
+        if ciega:   # sin IA no se guarda ningún cruce: esa pareja queda para después y se sigue con la siguiente
+            seguidas += 1
+            if seguidas >= 3:
+                break
+            continue
+        seguidas = 0
+        if top:
+            miradas += 1
+            db.execute("INSERT INTO bm.album_avance (tipo, lado, creditos) VALUES (%s,'ia',1) ON CONFLICT (tipo, lado) DO UPDATE SET creditos=bm.album_avance.creditos + 1", (_dia_ia(),))
         for j, k in enumerate(top):
             if fotos[j]:
                 igual = m.get(j, "no")
@@ -298,9 +323,9 @@ def listos(db, filtrar=None, maximo=LOTE):
 
 
 def manda(db):
-    """¿El álbum ya alimenta la búsqueda? Mientras se llena, o si pasa un día sin un cruce, la búsqueda sigue como antes."""
+    """¿El álbum ya alimenta la búsqueda? Mientras se llena, o si pasan 3 días sin un cruce, la búsqueda sigue como antes."""
     db.execute(SQL)
-    return bool(db.execute("SELECT (SELECT count(*) FROM bm.album_cj) >= 300 AND EXISTS (SELECT 1 FROM bm.cruces WHERE igual<>'no' AND creado > now() - interval '24 hours')").fetchone()[0])
+    return bool(db.execute("SELECT (SELECT count(*) FROM bm.album_cj) >= 300 AND EXISTS (SELECT 1 FROM bm.cruces WHERE igual<>'no' AND creado > now() - interval '3 days')").fetchone()[0])
 
 
 def sumar_videos(db, medir=None):
@@ -333,7 +358,7 @@ def estado(db):
     return {"productos_cj_guardados": f("SELECT count(*) FROM bm.album_cj"), "videos_guardados": f("SELECT count(*) FROM bm.album_tt WHERE clase='v'"),
             "publicaciones_guardadas": f("SELECT count(*) FROM bm.album_tt WHERE clase='p'"), "parejas_miradas": f("SELECT count(*) FROM bm.cruces"),
             "cruces_encontrados": f("SELECT count(*) FROM bm.cruces WHERE igual<>'no'"), "productos_con_cruce": f("SELECT count(DISTINCT cj) FROM bm.cruces WHERE igual<>'no'"),
-            "llegan_en_7_dias": f("SELECT count(*) FROM bm.album_cj WHERE envio"), "listos_esperando_revision": cuantos(db), "se_detiene_con": META_CRUCES}
+            "llegan_en_7_dias": f("SELECT count(*) FROM bm.album_cj WHERE envio"), "miradas_hoy": miradas_hoy(db), "listos_esperando_revision": cuantos(db), "se_detiene_con": META_CRUCES}
 
 
 def vuelta(db):
