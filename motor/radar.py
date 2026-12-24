@@ -139,6 +139,8 @@ def _cj(metodo, tok, ruta, datos):
                 q = ((j.get("pointsInfo") or {}) if isinstance(j, dict) else {}).get("remaining")
                 if q is not None:
                     turnos.guardar("cj_puntos", str(int(q)))
+                    import presupuesto
+                    presupuesto.queda("cj", q)
                 if clave and isinstance(j, dict) and j.get("data"):
                     try:
                         os.makedirs(CARPETA_CJ, exist_ok=True)

@@ -60,6 +60,8 @@ def vigilar_creditos(d):
     except (TypeError, ValueError):
         return
     DETALLE["créditos que quedan"] = quedan
+    import presupuesto
+    presupuesto.queda("scrapecreators", quedan)
     if quedan >= AVISO_CREDITOS:
         return
     marca = Path(os.environ.get("MEDIOS_DIR", "/tmp")) / ".aviso_creditos_sc"

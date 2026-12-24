@@ -41,7 +41,7 @@ OBREROS = int(os.environ.get("BUSQUEDA_OBREROS", "3"))   # productos que se revi
 MAX_PRODUCTOS = 400       # mirar un producto es gratis hasta que tiene proveedor; solo ahí empieza a gastar créditos
 QUIERO_VIDEOS = 12        # con menos de estos ganadores se buscan más videos del mismo producto
 CREDITOS_CORRIDA = 3000   # tope por corrida
-CREDITOS_DIA = int(os.environ.get("BUSQUEDA_CREDITOS_DIA", "3000"))
+CREDITOS_DIA = int(os.environ.get("BUSQUEDA_CREDITOS_DIA", "600"))
 CREDITOS_MIN = int(os.environ.get("BUSQUEDA_CREDITOS_MIN", "1500"))   # reserva que nunca se toca
 CANDADO = 771225
 OLVIDO_DIAS = 21          # un producto ya revisado se puede volver a mirar después (aparecen proveedores y videos nuevos)
@@ -1073,7 +1073,11 @@ def correr(db, version, buscar=None, tok=None, probar_fn=None, enviar=None, pens
             return {"nota": "CJ sin cupo: sigue sola cuando se renueve"}   # no gasta créditos ni da por usadas estas búsquedas
         from trabajador import cruces
         album = buscar is None and cruces.manda(db)
-        cruzados = cruces.listos(db) if album and cruces.cuantos(db) >= cruces.MIN_LOTE else []
+        import presupuesto
+        cupo = presupuesto.quedan("busqueda_exacta") if album else None
+        if cupo is not None and cupo < 25:   # un examen gasta unas 20 miradas: no se empieza sin con qué terminar
+            return {"nota": "sin cupo de IA para el examen final: sigue a las 3 a. m."}
+        cruzados = cruces.listos(db, maximo=cruces.LOTE if cupo is None else max(1, cupo // 20)) if album and cruces.cuantos(db) >= cruces.MIN_LOTE else []
         if album and not cruzados:
             return {"nota": "esperando cruces: el especialista sigue buscando parejas"}   # no se gasta en revisar productos sin video
         listos = [] if album else con_proveedor(db)

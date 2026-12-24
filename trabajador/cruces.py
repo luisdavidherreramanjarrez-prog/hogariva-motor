@@ -25,13 +25,13 @@ META_CRUCES = int(os.environ.get("CRUCES_META", "30"))      # productos con cruc
 CREDITOS_DIA = int(os.environ.get("CRUCES_CREDITOS_DIA", "160"))   # 40 tipos de producto al día
 CREDITOS_MIN = 300
 MIRADAS = 150             # preguntas a la IA por vuelta: primero las parejas que más se parecen
-MIRADAS_DIA = int(os.environ.get("CRUCES_MIRADAS_DIA", "500"))   # el cupo gratis es de unas 1.000 al día: la otra mitad es para el juez estricto
+MIRADAS_DIA = int(os.environ.get("CRUCES_MIRADAS_DIA", "300"))   # el reparto completo está en motor/presupuesto.py
 PAGINAS_TIPO = 5          # hasta 200 productos por tipo
 REPETIR_DIAS = 3          # cada cuánto se vuelven a traer los videos de un tipo
 MINUTOS = 22
 SE_PARECE = {"p": 0.72, "v": 0.60}
 MIN_LOTE, LOTE = 3, 40
-CANDADO = 771224
+CANDADO = 771226   # uno propio: con el del juez de videos (771224) se frenaban entre los dos
 
 SQL = """
 CREATE TABLE IF NOT EXISTS bm.album_cj (id text PRIMARY KEY, tipo text, img text, pais text, costo real, datos jsonb NOT NULL, vec real[],
@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS bm.album_tt (id text PRIMARY KEY, clase text NOT NULL
   mirado timestamptz, cuadros boolean NOT NULL DEFAULT false, creado timestamptz NOT NULL DEFAULT clock_timestamp());
 CREATE TABLE IF NOT EXISTS bm.album_avance (tipo text, lado text, pagina int NOT NULL DEFAULT 0, fin boolean NOT NULL DEFAULT false, creditos int NOT NULL DEFAULT 0,
   visto timestamptz NOT NULL DEFAULT clock_timestamp(), PRIMARY KEY (tipo, lado));
+ALTER TABLE bm.album_cj ADD COLUMN IF NOT EXISTS vueltas int NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS bm.cruces (cj text, tt text, igual text NOT NULL, parecido real, creado timestamptz NOT NULL DEFAULT clock_timestamp(), PRIMARY KEY (cj, tt));
 """
 PROMPT = """La imagen 1 es {que}. Las imágenes 2 a {n} son fotos de productos de un proveedor.
@@ -361,6 +362,20 @@ def estado(db):
             "llegan_en_7_dias": f("SELECT count(*) FROM bm.album_cj WHERE envio"), "miradas_hoy": miradas_hoy(db), "listos_esperando_revision": cuantos(db), "se_detiene_con": META_CRUCES}
 
 
+def devolver(db):
+    """Un producto cruzado cuyo examen no se pudo hacer (sin IA, error nuestro) vuelve al álbum: no se pierde el cruce. Máximo 3 veces."""
+    n = 0
+    for v, fin in db.execute("SELECT a.version, f.version IS NOT NULL FROM bm.ensayo_shop a LEFT JOIN bm.ensayo_shop f ON f.version=a.version AND f.clave='__fin__' WHERE a.clave='__album__' "
+                             "AND NOT EXISTS (SELECT 1 FROM bm.ensayo_shop d WHERE d.version=a.version AND d.clave='__devueltos__')").fetchall():
+        if not fin:
+            continue
+        d = {c: _j(x) for c, x in db.execute("SELECT clave, datos FROM bm.ensayo_shop WHERE version=%s", (v,)).fetchall()}
+        ids = [str(p["id"]) for p in d.get("__productos__") or [] if (d.get(p["nombre"]) or {"paso": "error"}).get("paso") == "error"]
+        n += len(db.execute("UPDATE bm.album_cj SET enviado=NULL, vueltas=vueltas + 1 WHERE id = ANY(%s) AND vueltas < 3 RETURNING 1", (ids,)).fetchall())
+        db.execute("INSERT INTO bm.ensayo_shop (version, clave, orden, datos) VALUES (%s,'__devueltos__',9998,%s) ON CONFLICT DO NOTHING", (v, json.dumps(ids)))
+    return n
+
+
 def vuelta(db):
     """Una vuelta del especialista. Todo queda guardado: si el servidor se reinicia, sigue desde ahí."""
     from trabajador import busqueda_exacta as be, ensayo_usa as eu
@@ -368,6 +383,7 @@ def vuelta(db):
     t0 = time.time()
     fin = t0 + MINUTOS * 60
     comprobar_envio(db, t0 + 240)
+    devolver(db)
     r = {"videos_sumados": sumar_videos(db)}
     n = cuantos(db)   # solo cuentan los que ya tienen el envío confirmado
     if n >= META_CRUCES:
@@ -400,6 +416,12 @@ def lanzar():
     if not db.execute("SELECT pg_try_advisory_lock(%s)", (CANDADO,)).fetchone()[0]:
         return {"nota": "el especialista en cruces ya está trabajando"}
     db.execute("SELECT pg_advisory_unlock(%s)", (CANDADO,))
+    try:
+        import presupuesto
+        from trabajador import avisar
+        presupuesto.avisar_si_no_alcanza(db, avisar.enviar)
+    except Exception as e:
+        print("recursos:", str(e)[:100], flush=True)
     subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--fondo"], cwd=str(RAIZ), stdout=open("/tmp/cruces.log", "a"), stderr=subprocess.STDOUT, start_new_session=True)
     return {"nota": "cruces lanzados aparte", **estado(db)}
 

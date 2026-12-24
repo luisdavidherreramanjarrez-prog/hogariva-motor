@@ -196,6 +196,15 @@ def lo_que_aprendi() -> dict:
 
 
 @mcp.tool()
+def recursos() -> dict:
+    """CON QUÉ CUENTA EL SISTEMA: cupo de IA gratis usado hoy por cada parte, créditos para buscar videos (y para cuántos días alcanzan)
+    y puntos de CJ. Úsala si Luis pregunta por créditos, tokens, cupo o gasto, y en el resumen diario si algo va a faltar."""
+    from herramientas import estado_usa
+    with _bm() as db:
+        return estado_usa.recursos(db)
+
+
+@mcp.tool()
 def busqueda_usa() -> dict:
     """CÓMO VA LA BÚSQUEDA DE PRODUCTOS DE EE. UU. (el sistema que manda): las 3 últimas corridas con cuántos productos se
     revisaron, cuáles quedaron validados, por qué se cayeron los demás y cuáles estuvieron cerca; y los videos en cola.

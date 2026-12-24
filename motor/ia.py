@@ -12,6 +12,8 @@ import time
 
 import requests
 
+import presupuesto
+
 GEMINI_KEY = os.environ.get("GEMINI_KEY", "")
 GROQ_KEY = os.environ.get("GROQ_KEY", "")
 ANTHROPIC_KEY = os.environ.get("ANTHROPIC_KEY", "")
@@ -108,7 +110,7 @@ def libre(modelo):
 
 def sin_vista():
     """True si hoy ya no queda ninguna IA gratis que mire fotos."""
-    return all(m in _agotados for m in GEMINI_CONFIRMA + GEMINI_VISION) and not OPENROUTER_KEY
+    return (all(m in _agotados for m in GEMINI_CONFIRMA + GEMINI_VISION) or not presupuesto.puede()) and not OPENROUTER_KEY
 
 
 def turno(lista):
@@ -121,7 +123,7 @@ def turno(lista):
 
 
 def _gemini(modelo, partes, json_mode=True, timeout=60):
-    if not GEMINI_KEY or not libre(modelo):
+    if not GEMINI_KEY or not modelo.startswith("gemma") and not presupuesto.puede() or not libre(modelo):
         return None
     cfg = {"response_mime_type": "application/json"} if json_mode and not modelo.startswith("gemma") else {}
     body = {"contents": [{"parts": partes}]}
@@ -164,6 +166,7 @@ def _gemini(modelo, partes, json_mode=True, timeout=60):
         if r.status_code != 200:
             print(f"  (IA {modelo} respondió error {r.status_code}: {r.text[:120]!r})", flush=True)
             return None
+        presupuesto.anota(modelo)
         try:
             ps = r.json()["candidates"][0]["content"]["parts"]
             return " ".join(p.get("text", "") for p in ps if not p.get("thought"))
