@@ -326,3 +326,15 @@ def test_palabras_que_ya_traian_los_videos(tmp_path):
         (tmp_path / str(i)).mkdir()
         (tmp_path / str(i) / "textos.json").write_text(json.dumps({"palabra": w, "link": f"https://hogariva.shop/products/{h}?utm=1"}))
     assert usa.palabras_de_videos(tmp_path, {"PANTRY"}) == {"a": ["SHELF"], "b": ["BLOOM"]}
+
+
+def test_la_pagina_dice_que_talla_y_color_se_manda(monkeypatch):
+    m = lambda v: usa.modelo_en({"variante": v})
+    assert m("White 900g Queen") == "White 900g Queen" and m("40cm60cm") == "40 x 60 cm (15.7 x 23.6 in)" and m("40CM*50CM") == "40 x 50 cm (15.7 x 19.7 in)"
+    assert m("") == m("as shown") == m("2pcs CJCJ27404400002") == ""
+    monkeypatch.setattr(usa, "textos_en", lambda t: {"title": "Quilted Mattress Topper", "hook": "", "bullets": [], "cover": "x", "model": "450G, 900G, 1200GSM"})
+    monkeypatch.setattr(usa, "fotos", lambda pv, img: ["https://x/1.jpg"])
+    monkeypatch.setattr(usa, "revisar_coherencia", lambda r, pv, tx, imgs: (imgs, ""))
+    a, _ = usa.armar({"producto": "t", "titulo": "t", "img": "i", "proveedor": {"ok": True, "fuente": "CJ", "pid": "P", "origen": "US", "costo": 46.77, "envio": 0, "variante": "White 900g Queen"}})
+    e = a["entrada"]
+    assert e["title"] == "Quilted Mattress Topper, White 900g Queen" and "White 900g Queen" in e["descriptionHtml"] and "1200GSM" not in e["descriptionHtml"]

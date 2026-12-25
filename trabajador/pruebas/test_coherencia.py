@@ -119,7 +119,7 @@ def test_modelo_exacto_del_proveedor(monkeypatch):
                       "proveedor": {"ok": True, "fuente": "CJ", "pid": "P", "origen": "CN", "costo": 4, "envio": 18, **v}})
     e = a["entrada"]
     assert "model: Large 4layer" in pedidos["t"] and pedidos["ref"] == "https://v/4.jpg" and pedidos["modelo"].startswith("Large 4layer")
-    assert "Model: 4 tiers with wheels, khaki." in e["descriptionHtml"]
+    assert "What you get: 1 unit, 4 tiers with wheels, khaki." in e["descriptionHtml"]
     mf = {m["key"]: m["value"] for m in e["metafields"]}
     assert mf["variante"].startswith("Large 4layer") and mf["cj_vid"] == "V4"
 
