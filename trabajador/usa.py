@@ -123,6 +123,14 @@ def entrega(pv):
             "Import duties are already included in the price.")
 
 
+def modelo_en(pv):
+    """Lo que de verdad se manda, tal como lo nombra el proveedor: "White 900g Queen", "40 x 60 cm (15.7 x 23.6 in)". "" si no dice nada útil."""
+    t = re.sub(r"\s+", " ", re.sub(r"[_/|]+", " ", str(pv.get("variante") or ""))).strip(" -")
+    if not t or len(t) > 45 or re.fullmatch(r"(default|as shown|picture color|style|color|photo|\W|\d)*", t, re.I) or re.search(r"\b(CJ|sku)\w*\d{4}", t, re.I):
+        return ""
+    return re.sub(r"(\d+(?:\.\d+)?)\s*(?:cm)?\s*[x*×]?\s*(\d+(?:\.\d+)?)\s*cm\b", lambda m: f"{m[1]} x {m[2]} cm ({float(m[1]) / 2.54:.1f} x {float(m[2]) / 2.54:.1f} in)", t, flags=re.I)
+
+
 def descripcion(tx, pv):
     import html
     partes = []
@@ -131,7 +139,7 @@ def descripcion(tx, pv):
     if tx.get("bullets"):
         partes.append("<ul>" + "".join(f"<li>{html.escape(b)}</li>" for b in tx["bullets"]) + "</ul>")
     if tx.get("model"):
-        partes.append(f"<p>Model: {html.escape(tx['model'])}.</p>")
+        partes.append(f"<p>What you get: 1 unit, {html.escape(tx['model'])}.</p>")
     partes.append(f"<p>🚚 {html.escape(entrega(pv))}</p>")
     partes.append("<p>🔁 Questions or problems with your order? Message us and we'll help.</p>")
     return "".join(partes)
@@ -202,6 +210,12 @@ def armar(r):
         return None, "sin proveedor"
     base_titulo = r.get("titulo") or r.get("producto")
     tx = textos_en(f"{base_titulo} (model: {pv['variante']})" if pv.get("variante") else base_titulo)
+    modelo = modelo_en(pv)
+    claves = lambda t: set(re.findall(r"\d+|twin|full|queen|king|california", str(t or "").lower()))
+    if modelo and (not tx.get("model") or claves(tx["model"]) != claves(pv["variante"])):   # 24-dic: la página del topper decía "450G, 900G, 1200GSM" y la clienta no sabía que recibe el Queen blanco de 900 g
+        tx["model"] = modelo
+        if modelo.lower() not in tx["title"].lower() and len(tx["title"]) + len(modelo) <= 66:
+            tx["title"] = f"{tx['title'].rstrip(' ,-')}, {modelo}"
     pr = precios3(pv, r.get("precio"))
     p1, p2, p3 = pr["buy1"], pr["buy2"], pr["buy3"]
     imgs = fotos(pv, r.get("img"))
@@ -302,7 +316,7 @@ def fusionar(db):
         if a and b and a[0] != b[0]:
             db.execute("INSERT INTO bm.usa_alias (producto, destino, motivo) VALUES (%s,%s,'repetido') ON CONFLICT DO NOTHING",
                        (a[0], b[0]))
-    return len(db.execute("UPDATE bm.usa_videos v SET producto = a.destino FROM bm.usa_alias a "
+    return len(db.execute("UPDATE bm.usa_videos v SET producto = a.destino, igual = NULL, igual_firma = NULL FROM bm.usa_alias a "
                           "WHERE v.producto = a.producto AND v.estado = 'pendiente' RETURNING v.id").fetchall())
 
 
@@ -364,6 +378,14 @@ def sincronizar(db, tok=None):
     return n
 
 
+def del_mismo_video(db, r, duenos):
+    """Posición en `duenos` del producto de la tienda que ya tiene en la fila un video comprobado de este; None si ninguno."""
+    urls = [v["url"] for v in r.get("videos") or [] if isinstance(v, dict) and v.get("igual") == "si" and v.get("url")]
+    f = db.execute("SELECT producto FROM bm.usa_videos WHERE video = ANY(%s) AND producto = ANY(%s) AND igual = 'si' AND producto <> %s ORDER BY id LIMIT 1",
+                   (urls, duenos, r["producto"])).fetchone()
+    return duenos.index(f[0]) if f else None
+
+
 def subir():
     """Crea en Shopify los productos del ensayo que todavía no están. Devuelve las notas."""
     from trabajador import avisar, ensayo_usa, finanzas, publicar_tienda
@@ -399,10 +421,12 @@ def subir():
             fotos_a = [f["originalSource"] for f in a["entrada"].get("files") or []]
             h = huella(fotos_a[0]) if fotos_a else None
             igual = next((i for i, (x, p) in enumerate(vistos) if (pid and pid == p) or parecidas(h, x)), None)
+            if igual is None:   # 24-dic (Luis: "si se repite el producto, agrega el video al anterior"): mismo video ganador = mismo producto
+                igual = del_mismo_video(db, r, duenos)
             if igual is not None:
                 # 21-dic (Luis): "que no vuelva a pasar" → no se crea; sus videos van al que ya está, sin desordenar
                 n = unir(db, r["producto"], duenos[igual], "repetido al subir")
-                notas.append(f"{r['producto']}: ya estaba en la tienda (misma foto o mismo proveedor) → no lo dupliqué; "
+                notas.append(f"{r['producto']}: ya estaba en la tienda (misma foto, mismo proveedor o mismo video) → no lo dupliqué; "
                              f"sus {n} video(s) pasaron al que ya está")
                 continue
             existe = publicar_tienda.ya_existe(finanzas.gql, tok, a["entrada"]["title"], "")
@@ -543,10 +567,15 @@ def escribir_catalogo(db=None):
 
 
 # ---------- calendario → cola ----------
+# Videos revisados a ojo que no deben salir. No se borran: quedan en 'descartado'.
+APARTADOS = ["https://www.tiktok.com/@dannikafaith/video/7640517472990285069"]   # 24-dic: promete protección contra microplásticos, dice "Amazon" en pantalla y su tabla es más pequeña
+
+
 def cargar(db=None):
     """Pasa el calendario del ensayo a bm.usa_videos (una sola vez por video)."""
     from trabajador import ensayo_usa
     db = db or conectar()
+    db.execute("UPDATE bm.usa_videos SET estado='descartado' WHERE estado='pendiente' AND video = ANY(%s)", (APARTADOS,))
     cal = ensayo_usa.leer_todo(db).get("__calendarios__") or []
     n = 0
     for i, c in enumerate(cal):

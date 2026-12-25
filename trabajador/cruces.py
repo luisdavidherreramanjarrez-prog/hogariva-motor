@@ -34,7 +34,7 @@ PAGINAS_TIPO = 25         # todo lo que CJ tenga del tipo: se sigue hasta que un
 REPETIR_DIAS = 3          # cada cuánto se vuelven a traer los videos de un tipo
 MINUTOS = 32
 SE_PARECE = {"p": 0.72, "v": 0.57}
-DUDAS = 24                # parejas dudosas que se miran otra vez por vuelta, de a una y en grande
+DUDAS = 90                # parejas dudosas que se miran otra vez por vuelta, de a una y en grande
 MIN_LOTE, LOTE = 3, 40
 HILOS = 6                 # preguntas a la vez cuando contesta la IA de pago (la gratis tiene tope por minuto: de a una)
 CANDADO_LLENAR = 771227   # traer material corre aparte: antes gastaba 8 minutos de cada vuelta con 1.500 fotos esperando
@@ -426,9 +426,13 @@ def cruzar(db, hasta, mismos=None, bajar=None, maximo=MIRADAS, pausa=45):
     return cuenta["miradas"], cuenta["nuevos"]
 
 
-def expandir(db, hasta, videos_de=None, maximo=40):
+def expandir(db, hasta, videos_de=None, maximo=40, huellas=None, bajar=None):
     """Una publicación de tienda igual a un producto de CJ: se traen sus videos (1 crédito) y solo quedan guardados, ya cruzados, los que tienen
-    números para ganar. Primero las que más venden. Cuántos videos entraron."""
+    números para ganar. Primero las que más venden. Cuántos videos entraron.
+    24-dic, visto a ojo en 8 productos: TikTok Shop llama "relacionados" a videos de OTROS modelos (un escurridor plástico traía videos de uno metálico). Por
+    eso el video no hereda el "igual" de la publicación: entra como duda, con su portada, y se compara con la foto de CJ antes de gastar un examen."""
+    import clip_memoria
+    import ia
     from trabajador import producto_primero as pp, video_del_producto as vdp
     n = 0
     for i, url in db.execute("SELECT t.id, t.url FROM bm.album_tt t WHERE t.clase='p' AND NOT t.cuadros AND EXISTS (SELECT 1 FROM bm.cruces x JOIN bm.album_cj c ON c.id=x.cj "
@@ -441,9 +445,17 @@ def expandir(db, hasta, videos_de=None, maximo=40):
             if not puede_ganar({**v, "share_count": v.get("share_count") or None}) or pp.es_negocio(v):   # la tienda no dice los compartidos: se miden en el examen
                 continue
             vid = f"v:{v['id']}"
-            n += bool(db.execute("INSERT INTO bm.album_tt (id, clase, url, vistas, datos, mirado, cuadros) VALUES (%s,'v',%s,%s,%s,clock_timestamp(),true) ON CONFLICT DO NOTHING RETURNING 1",
-                                 (vid, v["url"], v["play_count"], json.dumps(v, ensure_ascii=False, default=str))).fetchone())
-            db.execute("INSERT INTO bm.cruces (cj, tt, igual) SELECT cj, %s, 'igual' FROM bm.cruces WHERE tt=%s AND igual='igual' ON CONFLICT DO NOTHING", (vid, i))
+            if db.execute("SELECT 1 FROM bm.album_tt WHERE id=%s", (vid,)).fetchone():
+                continue
+            foto = (bajar or ia.bajar_imagen)(v["cover"]) if v.get("cover") else None
+            hs = (huellas or clip_memoria.huellas)([foto]) if foto else None
+            hs = hs[0] if hs else None
+            n += 1
+            # sin portada: queda como ya mirado y mas_cuadros le saca dos cuadros en la siguiente vuelta
+            db.execute("INSERT INTO bm.album_tt (id, clase, url, vistas, datos, foto, vecs, mirado) VALUES (%s,'v',%s,%s,%s,%s,%s, CASE WHEN %s THEN NULL ELSE clock_timestamp() END) ON CONFLICT DO NOTHING",
+                       (vid, v["url"], v["play_count"], json.dumps(v, ensure_ascii=False, default=str), clip_memoria.chica(foto, 512) if hs else None, hs, bool(hs)))
+            if hs:
+                db.execute("INSERT INTO bm.cruces (cj, tt, igual) SELECT cj, %s, 'probable' FROM bm.cruces WHERE tt=%s AND igual='igual' ON CONFLICT DO NOTHING", (vid, i))
         db.execute("UPDATE bm.album_tt SET cuadros=true WHERE id=%s", (i,))
     return n
 
@@ -464,26 +476,51 @@ def soltar(db):
     return len(db.execute("UPDATE bm.album_cj SET enviado=NULL WHERE id = ANY(%s) AND estado='' RETURNING 1", (list(ids),)).fetchall())
 
 
+def soltar_idioma(db):
+    """Una sola vez (24-dic): vuelven los que cayeron por "habla en otro idioma" cuando era solo música."""
+    if not db.execute("INSERT INTO bm.album_avance (tipo, lado) VALUES ('idioma-24dic', 'nota') ON CONFLICT DO NOTHING RETURNING 1").fetchone():
+        return 0
+    ids = set()
+    for (v,) in db.execute("SELECT version FROM bm.ensayo_shop WHERE clave='__album__'").fetchall():
+        d = {c: _j(x) for c, x in db.execute("SELECT clave, datos FROM bm.ensayo_shop WHERE version=%s", (v,)).fetchall()}
+        for p in d.get("__productos__") or []:
+            x = d.get(p["nombre"]) or {}
+            if not x.get("valido") and any(str(z.get("motivo") or "").startswith("habla en otro idioma") for z in x.get("videos") or []):
+                ids.add(str(p["id"]))
+    return len(db.execute("UPDATE bm.album_cj SET enviado=NULL WHERE id = ANY(%s) AND estado='' RETURNING 1", (list(ids),)).fetchall())
+
+
 def aclarar(db, hasta, mirar=None, bajar=None, maximo=DUDAS):
     """Las parejas dudosas se miran otra vez, solas y en grande: quedan en sí o en no. Con dudas llegaban al examen productos que no eran (un mismo video
     salía con ganchos, sábanas y edredones). (miradas, cuántas eran iguales)."""
     import ia
+    from concurrent.futures import ThreadPoolExecutor
     n = si = 0
     maximo = min(maximo, (MIRADAS_DIA_BOLSA if ia.puede_pagar() else MIRADAS_DIA) - miradas_hoy(db))
-    for cj, tt, img, foto in db.execute("SELECT x.cj, x.tt, c.img, t.foto FROM bm.cruces x JOIN bm.album_cj c ON c.id=x.cj JOIN bm.album_tt t ON t.id=x.tt WHERE x.igual='probable' "
-                                        "AND t.foto IS NOT NULL AND c.estado='' AND c.envio IS NOT FALSE ORDER BY t.clase DESC, t.vistas DESC NULLS LAST LIMIT %s", (max(0, maximo),)).fetchall():
-        if time.time() > hasta or ia.sin_vista():
+    filas = db.execute("SELECT x.cj, x.tt, c.img, t.foto FROM bm.cruces x JOIN bm.album_cj c ON c.id=x.cj JOIN bm.album_tt t ON t.id=x.tt WHERE x.igual='probable' "
+                                        "AND t.foto IS NOT NULL AND c.estado='' AND c.envio IS NOT FALSE ORDER BY t.clase DESC, t.vistas DESC NULLS LAST LIMIT %s", (max(0, maximo),)).fetchall()
+    una = mirar or (lambda ps: parejas(ps, PROMPT_DUDA, 640))
+
+    def mira(f):
+        otra = (bajar or ia.bajar_imagen)(f[2])
+        return una([(bytes(f[3]), otra)]) if otra else False
+    while filas and time.time() < hasta and not ia.sin_vista():
+        k = HILOS if ia.buenos_agotados() and ia.puede_pagar() else 1
+        tanda, filas = filas[:k], filas[k:]
+        if len(tanda) == 1:
+            rs = [mira(tanda[0])]
+        else:
+            with ThreadPoolExecutor(len(tanda)) as ex:
+                rs = list(ex.map(mira, tanda))
+        for (cj, tt, _, _), r in zip(tanda, rs):
+            if r is None or r is False:   # sin respuesta o sin foto: la duda sigue
+                continue
+            n += 1
+            si += r.get(0) == "igual"
+            db.execute("INSERT INTO bm.album_avance (tipo, lado, creditos) VALUES (%s,'ia',1) ON CONFLICT (tipo, lado) DO UPDATE SET creditos=bm.album_avance.creditos + 1", (_dia_ia(),))
+            db.execute("UPDATE bm.cruces SET igual=%s, creado=clock_timestamp() WHERE cj=%s AND tt=%s", ("igual" if r.get(0) == "igual" else "no", cj, tt))
+        if all(r is None for r in rs):
             break
-        otra = (bajar or ia.bajar_imagen)(img)
-        if not otra:
-            continue
-        r = (mirar or (lambda ps: parejas(ps, PROMPT_DUDA, 640)))([(bytes(foto), otra)])
-        if r is None:
-            break
-        n += 1
-        si += r.get(0) == "igual"
-        db.execute("INSERT INTO bm.album_avance (tipo, lado, creditos) VALUES (%s,'ia',1) ON CONFLICT (tipo, lado) DO UPDATE SET creditos=bm.album_avance.creditos + 1", (_dia_ia(),))
-        db.execute("UPDATE bm.cruces SET igual=%s, creado=clock_timestamp() WHERE cj=%s AND tt=%s", ("igual" if r.get(0) == "igual" else "no", cj, tt))
     return n, si
 
 
@@ -549,6 +586,12 @@ def cuantos(db):
     return db.execute(f"SELECT count(*) FROM ({LISTO}) z").fetchone()[0]
 
 
+def cuantos_directos(db):
+    """Los listos que además tienen su propia publicación en TikTok Shop. Son los que deciden cuándo parar: 66 del método viejo, casi todos de otro
+    modelo, tuvieron detenido el camino directo toda la tarde (24-dic)."""
+    return db.execute(f"SELECT count(*) FROM ({LISTO}) z WHERE EXISTS (SELECT 1 FROM bm.cruces x JOIN bm.album_tt t ON t.id=x.tt WHERE x.cj=z.cj AND (t.clase='p' OR t.id LIKE 'v:cj%') AND x.igual='igual')").fetchone()[0]
+
+
 def _con_que(db, cj):
     fs = db.execute("SELECT t.clase, t.datos, x.igual FROM bm.cruces x JOIN bm.album_tt t ON t.id=x.tt WHERE x.cj=%s AND x.igual<>'no' ORDER BY t.vistas DESC", (cj,)).fetchall()
     return [_j(d) for c, d, i in fs if c == "p" and i == "igual"][:5], [_j(d) for c, d, i in fs if c == "v" and i == "igual"][:15]
@@ -559,7 +602,11 @@ def listos(db, filtrar=None, maximo=LOTE):
     aparezca OTRO video u otra publicación del mismo producto."""
     from trabajador import busqueda_exacta as be, ensayo_usa as eu
     ids = [r[0] for r in db.execute(LISTO).fetchall()]
-    ps = sorted((_j(d) for (d,) in db.execute("SELECT datos FROM bm.album_cj WHERE id = ANY(%s)", (ids,)).fetchall()), key=be.turno_de)[:maximo]
+    # 24-dic (Luis: "en TikTok Shop te dicen el producto del video"): primero los que tienen SU publicación en TikTok Shop; sus videos son de ese producto.
+    # Los que salieron solo de comparar portadas caían casi la mitad por ser otro modelo
+    directos = {c for (c,) in db.execute("SELECT DISTINCT x.cj FROM bm.cruces x JOIN bm.album_tt t ON t.id=x.tt WHERE t.clase='p' AND x.igual='igual' AND x.cj = ANY(%s)", (ids,)).fetchall()}
+    con_video = {c for (c,) in db.execute("SELECT DISTINCT cj FROM bm.cruces WHERE tt LIKE 'v:cj%%' AND cj = ANY(%s)", (ids,)).fetchall()}   # 25-dic: su propio video, del proveedor
+    ps = sorted((_j(d) for (d,) in db.execute("SELECT datos FROM bm.album_cj WHERE id = ANY(%s)", (ids,)).fetchall()), key=lambda p: (p["id"] not in directos and p["id"] not in con_video, be.turno_de(p)))[:maximo]
     if not ps:
         return []
     if filtrar is None:
@@ -587,7 +634,7 @@ def manda(db):
     return bool(db.execute("SELECT (SELECT count(*) FROM bm.album_cj) >= 300 AND EXISTS (SELECT 1 FROM bm.cruces WHERE igual<>'no' AND creado > now() - interval '3 days')").fetchone()[0])
 
 
-def sumar_videos(db, medir=None):
+def sumar_videos(db, medir=None, promesas=None):
     """El mismo producto, ya aprobado y en la tienda, cruzado con otro video: el video gana su nota y entra a la fila. El juez de video_igual
     lo compara entero antes de publicarlo."""
     from trabajador import ensayo_usa as eu, usa
@@ -599,10 +646,17 @@ def sumar_videos(db, medir=None):
         cj = f"cj:{(x.get('proveedor') or {}).get('pid')}"
         vs = [_j(v) for (v,) in db.execute("SELECT t.datos FROM bm.cruces c JOIN bm.album_tt t ON t.id=c.tt JOIN bm.album_cj a ON a.id=c.cj WHERE c.cj=%s AND c.igual='igual' AND t.clase='v' "
                                            "AND (a.enviado IS NULL OR c.creado > a.enviado) AND NOT EXISTS (SELECT 1 FROM bm.usa_videos u WHERE u.video=t.url)", (cj,)).fetchall()]
+        ya = {v.get("url") for v in x.get("videos_fuera") or []}
+        vs = [v for v in vs if v.get("url") not in ya]
         if not vs:
             continue
-        vids, _ = (medir or eu.medir_videos)({"nombre": x["producto"], "titulo": x["titulo"], "en": x.get("en") or x["titulo"][:60], "url": x.get("url"), "img": x["proveedor"].get("img") or x.get("img")},
-                                             {}, vids=vs, minimo=1, portada=False)
+        p = {"nombre": x["producto"], "titulo": x["titulo"], "en": x.get("en") or x["titulo"][:60], "url": x.get("url"), "img": x["proveedor"].get("img") or x.get("img")}
+        vids, _ = (medir or eu.medir_videos)(p, {}, vids=vs, minimo=1, portada=False)
+        if promesas or medir is None:   # 24-dic: el video que el examen sacó por prometer de más volvía a entrar por aquí
+            y = {"proveedor": dict(x["proveedor"])}
+            (promesas or eu.revisar_promesas)(p, y, vids)
+            if str(y["proveedor"].get("pid")) != str(x["proveedor"].get("pid")):   # solo lo cumple otro proveedor: la página ya vende el de este
+                vids = []
         for v in vids:
             if v.get("ganador"):
                 n += bool(db.execute("INSERT INTO bm.usa_videos (orden, cuenta, producto, video, vende) SELECT coalesce(max(orden), 0) + 1, 'A', %s, %s, %s FROM bm.usa_videos "
@@ -618,7 +672,7 @@ def estado(db):
             "publicaciones_guardadas": f("SELECT count(*) FROM bm.album_tt WHERE clase='p'"), "parejas_miradas": f("SELECT count(*) FROM bm.cruces"),
             "cruces_encontrados": f("SELECT count(*) FROM bm.cruces WHERE igual<>'no'"), "productos_con_cruce": f("SELECT count(DISTINCT cj) FROM bm.cruces WHERE igual<>'no'"),
             "llegan_en_7_dias": f("SELECT count(*) FROM bm.album_cj WHERE envio"), "miradas_hoy": miradas_hoy(db), "por_mirar": f("SELECT count(*) FROM bm.album_tt WHERE mirado IS NULL AND vecs IS NOT NULL"),
-            "buscados_directo": f("SELECT count(*) FROM bm.album_avance WHERE lado='dir'"), "dudosas": f("SELECT count(*) FROM bm.cruces WHERE igual='probable'"), "listos_esperando_revision": cuantos(db), "se_detiene_con": META_CRUCES}
+            "buscados_directo": f("SELECT count(*) FROM bm.album_avance WHERE lado='dir'"), "dudosas": f("SELECT count(*) FROM bm.cruces WHERE igual='probable'"), "listos_esperando_revision": cuantos(db), "listos_con_publicacion": cuantos_directos(db), "se_detiene_con": META_CRUCES}
 
 
 def devolver(db):
@@ -639,8 +693,8 @@ def devolver(db):
 def _alto(db):
     """Por qué no hace falta seguir buscando, o ""."""
     from trabajador import busqueda_exacta as be, ensayo_usa as eu
-    n = cuantos(db)   # solo cuentan los que ya tienen el envío confirmado
-    if n >= META_CRUCES:
+    n = cuantos_directos(db)   # solo cuentan los que ya tienen el envío confirmado
+    if n >= META_CRUCES or cuantos(db) >= 5 * META_CRUCES:
         return f"{n} productos con cruce guardados: me detengo hasta que la búsqueda los use"
     return "la fila está llena: me detengo" if be.videos_por_delante(db) >= be.META_DIAS * eu.POR_DIA_REAL else ""
 
@@ -653,6 +707,7 @@ def vuelta(db):
     devolver(db)
     soltar(db)
     rescatar(db)
+    soltar_idioma(db)
     comprobar_envio(db, time.time() + 240)
     r = {"videos_sumados": sumar_videos(db), "miradas": 0, "cruces": 0}
     if _alto(db):
@@ -662,6 +717,8 @@ def vuelta(db):
         a, b = cruzar(db, fin)
         r["miradas"], r["cruces"] = r["miradas"] + a, r["cruces"] + b
         r["videos_de_publicaciones"] = expandir(db, min(fin, time.time() + 240))
+        x = aclarar(db, min(fin, time.time() + 300))
+        r["dudas"] = (r["dudas"][0] + x[0], r["dudas"][1] + x[1])
         r["envios"] = comprobar_envio(db, time.time() + 240)
         cuadros = mas_cuadros(db, min(fin, time.time() + 240))
         if not a and not cuadros:
@@ -676,7 +733,8 @@ def llenar(db):
     db.execute(SQL)
     if _alto(db):
         return {"nota": _alto(db)}
-    return {"directo": directo(db, time.time() + 900), "tiktok": llenar_tt(db, time.time() + 300), "cj": llenar_cj(db, time.time() + 480)}
+    from trabajador import videos_cj
+    return {"videos_de_cj": videos_cj.llenar(db, time.time() + 600), "directo": directo(db, time.time() + 900), "tiktok": llenar_tt(db, time.time() + 300), "cj": llenar_cj(db, time.time() + 480)}
 
 
 def fondo(que=None, candado=None):

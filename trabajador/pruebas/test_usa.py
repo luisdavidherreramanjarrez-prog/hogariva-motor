@@ -263,6 +263,10 @@ def test_rehacer_cuenta_vieja_vuelve_a_la_fila():
     assert len(usa.rehacer_cuenta_vieja(db)) == 1
     assert db.execute("SELECT video, estado FROM bm.usa_videos ORDER BY orden").fetchall() == [
         ("https://t/v/1", "pendiente"), ("https://t/v/2", "en_cola")]
+    # 24-dic: un video apartado a ojo no sale, y no se borra
+    db.execute("INSERT INTO bm.usa_videos (orden, producto, video) VALUES (2, 'P', %s)", (usa.APARTADOS[0],))
+    usa.cargar(db)
+    assert db.execute("SELECT estado FROM bm.usa_videos WHERE video=%s", (usa.APARTADOS[0],)).fetchone()[0] == "descartado"
 
 
 @pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")
@@ -286,6 +290,14 @@ def test_repetido_une_y_sus_videos_no_desordenan_el_calendario():
     db.execute("INSERT INTO bm.usa_videos (orden, producto, video) VALUES (5, 'Guante 2', 'https://t/v/5')")
     usa.fusionar(db)
     assert db.execute("SELECT producto FROM bm.usa_videos WHERE orden = 5").fetchone()[0] == "Guante"
+    # 24-dic (Luis): otro producto validado con el mismo video es un repetido: sus videos van al de la tienda y el juez los mira de nuevo
+    db.execute("UPDATE bm.usa_videos SET igual='si', igual_firma='f' WHERE orden IN (1, 5)")
+    r = {"producto": "Guante 3", "videos": [{"url": "https://t/v/1", "igual": "si"}, {"url": "https://t/v/6", "igual": "si"}]}
+    assert usa.del_mismo_video(db, r, ["Otro", "Guante"]) == 1
+    assert usa.del_mismo_video(db, {**r, "videos": [{"url": "https://t/v/1", "igual": "no"}]}, ["Otro", "Guante"]) is None
+    db.execute("INSERT INTO bm.usa_videos (orden, producto, video, igual, igual_firma) VALUES (6, 'Guante 3', 'https://t/v/6', 'si', 'x')")
+    usa.unir(db, "Guante 3", "Guante")
+    assert db.execute("SELECT orden, producto, igual FROM bm.usa_videos WHERE orden >= 5 ORDER BY orden").fetchall() == [(5, "Guante", "si"), (6, "Guante", None)]
 
 
 def test_palabra_unica_por_producto():
@@ -326,3 +338,15 @@ def test_palabras_que_ya_traian_los_videos(tmp_path):
         (tmp_path / str(i)).mkdir()
         (tmp_path / str(i) / "textos.json").write_text(json.dumps({"palabra": w, "link": f"https://hogariva.shop/products/{h}?utm=1"}))
     assert usa.palabras_de_videos(tmp_path, {"PANTRY"}) == {"a": ["SHELF"], "b": ["BLOOM"]}
+
+
+def test_la_pagina_dice_que_talla_y_color_se_manda(monkeypatch):
+    m = lambda v: usa.modelo_en({"variante": v})
+    assert m("White 900g Queen") == "White 900g Queen" and m("40cm60cm") == "40 x 60 cm (15.7 x 23.6 in)" and m("40CM*50CM") == "40 x 50 cm (15.7 x 19.7 in)"
+    assert m("") == m("as shown") == m("2pcs CJCJ27404400002") == ""
+    monkeypatch.setattr(usa, "textos_en", lambda t: {"title": "Quilted Mattress Topper", "hook": "", "bullets": [], "cover": "x", "model": "450G, 900G, 1200GSM"})
+    monkeypatch.setattr(usa, "fotos", lambda pv, img: ["https://x/1.jpg"])
+    monkeypatch.setattr(usa, "revisar_coherencia", lambda r, pv, tx, imgs: (imgs, ""))
+    a, _ = usa.armar({"producto": "t", "titulo": "t", "img": "i", "proveedor": {"ok": True, "fuente": "CJ", "pid": "P", "origen": "US", "costo": 46.77, "envio": 0, "variante": "White 900g Queen"}})
+    e = a["entrada"]
+    assert e["title"] == "Quilted Mattress Topper, White 900g Queen" and "White 900g Queen" in e["descriptionHtml"] and "1200GSM" not in e["descriptionHtml"]

@@ -158,6 +158,18 @@ def descripcion_no_inglesa(texto):
     return max(es, pt) > en and max(es, pt) >= 2
 
 
+def _oir_local(preparar, archivo):
+    """El transcriptor del propio servidor, sin límite. Uno a la vez: ocupa memoria. None si tampoco se puede."""
+    try:
+        import fcntl
+        with open("/tmp/.oido_local", "a") as turno:
+            fcntl.flock(turno, fcntl.LOCK_EX)
+            return preparar.transcribir(archivo, detectar=True)
+    except Exception as e:
+        print("oído local:", str(e)[:120], flush=True)
+        return None
+
+
 def idioma_audio(v):
     """'ingles', 'sin_voz' u 'otro' (None si no se pudo escuchar)."""
     import tempfile
@@ -169,14 +181,29 @@ def idioma_audio(v):
     with tempfile.NamedTemporaryFile(suffix=".mp4") as f:
         f.write(mp4)
         f.flush()
-        preparar.IDIOMA["ultimo"] = None
+        preparar.IDIOMA["ultimo"] = preparar.IDIOMA["voz"] = None
         palabras = preparar.transcribir_groq(f.name, detectar=True)
+        if palabras is None:   # 24-dic: 15 videos quedaron en "no se pudo escuchar" porque el oído gratis tiene tope por hora: entra el del servidor
+            palabras = _oir_local(preparar, f.name)
+        elif len(palabras) >= 5 and preparar.IDIOMA["ultimo"] not in ("english", "en") and preparar.IDIOMA.get("voz") is False:
+            # 24-dic: el rápido dudó de un video que sí hablaba hindi y pasó por "música". Para darlo por música tienen que coincidir los dos oídos
+            idioma = preparar.IDIOMA["ultimo"]
+            otra = _oir_local(preparar, f.name)
+            if otra is None:
+                preparar.IDIOMA.update(ultimo=idioma, voz=True)
+            else:
+                palabras = otra
     if palabras is None:
         return None
     v["voz"] = " ".join(str(p.get("t") or "") for p in palabras if isinstance(p, dict))[:2000]
     if len(palabras) < 5:
         return "sin_voz"
-    return "ingles" if preparar.IDIOMA["ultimo"] in ("english", "en") else "otro"
+    if preparar.IDIOMA["ultimo"] in ("english", "en"):
+        return "ingles"
+    if preparar.IDIOMA.get("voz") is False:   # 24-dic: música o ruido que Whisper tomó por "otro idioma": tumbó un zapatero de 1,4 millones de vistas
+        v["voz"] = ""
+        return "sin_voz"
+    return "otro"
 
 
 # ---------- 1. productos ----------
@@ -482,6 +509,17 @@ def medir_videos(p, r, vids=None, minimo=0, portada=True):
     from trabajador import semana, simulacro
     from trabajador import video_del_producto as vdp
     vids = vdp.shop_videos(p["url"], REGION) if vids is None else vids
+    del_proveedor = [v for v in vids if v.get("origen") == "cj"]   # 25-dic: no tienen vistas que medir
+    if del_proveedor:
+        from trabajador import videos_cj
+        videos_cj.medir(p, del_proveedor, ia.bajar_imagen(p["img"]))
+        otros = [v for v in vids if v.get("origen") != "cj"]
+        if not otros:
+            r["videos_total"] = len(vids)
+            return del_proveedor, []
+        a, b = medir_videos(p, r, otros, max(0, minimo - sum(1 for v in del_proveedor if v["ganador"])), portada)
+        r["videos_total"] = len(vids)
+        return del_proveedor + a, b
     r["videos_total"] = len(vids)
     vids = sorted(vids, key=lambda v: -v["play_count"])[:MAX_VIDEOS]
     r["con_numeros"] = sum(1 for v in vids if v["play_count"] >= MIN_VISTAS)

@@ -101,7 +101,7 @@ PERIODICAS = [("finanzas", 60), ("pedidos_ae", 15), ("vigilancia", 5), ("busqued
 # existen y le quitaban turno y cupo de IA gratis a la búsqueda y a los videos de Estados Unidos.
 EN_PAUSA = ["semana_preparar", "medir_videos", "memoria_visual", "avisar_fichas", "publicar_tienda", "ficha_producto", "panel_tienda"]
 # Van antes que lo demás cuando hay fila: si un trabajo largo atrasa la vuelta, lo que tiene hora no espera detrás de otros diez
-URGENTES = ["vigilancia", "usa_publicar", "preparar_video", "publicar_video", "historias_usa", "pedidos_ae", "seguimiento", "usa_subir", "busqueda_exacta"]
+URGENTES = ["vigilancia", "diagnostico", "usa_publicar", "preparar_video", "publicar_video", "historias_usa", "pedidos_ae", "seguimiento", "usa_subir", "busqueda_exacta", "video_igual", "cruces"]   # 24-dic: los tres últimos solo lanzan su trabajo aparte; esperaban más de una hora detrás de trabajos largos
 
 
 def conectar():

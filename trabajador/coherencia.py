@@ -70,7 +70,7 @@ def revisar_fotos(urls, ref_url, titulo, ver=None, bajar=None, modelo=""):
         bloques += [f"Candidate {i}:", b]
     try:
         extra = (f"\nThe customer gets ONE exact model: \"{modelo}\". Photos of a DIFFERENT model (other size, other "
-                 "number of tiers/layers, other color) are BAD." if modelo else "")
+                 "number of tiers/layers, other color) are BAD, including diagrams, close-ups and infographics drawn in another color." if modelo else "")
         o = ver(PROMPT_FOTOS.format(titulo=str(titulo)[:120], modelo=extra), bloques, max_tokens=900)
     except Exception:
         o = None

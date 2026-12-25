@@ -70,6 +70,15 @@ GROQ_WHISPER = ["whisper-large-v3-turbo", "whisper-large-v3"]
 IDIOMA = {"ultimo": None}  # 17-dic: idioma que Whisper detectó en la última transcripción ("spanish", "english"…)
 
 
+def hay_voz(segmentos):
+    """¿Alguien habla de verdad? Con música o ruido Whisper inventa palabras de cualquier idioma, y él mismo dice que no está seguro (medido el
+    24-dic: hablando 0,02 a 0,16 de "no es voz" y -0,35 a -0,44 de confianza; con música 0,35 a 0,76 y -0,9 a -1,67). None = no se sabe."""
+    xs = [(float(s.get("no_speech_prob") or 0), float(s.get("avg_logprob") or 0)) for s in segmentos or [] if isinstance(s, dict)]
+    if not xs:
+        return None
+    return sum(x for x, _ in xs) / len(xs) < 0.5 and sum(y for _, y in xs) / len(xs) > -0.8
+
+
 def transcribir_groq(video, detectar=False):
     """Groq Whisper: rápido y gratis (hasta 8 h de audio al día). None si no hay llave o falla (se usa el local).
     detectar=True: no fuerza español; Whisper dice el idioma (queda en IDIOMA["ultimo"])."""
@@ -88,10 +97,12 @@ def transcribir_groq(video, detectar=False):
                               headers={"Authorization": "Bearer " + clave},
                               files={"file": ("audio.flac", audio, "audio/flac")},
                               data={"model": modelo, **({} if detectar else {"language": "es"}),
-                                    "response_format": "verbose_json", "timestamp_granularities[]": "word"}, timeout=120)
+                                    "response_format": "verbose_json", "timestamp_granularities[]": ["word", "segment"]}, timeout=120)
             if r.status_code != 200:
+                print(f"  oído ({modelo}): HTTP {r.status_code} {r.text[:120]}", flush=True)
                 continue
             IDIOMA["ultimo"] = str(r.json().get("language") or "").lower() or None
+            IDIOMA["voz"] = hay_voz(r.json().get("segments"))
             palabras = [{"t": str(w.get("word", "")).strip(), "ini": float(w["start"]), "fin": float(w["end"])}
                         for w in (r.json().get("words") or []) if str(w.get("word", "")).strip()]
             return palabras
@@ -140,6 +151,8 @@ def transcribir(video, detectar=False):
                                          vad_filter=True, beam_size=5)
     if detectar:
         IDIOMA["ultimo"] = {"es": "spanish", "en": "english"}.get(getattr(inf_w, "language", None), getattr(inf_w, "language", None))
+        segmentos = list(segmentos)
+        IDIOMA["voz"] = hay_voz([{"no_speech_prob": s.no_speech_prob, "avg_logprob": s.avg_logprob} for s in segmentos])
     palabras = []
     for s in segmentos:
         for p in s.words or []:
