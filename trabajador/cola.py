@@ -100,6 +100,19 @@ PERIODICAS = [("finanzas", 60), ("pedidos_ae", 15), ("vigilancia", 5), ("busqued
 # 23-dic: en pausa los trabajos de la tienda en español (no se borran: se pueden pedir a mano). Miraban productos que ya no
 # existen y le quitaban turno y cupo de IA gratis a la búsqueda y a los videos de Estados Unidos.
 EN_PAUSA = ["semana_preparar", "medir_videos", "memoria_visual", "avisar_fichas", "publicar_tienda", "ficha_producto", "panel_tienda"]
+# 25-dic: Luis para Hogariva. No se borra nada: con HOGARIVA_ACTIVA=1 en el .env (o quitando esto) vuelve todo como estaba.
+# Mientras la tienda siga abierta quedan solo los trabajos que cuidan a una clienta que compre: pedidos, guías, stock y vigilancia.
+SIGUEN = ["vigilancia", "pedidos_ae", "seguimiento", "stock_usa"]
+
+
+def activa():
+    return os.environ.get("HOGARIVA_ACTIVA", "0") == "1"
+
+
+def permitidos(tipos):
+    return [t for t in tipos if activa() or t in SIGUEN]
+
+
 # Van antes que lo demás cuando hay fila: si un trabajo largo atrasa la vuelta, lo que tiene hora no espera detrás de otros diez
 URGENTES = ["vigilancia", "diagnostico", "usa_publicar", "preparar_video", "publicar_video", "historias_usa", "pedidos_ae", "seguimiento", "usa_subir", "busqueda_exacta", "video_igual", "cruces"]   # 24-dic: los tres últimos solo lanzan su trabajo aparte; esperaban más de una hora detrás de trabajos largos
 
@@ -187,7 +200,7 @@ def reintentos_google(tipo, datos, resultado):
 def una_vuelta(db):
     """Toma y procesa una tarea. Devuelve True si había algo que hacer."""
     t = None
-    for tipos in ([x for x in URGENTES if x in TIPOS], list(TIPOS)):
+    for tipos in (permitidos([x for x in URGENTES if x in TIPOS]), permitidos(list(TIPOS))):
         t = db.execute("SELECT id, tipo, datos FROM tomar_tarea(%s, %s, %s)", (WORKER, tipos, 100)).fetchone()
         if t:
             break
@@ -220,11 +233,11 @@ def una_vuelta(db):
 
 def programar(db, ahora=None):
     ahora = ahora or dt.datetime.utcnow()
-    for tipo, h, m in PROGRAMADAS:
+    for tipo, h, m in PROGRAMADAS if activa() else []:
         if (ahora.hour, ahora.minute) >= (h, m):
             extra = "" if (tipo, h) in PRIMERA else f":{h:02d}"  # misma clave de siempre para la 1.ª vuelta del día
             encolar(db, tipo, clave=f"{tipo}:diario:{ahora:%Y-%m-%d}{extra}")
-    for tipo, cada in PERIODICAS:
+    for tipo, cada in [x for x in PERIODICAS if permitidos([x[0]])]:
         encolar(db, tipo, clave=f"{tipo}:{int(ahora.timestamp()) // (cada * 60)}")
 
 
