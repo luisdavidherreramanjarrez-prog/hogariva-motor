@@ -1,28 +1,16 @@
-import sys, base64, io
+import sys, os
 from pathlib import Path
 R = Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(R), str(R / "motor")]
+sys.path[:0] = [str(R), str(R / "motor"), str(R / "contenido")]
 import static_ffmpeg; static_ffmpeg.add_paths()
-import radar, ia, ojos, tiktok
-from PIL import Image
+import requests, tiktok, tempfile, subprocess
 def ex(*a): print("EX", *a, flush=True)
-tok = radar.cj_token()
-C = [('1961357362923094018', 'White-King', ['https://www.tiktok.com/@sunnymia_uk/video/7711800939610426646']), ('2014634596589670402', '40cm60cm', ['https://www.tiktok.com/@dannikafaith/video/7640517472990285069', 'https://www.tiktok.com/@homenestdiary/video/7658182405374643469', 'https://www.tiktok.com/@liuniuniu8/video/7718047158401781005'])]
-for n, (pid, var, urls) in enumerate(C):
-    det = radar.cj_get(tok, "/product/query", pid=pid).get("data") or {}
-    vs = det.get("variants") or []
-    ex(pid, det.get("productNameEn"), [(v.get("variantKey"), v.get("variantSellPrice")) for v in vs][:10])
-    v0 = next((v for v in vs if v.get("variantKey") == var), None) or (vs or [{}])[0]
-    ims = [ia.bajar_imagen(u) for u in list(dict.fromkeys([v0.get("variantImage"), det.get("bigImage")] + (det.get("productImageSet") or [])))[:6] if u]
-    filas = [[Image.open(io.BytesIO(b)).convert("RGB") for b in ims if b]]
-    for u in urls:
-        try: fs = ojos.frames(tiktok.bajar_mp4(u))
-        except Exception as e: ex(u, str(e)[:100]); fs = []
-        ex(u, "cuadros", len(fs))
-        if fs: filas.append([Image.open(io.BytesIO(fs[round(i * (len(fs) - 1) / 5)])).convert("RGB") for i in range(6)])
-    hoja = Image.new("RGB", (6 * 230, len(filas) * 330), "white")
-    for y, fila in enumerate(filas):
-        for k, im in enumerate(fila[:6]):
-            im.thumbnail((226, 326)); hoja.paste(im, (k * 230, y * 330))
-    o = io.BytesIO(); hoja.save(o, "JPEG", quality=66); b = base64.b64encode(o.getvalue()).decode()
-    for i in range(0, len(b), 3000): print("EX", f"IMG{n}", b[i:i + 3000], flush=True)
+for u in ["@minhantran095/video/7666073781936377102", "@safii.store1/video/7678329183067507975", "@alexhomeliving88/video/7683840184009411853", "@kusinafinds2026/video/7711239624307346740", "@liuniuniu8/video/7718047158401781005"]:
+    try:
+        mp4 = tiktok.bajar_mp4("https://www.tiktok.com/" + u)
+        with tempfile.TemporaryDirectory() as d:
+            open(d + "/v.mp4", "wb").write(mp4)
+            subprocess.run(["ffmpeg", "-v", "quiet", "-y", "-i", d + "/v.mp4", "-ac", "1", "-ar", "16000", d + "/a.mp3"])
+            r = requests.post("https://api.groq.com/openai/v1/audio/transcriptions", headers={"Authorization": "Bearer " + os.environ["GROQ_KEY"]}, files={"file": open(d + "/a.mp3", "rb")}, data={"model": "whisper-large-v3", "response_format": "verbose_json"}, timeout=120).json()
+        ex(u, r.get("language"), r.get("duration"), repr(r.get("text"))[:350], [(round(s.get("no_speech_prob", 0), 2), round(s.get("avg_logprob", 0), 2), round(s.get("compression_ratio", 0), 1)) for s in r.get("segments") or []][:8], str(r.get("error"))[:200])
+    except Exception as e: ex(u, type(e).__name__, str(e)[:200])
