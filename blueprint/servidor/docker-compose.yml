@@ -147,6 +147,7 @@ services:
       TIENDA_URL: ${TIENDA_URL:-https://hogariva.shop}
       PINES_DIA: ${PINES_DIA:-5}
       PROPIOS_HORAS: ${PROPIOS_HORAS:-14,19}   # 22-dic: horarios (este de EE. UU.) para nuestros videos
+      HOGARIVA_ACTIVA: ${HOGARIVA_ACTIVA:-0}   # 25-dic: 0 = parada (sin búsquedas ni publicaciones), 1 = todo encendido
       USA_AUDIO: ${USA_AUDIO:-1}         # 21-dic: canción en tendencia bajita debajo del video (0 = apagado)
       IG_TOKEN: ${IG_TOKEN:-}            # Instagram con inicio de sesión de Instagram: publicar reels e historias
       IG_ID: ${IG_ID:-}

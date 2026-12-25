@@ -135,3 +135,15 @@ def test_lo_urgente_va_primero(monkeypatch):
             return R()
     assert cola.una_vuelta(Base()) is False
     assert pedidos == [cola.URGENTES, list(cola.TIPOS)]
+
+
+def test_parada_no_busca_ni_publica(monkeypatch):
+    """25-dic: Luis paró Hogariva. Solo sigue lo que cuida a una clienta que compre."""
+    puestas = []
+    monkeypatch.setattr(cola, "encolar", lambda db, tipo, **k: puestas.append(tipo))
+    monkeypatch.setenv("HOGARIVA_ACTIVA", "0")
+    cola.programar(None, dt.datetime(2026, 12, 25, 23, 59))
+    assert set(puestas) == set(cola.SIGUEN)
+    assert not {"usa_publicar", "publicar_video", "preparar_video", "cruces", "busqueda_exacta", "pinterest"} & set(cola.permitidos(list(cola.TIPOS)))
+    monkeypatch.setenv("HOGARIVA_ACTIVA", "1")
+    assert cola.permitidos(list(cola.TIPOS)) == list(cola.TIPOS)
