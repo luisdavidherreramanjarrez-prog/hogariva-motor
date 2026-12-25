@@ -78,7 +78,7 @@ def en_cj(p, tok, por_imagen=None, por_nombre=None, bajar=None, comparar=None):
 # ---------- 2. la variante la eligen los videos ----------
 PROMPT_CUAL = """The VIDEO frames show one product being used. A supplier sells the numbered variants below (image and name).
 Which variant is EXACTLY the item in the video? Same shape and design, same color, same material, same number of tiers/shelves/drawers/parts,
-same size class. "Similar" is not enough. Count the parts one by one.
+same size class, same way of fixing or closing (corner straps are not a fitted skirt). "Similar" is not enough. Count the parts one by one.
 Some variants may be the SAME item in several sizes (bed sizes, cm or inches): a video seldom shows which size it is. Never answer null only because
 the size is unclear: if the design, color, material and parts are exactly the same, choose the size that looks closest (Queen for bedding if you cannot tell).
 {lista}
@@ -482,8 +482,8 @@ def probar(p, tok, version="x", f=None, anotar=None):
     foto = [f["bajar"](pv["img"])]
     votaron = {v["url"] for v in e["videos"]}
     for i, v in enumerate(con_nota, 1):
-        if v["url"] in votaron:  # 1.ª mirada: entre todas las variantes eligió esta. 2.ª: el juicio estricto, parte por parte
-            v["igual"], v["por_que"] = f["juzgar"](f["mp4"](v["url"]), foto, p.get("en") or p["titulo"][:80], pv["variante"], f["ver"], 1)
+        if v["url"] in votaron:  # eligió esta variante entre todas; ahora el juicio estricto, parte por parte, dos veces (24-dic: con una pasó un topper de tiras por uno de funda)
+            v["igual"], v["por_que"] = f["juzgar"](f["mp4"](v["url"]), foto, p.get("en") or p["titulo"][:80], pv["variante"], f["ver"], 2)
         else:
             v["igual"], v["por_que"] = None if str(v.get("otra") or "").startswith("no se pudo") else "no", v.get("otra") or "muestra otra variante u otro modelo"
         try:

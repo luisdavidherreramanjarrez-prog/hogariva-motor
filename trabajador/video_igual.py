@@ -36,7 +36,8 @@ STORE images: what we ship. Page title: "{titulo}".{extra}
 VIDEO images: numbered frames from the whole video, in order.
 First describe the product in each one, then compare. Be strict: "similar" or "same kind" is NOT the same item.
 Ignore only the lighting, the camera angle and the things placed in, on or around the product.
-- parts: number of tiers, shelves, drawers, cubes, baskets, compartments or pieces. Count them carefully in each.
+- parts: number of tiers, shelves, drawers, cubes, baskets, compartments or pieces. Count them carefully in each. Also HOW it is fixed, closed or held:
+  corner straps are not a fitted elastic skirt, hooks are not suction cups, a zipper is not buttons, wheels are not feet. A different way = parts false.
 - color: the product's own color. Brown is not gray, white is not wood-look, yellow is not gray.
 - material: leather look, fabric, plastic, metal, wood...
 - shape: same design (outline, handles, lid, holes or pattern, base, head).
