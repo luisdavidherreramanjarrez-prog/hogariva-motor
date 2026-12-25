@@ -509,6 +509,17 @@ def medir_videos(p, r, vids=None, minimo=0, portada=True):
     from trabajador import semana, simulacro
     from trabajador import video_del_producto as vdp
     vids = vdp.shop_videos(p["url"], REGION) if vids is None else vids
+    del_proveedor = [v for v in vids if v.get("origen") == "cj"]   # 25-dic: no tienen vistas que medir
+    if del_proveedor:
+        from trabajador import videos_cj
+        videos_cj.medir(p, del_proveedor, ia.bajar_imagen(p["img"]))
+        otros = [v for v in vids if v.get("origen") != "cj"]
+        if not otros:
+            r["videos_total"] = len(vids)
+            return del_proveedor, []
+        a, b = medir_videos(p, r, otros, max(0, minimo - sum(1 for v in del_proveedor if v["ganador"])), portada)
+        r["videos_total"] = len(vids)
+        return del_proveedor + a, b
     r["videos_total"] = len(vids)
     vids = sorted(vids, key=lambda v: -v["play_count"])[:MAX_VIDEOS]
     r["con_numeros"] = sum(1 for v in vids if v["play_count"] >= MIN_VISTAS)
