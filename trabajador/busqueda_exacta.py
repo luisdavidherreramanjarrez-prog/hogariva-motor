@@ -1194,7 +1194,7 @@ def activar(db, version, producto):
     nombre, n = producto, 2
     while nombre.lower() in usados:
         nombre, n = f"{producto} {n}", n + 1
-    y = {**x, "producto": nombre, "videos": exactos, "sirven": len(exactos), "ganadores": len(exactos),
+    y = {**x, "producto": nombre, "videos": exactos, "videos_fuera": [{"url": v["url"]} for v in x.get("videos") or [] if v not in exactos], "sirven": len(exactos), "ganadores": len(exactos),
          "venden": sum(1 for v in exactos if v.get("vende"))}
     destino = f"ux{version[1:]}-{re.sub(r'[^a-z0-9]+', '-', nombre.lower())[:40]}"
     with db.transaction():
