@@ -74,7 +74,9 @@ def test_cruza_guarda_y_no_repite(db):
     assert cr.cuantos(db) == 2           # con un video exacto basta (Luis, 24-dic); la publicación igual todavía no dice si sus videos tienen vistas
     pedidas = []
     de_tienda = [{**V(50), "share_count": 0}, {**V(51), "play_count": 900, "share_count": 0}]
-    assert cr.expandir(db, time.time() + 60, videos_de=lambda u, reg: pedidas.append(u) or de_tienda) == 1   # solo entra el que tiene vistas
+    assert cr.expandir(db, time.time() + 60, videos_de=lambda u, reg: pedidas.append(u) or [{**x, "cover": "cov2"} for x in de_tienda], bajar=FOTO.get, huellas=_huellas) == 1   # solo entra el que tiene vistas
+    assert cr.cuantos(db) == 2           # "relacionado" no es "el mismo": entra como duda hasta que se compara con la foto de CJ
+    assert cr.aclarar(db, time.time() + 60, mirar=lambda ps: {0: "igual"}, bajar=FOTO.get) == (1, 1)
     assert cr.expandir(db, time.time() + 60, videos_de=lambda u, reg: 1 / 0) == 0 and pedidas == ["s2"]      # y se paga una sola vez
     assert cr.cuantos(db) == 3
     ps = cr.listos(db, filtrar=lambda xs: [{**x, "nombre": "rack", "en": "rack"} for x in xs])
