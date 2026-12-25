@@ -14,7 +14,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install -q requests pillow static-ffmpeg "psycopg[binary]" numpy yt-dlp
+      - run: pip install -q requests pillow static-ffmpeg "psycopg[binary]" numpy yt-dlp faster-whisper
       - env:
           HG_CLAVE: ${{ secrets.HG_CLAVE }}
           PIDS: ${{ github.event.inputs.pids }}
