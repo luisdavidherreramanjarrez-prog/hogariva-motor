@@ -263,6 +263,10 @@ def test_rehacer_cuenta_vieja_vuelve_a_la_fila():
     assert len(usa.rehacer_cuenta_vieja(db)) == 1
     assert db.execute("SELECT video, estado FROM bm.usa_videos ORDER BY orden").fetchall() == [
         ("https://t/v/1", "pendiente"), ("https://t/v/2", "en_cola")]
+    # 24-dic: un video apartado a ojo no sale, y no se borra
+    db.execute("INSERT INTO bm.usa_videos (orden, producto, video) VALUES (2, 'P', %s)", (usa.APARTADOS[0],))
+    usa.cargar(db)
+    assert db.execute("SELECT estado FROM bm.usa_videos WHERE video=%s", (usa.APARTADOS[0],)).fetchone()[0] == "descartado"
 
 
 @pytest.mark.skipif(not os.environ.get("PRUEBA_PG"), reason="necesita Postgres real")

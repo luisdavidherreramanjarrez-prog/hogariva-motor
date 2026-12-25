@@ -567,10 +567,15 @@ def escribir_catalogo(db=None):
 
 
 # ---------- calendario → cola ----------
+# Videos revisados a ojo que no deben salir. No se borran: quedan en 'descartado'.
+APARTADOS = ["https://www.tiktok.com/@dannikafaith/video/7640517472990285069"]   # 24-dic: promete protección contra microplásticos, dice "Amazon" en pantalla y su tabla es más pequeña
+
+
 def cargar(db=None):
     """Pasa el calendario del ensayo a bm.usa_videos (una sola vez por video)."""
     from trabajador import ensayo_usa
     db = db or conectar()
+    db.execute("UPDATE bm.usa_videos SET estado='descartado' WHERE estado='pendiente' AND video = ANY(%s)", (APARTADOS,))
     cal = ensayo_usa.leer_todo(db).get("__calendarios__") or []
     n = 0
     for i, c in enumerate(cal):
