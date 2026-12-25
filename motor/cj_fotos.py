@@ -7,7 +7,7 @@ import radar, ia, ojos, tiktok
 from PIL import Image
 def ex(*a): print("EX", *a, flush=True)
 tok = radar.cj_token()
-C = [('2014634596589670402', '40cm60cm', ['https://www.tiktok.com/@minhantran095/video/7666073781936377102', 'https://www.tiktok.com/@dannikafaith/video/7640517472990285069'])]
+C = [('2074029434820526082', 'White 900g Queen', ['https://www.tiktok.com/@dylansdeal/video/7595947003675184406']), ('1961684131719704577', 'White', ['https://www.tiktok.com/@amazonfindsian/video/7591127944089586957', 'https://www.tiktok.com/@dylansdeal/video/7595947003675184406'])]
 for n, (pid, var, urls) in enumerate(C):
     det = radar.cj_get(tok, "/product/query", pid=pid).get("data") or {}
     vs = det.get("variants") or []
