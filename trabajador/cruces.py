@@ -573,7 +573,10 @@ def listos(db, filtrar=None, maximo=LOTE):
     aparezca OTRO video u otra publicación del mismo producto."""
     from trabajador import busqueda_exacta as be, ensayo_usa as eu
     ids = [r[0] for r in db.execute(LISTO).fetchall()]
-    ps = sorted((_j(d) for (d,) in db.execute("SELECT datos FROM bm.album_cj WHERE id = ANY(%s)", (ids,)).fetchall()), key=be.turno_de)[:maximo]
+    # 24-dic (Luis: "en TikTok Shop te dicen el producto del video"): primero los que tienen SU publicación en TikTok Shop; sus videos son de ese producto.
+    # Los que salieron solo de comparar portadas caían casi la mitad por ser otro modelo
+    directos = {c for (c,) in db.execute("SELECT DISTINCT x.cj FROM bm.cruces x JOIN bm.album_tt t ON t.id=x.tt WHERE t.clase='p' AND x.igual='igual' AND x.cj = ANY(%s)", (ids,)).fetchall()}
+    ps = sorted((_j(d) for (d,) in db.execute("SELECT datos FROM bm.album_cj WHERE id = ANY(%s)", (ids,)).fetchall()), key=lambda p: (p["id"] not in directos, be.turno_de(p)))[:maximo]
     if not ps:
         return []
     if filtrar is None:

@@ -78,7 +78,7 @@ def test_cruza_guarda_y_no_repite(db):
     assert cr.expandir(db, time.time() + 60, videos_de=lambda u, reg: 1 / 0) == 0 and pedidas == ["s2"]      # y se paga una sola vez
     assert cr.cuantos(db) == 3
     ps = cr.listos(db, filtrar=lambda xs: [{**x, "nombre": "rack", "en": "rack"} for x in xs])
-    assert [(p["id"], p["nombre"], len(p["hermanos_tipo"]), len(p["videos_tipo"])) for p in ps] == [("cj:1", "rack", 0, 1), ("cj:2", "rack bis", 0, 1), ("cj:3", "rack bis bis", 0, 2)]
+    assert [(p["id"], p["nombre"], len(p["hermanos_tipo"]), len(p["videos_tipo"])) for p in ps] == [("cj:2", "rack", 0, 1), ("cj:1", "rack bis", 0, 1), ("cj:3", "rack bis bis", 0, 2)]
     assert cr.cuantos(db) == 0           # ya se entregaron: no vuelven…
     assert _tt(db, [], [V(5, 3), V(6, 1)]) == 2 and CRUZAR(db)[1] == 2
     assert cr.cuantos(db) == 2           # …hasta que aparecen con OTRO video
@@ -371,3 +371,14 @@ def test_musica_no_es_otro_idioma(db, monkeypatch):
     pon("__album__", {}), pon("__productos__", [{"id": "cj:1", "nombre": "a"}, {"id": "cj:2", "nombre": "b"}])
     pon("a", {"videos": [{"motivo": "habla en otro idioma"}]}), pon("b", {"videos": [{"motivo": "nota 50"}]})
     assert cr.soltar_idioma(db) == 1 and cr.soltar_idioma(db) == 0
+
+
+def test_van_primero_los_que_tienen_su_publicacion_en_tiktok_shop(db):
+    import json
+    for i in (1, 2, 3):
+        db.execute("INSERT INTO bm.album_cj (id, tipo, img, datos, envio) VALUES (%s,'t','i',%s,true)", (f"cj:{i}", json.dumps(P(i))))
+        db.execute("INSERT INTO bm.album_tt (id, clase, url, vistas, datos) VALUES (%s,'v',%s,90000,%s)", (f"v:{i}", f"https://t/v{i}", json.dumps(V(i))))
+        db.execute("INSERT INTO bm.cruces (cj, tt, igual) VALUES (%s,%s,'igual')", (f"cj:{i}", f"v:{i}"))
+    db.execute("INSERT INTO bm.album_tt (id, clase, url, vistas, datos) VALUES ('p:3','p','s3',900,'{}')")
+    db.execute("INSERT INTO bm.cruces (cj, tt, igual) VALUES ('cj:3','p:3','igual')")
+    assert [p["id"] for p in cr.listos(db, filtrar=lambda xs: [{**x, "nombre": x["titulo"]} for x in xs], maximo=2)][0] == "cj:3"
