@@ -563,6 +563,12 @@ def cuantos(db):
     return db.execute(f"SELECT count(*) FROM ({LISTO}) z").fetchone()[0]
 
 
+def cuantos_directos(db):
+    """Los listos que además tienen su propia publicación en TikTok Shop. Son los que deciden cuándo parar: 66 del método viejo, casi todos de otro
+    modelo, tuvieron detenido el camino directo toda la tarde (24-dic)."""
+    return db.execute(f"SELECT count(*) FROM ({LISTO}) z WHERE EXISTS (SELECT 1 FROM bm.cruces x JOIN bm.album_tt t ON t.id=x.tt WHERE x.cj=z.cj AND t.clase='p' AND x.igual='igual')").fetchone()[0]
+
+
 def _con_que(db, cj):
     fs = db.execute("SELECT t.clase, t.datos, x.igual FROM bm.cruces x JOIN bm.album_tt t ON t.id=x.tt WHERE x.cj=%s AND x.igual<>'no' ORDER BY t.vistas DESC", (cj,)).fetchall()
     return [_j(d) for c, d, i in fs if c == "p" and i == "igual"][:5], [_j(d) for c, d, i in fs if c == "v" and i == "igual"][:15]
@@ -635,7 +641,7 @@ def estado(db):
             "publicaciones_guardadas": f("SELECT count(*) FROM bm.album_tt WHERE clase='p'"), "parejas_miradas": f("SELECT count(*) FROM bm.cruces"),
             "cruces_encontrados": f("SELECT count(*) FROM bm.cruces WHERE igual<>'no'"), "productos_con_cruce": f("SELECT count(DISTINCT cj) FROM bm.cruces WHERE igual<>'no'"),
             "llegan_en_7_dias": f("SELECT count(*) FROM bm.album_cj WHERE envio"), "miradas_hoy": miradas_hoy(db), "por_mirar": f("SELECT count(*) FROM bm.album_tt WHERE mirado IS NULL AND vecs IS NOT NULL"),
-            "buscados_directo": f("SELECT count(*) FROM bm.album_avance WHERE lado='dir'"), "dudosas": f("SELECT count(*) FROM bm.cruces WHERE igual='probable'"), "listos_esperando_revision": cuantos(db), "se_detiene_con": META_CRUCES}
+            "buscados_directo": f("SELECT count(*) FROM bm.album_avance WHERE lado='dir'"), "dudosas": f("SELECT count(*) FROM bm.cruces WHERE igual='probable'"), "listos_esperando_revision": cuantos(db), "listos_con_publicacion": cuantos_directos(db), "se_detiene_con": META_CRUCES}
 
 
 def devolver(db):
@@ -656,8 +662,8 @@ def devolver(db):
 def _alto(db):
     """Por qué no hace falta seguir buscando, o ""."""
     from trabajador import busqueda_exacta as be, ensayo_usa as eu
-    n = cuantos(db)   # solo cuentan los que ya tienen el envío confirmado
-    if n >= META_CRUCES:
+    n = cuantos_directos(db)   # solo cuentan los que ya tienen el envío confirmado
+    if n >= META_CRUCES or cuantos(db) >= 5 * META_CRUCES:
         return f"{n} productos con cruce guardados: me detengo hasta que la búsqueda los use"
     return "la fila está llena: me detengo" if be.videos_por_delante(db) >= be.META_DIAS * eu.POR_DIA_REAL else ""
 

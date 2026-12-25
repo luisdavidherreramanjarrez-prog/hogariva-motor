@@ -124,6 +124,9 @@ def test_se_detiene_en_la_meta_y_la_busqueda_usa_los_cruces(db, monkeypatch):
             db.execute("INSERT INTO bm.album_tt (id, clase, url, vistas, datos) VALUES (%s,'v',%s,9,%s)", (f"v:{i}{k}", f"https://t/v{i}{k}", __import__("json").dumps(V(i * 10 + k))))
             db.execute("INSERT INTO bm.cruces (cj, tt, igual) VALUES (%s,%s,'igual')", (f"cj:{i}", f"v:{i}{k}"))
     cr.comprobar_envio(db, time.time() + 60, llega=lambda pid: "2-7")
+    assert cr._alto(db) == ""     # tres listos sin publicación propia no detienen la búsqueda directa
+    db.execute("INSERT INTO bm.album_tt (id, clase, url, vistas, datos) VALUES ('p:0','p','s0',900,'{}')")
+    db.execute("INSERT INTO bm.cruces (cj, tt, igual) VALUES ('cj:0','p:0','igual')")
     assert "me detengo" in cr.vuelta(db)["nota"]
     assert not cr.manda(db)   # con pocos productos en el álbum, la búsqueda sigue como antes
     monkeypatch.setattr(cr, "manda", lambda db: True)
