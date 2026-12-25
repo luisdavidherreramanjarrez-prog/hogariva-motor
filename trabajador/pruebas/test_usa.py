@@ -286,6 +286,14 @@ def test_repetido_une_y_sus_videos_no_desordenan_el_calendario():
     db.execute("INSERT INTO bm.usa_videos (orden, producto, video) VALUES (5, 'Guante 2', 'https://t/v/5')")
     usa.fusionar(db)
     assert db.execute("SELECT producto FROM bm.usa_videos WHERE orden = 5").fetchone()[0] == "Guante"
+    # 24-dic (Luis): otro producto validado con el mismo video es un repetido: sus videos van al de la tienda y el juez los mira de nuevo
+    db.execute("UPDATE bm.usa_videos SET igual='si', igual_firma='f' WHERE orden IN (1, 5)")
+    r = {"producto": "Guante 3", "videos": [{"url": "https://t/v/1", "igual": "si"}, {"url": "https://t/v/6", "igual": "si"}]}
+    assert usa.del_mismo_video(db, r, ["Otro", "Guante"]) == 1
+    assert usa.del_mismo_video(db, {**r, "videos": [{"url": "https://t/v/1", "igual": "no"}]}, ["Otro", "Guante"]) is None
+    db.execute("INSERT INTO bm.usa_videos (orden, producto, video, igual, igual_firma) VALUES (6, 'Guante 3', 'https://t/v/6', 'si', 'x')")
+    usa.unir(db, "Guante 3", "Guante")
+    assert db.execute("SELECT orden, producto, igual FROM bm.usa_videos WHERE orden >= 5 ORDER BY orden").fetchall() == [(5, "Guante", "si"), (6, "Guante", None)]
 
 
 def test_palabra_unica_por_producto():

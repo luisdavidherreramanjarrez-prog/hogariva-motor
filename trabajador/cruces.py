@@ -633,7 +633,7 @@ def manda(db):
     return bool(db.execute("SELECT (SELECT count(*) FROM bm.album_cj) >= 300 AND EXISTS (SELECT 1 FROM bm.cruces WHERE igual<>'no' AND creado > now() - interval '3 days')").fetchone()[0])
 
 
-def sumar_videos(db, medir=None):
+def sumar_videos(db, medir=None, promesas=None):
     """El mismo producto, ya aprobado y en la tienda, cruzado con otro video: el video gana su nota y entra a la fila. El juez de video_igual
     lo compara entero antes de publicarlo."""
     from trabajador import ensayo_usa as eu, usa
@@ -645,10 +645,17 @@ def sumar_videos(db, medir=None):
         cj = f"cj:{(x.get('proveedor') or {}).get('pid')}"
         vs = [_j(v) for (v,) in db.execute("SELECT t.datos FROM bm.cruces c JOIN bm.album_tt t ON t.id=c.tt JOIN bm.album_cj a ON a.id=c.cj WHERE c.cj=%s AND c.igual='igual' AND t.clase='v' "
                                            "AND (a.enviado IS NULL OR c.creado > a.enviado) AND NOT EXISTS (SELECT 1 FROM bm.usa_videos u WHERE u.video=t.url)", (cj,)).fetchall()]
+        ya = {v.get("url") for v in x.get("videos_fuera") or []}
+        vs = [v for v in vs if v.get("url") not in ya]
         if not vs:
             continue
-        vids, _ = (medir or eu.medir_videos)({"nombre": x["producto"], "titulo": x["titulo"], "en": x.get("en") or x["titulo"][:60], "url": x.get("url"), "img": x["proveedor"].get("img") or x.get("img")},
-                                             {}, vids=vs, minimo=1, portada=False)
+        p = {"nombre": x["producto"], "titulo": x["titulo"], "en": x.get("en") or x["titulo"][:60], "url": x.get("url"), "img": x["proveedor"].get("img") or x.get("img")}
+        vids, _ = (medir or eu.medir_videos)(p, {}, vids=vs, minimo=1, portada=False)
+        if promesas or medir is None:   # 24-dic: el video que el examen sacó por prometer de más volvía a entrar por aquí
+            y = {"proveedor": dict(x["proveedor"])}
+            (promesas or eu.revisar_promesas)(p, y, vids)
+            if str(y["proveedor"].get("pid")) != str(x["proveedor"].get("pid")):   # solo lo cumple otro proveedor: la página ya vende el de este
+                vids = []
         for v in vids:
             if v.get("ganador"):
                 n += bool(db.execute("INSERT INTO bm.usa_videos (orden, cuenta, producto, video, vende) SELECT coalesce(max(orden), 0) + 1, 'A', %s, %s, %s FROM bm.usa_videos "

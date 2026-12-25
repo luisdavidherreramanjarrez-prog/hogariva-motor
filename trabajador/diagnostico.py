@@ -75,7 +75,7 @@ def armar(db):
          "publicados": _seguro(lambda: filas("SELECT producto, to_char(publicado AT TIME ZONE 'America/New_York', 'DD HH24:MI'), estado FROM bm.usa_videos WHERE publicado IS NOT NULL ORDER BY publicado DESC LIMIT 6")),
          "tareas_3h": _seguro(lambda: filas("SELECT tipo, estado::text, count(*), max(left(coalesce(resultado->>'error', resultado->>'nota', ''), 200)) FROM bm.tareas WHERE creada > now() - interval '3 hours' GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 45")),
          "subir": _seguro(lambda: filas("SELECT left(resultado->>'problemas', 900) FROM bm.tareas WHERE tipo='usa_subir' AND resultado ? 'problemas' ORDER BY creada DESC LIMIT 1")),
-         "si_sin_salir": _seguro(lambda: filas("SELECT v.producto, p.handle, p.datos->>'archivado', v.igual_motivo FROM bm.usa_videos v LEFT JOIN bm.usa_productos p ON p.producto=v.producto WHERE v.estado='pendiente' AND v.igual='si' LIMIT 8")),
+         "si_sin_salir": _seguro(lambda: filas("SELECT v.producto, v.orden, v.video, p.datos->>'archivado', p.datos->>'agotado' FROM bm.usa_videos v LEFT JOIN bm.usa_productos p ON p.producto=v.producto WHERE v.estado='pendiente' AND v.igual='si' ORDER BY v.orden, v.id LIMIT 30")),
          "corriendo": _seguro(corriendo),
          "memoria_mb": _seguro(lambda: {k: open(f"/sys/fs/cgroup/memory.{k}").read().strip()[:140].replace("\n", " ") for k in ("current", "max", "events") if Path(f"/sys/fs/cgroup/memory.{k}").exists()}),
          "en_fila": _seguro(lambda: filas("SELECT tipo, estado::text, round(extract(epoch FROM now() - creada) / 60)::int FROM bm.tareas WHERE estado::text IN ('pendiente', 'en_curso') ORDER BY creada LIMIT 25")),

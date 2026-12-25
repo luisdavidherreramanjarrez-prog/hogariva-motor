@@ -369,6 +369,7 @@ def test_musica_no_es_otro_idioma(db, monkeypatch):
             preparar.IDIOMA.update(ultimo=idioma, voz=voz)
             return [{"t": "x"}] * 9
         monkeypatch.setattr(preparar, "transcribir_groq", oye)
+        monkeypatch.setattr(preparar, "transcribir", oye)
         assert eu.idioma_audio({"url": "u"}) == espera
     _cj(db, [P(1), P(2)])
     db.execute("UPDATE bm.album_cj SET enviado=now()")
