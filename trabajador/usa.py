@@ -316,7 +316,7 @@ def fusionar(db):
         if a and b and a[0] != b[0]:
             db.execute("INSERT INTO bm.usa_alias (producto, destino, motivo) VALUES (%s,%s,'repetido') ON CONFLICT DO NOTHING",
                        (a[0], b[0]))
-    return len(db.execute("UPDATE bm.usa_videos v SET producto = a.destino FROM bm.usa_alias a "
+    return len(db.execute("UPDATE bm.usa_videos v SET producto = a.destino, igual = NULL, igual_firma = NULL FROM bm.usa_alias a "
                           "WHERE v.producto = a.producto AND v.estado = 'pendiente' RETURNING v.id").fetchall())
 
 
@@ -378,6 +378,14 @@ def sincronizar(db, tok=None):
     return n
 
 
+def del_mismo_video(db, r, duenos):
+    """Posición en `duenos` del producto de la tienda que ya tiene en la fila un video comprobado de este; None si ninguno."""
+    urls = [v["url"] for v in r.get("videos") or [] if isinstance(v, dict) and v.get("igual") == "si" and v.get("url")]
+    f = db.execute("SELECT producto FROM bm.usa_videos WHERE video = ANY(%s) AND producto = ANY(%s) AND igual = 'si' AND producto <> %s ORDER BY id LIMIT 1",
+                   (urls, duenos, r["producto"])).fetchone()
+    return duenos.index(f[0]) if f else None
+
+
 def subir():
     """Crea en Shopify los productos del ensayo que todavía no están. Devuelve las notas."""
     from trabajador import avisar, ensayo_usa, finanzas, publicar_tienda
@@ -413,10 +421,12 @@ def subir():
             fotos_a = [f["originalSource"] for f in a["entrada"].get("files") or []]
             h = huella(fotos_a[0]) if fotos_a else None
             igual = next((i for i, (x, p) in enumerate(vistos) if (pid and pid == p) or parecidas(h, x)), None)
+            if igual is None:   # 24-dic (Luis: "si se repite el producto, agrega el video al anterior"): mismo video ganador = mismo producto
+                igual = del_mismo_video(db, r, duenos)
             if igual is not None:
                 # 21-dic (Luis): "que no vuelva a pasar" → no se crea; sus videos van al que ya está, sin desordenar
                 n = unir(db, r["producto"], duenos[igual], "repetido al subir")
-                notas.append(f"{r['producto']}: ya estaba en la tienda (misma foto o mismo proveedor) → no lo dupliqué; "
+                notas.append(f"{r['producto']}: ya estaba en la tienda (misma foto, mismo proveedor o mismo video) → no lo dupliqué; "
                              f"sus {n} video(s) pasaron al que ya está")
                 continue
             existe = publicar_tienda.ya_existe(finanzas.gql, tok, a["entrada"]["title"], "")
