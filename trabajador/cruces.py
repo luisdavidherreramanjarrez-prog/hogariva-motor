@@ -464,6 +464,20 @@ def soltar(db):
     return len(db.execute("UPDATE bm.album_cj SET enviado=NULL WHERE id = ANY(%s) AND estado='' RETURNING 1", (list(ids),)).fetchall())
 
 
+def soltar_idioma(db):
+    """Una sola vez (24-dic): vuelven los que cayeron por "habla en otro idioma" cuando era solo música."""
+    if not db.execute("INSERT INTO bm.album_avance (tipo, lado) VALUES ('idioma-24dic', 'nota') ON CONFLICT DO NOTHING RETURNING 1").fetchone():
+        return 0
+    ids = set()
+    for (v,) in db.execute("SELECT version FROM bm.ensayo_shop WHERE clave='__album__'").fetchall():
+        d = {c: _j(x) for c, x in db.execute("SELECT clave, datos FROM bm.ensayo_shop WHERE version=%s", (v,)).fetchall()}
+        for p in d.get("__productos__") or []:
+            x = d.get(p["nombre"]) or {}
+            if not x.get("valido") and any(str(z.get("motivo") or "").startswith("habla en otro idioma") for z in x.get("videos") or []):
+                ids.add(str(p["id"]))
+    return len(db.execute("UPDATE bm.album_cj SET enviado=NULL WHERE id = ANY(%s) AND estado='' RETURNING 1", (list(ids),)).fetchall())
+
+
 def aclarar(db, hasta, mirar=None, bajar=None, maximo=DUDAS):
     """Las parejas dudosas se miran otra vez, solas y en grande: quedan en sí o en no. Con dudas llegaban al examen productos que no eran (un mismo video
     salía con ganchos, sábanas y edredones). (miradas, cuántas eran iguales)."""
@@ -549,6 +563,12 @@ def cuantos(db):
     return db.execute(f"SELECT count(*) FROM ({LISTO}) z").fetchone()[0]
 
 
+def cuantos_directos(db):
+    """Los listos que además tienen su propia publicación en TikTok Shop. Son los que deciden cuándo parar: 66 del método viejo, casi todos de otro
+    modelo, tuvieron detenido el camino directo toda la tarde (24-dic)."""
+    return db.execute(f"SELECT count(*) FROM ({LISTO}) z WHERE EXISTS (SELECT 1 FROM bm.cruces x JOIN bm.album_tt t ON t.id=x.tt WHERE x.cj=z.cj AND t.clase='p' AND x.igual='igual')").fetchone()[0]
+
+
 def _con_que(db, cj):
     fs = db.execute("SELECT t.clase, t.datos, x.igual FROM bm.cruces x JOIN bm.album_tt t ON t.id=x.tt WHERE x.cj=%s AND x.igual<>'no' ORDER BY t.vistas DESC", (cj,)).fetchall()
     return [_j(d) for c, d, i in fs if c == "p" and i == "igual"][:5], [_j(d) for c, d, i in fs if c == "v" and i == "igual"][:15]
@@ -559,7 +579,10 @@ def listos(db, filtrar=None, maximo=LOTE):
     aparezca OTRO video u otra publicación del mismo producto."""
     from trabajador import busqueda_exacta as be, ensayo_usa as eu
     ids = [r[0] for r in db.execute(LISTO).fetchall()]
-    ps = sorted((_j(d) for (d,) in db.execute("SELECT datos FROM bm.album_cj WHERE id = ANY(%s)", (ids,)).fetchall()), key=be.turno_de)[:maximo]
+    # 24-dic (Luis: "en TikTok Shop te dicen el producto del video"): primero los que tienen SU publicación en TikTok Shop; sus videos son de ese producto.
+    # Los que salieron solo de comparar portadas caían casi la mitad por ser otro modelo
+    directos = {c for (c,) in db.execute("SELECT DISTINCT x.cj FROM bm.cruces x JOIN bm.album_tt t ON t.id=x.tt WHERE t.clase='p' AND x.igual='igual' AND x.cj = ANY(%s)", (ids,)).fetchall()}
+    ps = sorted((_j(d) for (d,) in db.execute("SELECT datos FROM bm.album_cj WHERE id = ANY(%s)", (ids,)).fetchall()), key=lambda p: (p["id"] not in directos, be.turno_de(p)))[:maximo]
     if not ps:
         return []
     if filtrar is None:
@@ -618,7 +641,7 @@ def estado(db):
             "publicaciones_guardadas": f("SELECT count(*) FROM bm.album_tt WHERE clase='p'"), "parejas_miradas": f("SELECT count(*) FROM bm.cruces"),
             "cruces_encontrados": f("SELECT count(*) FROM bm.cruces WHERE igual<>'no'"), "productos_con_cruce": f("SELECT count(DISTINCT cj) FROM bm.cruces WHERE igual<>'no'"),
             "llegan_en_7_dias": f("SELECT count(*) FROM bm.album_cj WHERE envio"), "miradas_hoy": miradas_hoy(db), "por_mirar": f("SELECT count(*) FROM bm.album_tt WHERE mirado IS NULL AND vecs IS NOT NULL"),
-            "buscados_directo": f("SELECT count(*) FROM bm.album_avance WHERE lado='dir'"), "dudosas": f("SELECT count(*) FROM bm.cruces WHERE igual='probable'"), "listos_esperando_revision": cuantos(db), "se_detiene_con": META_CRUCES}
+            "buscados_directo": f("SELECT count(*) FROM bm.album_avance WHERE lado='dir'"), "dudosas": f("SELECT count(*) FROM bm.cruces WHERE igual='probable'"), "listos_esperando_revision": cuantos(db), "listos_con_publicacion": cuantos_directos(db), "se_detiene_con": META_CRUCES}
 
 
 def devolver(db):
@@ -639,8 +662,8 @@ def devolver(db):
 def _alto(db):
     """Por qué no hace falta seguir buscando, o ""."""
     from trabajador import busqueda_exacta as be, ensayo_usa as eu
-    n = cuantos(db)   # solo cuentan los que ya tienen el envío confirmado
-    if n >= META_CRUCES:
+    n = cuantos_directos(db)   # solo cuentan los que ya tienen el envío confirmado
+    if n >= META_CRUCES or cuantos(db) >= 5 * META_CRUCES:
         return f"{n} productos con cruce guardados: me detengo hasta que la búsqueda los use"
     return "la fila está llena: me detengo" if be.videos_por_delante(db) >= be.META_DIAS * eu.POR_DIA_REAL else ""
 
@@ -653,6 +676,7 @@ def vuelta(db):
     devolver(db)
     soltar(db)
     rescatar(db)
+    soltar_idioma(db)
     comprobar_envio(db, time.time() + 240)
     r = {"videos_sumados": sumar_videos(db), "miradas": 0, "cruces": 0}
     if _alto(db):

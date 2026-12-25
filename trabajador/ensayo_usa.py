@@ -169,14 +169,19 @@ def idioma_audio(v):
     with tempfile.NamedTemporaryFile(suffix=".mp4") as f:
         f.write(mp4)
         f.flush()
-        preparar.IDIOMA["ultimo"] = None
+        preparar.IDIOMA["ultimo"] = preparar.IDIOMA["voz"] = None
         palabras = preparar.transcribir_groq(f.name, detectar=True)
     if palabras is None:
         return None
     v["voz"] = " ".join(str(p.get("t") or "") for p in palabras if isinstance(p, dict))[:2000]
     if len(palabras) < 5:
         return "sin_voz"
-    return "ingles" if preparar.IDIOMA["ultimo"] in ("english", "en") else "otro"
+    if preparar.IDIOMA["ultimo"] in ("english", "en"):
+        return "ingles"
+    if preparar.IDIOMA.get("voz") is False:   # 24-dic: música o ruido que Whisper tomó por "otro idioma": tumbó un zapatero de 1,4 millones de vistas
+        v["voz"] = ""
+        return "sin_voz"
+    return "otro"
 
 
 # ---------- 1. productos ----------

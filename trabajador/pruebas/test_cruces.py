@@ -78,7 +78,7 @@ def test_cruza_guarda_y_no_repite(db):
     assert cr.expandir(db, time.time() + 60, videos_de=lambda u, reg: 1 / 0) == 0 and pedidas == ["s2"]      # y se paga una sola vez
     assert cr.cuantos(db) == 3
     ps = cr.listos(db, filtrar=lambda xs: [{**x, "nombre": "rack", "en": "rack"} for x in xs])
-    assert [(p["id"], p["nombre"], len(p["hermanos_tipo"]), len(p["videos_tipo"])) for p in ps] == [("cj:1", "rack", 0, 1), ("cj:2", "rack bis", 0, 1), ("cj:3", "rack bis bis", 0, 2)]
+    assert [(p["id"], p["nombre"], len(p["hermanos_tipo"]), len(p["videos_tipo"])) for p in ps] == [("cj:2", "rack", 0, 1), ("cj:1", "rack bis", 0, 1), ("cj:3", "rack bis bis", 0, 2)]
     assert cr.cuantos(db) == 0           # ya se entregaron: no vuelven…
     assert _tt(db, [], [V(5, 3), V(6, 1)]) == 2 and CRUZAR(db)[1] == 2
     assert cr.cuantos(db) == 2           # …hasta que aparecen con OTRO video
@@ -124,6 +124,9 @@ def test_se_detiene_en_la_meta_y_la_busqueda_usa_los_cruces(db, monkeypatch):
             db.execute("INSERT INTO bm.album_tt (id, clase, url, vistas, datos) VALUES (%s,'v',%s,9,%s)", (f"v:{i}{k}", f"https://t/v{i}{k}", __import__("json").dumps(V(i * 10 + k))))
             db.execute("INSERT INTO bm.cruces (cj, tt, igual) VALUES (%s,%s,'igual')", (f"cj:{i}", f"v:{i}{k}"))
     cr.comprobar_envio(db, time.time() + 60, llega=lambda pid: "2-7")
+    assert cr._alto(db) == ""     # tres listos sin publicación propia no detienen la búsqueda directa
+    db.execute("INSERT INTO bm.album_tt (id, clase, url, vistas, datos) VALUES ('p:0','p','s0',900,'{}')")
+    db.execute("INSERT INTO bm.cruces (cj, tt, igual) VALUES ('cj:0','p:0','igual')")
     assert "me detengo" in cr.vuelta(db)["nota"]
     assert not cr.manda(db)   # con pocos productos en el álbum, la búsqueda sigue como antes
     monkeypatch.setattr(cr, "manda", lambda db: True)
@@ -349,3 +352,36 @@ def test_rescata_los_que_cayeron_por_pedir_mas_videos(db):
     ps = cr.listos(db, filtrar=lambda xs: [{**x, "nombre": x["titulo"], "en": x["titulo"]} for x in xs])
     assert {p["id"] for p in ps} == {"cj:1", "cj:2"} and all(p["videos_tipo"][0]["play_count"] >= 90_000 for p in ps)
     db.execute("DELETE FROM bm.ensayo_shop WHERE version='x20261224000000b'")
+
+
+def test_musica_no_es_otro_idioma(db, monkeypatch):
+    import json
+    from contenido import preparar
+    from trabajador import ensayo_usa as eu, simulacro
+    seg = lambda *xs: [{"no_speech_prob": a, "avg_logprob": b} for a, b in xs]
+    assert preparar.hay_voz(seg((0.16, -0.44))) and preparar.hay_voz(seg((0.02, -0.35))) and preparar.hay_voz([]) is None
+    assert not preparar.hay_voz(seg((0.35, -1.67))) and not preparar.hay_voz(seg((0.76, -0.9)))
+    monkeypatch.setattr(simulacro, "_mp4", lambda u: b"v")
+    for voz, idioma, espera in ((False, "javanese", "sin_voz"), (True, "hindi", "otro"), (None, "hindi", "otro"), (False, "english", "ingles")):
+        def oye(f, detectar=False, voz=voz, idioma=idioma):
+            preparar.IDIOMA.update(ultimo=idioma, voz=voz)
+            return [{"t": "x"}] * 9
+        monkeypatch.setattr(preparar, "transcribir_groq", oye)
+        assert eu.idioma_audio({"url": "u"}) == espera
+    _cj(db, [P(1), P(2)])
+    db.execute("UPDATE bm.album_cj SET enviado=now()")
+    pon = lambda c, d: db.execute("INSERT INTO bm.ensayo_shop (version, clave, orden, datos) VALUES ('x20990707000000b',%s,0,%s)", (c, json.dumps(d)))
+    pon("__album__", {}), pon("__productos__", [{"id": "cj:1", "nombre": "a"}, {"id": "cj:2", "nombre": "b"}])
+    pon("a", {"videos": [{"motivo": "habla en otro idioma"}]}), pon("b", {"videos": [{"motivo": "nota 50"}]})
+    assert cr.soltar_idioma(db) == 1 and cr.soltar_idioma(db) == 0
+
+
+def test_van_primero_los_que_tienen_su_publicacion_en_tiktok_shop(db):
+    import json
+    for i in (1, 2, 3):
+        db.execute("INSERT INTO bm.album_cj (id, tipo, img, datos, envio) VALUES (%s,'t','i',%s,true)", (f"cj:{i}", json.dumps(P(i))))
+        db.execute("INSERT INTO bm.album_tt (id, clase, url, vistas, datos) VALUES (%s,'v',%s,90000,%s)", (f"v:{i}", f"https://t/v{i}", json.dumps(V(i))))
+        db.execute("INSERT INTO bm.cruces (cj, tt, igual) VALUES (%s,%s,'igual')", (f"cj:{i}", f"v:{i}"))
+    db.execute("INSERT INTO bm.album_tt (id, clase, url, vistas, datos) VALUES ('p:3','p','s3',900,'{}')")
+    db.execute("INSERT INTO bm.cruces (cj, tt, igual) VALUES ('cj:3','p:3','igual')")
+    assert [p["id"] for p in cr.listos(db, filtrar=lambda xs: [{**x, "nombre": x["titulo"]} for x in xs], maximo=2)][0] == "cj:3"
