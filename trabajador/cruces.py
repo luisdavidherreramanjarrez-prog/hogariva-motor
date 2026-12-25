@@ -464,6 +464,20 @@ def soltar(db):
     return len(db.execute("UPDATE bm.album_cj SET enviado=NULL WHERE id = ANY(%s) AND estado='' RETURNING 1", (list(ids),)).fetchall())
 
 
+def soltar_idioma(db):
+    """Una sola vez (24-dic): vuelven los que cayeron por "habla en otro idioma" cuando era solo música."""
+    if not db.execute("INSERT INTO bm.album_avance (tipo, lado) VALUES ('idioma-24dic', 'nota') ON CONFLICT DO NOTHING RETURNING 1").fetchone():
+        return 0
+    ids = set()
+    for (v,) in db.execute("SELECT version FROM bm.ensayo_shop WHERE clave='__album__'").fetchall():
+        d = {c: _j(x) for c, x in db.execute("SELECT clave, datos FROM bm.ensayo_shop WHERE version=%s", (v,)).fetchall()}
+        for p in d.get("__productos__") or []:
+            x = d.get(p["nombre"]) or {}
+            if not x.get("valido") and any(str(z.get("motivo") or "").startswith("habla en otro idioma") for z in x.get("videos") or []):
+                ids.add(str(p["id"]))
+    return len(db.execute("UPDATE bm.album_cj SET enviado=NULL WHERE id = ANY(%s) AND estado='' RETURNING 1", (list(ids),)).fetchall())
+
+
 def aclarar(db, hasta, mirar=None, bajar=None, maximo=DUDAS):
     """Las parejas dudosas se miran otra vez, solas y en grande: quedan en sí o en no. Con dudas llegaban al examen productos que no eran (un mismo video
     salía con ganchos, sábanas y edredones). (miradas, cuántas eran iguales)."""
@@ -653,6 +667,7 @@ def vuelta(db):
     devolver(db)
     soltar(db)
     rescatar(db)
+    soltar_idioma(db)
     comprobar_envio(db, time.time() + 240)
     r = {"videos_sumados": sumar_videos(db), "miradas": 0, "cruces": 0}
     if _alto(db):

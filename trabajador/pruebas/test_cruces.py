@@ -349,3 +349,25 @@ def test_rescata_los_que_cayeron_por_pedir_mas_videos(db):
     ps = cr.listos(db, filtrar=lambda xs: [{**x, "nombre": x["titulo"], "en": x["titulo"]} for x in xs])
     assert {p["id"] for p in ps} == {"cj:1", "cj:2"} and all(p["videos_tipo"][0]["play_count"] >= 90_000 for p in ps)
     db.execute("DELETE FROM bm.ensayo_shop WHERE version='x20261224000000b'")
+
+
+def test_musica_no_es_otro_idioma(db, monkeypatch):
+    import json
+    from contenido import preparar
+    from trabajador import ensayo_usa as eu, simulacro
+    seg = lambda *xs: [{"no_speech_prob": a, "avg_logprob": b} for a, b in xs]
+    assert preparar.hay_voz(seg((0.16, -0.44))) and preparar.hay_voz(seg((0.02, -0.35))) and preparar.hay_voz([]) is None
+    assert not preparar.hay_voz(seg((0.35, -1.67))) and not preparar.hay_voz(seg((0.76, -0.9)))
+    monkeypatch.setattr(simulacro, "_mp4", lambda u: b"v")
+    for voz, idioma, espera in ((False, "javanese", "sin_voz"), (True, "hindi", "otro"), (None, "hindi", "otro"), (False, "english", "ingles")):
+        def oye(f, detectar=False, voz=voz, idioma=idioma):
+            preparar.IDIOMA.update(ultimo=idioma, voz=voz)
+            return [{"t": "x"}] * 9
+        monkeypatch.setattr(preparar, "transcribir_groq", oye)
+        assert eu.idioma_audio({"url": "u"}) == espera
+    _cj(db, [P(1), P(2)])
+    db.execute("UPDATE bm.album_cj SET enviado=now()")
+    pon = lambda c, d: db.execute("INSERT INTO bm.ensayo_shop (version, clave, orden, datos) VALUES ('x20990707000000b',%s,0,%s)", (c, json.dumps(d)))
+    pon("__album__", {}), pon("__productos__", [{"id": "cj:1", "nombre": "a"}, {"id": "cj:2", "nombre": "b"}])
+    pon("a", {"videos": [{"motivo": "habla en otro idioma"}]}), pon("b", {"videos": [{"motivo": "nota 50"}]})
+    assert cr.soltar_idioma(db) == 1 and cr.soltar_idioma(db) == 0
