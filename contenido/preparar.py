@@ -99,6 +99,7 @@ def transcribir_groq(video, detectar=False):
                               data={"model": modelo, **({} if detectar else {"language": "es"}),
                                     "response_format": "verbose_json", "timestamp_granularities[]": ["word", "segment"]}, timeout=120)
             if r.status_code != 200:
+                print(f"  oído ({modelo}): HTTP {r.status_code} {r.text[:120]}", flush=True)
                 continue
             IDIOMA["ultimo"] = str(r.json().get("language") or "").lower() or None
             IDIOMA["voz"] = hay_voz(r.json().get("segments"))
@@ -150,6 +151,8 @@ def transcribir(video, detectar=False):
                                          vad_filter=True, beam_size=5)
     if detectar:
         IDIOMA["ultimo"] = {"es": "spanish", "en": "english"}.get(getattr(inf_w, "language", None), getattr(inf_w, "language", None))
+        segmentos = list(segmentos)
+        IDIOMA["voz"] = hay_voz([{"no_speech_prob": s.no_speech_prob, "avg_logprob": s.avg_logprob} for s in segmentos])
     palabras = []
     for s in segmentos:
         for p in s.words or []:

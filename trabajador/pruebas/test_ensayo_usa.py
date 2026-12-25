@@ -320,3 +320,34 @@ def test_poco_stock_no_entra_ni_gasta_en_videos(monkeypatch):
     """21-dic (Luis: "no podemos tener stock tan bajo"): con menos de 50 unidades el producto no entra."""
     r, _ = _probar_con(monkeypatch, [], stock=20)
     assert r["valido"] is False and "20 unidades" in r["motivo"] and r["videos_total"] == 0
+
+
+def test_si_el_oido_gratis_no_contesta_entra_el_del_servidor(monkeypatch):
+    from contenido import preparar
+    from trabajador import ensayo_usa as eu, simulacro
+    monkeypatch.setattr(simulacro, "_mp4", lambda u: b"v")
+    monkeypatch.setattr(preparar, "transcribir_groq", lambda f, detectar=False: None)
+
+    def local(f, detectar=False):
+        preparar.IDIOMA.update(ultimo="english", voz=True)
+        return [{"t": "hi"}] * 9
+    monkeypatch.setattr(preparar, "transcribir", local)
+    assert eu.idioma_audio({"url": "u"}) == "ingles"
+    monkeypatch.setattr(preparar, "transcribir", lambda *a, **k: 1 / 0)
+    assert eu.idioma_audio({"url": "u"}) is None
+
+
+def test_para_darlo_por_musica_coinciden_los_dos_oidos(monkeypatch):
+    from contenido import preparar
+    from trabajador import ensayo_usa as eu, simulacro
+    monkeypatch.setattr(simulacro, "_mp4", lambda u: b"v")
+
+    def oye(idioma, voz, n=9):
+        def f(archivo, detectar=False):
+            preparar.IDIOMA.update(ultimo=idioma, voz=voz)
+            return [{"t": "x"}] * n
+        return f
+    monkeypatch.setattr(preparar, "transcribir_groq", oye("hindi", False))
+    for local, espera in ((oye("hi", True), "otro"), (oye("jw", False), "sin_voz"), (oye("english", True), "ingles"), (oye("hi", None, 0), "sin_voz"), (lambda *a, **k: 1 / 0, "otro")):
+        monkeypatch.setattr(preparar, "transcribir", local)
+        assert eu.idioma_audio({"url": "u"}) == espera

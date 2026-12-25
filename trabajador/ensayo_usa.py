@@ -158,6 +158,18 @@ def descripcion_no_inglesa(texto):
     return max(es, pt) > en and max(es, pt) >= 2
 
 
+def _oir_local(preparar, archivo):
+    """El transcriptor del propio servidor, sin límite. Uno a la vez: ocupa memoria. None si tampoco se puede."""
+    try:
+        import fcntl
+        with open("/tmp/.oido_local", "a") as turno:
+            fcntl.flock(turno, fcntl.LOCK_EX)
+            return preparar.transcribir(archivo, detectar=True)
+    except Exception as e:
+        print("oído local:", str(e)[:120], flush=True)
+        return None
+
+
 def idioma_audio(v):
     """'ingles', 'sin_voz' u 'otro' (None si no se pudo escuchar)."""
     import tempfile
@@ -171,6 +183,16 @@ def idioma_audio(v):
         f.flush()
         preparar.IDIOMA["ultimo"] = preparar.IDIOMA["voz"] = None
         palabras = preparar.transcribir_groq(f.name, detectar=True)
+        if palabras is None:   # 24-dic: 15 videos quedaron en "no se pudo escuchar" porque el oído gratis tiene tope por hora: entra el del servidor
+            palabras = _oir_local(preparar, f.name)
+        elif len(palabras) >= 5 and preparar.IDIOMA["ultimo"] not in ("english", "en") and preparar.IDIOMA.get("voz") is False:
+            # 24-dic: el rápido dudó de un video que sí hablaba hindi y pasó por "música". Para darlo por música tienen que coincidir los dos oídos
+            idioma = preparar.IDIOMA["ultimo"]
+            otra = _oir_local(preparar, f.name)
+            if otra is None:
+                preparar.IDIOMA.update(ultimo=idioma, voz=True)
+            else:
+                palabras = otra
     if palabras is None:
         return None
     v["voz"] = " ".join(str(p.get("t") or "") for p in palabras if isinstance(p, dict))[:2000]
