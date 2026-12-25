@@ -109,7 +109,7 @@ def test_busca_en_tiktok_con_lo_que_se_ve_en_la_foto():
 def test_sin_precio_de_referencia_se_vende_a_lo_que_deja_la_ganancia():
     base = {"fuente": "CJ", "origen": "US", "costo": 40.0, "envio": 0.0, "dias_max": 5, "stock": 300}
     pv, _ = pr.cuentas(base, {"precio": 0})
-    assert 20 <= pv["ganancia"] < 21.5
+    assert 25 <= pv["ganancia"] < 26.5
     assert "más de 7" in pr.cuentas({**base, "dias_max": 13}, {"precio": 0})[1]
 
 

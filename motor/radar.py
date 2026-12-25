@@ -75,8 +75,15 @@ def cj_token():
     guardada = turnos.leer("cj", 6)
     if guardada:
         return guardada
-    r = requests.post(CJ + "/authentication/getAccessToken", json={"apiKey": CJ_KEY}, timeout=30).json()
-    tok = (r.get("data") or {}).get("accessToken")
+    for n in range(4):   # 24-dic: con varios procesos a la vez CJ contesta "demasiadas consultas" y la búsqueda se quedaba sin proveedor
+        turnos.esperar("cj")
+        r = requests.post(CJ + "/authentication/getAccessToken", json={"apiKey": CJ_KEY}, timeout=30).json()
+        tok = (r.get("data") or {}).get("accessToken")
+        if tok or not re.search(r"too many|qps", str(r.get("message") or ""), re.I):
+            break
+        time.sleep(3 + 3 * n)
+        if turnos.leer("cj", 6):   # otro proceso ya la consiguió
+            return turnos.leer("cj", 6)
     if not tok:
         raise SystemExit("CJ no conectó: " + str(r.get("message")))
     try:

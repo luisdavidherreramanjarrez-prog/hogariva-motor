@@ -38,6 +38,7 @@ def test_arma_el_resumen_completo():
     db.execute("DELETE FROM bm.ensayo_shop WHERE version=%s", (v,))
     pon("__productos__", [1]), pon("p", {"titulo": "Rack", "paso": "proveedor", "motivo": "sin proveedor: no contestó", "proveedor": {"ok": False, "motivo": "no contestó"}, "videos": [{"url": "https://t/1", "vistas": 70000, "motivo": "nota 61"}]})
     d = dg.armar(db)
+    assert not [k for k, x in d.items() if isinstance(x, dict) and 'error' in x and not k.startswith('log_')], d
     db.execute("DELETE FROM bm.ensayo_shop WHERE version=%s", (v,))
     p = d["busquedas"][0]["productos"][0]
     assert p["motivo"] == "sin proveedor: no contestó" and p["videos"][0]["v"] == 70000

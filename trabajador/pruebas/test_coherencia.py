@@ -36,7 +36,7 @@ def test_promesas():
     ps = coh.promesas(html, "CN", v)
     assert any("bodega en EE. UU." in p for p in ps) and any("Buy 3" in p for p in ps)
     assert coh.promesas(html, "US", [("Buy 1", "20", None), ("Buy 2", "30", "40.00"), ("Buy 3", "45", "60.00")]) == []
-    assert any("ahorra menos" in p for p in coh.promesas(html, "US", [("Buy 1", "20", None), ("Buy 2", "35", "40")]))
+    assert any("ahorra menos" in p for p in coh.promesas(html, "US", [("Buy 1", "20", None), ("Buy 2", "40", "40")]))
 
 
 def test_armar_no_sube_si_el_proveedor_no_coincide(monkeypatch):

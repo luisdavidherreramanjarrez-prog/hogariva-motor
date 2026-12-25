@@ -41,7 +41,7 @@ OBREROS = int(os.environ.get("BUSQUEDA_OBREROS", "3"))   # productos que se revi
 MAX_PRODUCTOS = 400       # mirar un producto es gratis hasta que tiene proveedor; solo ahí empieza a gastar créditos
 QUIERO_VIDEOS = 12        # con menos de estos ganadores se buscan más videos del mismo producto
 CREDITOS_CORRIDA = 3000   # tope por corrida
-CREDITOS_DIA = int(os.environ.get("BUSQUEDA_CREDITOS_DIA", "600"))
+CREDITOS_DIA = int(os.environ.get("BUSQUEDA_CREDITOS_DIA", "2000"))   # 24-dic: con 600 (y 24 de más por corrida) el examen paró a las 5 p. m. con 15 productos listos y 23.264 créditos
 CREDITOS_MIN = int(os.environ.get("BUSQUEDA_CREDITOS_MIN", "1500"))   # reserva que nunca se toca
 CANDADO = 771225
 OLVIDO_DIAS = 21          # un producto ya revisado se puede volver a mirar después (aparecen proveedores y videos nuevos)
@@ -79,6 +79,8 @@ def en_cj(p, tok, por_imagen=None, por_nombre=None, bajar=None, comparar=None):
 PROMPT_CUAL = """The VIDEO frames show one product being used. A supplier sells the numbered variants below (image and name).
 Which variant is EXACTLY the item in the video? Same shape and design, same color, same material, same number of tiers/shelves/drawers/parts,
 same size class. "Similar" is not enough. Count the parts one by one.
+Some variants may be the SAME item in several sizes (bed sizes, cm or inches): a video seldom shows which size it is. Never answer null only because
+the size is unclear: if the design, color, material and parts are exactly the same, choose the size that looks closest (Queen for bedding if you cannot tell).
 {lista}
 Answer ONLY JSON: {{"n": number or null, "motivo": "in Spanish, max 14 words"}}. null if none is exactly it."""
 
@@ -89,18 +91,31 @@ def _mirar(p, b):
     return ia.ver_json(p, b, max_tokens=500, gemini=list(dict.fromkeys(["gemini-3.1-flash-lite", "gemini-flash-lite-latest", "gemma-4-31b-it"] + ia.GEMINI_VISION)))
 
 
+SIN_VER = "no se pudo comprobar: la IA no contestó"
+TALLAS = re.compile(r"\d+([.,]\d+)?\s*[x*×]\s*\d+([.,]\d+)?(\s*[x*×]\s*\d+([.,]\d+)?)?\s*(cm|mm|inches|inch|in|ft)?|\d+([.,]\d+)?\s*(cm|mm|inches|inch|in|ft|\")|"
+                    r"\b(california|cal|twin|full|queen|king|double|single|xx?l|x-?large|x-?small|extra|large|medium|small|size|[smlqkft])\b", re.I)
+
+
+def _modelo(v):
+    """La variante sin su talla: "450g Queen 60x80in" y "450g Twin 39x75in" son el mismo producto; "Black-3PCS" y "Black" no."""
+    t = str(v.get("variantKey") or v.get("variantNameEn") or "").lower()
+    return _unidades(v), re.sub(r"[^a-z0-9]+", " ", TALLAS.sub(" ", t)).strip()
+
+
 def variante_del_video(mp4, variantes, imgs, ver=None):
     """Número (0..) de la variante que sale en el video, o None."""
     from trabajador import video_igual
     import ojos
     hs = video_igual.hojas(mp4) if mp4 else []
     if not hs:
-        return None, "no pude ver el video"
+        return None, "no se pudo comprobar: el video no abrió"
     lista = "\n".join(f"{i}. {str(v.get('variantKey') or '')[:80]}" for i, v in enumerate(variantes, 1))
     b = [x for i, h in enumerate(hs, 1) for x in (f"VIDEO frames, sheet {i}:", h)]
     b += [x for i, im in enumerate(imgs, 1) if im for x in (f"Variant {i}:", ojos._jpg(ojos._img(im), 420, 82))]
     try:
         o = (ver or _mirar)(PROMPT_CUAL.format(lista=lista), b)
+        if not isinstance(o, dict) or "n" not in o:   # 24-dic: el silencio de la IA se anotaba como "ninguna es la del video" y botaba el producto
+            return None, SIN_VER
         n = int(o["n"]) - 1
         return (n, str(o.get("motivo") or "")) if 0 <= n < len(variantes) else (None, "respuesta sin sentido")
     except Exception:
@@ -123,14 +138,20 @@ def elegir_con_videos(ops, ganadores, p, tok, bajar, mp4_de, cerrar, ver=None, m
         imgs = [bajar(v["variantImage"]) for v in vs]
         votos = {}
         for i, v in enumerate(ganadores):
-            if len(ganadores) - i + max([len(x) for x in votos.values()] + [0]) < minimo:
+            juntos = {}
+            for n, x in votos.items():
+                juntos[_modelo(vs[n])] = juntos.get(_modelo(vs[n]), 0) + len(x)
+            if len(ganadores) - i + max([*juntos.values(), 0]) < minimo:
                 break  # ya no alcanza: no gastar más IA en este proveedor
             n, motivo = variante_del_video(mp4_de(v["url"]), vs, imgs, ver)
             if n is None:
                 v["otra"] = motivo
             else:
                 votos.setdefault(n, []).append(v)
-        for n, suyos in sorted(votos.items(), key=lambda x: (-len(x[1]), _unidades(vs[x[0]]))):
+        grupos = {}   # dos videos del mismo modelo en tallas distintas son votos para el mismo producto; manda la talla más votada
+        for n, suyos in sorted(votos.items(), key=lambda x: -len(x[1])):
+            grupos.setdefault(_modelo(vs[n]), [n, []])[1].extend(suyos)
+        for n, suyos in sorted(((n, x) for n, x in grupos.values()), key=lambda x: (-len(x[1]), _unidades(vs[x[0]]))):
             if len(suyos) < minimo or (mejor and len(suyos) <= len(mejor["videos"])):
                 break
             pv, motivo = cerrar(op, vs[n])
@@ -140,6 +161,8 @@ def elegir_con_videos(ops, ganadores, p, tok, bajar, mp4_de, cerrar, ver=None, m
             porque = f"el producto exacto está en el proveedor, pero {motivo}"
         if mejor and 2 * len(mejor["videos"]) >= len(ganadores):
             break
+    if not mejor and porque.startswith("ningún") and any(str(v.get("otra") or "").startswith("no se pudo") for v in ganadores):
+        porque = SIN_VER   # no saber no es lo mismo que "no es": vuelve a mirarse
     return mejor, "" if mejor else porque
 
 
@@ -451,6 +474,8 @@ def probar(p, tok, version="x", f=None, anotar=None):
         anotar("video_manda", p["titulo"][:80], bool(e))
     if not e:
         r["proveedor"]["motivo"] = motivo
+        if motivo.startswith("no se pudo"):
+            r["reintentar"] = motivo
         return cerrar(motivo, "cuentas" if "está en el proveedor" in motivo else "variante")
     pv = r["proveedor"] = e["pv"]
     r["pasos"].append(f"variante de los videos: {pv['variante'][:60]}")
@@ -460,7 +485,7 @@ def probar(p, tok, version="x", f=None, anotar=None):
         if v["url"] in votaron:  # 1.ª mirada: entre todas las variantes eligió esta. 2.ª: el juicio estricto, parte por parte
             v["igual"], v["por_que"] = f["juzgar"](f["mp4"](v["url"]), foto, p.get("en") or p["titulo"][:80], pv["variante"], f["ver"], 1)
         else:
-            v["igual"], v["por_que"] = "no", v.get("otra") or "muestra otra variante u otro modelo"
+            v["igual"], v["por_que"] = None if str(v.get("otra") or "").startswith("no se pudo") else "no", v.get("otra") or "muestra otra variante u otro modelo"
         try:
             v["prueba"] = f["prueba"](version, p["nombre"], i, f["mp4"](v["url"]))
         except Exception:
@@ -690,7 +715,7 @@ def pendiente(db):
             str(fines[0][0].get("por_que")).startswith(CAMBIO) and not (len(fines) > 1 and str(fines[1][0].get("por_que")).startswith(CAMBIO))):
         return None, "la última no validó nada: espero diez minutos antes de otra"
     if sum(int(d.get("usados") or 0) for d, _ in fines) >= CREDITOS_DIA:
-        return None, "se llegó al tope de créditos del día"
+        return None, f"se llegó al tope de {CREDITOS_DIA} créditos del día"
     return f"x{dt.datetime.now(dt.timezone.utc):%Y%m%d%H%M%S}b", None  # b: proveedor primero (las del 23-dic en la mañana, solo con CJ, no cuentan)
 
 
@@ -1131,7 +1156,7 @@ def correr(db, version, buscar=None, tok=None, probar_fn=None, enviar=None, pens
     if not datos:
         return {"nota": "ningún obrero pudo trabajar"}
     fin = {"validos": sum(1 for x in datos.values() if x.get("valido")), "vistos": len(datos), "creditos": vdp.DETALLE.get("créditos que quedan"),
-           "usados": sum(int(x.get("creditos") or 0) for x in datos.values()) + POR_TANDA, "por_que": alto, "alto": alto.startswith("FALLA"),
+           "usados": sum(int(x.get("creditos") or 0) for x in datos.values()) + (0 if "__album__" in eu.leer_version(db, version) else POR_TANDA), "por_que": alto, "alto": alto.startswith("FALLA"),
            "por_delante": videos_por_delante(db), "fase": 1 if any(x.get("paso") == "con_proveedor" for x in datos.values()) else 2, "con_proveedor": len(con_proveedor(db))}
     eu.guardar(db, "__fin__", 9999, fin)
     if alto.startswith(CAMBIO):
