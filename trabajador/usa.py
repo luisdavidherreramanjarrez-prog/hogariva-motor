@@ -123,6 +123,14 @@ def entrega(pv):
             "Import duties are already included in the price.")
 
 
+def modelo_en(pv):
+    """Lo que de verdad se manda, tal como lo nombra el proveedor: "White 900g Queen", "40 x 60 cm (15.7 x 23.6 in)". "" si no dice nada útil."""
+    t = re.sub(r"\s+", " ", re.sub(r"[_/|]+", " ", str(pv.get("variante") or ""))).strip(" -")
+    if not t or len(t) > 45 or re.fullmatch(r"(default|as shown|picture color|style|color|photo|\W|\d)*", t, re.I) or re.search(r"\b(CJ|sku)\w*\d{4}", t, re.I):
+        return ""
+    return re.sub(r"(\d+(?:\.\d+)?)\s*(?:cm)?\s*[x*×]?\s*(\d+(?:\.\d+)?)\s*cm\b", lambda m: f"{m[1]} x {m[2]} cm ({float(m[1]) / 2.54:.1f} x {float(m[2]) / 2.54:.1f} in)", t, flags=re.I)
+
+
 def descripcion(tx, pv):
     import html
     partes = []
@@ -131,7 +139,7 @@ def descripcion(tx, pv):
     if tx.get("bullets"):
         partes.append("<ul>" + "".join(f"<li>{html.escape(b)}</li>" for b in tx["bullets"]) + "</ul>")
     if tx.get("model"):
-        partes.append(f"<p>Model: {html.escape(tx['model'])}.</p>")
+        partes.append(f"<p>What you get: 1 unit, {html.escape(tx['model'])}.</p>")
     partes.append(f"<p>🚚 {html.escape(entrega(pv))}</p>")
     partes.append("<p>🔁 Questions or problems with your order? Message us and we'll help.</p>")
     return "".join(partes)
@@ -202,6 +210,12 @@ def armar(r):
         return None, "sin proveedor"
     base_titulo = r.get("titulo") or r.get("producto")
     tx = textos_en(f"{base_titulo} (model: {pv['variante']})" if pv.get("variante") else base_titulo)
+    modelo = modelo_en(pv)
+    claves = lambda t: set(re.findall(r"\d+|twin|full|queen|king|california", str(t or "").lower()))
+    if modelo and (not tx.get("model") or claves(tx["model"]) != claves(pv["variante"])):   # 24-dic: la página del topper decía "450G, 900G, 1200GSM" y la clienta no sabía que recibe el Queen blanco de 900 g
+        tx["model"] = modelo
+        if modelo.lower() not in tx["title"].lower() and len(tx["title"]) + len(modelo) <= 66:
+            tx["title"] = f"{tx['title'].rstrip(' ,-')}, {modelo}"
     pr = precios3(pv, r.get("precio"))
     p1, p2, p3 = pr["buy1"], pr["buy2"], pr["buy3"]
     imgs = fotos(pv, r.get("img"))
