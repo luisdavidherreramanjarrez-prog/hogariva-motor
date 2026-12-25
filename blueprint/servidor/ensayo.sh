@@ -9,10 +9,22 @@ LOG=/tmp/hogariva-ensayo.txt; : > "$LOG"
 paso() { echo "── $1" | tee -a "$LOG"; }
 falla() { echo "FALLÓ: $1" | tee -a "$LOG"; docker rm -f hg-ensayo-pg >/dev/null 2>&1; exit 1; }
 
+# 24-dic: un tropiezo de internet o el disco lleno de imágenes viejas dejaba sin instalar un cambio bueno, y no se volvía a intentar
+libre() { df -BG --output=avail /var/lib/docker 2>/dev/null | tail -1 | tr -dc 0-9; }
+limpiar() { docker image prune -f >>"$LOG" 2>&1; docker builder prune -f --filter until=6h >>"$LOG" 2>&1; }   # solo restos de construcciones: no toca nada en uso ni datos
+construir() {
+  for n in 1 2 3; do
+    docker build -q -t "hogariva-$1:ensayo" -f "$SRC/$1/Dockerfile" "$SRC" >>"$LOG" 2>&1 && return 0
+    limpiar; sleep $((n * 30))
+  done
+  return 1
+}
+espacio=$(libre); [ "${espacio:-99}" -lt 10 ] && limpiar
+
 paso "1/5 construir trabajador, herramientas y memoria"
 for s in trabajador herramientas memoria ventas; do
   [ -f "$SRC/$s/Dockerfile" ] || continue
-  docker build -q -t "hogariva-$s:ensayo" -f "$SRC/$s/Dockerfile" "$SRC" >>"$LOG" 2>&1 || falla "no se pudo construir $s"
+  construir "$s" || falla "no se pudo construir $s: $(grep -viE '^(sha256|$)' "$LOG" | tail -1 | cut -c1-160) · libre en disco: $(libre) GB"
 done
 
 paso "2/5 librerías instaladas de verdad (no simuladas)"

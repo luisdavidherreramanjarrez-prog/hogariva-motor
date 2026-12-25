@@ -10,7 +10,13 @@ git -C .repo fetch -q origin main:refs/remotes/origin/main || exit 0
 antes=$(git -C .repo rev-parse HEAD)
 nuevo=$(git -C .repo rev-parse origin/main)
 [ "$antes" = "$nuevo" ] && exit 0
-[ "$(cat /opt/hogariva/.ensayo_rechazado 2>/dev/null)" = "$nuevo" ] && exit 0   # ya se probó y falló: esperar otro cambio
+if [ "$(cat /opt/hogariva/.ensayo_rechazado 2>/dev/null)" = "$nuevo" ]; then
+  # ya se probó y falló: esperar otro cambio. Si solo falló al construir (internet, disco), se intenta otra vez cada hora, hasta 3 veces
+  grep -q "no se pudo construir" /tmp/hogariva-ensayo.txt 2>/dev/null || exit 0
+  [ -n "$(find /opt/hogariva/.ensayo_rechazado -mmin +60)" ] || exit 0
+  veces=$(cat "/tmp/hg-reintentos-$nuevo" 2>/dev/null || echo 0); [ "$veces" -ge 3 ] && exit 0
+  echo $((veces + 1)) > "/tmp/hg-reintentos-$nuevo"
+fi
 echo "[$(date -u +%F' '%H:%M)] probando ${nuevo:0:7} en la copia de ensayo"
 cambios=$(git -C .repo log --format='• %s' "$antes..$nuevo" | head -8)
 TOKEN=$(grep -E '^TELEGRAM_BOT_TOKEN=' .env | cut -d= -f2-)
