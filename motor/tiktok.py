@@ -568,6 +568,12 @@ def bajar_mp4(url):
     21-dic (Luis): primero la versión HD sin marca (hdplay), después la normal sin marca (play). Ya NO se usa la que
     trae marca de agua (wmplay): si no hay versión limpia, devuelve None y el video no se publica.
     Hasta 60 MB (antes 18: los HD pesados se perdían). None si no se puede."""
+    if "cjdropshipping.com/product/v-p-" in str(url):   # 25-dic: video del proveedor
+        import sys
+        from pathlib import Path
+        sys.path[:0] = [r for r in [str(Path(__file__).resolve().parent.parent)] if r not in sys.path]
+        from trabajador import videos_cj
+        return videos_cj.bajar(url) if videos_cj.es(url) else None
     d = tikwm_video(url) or {}
     for u in (d.get("hdplay"), d.get("play")):
         if not u:

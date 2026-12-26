@@ -589,7 +589,7 @@ def cuantos(db):
 def cuantos_directos(db):
     """Los listos que además tienen su propia publicación en TikTok Shop. Son los que deciden cuándo parar: 66 del método viejo, casi todos de otro
     modelo, tuvieron detenido el camino directo toda la tarde (24-dic)."""
-    return db.execute(f"SELECT count(*) FROM ({LISTO}) z WHERE EXISTS (SELECT 1 FROM bm.cruces x JOIN bm.album_tt t ON t.id=x.tt WHERE x.cj=z.cj AND t.clase='p' AND x.igual='igual')").fetchone()[0]
+    return db.execute(f"SELECT count(*) FROM ({LISTO}) z WHERE EXISTS (SELECT 1 FROM bm.cruces x JOIN bm.album_tt t ON t.id=x.tt WHERE x.cj=z.cj AND (t.clase='p' OR t.id LIKE 'v:cj%') AND x.igual='igual')").fetchone()[0]
 
 
 def _con_que(db, cj):
@@ -605,7 +605,8 @@ def listos(db, filtrar=None, maximo=LOTE):
     # 24-dic (Luis: "en TikTok Shop te dicen el producto del video"): primero los que tienen SU publicación en TikTok Shop; sus videos son de ese producto.
     # Los que salieron solo de comparar portadas caían casi la mitad por ser otro modelo
     directos = {c for (c,) in db.execute("SELECT DISTINCT x.cj FROM bm.cruces x JOIN bm.album_tt t ON t.id=x.tt WHERE t.clase='p' AND x.igual='igual' AND x.cj = ANY(%s)", (ids,)).fetchall()}
-    ps = sorted((_j(d) for (d,) in db.execute("SELECT datos FROM bm.album_cj WHERE id = ANY(%s)", (ids,)).fetchall()), key=lambda p: (p["id"] not in directos, be.turno_de(p)))[:maximo]
+    con_video = {c for (c,) in db.execute("SELECT DISTINCT cj FROM bm.cruces WHERE tt LIKE 'v:cj%%' AND cj = ANY(%s)", (ids,)).fetchall()}   # 25-dic: su propio video, del proveedor
+    ps = sorted((_j(d) for (d,) in db.execute("SELECT datos FROM bm.album_cj WHERE id = ANY(%s)", (ids,)).fetchall()), key=lambda p: (p["id"] not in directos and p["id"] not in con_video, be.turno_de(p)))[:maximo]
     if not ps:
         return []
     if filtrar is None:
@@ -732,7 +733,8 @@ def llenar(db):
     db.execute(SQL)
     if _alto(db):
         return {"nota": _alto(db)}
-    return {"directo": directo(db, time.time() + 900), "tiktok": llenar_tt(db, time.time() + 300), "cj": llenar_cj(db, time.time() + 480)}
+    from trabajador import videos_cj
+    return {"videos_de_cj": videos_cj.llenar(db, time.time() + 600), "directo": directo(db, time.time() + 900), "tiktok": llenar_tt(db, time.time() + 300), "cj": llenar_cj(db, time.time() + 480)}
 
 
 def fondo(que=None, candado=None):
