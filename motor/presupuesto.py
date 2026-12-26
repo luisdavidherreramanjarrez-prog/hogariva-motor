@@ -71,6 +71,7 @@ def puede():
 # Solo entra cuando lo gratis no contesta, solo en estas partes, y con tope por día para que dure por lo menos 20 días.
 BOLSA_USD = float(os.environ.get("BOLSA_IA_USD", "5"))
 BOLSA_DIA_USD = float(os.environ.get("BOLSA_IA_DIA_USD", "0.50"))
+EMPUJON = ("2026-12-26", 1.50)   # 24-dic (Luis: "por qué busca tan pocos"): hasta ese día, más por día para llenar la fila; después vuelve a 0,50. La bolsa total no cambia
 PARTE_CRUCES = 0.6   # los cruces no pueden gastarse lo del día: el examen final se quedaría sin con qué terminar
 BOLSA_DESDE = "2026-12-24 17:00+00"
 PAGAN = ["busqueda_exacta", "cruces", "video_igual"]
@@ -84,6 +85,10 @@ def bolsa(db):
             "WHERE origen = ANY(%s) AND fecha >= %s", (dia(), PAGAN, BOLSA_DESDE)).fetchone())
     except Exception:
         return None
+
+
+def tope_dia():
+    return max(BOLSA_DIA_USD, EMPUJON[1]) if dia() <= EMPUJON[0] else BOLSA_DIA_USD
 
 
 def puede_pagar(t=None):
@@ -102,7 +107,7 @@ def puede_pagar(t=None):
             except Exception:
                 b = None
         v = _cache["bolsa"] = (time.time(), b)
-    return bool(v[1]) and v[1][0] < BOLSA_USD and v[1][1] < BOLSA_DIA_USD * (PARTE_CRUCES if t == "cruces" else 1)
+    return bool(v[1]) and v[1][0] < BOLSA_USD and v[1][1] < tope_dia() * (PARTE_CRUCES if t == "cruces" else 1)
 
 
 def avisar_una_vez(clave, texto):

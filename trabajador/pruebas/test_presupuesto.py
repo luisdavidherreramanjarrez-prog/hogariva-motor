@@ -132,6 +132,14 @@ def test_la_bolsa_entra_solo_cuando_lo_gratis_no_contesta_y_respeta_los_topes(ba
     monkeypatch.setenv("TIPO_TAREA", "cruces")
     monkeypatch.setattr(pp, "BOLSA_DESDE", "2020-01-01")
     monkeypatch.setattr(ia, "TOPE_MES_USD", 0.0)   # el tope del mes, lleno, no deja muda a la bolsa
+    dia_real = pp.dia
+    assert pp.EMPUJON[1] < pp.BOLSA_USD                                       # el empujón tiene fecha de fin y nunca pasa de la bolsa
+    monkeypatch.setattr(pp, "dia", lambda: "2026-12-25")
+    assert pp.tope_dia() == 1.50
+    monkeypatch.setattr(pp, "dia", lambda: "2026-12-27")
+    assert pp.tope_dia() == 0.50
+    monkeypatch.setattr(pp, "EMPUJON", ("2020-01-01", 0))
+    monkeypatch.setattr(pp, "dia", dia_real)
     pagadas = []
 
     class R:
